@@ -7,7 +7,7 @@ import { compareCapacity, type Impact } from '../core/impact.ts';
 import type { Item, Person, Sourced } from '../core/model.ts';
 import { createTrialEngine, trialErrors, trialReply, trialVariants, type TrialInput } from '../core/trial.ts';
 import type { StoreProvider } from '../data/store.ts';
-import { findPerson, requireIdentity, selfDeclared, type IdentityProvider } from './auth.ts';
+import { findPerson, identityCookieName, requireIdentity, selfDeclared, type IdentityProvider } from './auth.ts';
 import { buildInfo, cliDownload } from './build-info.ts';
 import type { Clock } from './clock.ts';
 import { ApiError, badRequest, invalid, missing } from './errors.ts';
@@ -184,7 +184,7 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     const token = textValue(body.user ?? body.id ?? body.name, '身份');
     const identity = findPerson([...view.state.people.values()].map(({ value }) => value), token);
     if (!identity) return missing('人员表中没有这个人');
-    response.setHeader('Set-Cookie', `capboard_user=${encodeURIComponent(identity.id)}; Path=/; HttpOnly; SameSite=Lax`);
+    response.setHeader('Set-Cookie', `${identityCookieName(request)}=${encodeURIComponent(identity.id)}; Path=/; HttpOnly; SameSite=Lax`);
     return { user: identity };
   }
   if (method === 'GET' && resource === 'session' && !id) {

@@ -1,6 +1,7 @@
 import { receiptMetric } from './receipt-metric.ts';
 import { calendarCaption, trialCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
+import type { Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
@@ -1055,7 +1056,7 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
   return { ...formatted, text: formatted.text + tail };
 }
 
-function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject }: {
+function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false }: {
   env: Env; path: string; method?: string; fields: (form: FormData) => Data; title?: string;
   disabled?: boolean; children: ComponentChildren; preview?: boolean;
   subject?: Data;
@@ -1063,14 +1064,16 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
   afterSave?: (result: Data, body: Data) => void;
   previewDetails?: (result: Data, body: Data) => ComponentChildren;
   cancel?: boolean;
+  validateAfterFields?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [previewResult, setPreviewResult] = useState<{ value: Data; body: Data }>();
-  const submit = async (form: FormData, isPreview: boolean) => {
+  const submit = async (form: HTMLFormElement, isPreview: boolean) => {
     setBusy(true); setError('');
     try {
-      const body = fields(form);
+      const body = fields(record(form));
+      if (validateAfterFields && !form.reportValidity()) return;
       const value = await send(`${path}${isPreview ? '?preview=true' : ''}`, { ...body, baseVersion: env.version }, method);
       if (isPreview) setPreviewResult({ value, body });
       else {
@@ -1080,11 +1083,11 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     } catch (error) { setError(errorString(error)); }
     finally { setBusy(false); }
   };
-  return <form onSubmit={(event) => {
+  return <form noValidate={validateAfterFields} onSubmit={(event) => {
     event.preventDefault();
     if (disabled || busy) return;
     const isPreview = (event as SubmitEvent).submitter?.getAttribute('value') === 'preview';
-    void submit(record(event.currentTarget), isPreview);
+    void submit(event.currentTarget, isPreview);
   }}>
     <div class="form-grid">{children}</div>
     {!disabled && <div class={cancel ? "toolbar drawer-footer" : "toolbar"}>{cancel && <button type="button" onClick={() => env.drawer(null)}>取消</button>}{preview && <button value="preview" formNoValidate={!!previewDetails} aria-busy={busy}>预览影响</button>}
@@ -2022,8 +2025,20 @@ function Calendar({ env }: { env: Env }) {
   const value = data.value;
   const defaults = value.config.defaults;
   const editable = ['版本经理', '开发经理', '测试经理'];
-  const trainEdit = (active: Env, train: Data) => active.drawer(<><h2>调整 {train.train}</h2>
-    <EditForm env={active} path={`/calendar/trains/${train.train}`} method="PUT" preview previewDetails={(value) => {
+  const calendarDate = (day: string) => `${day.slice(0, 4)} 年 ${date(day)}`;
+  const trainEdit = (active: Env, train: Train) => {
+    const initial = {
+      releaseDate: 'release' in train ? train.release : undefined,
+      crowdDays: train.params.crowdDays,
+      cloudAheadDays: train.params.cloudAheadDays,
+      fullTestDays: train.params.fullTestDays,
+      fullTestPersonDays: train.params.fullTestPersonDays,
+      devFixPersonDays: train.params.devFixPersonDays,
+      depart: train.depart ? '是' : '否',
+      note: train.params.note,
+    };
+    active.drawer(<><h2>调整 {train.train}</h2>
+    <EditForm env={active} path={`/calendar/trains/${train.train}`} method="PUT" preview validateAfterFields previewDetails={(value) => {
       const describe = (row: Data) => [date(row.seal), range(row.fullTestDays?.[0], row.fullTestDays?.at(-1)),
         row.fullTestSeats ?? '—', row.depart ? '发车' : '不发车'];
       return <><Table headings={['方案', '端侧封版', '全量测试', '测试人数', '发车状态']}
@@ -2031,24 +2046,31 @@ function Calendar({ env }: { env: Env }) {
         {!!value.blockers.length && <p class="alert error">{value.blockers.map((item: Data) => item.name).join('、')}
           承诺的是 {train.train}，请先改承诺。</p>}</>;
     }} fields={(form) => {
-      const fields = ['releaseDate', 'crowdDays', 'cloudAheadDays', 'fullTestDays', 'fullTestPersonDays', 'devFixPersonDays', 'depart', 'note'];
-      return { ...Object.fromEntries(fields.filter((key) => str(form, key)).map((key) => [key,
-        ['releaseDate', 'depart', 'note'].includes(key) ? str(form, key) : number(form, key)])), reason: str(form, 'reason') };
+      const changes = Object.entries(initial).flatMap(([key, previous]) => {
+        if (!form.has(key)) return [];
+        const input = str(form, key);
+        if (input === String(previous ?? '').trim()) return [];
+        const next = input === '' ? null : ['releaseDate', 'depart', 'note'].includes(key) ? input : Number(input);
+        return next === previous ? [] : [[key, next]];
+      });
+      if (!changes.length) throw new Error('没有改动');
+      return { ...Object.fromEntries(changes), reason: str(form, 'reason') };
     }}>
       {role(active, '版本经理') && <>
-        <label>发布日<input name="releaseDate" type="date"/><small>这班计划上线的日期。</small></label>
-        <label>众测天数<input name="crowdDays" type="number" min="1"/><small>众测占用的工作日数。</small></label>
-        <label>云侧提前天数<input name="cloudAheadDays" type="number" min="1"/><small>云侧相对端侧提前的工作日数。</small></label>
-        <label>是否发车<select name="depart"><option value="">沿用现值</option><option>是</option><option>否</option></select><small>沿用现值时不会改发车安排。</small></label>
-        <label>备注<input name="note"/><small>补充这班的发布安排。</small></label>
+        <label>发布日<input name="releaseDate" type="date" defaultValue={initial.releaseDate}/><small>这班计划上线的日期。</small></label>
+        <label>众测天数<input name="crowdDays" type="number" min="1" defaultValue={initial.crowdDays}/><small>众测占用的工作日数。</small></label>
+        <label>云侧提前天数<input name="cloudAheadDays" type="number" min="1" defaultValue={initial.cloudAheadDays}/><small>云侧相对端侧提前的工作日数。</small></label>
+        <label>是否发车<select name="depart" defaultValue={initial.depart}><option>是</option><option>否</option></select></label>
+        <label>备注<input name="note" defaultValue={initial.note}/><small>补充这班的发布安排。</small></label>
       </>}
-      {role(active, '测试经理') && <><label>全量测试天数<input name="fullTestDays" type="number" min="1"/><small>全量测试持续的工作日数。</small></label>
-        <label>全量测试总人天<input name="fullTestPersonDays" type="number" step="any" min="0"/><small>本班全量测试用人的总量。</small></label></>}
-      {role(active, '开发经理') && <label>开发修问题总人天<input name="devFixPersonDays" type="number" step="any" min="0"/><small>本班留给开发修问题的总人天。</small></label>}
+      {role(active, '测试经理') && <><label>全量测试天数<input name="fullTestDays" type="number" min="1" defaultValue={initial.fullTestDays}/><small>全量测试持续的工作日数。</small></label>
+        <label>全量测试总人天<input name="fullTestPersonDays" type="number" step="any" min="0" defaultValue={initial.fullTestPersonDays}/><small>本班全量测试用人的总量。</small></label></>}
+      {role(active, '开发经理') && <label>开发修问题总人天<input name="devFixPersonDays" type="number" step="any" min="0" defaultValue={initial.devFixPersonDays}/><small>本班留给开发修问题的总人天。</small></label>}
       <label>原因<input name="reason" required/></label>
     </EditForm></>);
+  };
   return <><Panel title="全年默认值"><p>每月 {defaults.releaseDay} 日发布 · 众测 {defaults.crowdDays} 天 · 全量测试 {defaults.fullTestDays} 天、{defaults.fullTestPersonDays} 人天 · 云侧提前 {defaults.cloudAheadDays} 天</p>
-    <p>起排日 {date(value.config.scheduleFrom)} · 日历范围 {range(value.config.range.from, value.config.range.to)} · {value.config.source}</p></Panel>
+    <p>起排日 {date(value.config.scheduleFrom)} · 日历范围 {calendarDate(value.config.range.from)}～{calendarDate(value.config.range.to)} · {value.config.source}</p></Panel>
     <Panel title="班次日历"><Table headings={['班次', '云侧封版', '端侧封版', '全量测试', '众测包', '发布', '测试人数', '发车状态']}
       rows={value.trains.map((train: Data) => [train.train, date(train.cloudSeal), date(train.seal), range(train.fullTestDays?.[0], train.fullTestDays?.at(-1)),
         date(train.crowd), date(train.release), train.fullTestSeats, train.depart ? '发车' : '不发车'])}
@@ -2283,7 +2305,10 @@ function App() {
           setNoticeMenu(false);
           if (env.actor) setIdentityMenu((open) => !open); else choose();
         }}>{env.actor?.name ?? '未选身份'}</button>
-        {identityMenu && env.actor && <div class="account-menu"><p>{env.actor.roles.join('、')}</p><button type="button" onClick={() => choose()}>换身份</button></div>}
+        {identityMenu && env.actor && <div class="account-menu"><p>{env.actor.roles.join('、')}</p>
+          {current.value?.instance === '体验' && identity.value?.loginMode?.kind === 'pick-person' &&
+            <button type="button" onClick={() => choose()}>换身份</button>}
+        </div>}
       </div>
 
     </div>

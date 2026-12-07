@@ -5,7 +5,7 @@
 
 - 请求和返回都是 JSON、UTF-8；日期 `YYYY-MM-DD`，时刻带 `+08:00`；上传 Excel 用 multipart，下载返回 .xlsx。
 - 字段名用英文，取值（状态、类型等）沿用模板里的中文（D-02）。
-- 身份：网页用 Cookie `capboard_user`，CLI 用请求头 `X-Capboard-User`。查询接口不要求身份，写接口才要（见 identity-and-permissions）。
+- 身份：网页用 Cookie `capboard_user_<端口>`，名字带上实例的端口，如 `capboard_user_8360`（D-101）；CLI 用请求头 `X-Capboard-User`。查询接口不要求身份，写接口才要（见 identity-and-permissions）。
 - 每个返回都带 `dataVersion`（当前 seq）和 `asOf`：`{ today, lastWriteAt, lastImportAt }`，没有时为 null（D-56）。
 - 写接口的请求体带 `baseVersion` 和 `reason`，返回里带 `impact`；加 `?preview=true` 只算影响、不写入。
 - `GET /api/v1/version` 返回服务端版本、兼容的 CLI 版本范围和实例类型（正式／体验，取配置的 `instance`），`capboard smoke` 按它选冒烟清单（D-71）。

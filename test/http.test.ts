@@ -301,11 +301,11 @@ test('5.5 / K-02 无身份试算，返回结果、四个变体、接纳影响和
 });
 
 test('A-01 / A-03 / A-11 未认领身份，或缺少对应职责时拒绝写入', async (t) => {
-  const { call, store } = await start(t);
+  const { call, store, baseUrl } = await start(t);
   assert.equal((await call('/items', 'POST', {}, '陌生人')).status, 401);
   assert.equal((await call('/session', 'POST', { user: '陌生人' })).status, 404);
   const session = await call('/session', 'POST', { user: '产品甲' });
-  assert.match(session.headers.get('set-cookie') ?? '', /^capboard_user=/);
+  assert.ok(session.headers.get('set-cookie')?.startsWith(`capboard_user_${new URL(baseUrl).port}=`));
   const estimate = await call('/items/SW-0006', 'PATCH', { baseVersion: 34, testDaysEach: 4 }, '开发组长甲');
   assert.equal(estimate.status, 403);
   assert.deepEqual(estimate.body.error.details.required, ['测试经理']);

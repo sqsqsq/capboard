@@ -17,14 +17,19 @@ function decode(value: string): string {
   catch { return value; }
 }
 
+export function identityCookieName(request: IncomingMessage): string {
+  return `capboard_user_${request.socket.localPort}`;
+}
+
 export const selfDeclared: IdentityProvider = {
   loginMode: () => ({ kind: 'pick-person' }),
   async resolve(request, people) {
     const header = request.headers['x-capboard-user'];
     if (typeof header === 'string') return findPerson(people, decode(header));
+    const prefix = identityCookieName(request) + '=';
     const cookie = request.headers.cookie?.split(';').map((part) => part.trim())
-      .find((part) => part.startsWith('capboard_user='));
-    return findPerson(people, cookie ? decode(cookie.slice('capboard_user='.length)) : undefined);
+      .find((part) => part.startsWith(prefix));
+    return findPerson(people, cookie ? decode(cookie.slice(prefix.length)) : undefined);
   },
 };
 
