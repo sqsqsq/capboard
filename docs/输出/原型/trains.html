@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>班次 · 产能看板原型</title><link rel="stylesheet" href="style.css">
+<style>.gr { grid-template-columns: 1.4fr 0.8fr 0.8fr 1.4fr 24px; } .gr .v { font-size: 22px; font-weight: 600; }</style></head>
+<body data-page="trains" data-who="版本经理甲" data-bell="0">
+<main class="main">
+  <div style="display:flex;justify-content:space-between;align-items:center"><div class="h1">接下来四班，各<span class="term">还空</span>几人</div><label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox">显示试算</label></div>
+  <div class="kicker" style="margin-top:4px">人数是到<span class="term">封版</span>前每天都空着的人。点一班看每个人哪天空、上车清单和发车报告。</div>
+
+  <div class="card grid-rows" style="margin-top:24px">
+    <div class="gr gh"><span>班次</span><span>开发</span><span>测试</span><span>预计上车</span><span></span></div>
+    <a class="gr cur" href="train.html">
+      <div><div class="title num">27.03 <span class="tag" style="margin-left:6px">当前</span></div><div class="sub num">3 月 15 日封版 · 还有 8 个工作日</div></div>
+      <span class="v num">3 人</span><span class="v num">2 人</span><span>需求 B</span><span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.04</div><div class="sub num">4 月 13 日封版</div></div>
+      <span class="v num">4 人</span><span class="v num">2 人</span><span>大需求 A</span><span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.05</div><div class="sub num">5 月 13 日封版</div></div>
+      <span class="v num">7 人</span><span class="v num">3 人</span><span class="faint">还没有</span><span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.06</div><div class="sub num">6 月 15 日封版</div></div>
+      <span class="v num">7 人</span><span class="v num">3 人</span><span class="faint">还没有</span><span class="faint">›</span>
+    </a>
+  </div>
+  <div class="faint" style="font-size:13px;margin-top:10px">测试人数不算前一班<span class="term">全量测试</span>的 3 天，那 3 天测试全员在测。27.05 以后还没有事务排进去，人数只是上限。</div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

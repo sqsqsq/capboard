@@ -1,0 +1,123 @@
+import { createHash } from 'node:crypto';
+import type { CalendarConfig } from '../../core/calendar.ts';
+import type { Person } from '../../core/model.ts';
+import { replay } from '../../data/replay.ts';
+import { previewImport, type Preview } from '../../io/diff.ts';
+import { exportData, exportIssues } from '../../io/export.ts';
+import { readXlsx } from '../../io/read-xlsx.ts';
+import { requireIdentity } from '../auth.ts';
+import { ApiError, badRequest, invalid, missing } from '../errors.ts';
+import { readBody, type Download, type RequestContext } from '../http.ts';
+import { requirePermission, visibleEntry } from '../permissions.ts';
+import { buildView } from '../views.ts';
+import { reasonText, type Body } from '../write.ts';
+
+const sheetType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const initialActor: Person = { id: '系统:初始导入', name: '初始导入', pool: '不占池', roles: [] };
+
+function summary(preview: Preview) {
+  return {
+    counts: preview.counts, changes: preview.changes, issues: preview.issues, canConfirm: preview.missingRoles.length === 0,
+    errors: preview.issues.filter((issue) => issue.level === '错误').length,
+    warnings: preview.issues.filter((issue) => issue.level === '提醒').length,
+  };
+}
+
+async function readUpload(ctx: RequestContext) {
+  const contentType = ctx.request.headers['content-type'];
+  if (!contentType?.startsWith('multipart/form-data;')) return badRequest('请用 multipart 上传 Excel 文件');
+  const data = await readBody(ctx.request, 20 * 1024 * 1024);
+  let form: FormData;
+  try {
+    form = await new Response(new Uint8Array(data), { headers: { 'Content-Type': contentType } }).formData();
+  } catch {
+    return badRequest('上传格式无效');
+  }
+  const file = form.get('file');
+  if (!(file instanceof File) || !/\.xlsx$/i.test(file.name) || !file.size) return badRequest('请选择 .xlsx 文件');
+  return { form, file, bytes: Buffer.from(await file.arrayBuffer()) };
+}
+
+export async function importsRoute(ctx: RequestContext, config: CalendarConfig): Promise<Body | Download | undefined> {
+  const [page, id, issueId] = ctx.path;
+  const method = ctx.request.method;
+  if (method === 'GET' && page === 'downloads' && id === 'export') {
+    const data = await exportData(ctx.view.state, ctx.who, ctx.view.calendar.trains.map((train) => train.train));
+    return { data, type: sheetType, fileName: 'capboard-export.xlsx' };
+  }
+  if (method === 'GET' && page === 'downloads' && id === 'issues' && issueId) {
+    const batch = await ctx.store.getImport(Number(issueId));
+    if (!batch) return missing('导入批次不存在');
+    return { data: await exportIssues(batch.issues as Preview['issues']), type: sheetType, fileName: 'import-issues.xlsx' };
+  }
+  if (page !== 'imports') return undefined;
+  if (method === 'GET') {
+    if (!id) return { imports: await ctx.store.listImports({ untilTime: `${ctx.view.today}T23:59:59+08:00` }) };
+    const batch = await ctx.store.getImport(Number(id));
+    if (!batch || batch.at > `${ctx.view.today}T23:59:59+08:00`) return missing('导入批次不存在');
+    const entries = batch.firstSeq == null ? [] : (await ctx.store.listEntries({ afterSeq: batch.firstSeq - 1 }))
+      .filter((entry) => entry.importId === batch.id);
+    return { batch, entries: entries.map((entry) => visibleEntry(entry, ctx.who)) };
+  }
+  if (method !== 'POST' || id) return undefined;
+  const dryRun = ctx.url.searchParams.get('dryRun') === 'true';
+  let actor = initialActor;
+  if (!dryRun && ctx.view.state.people.size) {
+    actor = requireIdentity(ctx.who);
+    requirePermission(actor, 'import', '正式导入');
+  }
+  const { form, file, bytes } = await readUpload(ctx);
+  let sheets;
+  try { sheets = await readXlsx(bytes); }
+  catch { return invalid('无法读取 Excel 文件。请先用 Excel 或 WPS 打开并另存为 .xlsx'); }
+  if (dryRun) {
+    const preview = previewImport(sheets, ctx.view, config);
+    if (ctx.url.searchParams.get('as') === 'xlsx') {
+      return { data: await exportIssues(preview.issues), type: sheetType, fileName: 'import-issues.xlsx' };
+    }
+    return summary(preview);
+  }
+  const revision = form.get('baseVersion');
+  if (typeof revision !== 'string' || !/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision))) {
+    return badRequest('baseVersion 必须是非负整数');
+  }
+  const baseVersion = Number(revision);
+  const reason = reasonText({ reason: form.get('reason') }, true)!;
+  const result = await ctx.writer({
+    actor, client: ctx.client, baseVersion, preview: false,
+    async prepare(view) {
+      if (view.state.people.size && actor.id === initialActor.id) {
+        throw new ApiError(409, 'VERSION_CONFLICT', '库已完成首次导入，请先选身份再重新预览');
+      }
+      const preview = previewImport(sheets, view, config);
+      if (baseVersion !== view.state.version) {
+        const entries = await ctx.store.listEntries();
+        const oldView = buildView(replay(entries.filter((entry) => entry.seq <= baseVersion)), config, view.today);
+        const previous = previewImport(sheets, oldView, config);
+        const affected = [...previous.drafts, ...preview.drafts];
+        const conflict = entries.findLast((entry) => entry.seq > baseVersion && affected.some(({ target }) =>
+          entry.target.type === target.type && entry.target.id === target.id));
+        if (conflict) {
+          const target = view.state.items.get(conflict.target.id)?.value.name ?? conflict.target.id;
+          throw new ApiError(409, 'VERSION_CONFLICT', `${target}在你预览以后被${conflict.byName}改过，请重新预览`,
+            { yourBase: baseVersion, changedAt: conflict.seq });
+        }
+      }
+      if (preview.missingRoles.length || (!view.state.people.size && !preview.hasPeopleSheet)) {
+        return invalid('导入后的人员表缺少管理员或版本经理，请处理问题清单', { issues: preview.issues });
+      }
+      const publicResult = summary(preview);
+      return {
+        drafts: preview.drafts.map((draft) => ({ ...draft, reason })),
+        batch: {
+          at: initialActor.id === actor.id ? ctx.view.today + 'T00:00:00+08:00' : '',
+          by: actor.id, byName: actor.name, client: ctx.client, reason, fileName: file.name,
+          fileSize: file.size, fileSha256: createHash('sha256').update(bytes).digest('hex'),
+          baseVersion, summary: publicResult.counts, issues: preview.issues,
+        },
+        result: publicResult,
+      };
+    },
+  });
+  return { ...result.result, dataVersion: result.version, importId: result.importId, impact: result.impact };
+}

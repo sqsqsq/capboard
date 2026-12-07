@@ -1,0 +1,14 @@
+# 过程材料，不上库（交接说明、早期讨论稿、打包的 zip）
+/local/
+
+# 本地依赖、构建产物和实例数据
+/node_modules/
+/dist/
+/data/
+
+# 个人配置
+.claude/settings.local.json
+.claude/launch.json
+
+# Office 打开文件时生成的临时文件
+~$*

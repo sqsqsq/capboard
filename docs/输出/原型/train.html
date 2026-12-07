@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>27.03 班 · 产能看板原型</title><link rel="stylesheet" href="style.css">
+<style>
+.pool { padding: 24px 28px; }
+.pool + .pool { border-top: 1px solid var(--line); }
+.pool-head { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 40px; align-items: start; margin-bottom: 22px; }
+.v32 { font-size: 34px; font-weight: 600; line-height: 1.1; }
+.v32 small { font-size: 16px; font-weight: 400; margin-left: 2px; }
+</style></head>
+<body data-page="trains" data-who="版本经理甲" data-bell="0">
+<main class="main">
+  <a class="link" href="trains.html">← 班次</a>
+  <div class="h1 num" style="margin-top:12px">27.03 班</div>
+  <div class="kicker num" style="margin-top:4px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 还有 8 个工作日</div>
+
+  <div class="card" style="margin-top:20px">
+    <div class="pool">
+      <div class="pool-head">
+        <div>
+          <div class="muted">开发<span class="term">还空</span></div>
+          <div class="v32 num" style="margin-top:4px">3<small>人</small></div>
+          <div class="muted num" style="margin-top:6px">3 月 11 日起 4 人：开发 5 做完需求 B</div>
+        </div>
+        <div>
+          <div class="muted">到封版前的人力，被谁占着</div>
+          <div class="cap" style="margin-top:8px" data-tip="已占 37 / 共 64 · 空 27 人天"><span class="c1" style="width:37.5%" data-tip="大需求 A：24 人天"></span><span class="c2" style="width:12.5%" data-tip="年度专项：8 人天"></span><span class="c3" style="width:7.8%" data-tip="需求 B：5 人天"></span></div>
+          <div class="legend"><span><i style="background:#4b5563"></i>大需求 A</span><span><i style="background:#8b929c"></i>年度专项</span><span><i style="background:#b9bdc4"></i>需求 B</span><span><i style="box-shadow:inset 0 0 0 1px var(--line-2)"></i>空着</span></div>
+        </div>
+      </div>
+      <div class="seats num" id="dev"></div>
+      <div class="faint" style="font-size:12px;margin-top:8px">灰色是有活，白色是空着；最后一列 3/15 是封版日。</div>
+    </div>
+
+    <div class="pool">
+      <div class="pool-head">
+        <div>
+          <div class="muted">测试还空</div>
+          <div class="v32 num" style="margin-top:4px">2<small>人</small></div>
+          <div class="muted num" style="margin-top:6px">3 月 8～10 日测试 2 在测需求 B</div>
+        </div>
+        <div>
+          <div class="muted">到封版前的人力，被谁占着</div>
+          <div class="cap" style="margin-top:8px" data-tip="已占 3 / 共 24 · 空 21 人天"><span class="c3" style="width:12.5%" data-tip="需求 B：3 人天"></span></div>
+          <div class="legend"><span><i style="background:#b9bdc4"></i>需求 B</span><span><i style="box-shadow:inset 0 0 0 1px var(--line-2)"></i>空着</span></div>
+        </div>
+      </div>
+      <div class="seats num" id="test"></div>
+      <div class="faint" style="font-size:13px;margin-top:14px">封版以后 3 月 16～18 日是 27.03 的<span class="term">全量测试</span>，测试全员在测。</div>
+    </div>
+  </div>
+
+  <section class="sec">
+    <div class="sec-h"><span>上车</span></div>
+    <div class="list">
+      <div class="row">
+        <div><div class="title">预计上车 1 条：需求 B</div><div class="sub num">3 月 10 日完成，离封版还有 3 个工作日 · 承诺 27.03</div></div>
+        <div style="display:flex;gap:8px"><a class="btn" href="#">上车清单</a><a class="btn" href="#">封版检查</a></div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="shell.js"></script>
+<script>
+const days = ['3/4', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15'];
+seats('dev', days, [
+  ['开发 1', 'tttttttt', '大需求 A'],
+  ['开发 2', 'tttttttt', '大需求 A'],
+  ['开发 3', 'tttttttt', '大需求 A'],
+  ['开发 4', 'tttttttt', '年度专项'],
+  ['开发 5', 'tttttfff', '需求 B，到 3/10'],
+  ['开发 6', 'ffffffff', ''],
+  ['开发 7', 'ffffffff', ''],
+  ['开发 8', 'ffffffff', ''],
+], { counts: [3, 3, 3, 3, 3, 4, 4, 4] });
+seats('test', days, [
+  ['测试 1', 'ffffffff', ''],
+  ['测试 2', 'fftttfff', '需求 B，3/8～3/10'],
+  ['测试 3', 'ffffffff', ''],
+], { counts: [3, 3, 2, 2, 2, 3, 3, 3] });
+</script>
+</body>
+</html>

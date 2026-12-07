@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>排序会 · 产能看板原型</title><link rel="stylesheet" href="style.css">
+<style>
+.q { display: grid; grid-template-columns: 36px minmax(0, 1fr) 260px 190px; align-items: center; gap: 12px; padding: 18px 20px; border-top: 1px solid var(--line); }
+.q:first-child { border-top: none; }
+.q .no { font-size: 20px; font-weight: 600; color: var(--ink-3); }
+.q .res { font-size: 15px; }
+.q .acts { display: flex; justify-content: flex-end; gap: 6px; }
+.grip { color: var(--ink-3); cursor: grab; font-size: 14px; letter-spacing: -2px; }
+</style></head>
+<body data-page="queue" data-who="版本经理甲" data-bell="0">
+<main class="main">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <div>
+      <div class="kicker num">27.03 班 · 3 月 15 日封版</div>
+      <div class="h1 num" style="margin-top:4px"><span class="term" data-term="还空">还空</span>：开发 3 人，测试 2 人</div>
+    </div>
+    <a class="btn text" href="#">更多 ▾</a>
+  </div>
+
+  <section class="sec">
+    <div class="sec-h"><span>排队 1 条 · 从上往下接，每条按前面的都接了来算</span><span class="faint" style="font-weight:400">拖动调顺序</span></div>
+    <div class="card">
+      <div class="q">
+        <span class="no num">1</span>
+        <div><div class="title">15 人天的新事务</div><div class="sub num">产品甲 · 开发 3 人 × 5 天，测试 1 人 × 3 天</div></div>
+        <div><div class="res num">上 27.03 · 3 月 15 日完成</div><div class="warn" style="font-size:13px;margin-top:2px"><span class="term">没有余量</span>：晚一天开工就到 27.04</div></div>
+        <div class="acts"><a class="btn text" href="#">更多</a><a class="btn primary" href="queue-accept.html">接纳</a></div>
+      </div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">“更多”里有：退回、承诺后面的班次、让已接纳的事务<span class="term">让路</span>。页面右上角“更多”里有：动用缓冲、复制本次结论。</div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>本次结论</span></div>
+    <div class="faint" style="font-size:13px">还没有。接纳或退回以后，这里一条一行，可以复制。</div>
+  </section>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

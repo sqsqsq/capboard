@@ -1,0 +1,108 @@
+import { compareCapacity, type Impact } from '../core/impact.ts';
+import { replay } from '../data/replay.ts';
+import type { Entry, EntryKind, NewEntry, NewImport, StoreProvider, Target } from '../data/store.ts';
+import { ApiError, badRequest, invalid } from './errors.ts';
+import { buildView, type View, type ViewReader } from './views.ts';
+import type { CalendarConfig } from '../core/calendar.ts';
+import type { Person } from '../core/model.ts';
+import type { Clock } from './clock.ts';
+
+export type Body = Record<string, unknown>;
+
+export interface Draft {
+  kind: EntryKind;
+  target: Target;
+  payload: Body;
+  reason?: string | null;
+  importRow?: string;
+}
+
+export function writeBase(body: Body): number {
+  if (typeof body.baseVersion !== 'number' || !Number.isSafeInteger(body.baseVersion) || body.baseVersion < 0) {
+    return badRequest('baseVersion 必须是非负整数');
+  }
+  return body.baseVersion;
+}
+
+export function reasonText(body: Body, required = false): string | null {
+  if (body.reason != null && typeof body.reason !== 'string') return badRequest('原因必须是文字');
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (required && !reason) invalid('原因必填，请补充原因');
+  return reason || null;
+}
+
+export function fieldChanges(previous: Body, next: Body): Body {
+  return Object.fromEntries(Object.entries(next).flatMap(([key, value]) => {
+    const old = previous[key] ?? null;
+    return JSON.stringify(old) === JSON.stringify(value ?? null) ? [] : [[key, [old, value ?? null]]];
+  }));
+}
+
+function changedObject(entry: Entry, target: Target): boolean {
+  if (entry.kind === 'trial.save') return target.type === 'trial' && entry.payload.trialId === target.id;
+  if (entry.target.type === target.type && entry.target.id === target.id) return true;
+  return target.type === 'item' && entry.kind === 'queue.reorder'
+    && Array.isArray(entry.payload.ids) && entry.payload.ids.includes(target.id);
+}
+
+export function createWriter(
+  store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
+  log?: (event: string, details: Record<string, unknown>) => void,
+  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact, actor: Person, batch?: NewImport) => Promise<void>,
+) {
+  let tail: Promise<unknown> = Promise.resolve();
+  type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
+  return function write<T>(options: {
+    actor: Person;
+    client: NewEntry['client'];
+    baseVersion: number;
+    targets?: Target[];
+    preview?: boolean;
+    prepare: (view: View) => Promise<Prepared<T>> | Prepared<T>;
+  }) {
+    const attempt = tail.then(async () => {
+      const view = await reader.read();
+      const { baseVersion } = options;
+      const currentActor = view.state.people.get(options.actor.id)?.value;
+      if (currentActor && (currentActor.pool !== options.actor.pool || JSON.stringify(currentActor.roles) !== JSON.stringify(options.actor.roles))) {
+        throw new ApiError(403, 'FORBIDDEN', '身份权限已变更，请刷新后再试');
+      }
+      const all = await store.listEntries();
+      const collision = all.findLast((entry) => entry.seq > baseVersion
+        && options.targets?.some((target) => changedObject(entry, target)));
+      if (collision) throw new ApiError(
+        409, 'VERSION_CONFLICT',
+        `对象在你打开页面以后被 ${collision.byName} 改过（${collision.at}）。请刷新后再改。`,
+        { yourBase: baseVersion, changedAt: collision.seq },
+      );
+      const { drafts, batch, result } = await options.prepare(view);
+      const at = clock.now();
+      const common = {
+        at, by: options.actor.id, byName: options.actor.name, roles: options.actor.roles,
+        client: options.client, baseVersion,
+      };
+      const entries = drafts.map((draft) => ({ ...common, ...draft }));
+      const batchId = batch ? ((await store.listImports()).at(-1)?.id ?? 0) + 1 : null;
+      const generated = entries.map((entry, i): Entry => ({
+        ...entry, seq: view.state.version + i + 1, importId: batchId,
+      }));
+      const after = drafts.length ? buildView(replay([...all, ...generated]), config, view.today) : view;
+      const impact = compareCapacity(view.capacity, after.capacity, view.calendar.trains, after.calendar.trains);
+      const persisted = options.preview ? undefined : await store.appendEntries(
+        entries.map((entry) => ({ ...entry, effect: { ...impact } })),
+        batch ? { ...batch, at, effect: entries.length ? { ...impact } : null } : undefined,
+      );
+      if (persisted && drafts.length) reader.remember(after);
+      for (const entry of persisted?.entries ?? []) log?.('entry', { seq: entry.seq, kind: entry.kind, target: entry.target });
+      if (persisted?.importId) log?.('import', { importId: persisted.importId, summary: batch?.summary });
+      if (persisted && (persisted.entries.length || persisted.importId)) {
+        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch);
+      }
+      return { result, impact, version: persisted ? after.state.version : view.state.version, importId: persisted?.importId };
+    });
+    tail = attempt.catch(() => {});
+    return attempt;
+  };
+}
+
+export type Writer = ReturnType<typeof createWriter>;

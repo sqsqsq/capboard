@@ -1,0 +1,25 @@
+{
+  "name": "capboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --experimental-strip-types --test \"test/*.test.ts\" \"scripts/*.test.mjs\"",
+    "check:acceptance": "node --experimental-strip-types scripts/check-acceptance.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "5.9"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "jszip": "3.10.2",
+    "preact": "^10.29.8"
+  }
+}

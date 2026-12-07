@@ -1,0 +1,34 @@
+import type { IncomingMessage } from 'node:http';
+import type { Person } from '../core/model.ts';
+import { ApiError } from './errors.ts';
+
+export interface IdentityProvider {
+  resolve(request: IncomingMessage, people: readonly Person[]): Promise<Person | undefined>;
+  loginMode(): { kind: 'pick-person' } | { kind: 'redirect'; url: string };
+}
+
+export function findPerson(people: readonly Person[], token: string | undefined): Person | undefined {
+  if (!token) return undefined;
+  return people.find((person) => person.id === token || person.empNo === token || person.name === token);
+}
+
+function decode(value: string): string {
+  try { return decodeURIComponent(value); }
+  catch { return value; }
+}
+
+export const selfDeclared: IdentityProvider = {
+  loginMode: () => ({ kind: 'pick-person' }),
+  async resolve(request, people) {
+    const header = request.headers['x-capboard-user'];
+    if (typeof header === 'string') return findPerson(people, decode(header));
+    const cookie = request.headers.cookie?.split(';').map((part) => part.trim())
+      .find((part) => part.startsWith('capboard_user='));
+    return findPerson(people, cookie ? decode(cookie.slice('capboard_user='.length)) : undefined);
+  },
+};
+
+export function requireIdentity(person: Person | undefined): Person {
+  if (!person) throw new ApiError(401, 'UNAUTHORIZED', '请先选身份');
+  return person;
+}

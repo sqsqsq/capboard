@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>接纳 · 产能看板原型</title><link rel="stylesheet" href="style.css">
+<style>
+.q { display: grid; grid-template-columns: 36px minmax(0, 1fr) 260px 190px; align-items: center; gap: 12px; padding: 18px 20px; border-top: 1px solid var(--line); }
+.q:first-child { border-top: none; }
+.q .no { font-size: 20px; font-weight: 600; color: var(--ink-3); }
+.q .acts { display: flex; justify-content: flex-end; gap: 6px; }
+.seats { gap: 3px; }
+</style></head>
+<body data-page="queue" data-who="版本经理甲" data-bell="0">
+<main class="main">
+  <div class="kicker num">27.03 班 · 3 月 15 日封版</div>
+  <div class="h1 num" style="margin-top:4px">还空：开发 <span id="devfree">3</span> 人，测试 2 人</div>
+  <section class="sec">
+    <div class="sec-h"><span>排队 1 条</span></div>
+    <div class="card">
+      <div class="q"><span class="no num">1</span><div><div class="title">15 人天的新事务</div><div class="sub">产品甲</div></div><div class="num">上 27.03 · 3 月 15 日完成</div><div class="acts"><a class="btn primary" href="#">接纳</a></div></div>
+    </div>
+  </section>
+</main>
+
+<div class="dim"></div>
+<aside class="drawer" aria-label="接纳">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <div class="h1" style="margin:0">接纳 15 人天的新事务</div>
+    <a class="btn text" href="queue.html" aria-label="关闭">关闭</a>
+  </div>
+  <div class="muted num" style="margin-top:6px">3 月 4 日开工，3 月 15 日完成，上 27.03</div>
+
+  <div class="change num">
+    <div><div class="muted" style="font-size:13px">接纳以后 27.03 开发还空</div><div class="v"><s>3 →</s><span class="warn">0 人</span></div><div class="faint" style="font-size:12px">3 月 11 日起 1 人</div></div>
+    <div><div class="muted" style="font-size:13px">测试还空</div><div class="v"><s>2 →</s>2 人</div><div class="faint" style="font-size:12px">3 月 11～15 日占 1 人</div></div>
+  </div>
+
+  <div class="sec-h" style="margin-top:20px"><span>会占掉这些（开发）</span></div>
+  <div class="seats num" id="dev"></div>
+  <div class="faint" style="font-size:12px;margin-top:8px">深色是这条要占的：3 个<span class="term">待定</span>席位，开发 5 天，加上测试期间 3 天留着改问题。开发 6～8 名下没活，但这 3 人的空位已经被待定席位用掉，所以还空 0 人；开发组长换人名以后就落到他们身上。</div>
+
+  <div class="field"><label for="train">承诺班次</label><select id="train"><option>27.03（试算结果）</option><option>27.04</option><option>27.05</option></select></div>
+  <div class="field"><label for="dev-p">开发人员</label><select id="dev-p"><option>待定 3 人</option></select><div class="hint">也可以从空着的开发 6、7、8 里选名字</div></div>
+  <div class="field"><label for="test">测试人员</label><select id="test"><option>待定 1 人</option></select></div>
+  <div class="field"><label for="reason">原因</label><input id="reason" value="3 月 4 日排序会接纳"></div>
+
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:24px">
+    <a class="btn" href="queue.html">取消</a><a class="btn primary" href="#" id="ok">确认接纳</a>
+  </div>
+</aside>
+<script src="shell.js"></script>
+<script>
+seats('dev', ['3/4', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15'], [
+  ['开发 1～4', 'tttttttt', '大需求 A、年度专项'],
+  ['开发 5', 'tttttfff', '需求 B'],
+  ['开发 6～8', 'ffffffff', '名下没活'],
+  ['待定 3 人', 'nnnnnnnn', '这条要占的'],
+], { counts: [0, 0, 0, 0, 0, 1, 1, 1] });
+
+// 演示写入以后的回执：抽屉收起，变了的数闪一下，底部说结果
+document.getElementById('ok').addEventListener('click', (e) => {
+  e.preventDefault();
+  document.querySelectorAll('.drawer, .dim').forEach((x) => x.classList.add('out'));
+  setTimeout(() => {
+    document.querySelectorAll('.drawer, .dim').forEach((x) => x.remove());
+    const n = document.getElementById('devfree');
+    n.textContent = '0'; n.className = 'warn flash';
+    document.querySelector('.q .acts').innerHTML = '<span class="muted flash">已接纳 · 承诺 27.03</span>';
+    // 3.4 节的影响清单照 5.1 节放在页面顶部，可以收起；回执不重复列
+    document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card" id="impact" style="padding:14px 20px;margin-bottom:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:13px;font-weight:600">这次写入的影响</span><a class="btn text" href="#" onclick="this.closest('#impact').remove();return false">收起</a></div>
+      <div class="num" style="margin-top:6px">各班空余：27.03 开发 27 → 3 人天，测试 21 → 18 人天</div></div>`);
+    toast('已接纳 15 人天的新事务，承诺上 27.03。开发还空 3 → 0 人。影响见页面顶部。<a href="train.html">看 27.03 →</a>');
+  }, 160);
+});
+</script>
+</body>
+</html>

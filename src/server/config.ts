@@ -1,0 +1,51 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { readAsset } from '../assets.ts';
+import { validDate, Workdays, type CalendarConfig } from '../core/calendar.ts';
+
+interface FileConfig {
+  instance?: '正式' | '体验';
+  server?: { host?: string; port?: number };
+  data?: { dir?: string };
+  calendar?: { file?: string };
+  clock?: { fixedToday?: string };
+  demo?: boolean;
+  identity?: { provider?: string };
+  store?: { provider?: string };
+  notify?: { provider?: string };
+  alerts?: { freeSoonWorkdays?: number };
+  log?: { retentionDays?: number };
+}
+
+export function readConfig(entry: string, explicit?: string) {
+  const file = resolve(explicit ?? resolve(dirname(entry), 'capboard.config.json'));
+  const root = dirname(file);
+  const input = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as FileConfig;
+  const instance = input.instance ?? '正式';
+  if (instance !== '正式' && instance !== '体验') throw new Error('instance 请填正式或体验');
+  if (instance === '正式' && (input.clock?.fixedToday != null || input.demo === true)) {
+    throw new Error('正式实例不能配置 clock.fixedToday 或启用 demo');
+  }
+  const fixedToday = input.clock?.fixedToday;
+  if (fixedToday !== undefined && (typeof fixedToday !== 'string' || !validDate(fixedToday))) {
+    throw new Error('clock.fixedToday 请填写有效的 YYYY-MM-DD 日期');
+  }
+  const calendar = JSON.parse((input.calendar?.file
+    ? readFileSync(resolve(root, input.calendar.file)) : readAsset('calendar')).toString('utf8').replace(/^\uFEFF/, '')) as CalendarConfig;
+  const wd = new Workdays(calendar);
+  if (!wd.days.length) throw new Error('日历范围里没有工作日');
+  if (!validDate(calendar.scheduleFrom)) throw new Error('calendar.scheduleFrom 无效');
+  const port = input.server?.port ?? (instance === '体验' ? 8361 : 8360);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('server.port 必须介于 0 和 65535');
+  const dataDir = resolve(root, input.data?.dir ?? './data');
+  return {
+    file, instance, host: input.server?.host ?? '127.0.0.1', port, dataDir, db: resolve(dataDir, 'capboard.db'),
+    calendar, fixedToday, demo: input.demo === true, freeSoonWorkdays: input.alerts?.freeSoonWorkdays ?? 10,
+    retentionDays: input.log?.retentionDays ?? 90,
+    identityProvider: input.identity?.provider ?? 'self-declared',
+    storeProvider: input.store?.provider ?? 'sqlite',
+    notifyProvider: input.notify?.provider ?? 'in-app',
+  };
+}
+
+export type Config = ReturnType<typeof readConfig>;

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>提事务 · 产能看板原型</title><link rel="stylesheet" href="style.css">
+<style>
+.drawer { display: flex; flex-direction: column; }
+.drawer .body { flex: 1; }
+.foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.field .choice { margin-top: 0; }
+.check .faint { font-size: 12px; }
+</style></head>
+<body data-page="items" data-who="产品甲" data-bell="0">
+<main class="main">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <div class="h1">需求</div>
+    <div style="display:flex;gap:8px"><a class="btn" href="#">先算一下</a><a class="btn primary" href="#">提事务</a></div>
+  </div>
+  <div class="kicker" style="margin-top:4px">每条事务现在怎样、能上哪一班。点一行看详情。</div>
+</main>
+
+<div class="dim"></div>
+<aside class="drawer" aria-label="提事务">
+  <div class="body">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="h1" style="margin:0">提事务</div>
+      <a class="btn text" href="items.html">关闭</a>
+    </div>
+    <div class="muted" style="margin-top:6px;font-size:13px">提了就进排队表。开发组长、测试经理估算以后，版本经理在<span class="term">排序会</span>上决定接不接。</div>
+
+    <div class="field"><label>名称</label><input value=""><div class="hint">一句话说清是什么事，不能和别的事务重名。</div></div>
+    <div class="field"><label>类型</label><div class="choice"><span class="on">需求</span><span>专项</span><span>穿刺</span></div></div>
+    <div class="field"><label>紧急程度</label><div class="choice"><span class="on">普通</span><span>紧急</span><span>固定日期</span><span>技术改进</span></div>
+      <div class="hint">选“紧急”“固定日期”要多填理由；“固定日期”还要填期望上线日期。</div></div>
+    <label class="check"><input type="checkbox">涉及云侧<span class="faint">云侧封版比端侧早 4 个工作日</span></label>
+    <label class="check"><input type="checkbox">有外部依赖<span class="faint">勾上再填依赖谁、哪天到位</span></label>
+
+    <div class="faint num" style="font-size:13px;margin-top:24px">提出人 产品甲 · 提出日期 3 月 4 日（今天）<a class="link" href="#" style="margin-left:8px">改</a></div>
+  </div>
+  <div class="foot"><a class="btn" href="items.html">取消</a><a class="btn primary" href="#" id="ok">提交</a></div>
+</aside>
+<script src="shell.js"></script>
+<script>
+document.getElementById('ok').addEventListener('click', (e) => {
+  e.preventDefault();
+  document.querySelectorAll('.drawer, .dim').forEach((x) => x.classList.add('out'));
+  setTimeout(() => {
+    document.querySelectorAll('.drawer, .dim').forEach((x) => x.remove());
+    toast('已提交，排在第 2。开发组长、测试经理估算以后，排序会上定接不接。<a href="queue.html">看排队表 →</a>');
+  }, 160);
+});
+</script>
+</body>
+</html>
