@@ -8,8 +8,8 @@
 - 顶栏右边显示当前身份的姓名，点开看工具角色；没选身份时醒目地显示“未选身份”（D-87，见 web-shell）。
 - 人不能变，角色可以变（D-101）。工具角色照旧取自人员表，管理员改，可以有多个。网页 MUST 只在体验实例（配置 `instance` 是“体验”）并且身份来源是选人（`loginMode` 是 `pick-person`）时，在顶栏身份菜单里显示“换身份”：
   - 体验实例：照旧可以换身份，演示时轮流看各角色看到什么。
-  - 正式实例（`instance` 是正式或没写），身份来源是选人（`self-declared`）：只在没选身份时出选身份框；选过以后这个浏览器固定是这个人，点开身份只显示工具角色，MUST NOT 显示“换身份”。选错了或换了电脑，清掉浏览器里这个网站的 Cookie 再选。这只挡无意的切换，挡不住有意冒充（R-01 照旧）。
-  - 身份来源是跳转（接了统一账号，`loginMode` 是 `redirect`）：不出选身份框，也不显示“换身份”；顶栏只显示本人姓名，点开看工具角色；不分正式、体验实例。
+  - 正式实例（`instance` 是正式或没写），身份来源是选人（没配服务端插件，或服务端插件没提供身份，D-103）：只在没选身份时出选身份框；选过以后这个浏览器固定是这个人，点开身份只显示工具角色，MUST NOT 显示“换身份”。选错了或换了电脑，清掉浏览器里这个网站的 Cookie 再选。这只挡无意的切换，挡不住有意冒充（R-01 照旧）。
+  - 身份来源是跳转（接了统一账号，由服务端插件提供身份，`loginMode` 是 `redirect`）：不出选身份框，也不显示“换身份”；顶栏只显示本人姓名，点开看工具角色；不分正式、体验实例。
   - 网页的身份 Cookie 名 MUST 带上实例的端口（见本条开头）：同一台机器上正式、体验实例只是端口不同，浏览器的 Cookie 不分端口，不分开的话在体验实例换身份会把正式实例的身份一起换掉。`POST /session` 等接口和 CLI 带身份的方式（参数或环境变量）不变，只有身份 Cookie 的名字按端口分开；网页从 `GET /session` 取 `loginMode`。
 - 库里还没有人员时（新装的正式实例），选身份框提示“先导入人员表”，直接打开导入页；首页只显示“先导入人员表”和导入入口（D-82）。
 - 接口：`POST /session` 和所有查询接口不需要身份，见下一条。
@@ -134,16 +134,28 @@
 - **WHEN** 分别用开发 1、开发经理甲看人力页的“名单和请假”页签
 - **THEN** 开发 1 看到“不在”；开发经理甲看到“年假”
 
-### Requirement: 身份替换点
-识别“这个请求是谁” SHALL 只通过一个 `IdentityProvider` 接口（`resolve` 从请求认出人，认不出返回 null 即 401；`loginMode` 返回选人或跳转），由配置 `identity.provider` 选用；第一版只有 `self-declared` 一种实现。权限矩阵和权限检查代码不依赖具体实现，接统一账号时只换这一处。
+### Requirement: 身份来源：默认选人，可由服务端插件提供
+识别“这个请求是谁” SHALL 默认是选人；正式实例可以由服务端插件提供身份（D-103）。权限矩阵和权限检查代码不依赖身份怎么来，接统一账号时只换“是谁”。
 
-（说明书 2.2、11.2 节；D-44）
+- 默认选人：不配服务端插件，或服务端插件没提供 `identity`。读 Cookie `capboard_user_<端口>` 或请求头 `X-Capboard-User`，值是工号或姓名，在人员表里找；找不到就是认不出，写接口返回 401。`loginMode` 是 `pick-person`。
+- 服务端插件提供身份：插件的 `identity(options, ctx)` 返回说明书 11.2 节的 `PluginIdentity`。`resolve(request, people)` 拿到完整请求（网关请求头、公司 Cookie、个人令牌都能认），返回名单里的一个人，认不出返回 `undefined`（写接口 401）；`loginMode()` 返回 `{ kind: 'redirect', url }` 或 `{ kind: 'pick-person' }`，接统一账号应返回 `redirect`；`callback(request, response, people)` 可选。
+- 接了服务端插件的身份以后，服务端 MUST NOT 再直接按 `X-Capboard-User` 认人：插件认 CLI 的令牌，CLI 就能写；插件不认 CLI，CLI 就只读（查询接口本来就不要身份），写操作走网页。
+- `callback` 挂在固定地址 `GET /api/v1/auth/callback`，不要求身份，给应用自己对接单点登录（CAS、OAuth 这类要回跳换票的）用：插件在里面换票、自己设登录态 Cookie、重定向回首页。插件没提供 `callback` 时，这个地址返回 404。
+- 出错：`resolve` 抛错，记日志，按认不出处理；`resolve` 返回的人，服务端按人员 id 在名单里再找一次，找不到也记日志、按认不出处理，角色以名单里的为准；`callback` 抛错，返回 500，带请求编号。
+- 正式人员表要填工号：统一账号按工号认人，没工号的人登不进来。空库第一次导入不要求身份（D-59），接了服务端插件也一样能导。正式实例还没接统一账号的这段时间仍是选人，R-01 照旧。
 
-#### Scenario: 默认实现按工号或姓名认人
-- **GIVEN** `identity.provider` 是 `self-declared`，库里是 D1
+（说明书 2.2、8.1、8.2、11.2、11.5 节；F-01；D-44、D-59、D-101、D-103）
+
+#### Scenario: 没配服务端插件时按工号或姓名认人
+- **GIVEN** 没配服务端插件，库里是 D1
 - **WHEN** 请求头 `X-Capboard-User` 是“版本经理甲”
-- **THEN** 认出版本经理甲，工具角色是“版本经理、管理员”，写操作记下这个人
+- **THEN** 认出版本经理甲，工具角色是“版本经理、管理员”，写操作记下这个人；`GET /session` 的 `loginMode` 是 `pick-person`
 
 #### Scenario: 认不出的人
 - **WHEN** 请求头 `X-Capboard-User` 的值在人员表里找不到
-- **THEN** `resolve` 返回 null，写接口返回 401
+- **THEN** 认不出（`resolve` 返回 `undefined`），写接口返回 401
+
+#### Scenario: 示例服务端插件认人（O-09）
+- **GIVEN** 正式配置加 `"plugin": { "file": "plugins/gateway-header.cjs", "options": { "header": "x-emp-no", "loginUrl": "https://login.example/" } }`，库里是 D1，版本经理甲的工号填 V001（D1 的人员表没有工号，先填上）
+- **WHEN** 依次：带请求头 `x-emp-no: V001` 调 `GET /session`；不带这个请求头做一次写请求（如产品甲 `POST /items` 提事务）；只带 `X-Capboard-User: 版本经理甲` 做同一个写请求；调 `GET /auth/callback`
+- **THEN** 依次：返回版本经理甲，`loginMode` 是 `{ "kind": "redirect", "url": "https://login.example/" }`；401；401；404（示例没提供 `callback`）；数据版本号不变

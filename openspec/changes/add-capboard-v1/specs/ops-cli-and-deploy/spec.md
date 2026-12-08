@@ -57,7 +57,7 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - **THEN** `GET /version` 返回实例类型“正式”；只跑只读的 4 条，输出“只读冒烟通过 4/4”；不写数据，数据版本号不变
 
 ### Requirement: 服务端包自带的命令
-服务端单文件 SHALL 自带六条命令，在部署的机器上直接运行、不经过 HTTP：`serve --config <文件>`（启动服务；数据库不存在就建库；库结构比程序旧就先备份再升级）；`selfcheck --config <文件>`（本地自检）；`test`（跑随包带的自动化测试，每个用例一份 `:memory:` 库）；`verify --config <正式配置> --trial-config <体验配置>`（发布验证四步）；`backup --config <文件>`（在线备份）；`reset-demo --config <文件>`（重置演示数据）。服务收到普通的结束信号时关库再退出。
+服务端单文件 SHALL 自带六条命令，在部署的机器上直接运行、不经过 HTTP：`serve --config <文件>`（启动服务；数据库不存在就建库；库结构比程序旧就先备份再升级；配了服务端插件的先加载并检查，不能用就拒绝启动，D-103）；`selfcheck --config <文件>`（本地自检）；`test`（跑随包带的自动化测试，每个用例一份 `:memory:` 库）；`verify --config <正式配置> --trial-config <体验配置>`（发布验证四步）；`backup --config <文件>`（在线备份）；`reset-demo --config <文件>`（重置演示数据）。服务收到普通的结束信号时关库再退出。
 
 - 带 `--config` 的命令不写它时读服务端文件所在目录的 `capboard.config.json`（见“配置和两个实例”）。
 - `reset-demo` 只能用在配置了 `demo` 的实例上：先备份（同 `backup`），再清空库，以“初始导入”身份重新导入内置的 D1；跑完再启动服务。正式实例运行它就拒绝，“reset-demo 只能用于配置了 demo 的体验实例”，不动数据。
@@ -65,7 +65,7 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - 每条命令启动时先查 Node.js 版本（D-100）：低于 22.16.0 就拒绝，打印“需要 Node.js 22.16.0 或更新的版本，当前是 {版本}”，退出码非 0；不设上限；大版本和构建时不一样照常运行，给一条提醒，不算不过：“提醒：当前 Node.js {当前版本}，发布包是用 Node.js {构建大版本} 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”`serve` 在“已启动”那行之前打印这条提醒，并写进启动日志。
 - 版本检查是纯函数：输入当前版本和构建大版本，输出拒绝（带原因）、通过、通过带提醒三种之一。
 
-（说明书 8.3、9.4、10.1、10.3、11.1 节；F-17；D-42、D-71、D-100）
+（说明书 8.3、9.4、10.1、10.3、11.1、11.5 节；F-17；D-42、D-71、D-100、D-103）
 
 #### Scenario: 重置体验实例
 - **GIVEN** 体验实例上已接纳 SW-0006，服务已停
@@ -96,9 +96,9 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - **THEN** 依次是：拒绝，原因“需要 Node.js 22.16.0 或更新的版本，当前是 22.15.0”；通过，无提醒；通过，无提醒；通过，带提醒“提醒：当前 Node.js 24.11.0，发布包是用 Node.js 22 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”；通过，带提醒“提醒：当前 Node.js 22.23.2，发布包是用 Node.js 24 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”
 
 ### Requirement: 自检
-自检 SHALL 按正式配置检查：`node:sqlite` 能加载；数据库能打开（不存在就建）、库结构版本号和程序一致、`PRAGMA quick_check` 通过、能写（开一个写事务再回滚，不留数据）；录入记录的 seq 连续；数据目录和 `backups/` 能写；北京时间的今天和系统日期一致；Node.js 不低于 22.16.0，大版本和构建时不一样给提醒（原文见“服务端包自带的命令”），不算不过；磁盘剩余空间；日历配置的范围离今天不到 90 天时给警告。不过时说清哪一项、实际值、期望值、怎么改。`GET /health` 返回同样的检查结果，含这条提醒。
+自检 SHALL 按正式配置检查：`node:sqlite` 能加载；数据库能打开（不存在就建）、库结构版本号和程序一致、`PRAGMA quick_check` 通过、能写（开一个写事务再回滚，不留数据）；录入记录的 seq 连续；数据目录和 `backups/` 能写；北京时间的今天和系统日期一致；Node.js 不低于 22.16.0，大版本和构建时不一样给提醒（原文见“服务端包自带的命令”），不算不过；磁盘剩余空间；日历配置的范围离今天不到 90 天时给警告；配了 `plugin` 的，加载服务端插件并检查（见“内网二次开发的对接点”，D-103），不过就算自检不过。不过时说清哪一项、实际值、期望值、怎么改。`GET /health` 返回同样的检查结果，含这条提醒；配了服务端插件的，写上插件文件、契约版本、提供了哪几项（身份、通知），不写 `plugin.options` 的值。
 
-（说明书 10.3 节、10.4 节第 2 步、8.2 节；F-16、F-17；D-45、D-100）
+（说明书 10.3 节、10.4 节第 2 步、8.2、8.3、11.5 节；F-16、F-17；D-45、D-100、D-103）
 
 #### Scenario: 数据库只读（O-03）
 - **GIVEN** 停掉服务，把本机模拟部署的 `capboard.db` 设成只读
@@ -106,9 +106,9 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - **THEN** 输出“数据库不能写：./data/prod/capboard.db 只读。请检查数据目录的权限”，退出码 2
 
 ### Requirement: 发布验证四步
-`verify` SHALL 依次做四步，任何一步不过就停下、打印原因、退出码非 0：① 在这台机器的 Node.js 上跑文件里内嵌的全部自动化测试（第 13 章的计算、导入、权限、接口用例）；② 按正式配置自检（Node.js 大版本和构建时不一样的提醒照样打出来，不影响通过）；③ 用体验配置的端口和固定的今天（2027-03-04）启动一个临时实例，数据库用 `:memory:`，灌入演示数据 D1，等 `/health` 正常（体验配置自己的数据目录不动，所以能反复跑）；④ 对临时实例跑冒烟清单（含写），跑完停掉。通过以后打印“可以更新正式实例”，并自动备份正式实例的数据库。换了 Node.js 大版本能不能用，就由第 1 步和第 3、4 步判断，不看版本号（D-100）。
+`verify` SHALL 依次做四步，任何一步不过就停下、打印原因、退出码非 0：① 在这台机器的 Node.js 上跑文件里内嵌的全部自动化测试（第 13 章的计算、导入、权限、接口用例）；② 按正式配置自检（Node.js 大版本和构建时不一样的提醒照样打出来，不影响通过；配了服务端插件的照样加载并检查，不过就停，D-103）；③ 用体验配置的端口和固定的今天（2027-03-04）启动一个临时实例，数据库用 `:memory:`，灌入演示数据 D1，等 `/health` 正常（体验配置自己的数据目录不动，所以能反复跑）；④ 对临时实例跑冒烟清单（含写），跑完停掉。通过以后打印“可以更新正式实例”，并自动备份正式实例的数据库。换了 Node.js 大版本能不能用，就由第 1 步和第 3、4 步判断，不看版本号（D-100）。
 
-（说明书 10.4 节；F-17；D-44、D-55、D-100）
+（说明书 10.4 节；F-17；D-44、D-55、D-100、D-103）
 
 #### Scenario: 测试失败就停（O-05）
 - **WHEN** 故意放一个会失败的测试，跑 `verify`
@@ -119,15 +119,16 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - **THEN** 四步通过；`backups/` 下有 `capboard-<时间>.db`；更新后只读冒烟通过；回退后只读冒烟通过
 
 ### Requirement: 配置和两个实例
-服务端 SHALL 读一份配置文件：默认读服务端文件所在目录的 `capboard.config.json`；用 `--config` 时以传入的为准；配置里的相对路径按配置文件所在目录算。配置项见说明书 10.2 节：`instance`、`server.host`、`server.port`、`data.dir`、`calendar.file`、`clock.fixedToday`、`demo`、`identity.provider`、`store.provider`、`notify.provider`、`alerts.freeSoonWorkdays`、`log.retentionDays`。同一个 `capboard-server.cjs` 加不同配置跑正式、体验两个实例。
+服务端 SHALL 读一份配置文件：默认读服务端文件所在目录的 `capboard.config.json`；用 `--config` 时以传入的为准；配置里的相对路径按配置文件所在目录算。配置项见说明书 10.2 节：`instance`、`server.host`、`server.port`、`data.dir`、`calendar.file`、`clock.fixedToday`、`demo`、`plugin.file`、`plugin.options`、`alerts.freeSoonWorkdays`、`log.retentionDays`。同一个 `capboard-server.cjs` 加不同配置跑正式、体验两个实例。
 
 - 本机模拟部署：正式 `127.0.0.1:8360`、`./data/prod`、空库；体验 `127.0.0.1:8361`、`./data/trial`、`demo: true`、今天固定 2027-03-04（D-58）。
 - `clock.fixedToday` 和 `demo` 只允许体验实例用：正式实例（`instance` 是正式或没写）配了它们，拒绝启动，打印原因（D-77）；固定今天以后，写入时间取这一天加当时的时刻（D-24）。
 - `demo: true` 且库是空的：启动时以“初始导入”身份导入内置的 D1，导入时间记成 2027-03-03 18:30。
+- `plugin.file` 是服务端插件文件的路径（相对路径按配置文件所在目录算），`plugin.options` 是任意 JSON，原样交给服务端插件（D-103）。不配 `plugin` 就是默认：选人、站内通知。`plugin` 只允许正式实例配：体验实例（`instance` 是体验）配了，拒绝启动，打印原因（体验实例要能换身份演示，也不能往公司渠道发通知；写法同 D-77）。
 - 时区不做配置：固定按北京时间取今天。
 - 发布包附两份配置样例 `local-prod.json`、`local-trial.json`。
 
-（说明书 10.1、10.2 节；F-17；D-24、D-42、D-58、D-77）
+（说明书 10.1、10.2 节；F-17；D-24、D-42、D-58、D-77、D-103）
 
 #### Scenario: 体验实例自动带演示数据（10.1 节第 5 步）
 - **GIVEN** 按 10.1 节起了体验实例，`./data/trial` 是空的
@@ -146,11 +147,12 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 ### Requirement: 发布包
 构建 SHALL 只产出两个发布件：`capboard-server.cjs`（一个文件，内含网页、计算核心、自动化测试、输入模板、默认日历配置、演示数据 D1、建表语句、配套的 CLI 文件 `capboard.cjs`、版本信息：构建时间、构建用的 Node.js 大版本、库结构版本号）和 `capboard.cjs`（CLI；服务端带着同一份，`GET /downloads/cli` 下载）。部署的机器上只需要 Node.js 22.16.0 或更新的版本，不联网装依赖。
 
+- 发布包另附两份配置样例 `local-prod.json`、`local-trial.json` 和示例服务端插件 `plugins/gateway-header.cjs`（原样发布），这三个不打进服务端文件（D-103）。
 - 只用纯 JavaScript 的依赖；`node:sqlite` 是自带模块，不打进包；esbuild 只在开发电脑上用。
 - 构建只要求 Node.js 不低于 22.16.0，建议在和内网服务器同一大版本（现在是 22）上构建；打包目标是 node22.16，打出来的包在 22 和更新的大版本上都能跑；版本信息记构建用的 Node.js 大版本（D-100）。
 - 编译器的文件名大小写检查打开；运行时读的文件名统一小写；路径用 `path` 模块拼；换行统一 `\n`；不调用系统命令。
 
-（说明书 8.2、9.3、9.6、10.3 节、第 12 章兼容性；F-16、F-17；D-01、D-23、D-100）
+（说明书 8.2、9.3、9.6、10.3 节、第 12 章兼容性；F-16、F-17；D-01、D-23、D-100、D-103）
 
 #### Scenario: 只放两个文件就能跑
 - **GIVEN** 一台只装了 Node.js（不低于 22.16.0）的电脑，一个新目录里放 `capboard-server.cjs`、`capboard.cjs`、`local-prod.json`、`local-trial.json`
@@ -168,19 +170,36 @@ CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本
 - **THEN** `./data/prod/backups/` 下多一个完整的 .db 文件，服务不停
 
 ### Requirement: 日志
-服务端 SHALL 写日志到 `<数据目录>/logs/capboard-YYYYMMDD.log`，每天一个，JSON Lines，保留 `log.retentionDays`（默认 90）天。记启动信息（版本、配置摘要、Node.js 版本、时区、库结构版本号，并写明 `node:sqlite` 实验特性警告是预期的；Node.js 大版本和构建时不一样时的那条提醒）、每个请求（请求编号、方法、路径、身份、状态码、耗时）、每次写入（seq、kind、对象）、每次导入（摘要）、错误（原文和调用栈）；不记请求体全文和请假说明。页面和 CLI 的错误信息带请求编号。
+服务端 SHALL 写日志到 `<数据目录>/logs/capboard-YYYYMMDD.log`，每天一个，JSON Lines，保留 `log.retentionDays`（默认 90）天。记启动信息（版本、配置摘要、Node.js 版本、时区、库结构版本号，并写明 `node:sqlite` 实验特性警告是预期的；Node.js 大版本和构建时不一样时的那条提醒；配了服务端插件的，插件文件、契约版本、提供了哪几项）、服务端插件用 `ctx.log` 写的记录、每个请求（请求编号、方法、路径、身份、状态码、耗时）、每次写入（seq、kind、对象）、每次导入（摘要）、错误（原文和调用栈，含服务端插件 `resolve`、`callback`、`send` 抛的错）；不记请求体全文、请假说明和 `plugin.options` 的值。页面和 CLI 的错误信息带请求编号。
 
-（说明书 10.6 节；F-17；D-33、D-100；R-14）
+（说明书 10.6 节；F-17；D-33、D-100、D-103；R-14）
 
 #### Scenario: 按请求编号查错
 - **WHEN** 一个请求在服务端出错
 - **THEN** 返回 500，信息里带请求编号；日志里能按这个编号查到错误原文和调用栈
 
 ### Requirement: 内网二次开发的对接点
-外网交付 SHALL 让说明书第 11 章对接清单的每一项都能只改配置或替换点实现、不改计算核心和客户端：监听地址和端口、数据目录、启动命令（`serve --config`）、CLI 地址都来自配置；身份来源、存储、通知渠道三个替换点有固定接口，实现编进服务端单文件、由 `identity.provider`、`store.provider`、`notify.provider` 选用，不支持运行时加载外部插件。
+外网交付 SHALL 让内网二次开发做成插拔式：内网写的代码不碰外网的任何文件；外网每发一版，内网只换服务端文件，不用合并、不用在内网构建（D-103）。
 
-（说明书第 11 章；F-17；D-44）
+- 部署只改配置和运维：监听地址和端口、数据目录、启动命令（`serve --config`）、CLI 地址都来自配置。
+- 网页只用相对地址，挂在网关的任何子路径下都能用（见 web-shell 的“页面清单”）；CLI 本来就支持带子路径的地址（`--server https://网关/capboard`）。
+- 要写代码的只有统一账号，外加可选的通知渠道，写在一个服务端插件文件里：CommonJS 的 `.cjs` 文件，配置 `plugin.file` 指向它，`plugin.options` 原样交给它，服务端启动时加载；只用 Node.js 自带的能力（`fetch`、`node:crypto` 等）就够写。只有正式实例能配（见“配置和两个实例”）。没有别的选身份、存储、通知实现的配置项，统一由 `plugin` 决定；存储不开放替换（见 data-store-and-audit）。
+- 契约第 1 版：导出 `apiVersion: 1`（必需）、`identity(options, ctx)`、`notify(options, ctx)`（都可选）；`options` 是配置里的 `plugin.options`，`ctx.log(event, detail)` 写进工具日志。身份见 identity-and-permissions，通知见 change-impact-and-notification。契约要改时 `apiVersion` 加 1，发布说明写明。
+- 校验：`serve` 启动、`selfcheck`、`verify` 第 2 步按正式配置加载服务端插件并检查：文件找得到；加载不报错；`apiVersion` 是 1；有 `identity`、`notify` 的都是函数；调用它们不抛错（插件自己校验 `options` 缺项就在这里报）；返回的对象身份有 `resolve`、`loginMode`，通知有 `send`。任何一项不过：`serve` 拒绝启动，`selfcheck`、`verify` 不过；都打印“服务端插件 <文件> 不能用：<原因>”，退出码非 0。MUST NOT 悄悄退回选人：退回去等于谁都能冒充任何人。
+- 文件归属：`capboard-server.cjs`、`capboard.cjs`、示例服务端插件和源码仓里的全部文件归外网，升级时整个替换；正式、体验两份配置，`plugins/` 目录里内网写的服务端插件，数据目录归内网，升级时不动。升级按说明书 10.4 节，只换服务端文件。
+- 示例服务端插件 `plugins/gateway-header.cjs`：放在仓库根目录的 `plugins/`，发布包附带，不打进服务端文件。按 `options.header`（如 `x-emp-no`）读网关放进请求头的工号，只按工号在名单里找人；`loginMode` 返回 `{ kind: 'redirect', url: options.loginUrl }`；没有 `callback`；`send` 只用 `ctx.log` 记一条；`options.header`、`options.loginUrl` 缺了在启动时报错。用网关请求头时，服务端端口只能让网关访问（绑 `127.0.0.1` 或用防火墙限制），否则谁都能伪造请求头。
+
+（说明书 8.1、10.1～10.4、第 11 章；F-17；D-44、D-77、D-103）
 
 #### Scenario: 换监听地址
 - **WHEN** 把体验配置的 `server.host` 改成本机的另一个地址再启动
 - **THEN** 服务在新地址上监听，`capboard version --server <新地址>` 能连上，`verify` 通过
+
+#### Scenario: 服务端插件不能用就不启动（O-10）
+- **WHEN** 依次：正式配置的 `plugin.file` 指向不存在的文件；指向一个 `apiVersion` 写成 2 的插件；用示例服务端插件，`options` 里不给 `header`；体验配置配了 `plugin`。每种都跑 `serve` 和 `selfcheck`
+- **THEN** 每种都拒绝，打印原因，退出码非 0；`serve` 不监听端口，不退回选人。前三种打印“服务端插件 <文件> 不能用：<原因>”，原因依次是找不到文件、apiVersion 是 2（这一版要求 1）、options.header 没填；第四种打印“体验实例不能配置 plugin”
+
+#### Scenario: 配了示例服务端插件的自检
+- **GIVEN** 正式配置配了 O-09 的 `plugin`（示例服务端插件，`options` 有 `header`、`loginUrl`）
+- **WHEN** 运行 `node capboard-server.cjs selfcheck --config <正式配置>`，再调 `GET /health`
+- **THEN** 自检通过，多一行“服务端插件：plugins/gateway-header.cjs，契约 1，提供身份、通知”；`/health` 带同样的插件文件、契约版本和提供的几项，不带 `plugin.options` 的值

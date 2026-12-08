@@ -12,7 +12,7 @@ import { buildInfo, cliDownload } from './build-info.ts';
 import type { Clock } from './clock.ts';
 import { ApiError, badRequest, invalid, missing } from './errors.ts';
 import { notifyWrite } from './notifications.ts';
-import { selectProviders, type Notifier } from './providers.ts';
+import { createNotifier, type Notifier, type PluginInfo } from './providers.ts';
 import { calendarMutation } from './routes/calendar.ts';
 import { boardingRoute, checklist } from './routes/boarding.ts';
 import { correctionRoute } from './routes/corrections.ts';
@@ -33,6 +33,7 @@ interface AppOptions {
   calendar: CalendarConfig;
   instance: '正式' | '体验';
   identity?: IdentityProvider;
+  plugin?: PluginInfo;
   notifier?: Notifier;
   reader?: ViewReader;
   freeSoonWorkdays?: number;
@@ -171,7 +172,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (method === 'GET' && resource === 'health' && !id) {
     const nodeVersion = process.versions.node;
     const runtime = checkNodeVersion(nodeVersion, buildInfo.nodeMajor);
-    return { ...(await store.health()), timezone: 'Asia/Shanghai', nodeVersion, nodeWarning: runtime.ok ? runtime.warning : undefined };
+    return { ...(await store.health()), timezone: 'Asia/Shanghai', nodeVersion, nodeWarning: runtime.ok ? runtime.warning : undefined,
+      plugin: options.plugin };
   }
   if (method === 'GET' && resource === 'people' && !id) {
     return { people: [...view.state.people.values()].map(({ value }) => value) };
@@ -347,8 +349,7 @@ function isDownload(value: Body | Download): value is Download {
 export function createApplication(options: AppOptions) {
   const { clock, store, calendar } = options;
   const reader = options.reader ?? createViewReader(store, calendar, clock, options.log);
-  const notifier = options.notifier ?? selectProviders({ identityProvider: 'self-declared', storeProvider: 'sqlite', notifyProvider: 'in-app' })
-    .createNotifier(store, clock);
+  const notifier = options.notifier ?? createNotifier(store, clock);
   const streams = new Set<ServerResponse>();
   const broadcast = (data: Body) => {
     const frame = `data: ${JSON.stringify(data)}\n\n`;
@@ -397,7 +398,7 @@ export function createApplication(options: AppOptions) {
       if (request.method === 'GET' && ['/', '/capboard-web.js', '/capboard-web.css'].includes(url.pathname)) {
         if (url.pathname === '/') {
           response.setHeader('Content-Type', 'text/html; charset=utf-8');
-          response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>产能看板</title><link rel="stylesheet" href="/capboard-web.css"><div id="app"></div><script defer src="/capboard-web.js"></script></html>');
+          response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>产能看板</title><link rel="stylesheet" href="capboard-web.css"><div id="app"></div><script defer src="capboard-web.js"></script></html>');
         } else {
           const javascript = url.pathname.endsWith('.js');
           response.setHeader('Content-Type', javascript ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
@@ -428,7 +429,23 @@ export function createApplication(options: AppOptions) {
         dataVersion: view.state.version,
         asOf: { today: view.today, lastWriteAt: view.state.lastWriteAt, lastImportAt: imports.at(-1)?.at ?? null },
       };
-      const who = await identity.resolve(request, [...view.state.people.values()].map(({ value }) => value));
+      const people = [...view.state.people.values()].map(({ value }) => value);
+      if (request.method === 'GET' && path.length === 2 && path[0] === 'auth' && path[1] === 'callback') {
+        if (!identity.callback) return missing('接口不存在');
+        try { await identity.callback(request, response, structuredClone(people)); }
+        catch (error) { throw new Error('服务端插件身份回调失败', { cause: error }); }
+        return;
+      }
+      let who: Person | undefined;
+      try {
+        const resolved = await identity.resolve(request, options.identity ? structuredClone(people) : people);
+        if (resolved !== undefined) {
+          who = view.state.people.get(resolved?.id)?.value;
+          if (!who) options.log?.('identity-error', { requestId, message: '服务端插件返回的人不在名单里', id: resolved?.id });
+        }
+      } catch (error) {
+        options.log?.('identity-error', { requestId, message: error instanceof Error ? error.message : String(error) });
+      }
       actor = who?.id;
       let payload: Body | Download;
       if (path[0] === 'notifications' && path.length === 1 && request.method === 'GET') {
@@ -460,6 +477,11 @@ export function createApplication(options: AppOptions) {
         sendJson(response, 200, { ...meta, ...payload });
       }
     } catch (error) {
+      if (response.headersSent) {
+        options.logError?.(requestId, error);
+        response.destroy();
+        return;
+      }
       if (error instanceof ApiError) sendJson(response, error.status, {
         ...meta, error: { code: error.code, message: error.message, details: error.details },
       });

@@ -1,10 +1,11 @@
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Person } from '../core/model.ts';
 import { ApiError } from './errors.ts';
 
 export interface IdentityProvider {
-  resolve(request: IncomingMessage, people: readonly Person[]): Promise<Person | undefined>;
+  resolve(request: IncomingMessage, people: Person[]): Promise<Person | undefined>;
   loginMode(): { kind: 'pick-person' } | { kind: 'redirect'; url: string };
+  callback?(request: IncomingMessage, response: ServerResponse, people: Person[]): Promise<void>;
 }
 
 export function findPerson(people: readonly Person[], token: string | undefined): Person | undefined {

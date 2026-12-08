@@ -42,6 +42,7 @@ const assets = Object.fromEntries(await Promise.all([
   ['demo', 'test/fixtures/d1.xlsx'],
   ['formulas', 'test/fixtures/formulas.xlsx'],
   ['schema', 'src/data/schema.sql'],
+  ['gatewayPlugin', 'plugins/gateway-header.cjs'],
   ['webCss', 'src/web/style.css'],
 ].map(async ([name, file]) => [name, await readFile(join(root, file), 'base64')])));
 assets.webJs = Buffer.from(browser.outputFiles[0].contents).toString('base64');
@@ -63,3 +64,5 @@ await writeFile(join(output, 'capboard-server.cjs'), server.outputFiles[0].conte
 for (const config of ['local-prod.json', 'local-trial.json']) {
   await writeFile(join(output, config), await readFile(join(root, config)));
 }
+await mkdir(join(output, 'plugins'), { recursive: true });
+await writeFile(join(output, 'plugins', 'gateway-header.cjs'), Buffer.from(assets.gatewayPlugin, 'base64'));

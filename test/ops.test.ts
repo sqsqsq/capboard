@@ -1,68 +1,218 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
+import { join, resolve } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { readAsset } from '../src/assets.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
+import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { createApplication } from '../src/server/http.ts';
 import { verify } from '../src/server/ops/commands.ts';
 import { createLogger } from '../src/server/ops/log.ts';
 import { readConfig } from '../src/server/config.ts';
-import { selectProviders } from '../src/server/providers.ts';
-import { config } from './support/d1.ts';
+import { createNotifier, loadPlugin } from '../src/server/providers.ts';
+import { createViewReader } from '../src/server/views.ts';
+import { accepted, config, d1Entries } from './support/d1.ts';
 
-test('16.6 配置选择已编入的身份、存储和通知适配器，可换监听端口', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'capboard-providers-'));
+async function tempDirectory(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'capboard-plugin-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function pluginConfig(dir: string, plugin: { file: string; options?: unknown }, instance = '正式') {
   const file = join(dir, 'capboard.config.json');
-  await writeFile(file, JSON.stringify({
-    server: { host: '127.0.0.1', port: 0 },
-    identity: { provider: 'fixture-identity' }, store: { provider: 'fixture-store' }, notify: { provider: 'fixture-notify' },
-  }));
-  const selected = readConfig(join(dir, 'capboard-server.cjs'));
-  assert.throws(() => selectProviders(selected), /identity\.provider 不支持 fixture-identity/);
-  const clock = createClock('2027-03-04');
-  const deliveries: string[][] = [];
-  const person = { id: 'fixture-person', name: '测试账号', pool: '不占池', roles: ['产品'] } as const;
-  const providers = selectProviders(selected, {
-    identity: { 'fixture-identity': {
-      resolve: async (req) => req.headers['x-fixture-user'] === person.id ? { ...person, roles: [...person.roles] } : undefined,
-      loginMode: () => ({ kind: 'redirect', url: '/fixture-login' }),
-    } },
-    store: { 'fixture-store': async (path) => {
-      assert.equal(path, join(dir, 'data', 'capboard.db'));
-      return SQLiteStore.open(':memory:', clock);
-    } },
-    notify: { 'fixture-notify': () => ({ send: async ({ to }) => { deliveries.push(to); } }) },
+  await writeFile(file, JSON.stringify({ instance, server: { port: 0 }, plugin,
+    identity: { provider: '旧配置' }, store: { provider: '旧配置' }, notify: { provider: '旧配置' } }));
+  return file;
+}
+
+async function startPlugin(t: TestContext, file: string, date = '2027-03-04') {
+  const settings = readConfig(file, file);
+  const clock = createClock(date);
+  const store = await SQLiteStore.open(':memory:', clock);
+  const entries = await d1Entries();
+  entries.find(({ target }) => target.id === '姓名:版本经理甲')!.payload.empNo = [null, 'V001'];
+  await store.appendEntries(entries, {
+    at: entries[0].at, client: 'web', by: entries[0].by, byName: entries[0].byName, reason: '导入演示数据 D1',
+    fileName: 'd1.xlsx', fileSize: 0, fileSha256: 'test', baseVersion: 0, issues: [], summary: {},
   });
-  const store = await providers.openStore(selected.db, clock);
-  const server = createApplication({ store, clock, calendar: config, instance: selected.instance, identity: providers.identity });
-  server.listen(selected.port, selected.host);
+  const records: Array<{ event: string; details: Record<string, unknown> }> = [];
+  const log = (event: string, details: Record<string, unknown>) => records.push({ event, details });
+  const plugin = loadPlugin(settings.plugin, log)!;
+  const notifier = createNotifier(store, clock, plugin.notify, log);
+  const reader = createViewReader(store, settings.calendar, clock);
+  const server = createApplication({ store, clock, calendar: settings.calendar, instance: settings.instance,
+    identity: plugin.identity, plugin: plugin.info, notifier, reader, log,
+    logError: (requestId, error) => log('error', { requestId, error }),
+  });
+  server.listen(settings.port, settings.host);
   await once(server, 'listening');
-  try {
-    const address = server.address();
-    assert.ok(address && typeof address === 'object');
-    assert.notEqual(address.port, 8360);
-    const root = `http://127.0.0.1:${address.port}/api/v1`;
-    assert.deepEqual((await (await fetch(`${root}/session`)).json()).loginMode, { kind: 'redirect', url: '/fixture-login' });
-    const session = await fetch(`${root}/session`, { headers: { 'X-Fixture-User': person.id } });
-    assert.deepEqual((await session.json()).user, person);
-    assert.equal((await fetch(`${root}/session`, { method: 'POST' })).status, 403);
-    const notice = { to: ['p', 'p', 'q'], kind: 'miss-risk' as const, title: '测试提醒', body: '内容', link: '#overview' };
-    await providers.createNotifier(store, clock).send(notice);
-    assert.deepEqual(deliveries, [['p', 'p', 'q']]);
-    const defaults = selectProviders({ identityProvider: 'self-declared', storeProvider: 'sqlite', notifyProvider: 'in-app' });
-    await defaults.createNotifier(store, clock).send(notice);
-    assert.equal((await store.listNotifications('p')).length, 1);
-    assert.equal((await store.listNotifications('q'))[0].kind, 'miss-risk');
-  } finally {
-    const ended = once(server, 'close');
+  t.after(async () => {
+    const closed = once(server, 'close');
     server.close();
     server.closeAllConnections();
-    await ended;
-    await store.close();
+    await closed;
+    store.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  async function waitForLog(event: string, match: (details: Record<string, unknown>) => boolean = () => true) {
+    const signal = AbortSignal.timeout(1000);
+    while (!records.some((record) => record.event === event && match(record.details))) {
+      await delay(10, undefined, { signal });
+    }
+  }
+  return { api: `http://127.0.0.1:${address.port}/api/v1`, store, clock, notifier, reader, log, records, waitForLog };
+}
+
+function submitItem(api: string, baseVersion: number, headers: Record<string, string> = {}, signal?: AbortSignal) {
+  return fetch(`${api}/items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ baseVersion, name: `插件验收事务 ${baseVersion}`, type: '需求', urgency: '普通', cloud: '否' }),
+    signal,
+  });
+}
+
+test('O-09 示例服务端插件按网关工号认人，查询和写权限按契约处理', async (t) => {
+  const dir = await tempDirectory(t);
+  const example = join(dir, 'gateway-header.cjs');
+  await writeFile(example, readAsset('gatewayPlugin'));
+  const file = await pluginConfig(dir, { file: 'gateway-header.cjs', options: { header: 'X-Emp-No', loginUrl: 'https://login.example/' } });
+  const { api, store } = await startPlugin(t, file);
+  const session = await fetch(`${api}/session`, { headers: { 'x-emp-no': 'V001' } });
+  assert.equal(session.status, 200);
+  const { user, loginMode } = await session.json();
+  assert.equal(user.name, '版本经理甲');
+  assert.ok(user.roles.includes('版本经理'));
+  assert.deepEqual(loginMode, { kind: 'redirect', url: 'https://login.example/' });
+  assert.equal((await submitItem(api, 34)).status, 401);
+  assert.equal((await submitItem(api, 34, { 'X-Capboard-User': encodeURIComponent('版本经理甲') })).status, 401);
+  assert.equal((await fetch(`${api}/auth/callback`)).status, 404);
+  assert.equal((await fetch(`${api}/session`, { method: 'POST' })).status, 403);
+  assert.equal(await store.currentVersion(), 34);
+  const health = await (await fetch(`${api}/health`)).json();
+  assert.deepEqual(health.plugin, { file: example, apiVersion: 1, identity: true, notify: true });
+});
+
+test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 }, async (t) => {
+  const dir = await tempDirectory(t);
+  await writeFile(join(dir, 'wrong-version.cjs'), 'module.exports = { apiVersion: 2 };');
+  await writeFile(join(dir, 'gateway-header.cjs'), readAsset('gatewayPlugin'));
+  const example = { file: 'gateway-header.cjs', options: { loginUrl: 'https://login.example/' } };
+  const entry = process.argv[2] === 'test'
+    ? [process.argv[1]] : ['--experimental-strip-types', resolve('src/server/index.ts')];
+  const run = promisify(execFile);
+  const scenarios = [
+    { plugin: { file: 'missing.cjs' }, instance: '正式', message: /服务端插件 .*missing\.cjs 不能用：找不到文件/ },
+    { plugin: { file: 'wrong-version.cjs' }, instance: '正式', message: /服务端插件 .*wrong-version\.cjs 不能用：apiVersion 是 2，这一版要求 1/ },
+    { plugin: example, instance: '正式', message: /服务端插件 .*gateway-header\.cjs 不能用：options\.header 没填/ },
+    { plugin: example, instance: '体验', message: /体验实例不能配置 plugin/ },
+  ];
+  for (const { plugin, instance, message } of scenarios) {
+    const file = await pluginConfig(dir, plugin, instance);
+    await Promise.all(['serve', 'selfcheck'].map(async (command) => {
+      await assert.rejects(run(process.execPath, [...entry, command, '--config', file], { timeout: 10_000 }),
+        (error: { code: number; stdout: string; stderr: string }) => {
+          assert.equal(error.code, 2);
+          assert.doesNotMatch(error.stdout, /已启动|自检通过/);
+          assert.match(error.stderr, message);
+          return true;
+        });
+    }));
+  }
+  const invalidExports = [
+    ['throw new Error("装载异常")', /加载报错：装载异常/],
+    ['module.exports = { apiVersion: 1, identity: false }', /identity 不是函数/],
+    ['module.exports = { apiVersion: 1, notify: null }', /notify 不是函数/],
+    ['module.exports = { apiVersion: 1, identity: () => ({ loginMode() {} }) }', /身份缺 resolve/],
+    ['module.exports = { apiVersion: 1, identity: () => ({ resolve() {} }) }', /身份缺 loginMode/],
+    ['module.exports = { apiVersion: 1, notify: () => ({}) }', /通知缺 send/],
+    ['module.exports = { apiVersion: 1, notify() { throw new Error("通知配置不完整"); } }', /通知配置不完整/],
+  ] as const;
+  for (const [index, [source, message]] of invalidExports.entries()) {
+    const file = join(dir, `invalid-${index}.cjs`);
+    await writeFile(file, source);
+    assert.throws(() => loadPlugin({ file }, () => {}), message);
+  }
+});
+
+test('O-11 外部通知和站内通知一起发，外部失败后写入照常', async (t) => {
+  const dir = await tempDirectory(t);
+  await writeFile(join(dir, 'notify.cjs'), `module.exports = {
+    apiVersion: 1,
+    notify(options, ctx) {
+      if (!Array.isArray(options)) throw new Error('应收到原样的 JSON 数组');
+      return { send(notice) {
+        if (notice.title.includes(options[0])) return Promise.reject(new Error('模拟异步发送失败'));
+        if (notice.title.includes(options[1])) throw new Error('模拟同步发送失败');
+        ctx.log('test-send', notice);
+        return Promise.resolve();
+      } };
+    },
+  };`);
+  const file = await pluginConfig(dir, { file: 'notify.cjs', options: ['事务 35', '事务 36'] });
+  const { api, store, records, clock, reader, notifier, log, waitForLog } = await startPlugin(t, file, '2027-03-11');
+  assert.deepEqual((await (await fetch(`${api}/session`)).json()).loginMode, { kind: 'pick-person' });
+  const headers = { 'X-Capboard-User': encodeURIComponent('产品甲') };
+  const first = await submitItem(api, 34, headers);
+  assert.equal(first.status, 200);
+  const id = '姓名:版本经理甲';
+  const inbox = () => store.listNotifications(id);
+  assert.equal((await inbox()).filter((note) => note.kind === 'item-new').length, 1);
+  await waitForLog('test-send');
+  const sent = records.filter(({ event }) => event === 'test-send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].details.kind, 'item-new');
+  const { user } = await (await fetch(`${api}/session`, { headers: { 'X-Capboard-User': 'V001' } })).json();
+  assert.deepEqual(sent[0].details.to, [user]);
+  assert.equal((sent[0].details.to as Array<{ empNo: string }>)[0].empNo, 'V001');
+  assert.match(String(sent[0].details.link), /^\/#items\/SW-0007$/);
+  const second = await submitItem(api, 35, headers);
+  assert.equal(second.status, 200);
+  assert.ok((await second.json()).impact);
+  assert.equal(await store.currentVersion(), 36);
+  assert.equal((await inbox()).filter((note) => note.kind === 'item-new').length, 2);
+  await waitForLog('notification-error', ({ message }) => message === '模拟异步发送失败');
+  assert.equal((await submitItem(api, 36, headers)).status, 200);
+  assert.equal((await inbox()).filter((note) => note.kind === 'item-new').length, 3);
+  await waitForLog('notification-error', ({ message }) => message === '模拟同步发送失败');
+  await store.appendEntries([accepted]);
+  await dailyTasks(clock, reader, notifier, log, () => '', () => {})(true);
+  assert.ok((await inbox()).some((note) => note.kind === 'overdue'));
+  await waitForLog('test-send', ({ kind, to }) => kind === 'overdue'
+    && (to as Array<{ empNo?: string }>).some(({ empNo }) => empNo === 'V001'));
+});
+
+test('O-11 外部发送一直未完成，连续两次写入仍在一秒内返回并保存站内通知', async (t) => {
+  const dir = await tempDirectory(t);
+  await writeFile(join(dir, 'pending.cjs'), `module.exports = {
+    apiVersion: 1,
+    notify(_options, ctx) {
+      return { send(notice) {
+        ctx.log('test-pending', { title: notice.title });
+        return new Promise(() => {});
+      } };
+    },
+  };`);
+  const file = await pluginConfig(dir, { file: 'pending.cjs' });
+  const { api, store, waitForLog } = await startPlugin(t, file);
+  const headers = { 'X-Capboard-User': encodeURIComponent('产品甲') };
+  for (const version of [34, 35]) {
+    const started = performance.now();
+    const response = await submitItem(api, version, headers, AbortSignal.timeout(1000));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).dataVersion, version + 1);
+    assert.ok(performance.now() - started < 1000);
+    const inbox = await store.listNotifications('姓名:版本经理甲');
+    assert.ok(inbox.some(({ kind, title }) => kind === 'item-new' && title.includes(`事务 ${version}`)));
+    await waitForLog('test-pending', ({ title }) => String(title).includes(`事务 ${version}`));
   }
 });
 

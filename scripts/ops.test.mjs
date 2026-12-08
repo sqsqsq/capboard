@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,7 +52,9 @@ test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种�
     await rm(dir, { recursive: true, force: true });
   });
   await run(node, [build, dir]);
-  assert.deepEqual((await readdir(dir)).sort(), ['capboard-server.cjs', 'capboard.cjs', 'local-prod.json', 'local-trial.json']);
+  assert.deepEqual((await readdir(dir)).sort(), ['capboard-server.cjs', 'capboard.cjs', 'local-prod.json', 'local-trial.json', 'plugins']);
+  assert.deepEqual(await readdir(join(dir, 'plugins')), ['gateway-header.cjs']);
+  assert.deepEqual(await readFile(join(dir, 'plugins/gateway-header.cjs')), await readFile(new URL('../plugins/gateway-header.cjs', import.meta.url)));
   const instance = (type) => ({ instance: type === 'prod' ? '正式' : '体验',
     server: { port: 0 }, data: { dir: `./data/${type}` },
     ...(type === 'trial' ? { clock: { fixedToday: '2027-03-04' }, demo: true } : {}),

@@ -5,12 +5,12 @@
 
 - 请求和返回都是 JSON、UTF-8；日期 `YYYY-MM-DD`，时刻带 `+08:00`；上传 Excel 用 multipart，下载返回 .xlsx。
 - 字段名用英文，取值（状态、类型等）沿用模板里的中文（D-02）。
-- 身份：网页用 Cookie `capboard_user_<端口>`，名字带上实例的端口，如 `capboard_user_8360`（D-101）；CLI 用请求头 `X-Capboard-User`。查询接口不要求身份，写接口才要（见 identity-and-permissions）。
+- 身份：网页用 Cookie `capboard_user_<端口>`，名字带上实例的端口，如 `capboard_user_8360`（D-101）；CLI 用请求头 `X-Capboard-User`。这是默认的选人；正式实例由服务端插件提供身份以后，怎么认人由插件定，不再直接信 `X-Capboard-User`（D-103）。查询接口不要求身份，写接口才要（见 identity-and-permissions）。
 - 每个返回都带 `dataVersion`（当前 seq）和 `asOf`：`{ today, lastWriteAt, lastImportAt }`，没有时为 null（D-56）。
 - 写接口的请求体带 `baseVersion` 和 `reason`，返回里带 `impact`；加 `?preview=true` 只算影响、不写入。
 - `GET /api/v1/version` 返回服务端版本、兼容的 CLI 版本范围和实例类型（正式／体验，取配置的 `instance`），`capboard smoke` 按它选冒烟清单（D-71）。
 
-（说明书 8.1、8.2 节；D-02、D-20、D-56、D-71）
+（说明书 8.1、8.2 节；D-02、D-20、D-56、D-71、D-103）
 
 #### Scenario: 试算的返回（8.2 节例 1）
 - **GIVEN** D1，今天 3 月 4 日，产品甲已保存 K-02 的试算（数据版本号 35）
@@ -57,9 +57,11 @@
 - **THEN** 第一次 400；第二次 422
 
 ### Requirement: 第一版的接口清单
-服务端 SHALL 提供说明书 8.2 节列出的第一版接口（不含第二版的 `/proposals`）：`/version`、`/health`、`/people`、`/session`；`/overview`、`/trains`、`/trains/{train}`、`/trains/{train}/sources`、`/people-view`、`/items`、`/items/{id}`、`/items/{id}/history`、`/items/{id}/remaining`、`/items/{id}/acceptance`、`/items/{id}/accept`、`/items/{id}/status`、`/trials`、`/trials/saved`、`/queue`、`/queue/order`、`/queue/yield`、`/buffer/use`、`/pool`、`/pool/people`、`/pool/leaves`、`/pool/parallel`、`/calendar`、`/calendar/trains/{train}`、`/imports`、`/imports/{id}`、`/downloads/template`、`/downloads/export`、`/downloads/issues/{id}`、`/downloads/cli`、`/trains/{train}/boarding`、`/trains/{train}/report`、`/changes`、`/notifications`、`/notifications/{id}/read`、`/events`、`/corrections`。各接口的写权限按说明书 2.3 节；查询接口和 `POST /session` 不需要身份，`/notifications` 要选身份、只看自己的。
+服务端 SHALL 提供说明书 8.2 节列出的第一版接口（不含第二版的 `/proposals`）：`/version`、`/health`、`/people`、`/session`、`/auth/callback`；`/overview`、`/trains`、`/trains/{train}`、`/trains/{train}/sources`、`/people-view`、`/items`、`/items/{id}`、`/items/{id}/history`、`/items/{id}/remaining`、`/items/{id}/acceptance`、`/items/{id}/accept`、`/items/{id}/status`、`/trials`、`/trials/saved`、`/queue`、`/queue/order`、`/queue/yield`、`/buffer/use`、`/pool`、`/pool/people`、`/pool/leaves`、`/pool/parallel`、`/calendar`、`/calendar/trains/{train}`、`/imports`、`/imports/{id}`、`/downloads/template`、`/downloads/export`、`/downloads/issues/{id}`、`/downloads/cli`、`/trains/{train}/boarding`、`/trains/{train}/report`、`/changes`、`/notifications`、`/notifications/{id}/read`、`/events`、`/corrections`。各接口的写权限按说明书 2.3 节；查询接口、`POST /session` 和 `GET /auth/callback` 不需要身份，`/notifications` 要选身份、只看自己的。
 
 - `GET /downloads/cli` 下载服务端包里带着的 `capboard.cjs`，所有人都能下载（D-23）。
+- `GET /auth/callback`（D-103）：服务端插件的身份回调，给应用自己对接单点登录用；插件在里面换票、设登录态 Cookie、重定向回首页；插件没提供 `callback` 时返回 404（见 identity-and-permissions）。
+- `GET /health`：配了服务端插件的，另带插件文件、契约版本、提供了哪几项（身份、通知），不带 `plugin.options` 的值（D-103，见 ops-cli-and-deploy 的“自检”）。
 - `DELETE /pool/leaves/{id}`、`/pool/parallel/{id}` 删一条还没开始的请假和借调、并行占用（D-74）。
 - `GET /people-view?from=&to=&pool=&group=&overlay=`（2026-12-06 只加字段，计算规则不改，D-98）：每段占用带开始日 `start`（这段占用实际开始的日子：同一个人（或同一条事务的待定席位）在同一条事务上连着的几天算一段，就是“谁在忙”里的一根条，开发段接着配合测试不算新的一段；不按 `from` 截，早于今天的照实给）和事务类型 `itemType`（需求、专项、穿刺；请假、并行占用、全量测试没有）。`overlay=true` 时把已保存的试算按“假如接纳”叠加，每天每池另返回叠加以后的空闲人数 `hypotheticalFree` 和试算的占用 `trialOccupations`（形状同占用，另带试算编号 `trialId` 和名称 `name`：关联事务的是事务名，“先算一下”的是保存时填的名称，没填为空，网页显示“未命名试算”，D-99）；不带 `overlay` 时没有这两项。人力 · 忙闲的网页只用这个接口，不另拼 `/trials/saved`。
 - `GET /overview?overlay=true` 每班另带的 `hypothetical`（叠加试算以后的窗口）：里面试算的占用如果带名称，取法同 `trialOccupations`（D-99）。
@@ -67,7 +69,7 @@
 - 写入返回的 `impact.trains`（2026-12-06 只加字段，计算不改，D-99）：每行除 `devFree`、`testFree`（这一班开发、测试的空余人天 `[原值, 新值]`）外，另带 `devPeople`、`testPeople`：这一班开发、测试的还空几人 `[原值, 新值]`（每天至少几人空闲；测试按 D-95 跳过前一班全量测试的日子，和网页的大数字同一个取法）。空余人天或还空几人有一个变了的班次就列。网页回执取“要紧的数”用它（见 web-shell 的“写入以后的回执”）。
 - `POST /trains/{train}/boarding`：记上车时同一次写入把需求状态改成已完成（D-70），当天已投入的占用保留到当天结束，次日起释放（D-79）。本班未上车：原因必填；日历里本班之后有发车班次的，下一候选班次必填，必须是之后的发车班次，否则 422；本班之后到日历末尾都没有发车班次的，下一候选班次不填（显示“超出日历范围”），填了返回 422（D-80）。详见 boarding-and-release。
 
-（说明书 7.8、8.2 节；F-01～F-16；D-20、D-23、D-70、D-74、D-79、D-80、D-98、D-99）
+（说明书 7.8、8.2 节；F-01～F-16；D-20、D-23、D-70、D-74、D-79、D-80、D-98、D-99、D-103）
 
 #### Scenario: 人力视图的开始日和试算的占用
 - **GIVEN** 体验实例，D1，今天 3 月 4 日，产品甲保存了 K-02 的试算（15 人天的新事务，3 月 4 日开工），还没接纳

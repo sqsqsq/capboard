@@ -14,7 +14,7 @@ import { createClock } from '../clock.ts';
 import { readConfig, type Config } from '../config.ts';
 import { dailyTasks } from '../daily-tasks.ts';
 import { createApplication } from '../http.ts';
-import { selectProviders } from '../providers.ts';
+import { createNotifier, loadPlugin, openStore } from '../providers.ts';
 import { createViewReader } from '../views.ts';
 import { demoData } from './demo.ts';
 import { createLogger } from './log.ts';
@@ -58,8 +58,14 @@ function beforeOpen(config: Config): void {
 const dailyDateFile = (config: Config) => join(config.dataDir, 'daily-tasks.date');
 
 async function checkedStore(config: Config, nodeWarning?: string) {
+  const clock = createClock(config.fixedToday);
+  const plugin = config.plugin && loadPlugin(config.plugin, createLogger(config.dataDir, clock, config.retentionDays));
+  if (plugin) {
+    const { file, apiVersion, identity, notify } = plugin.info;
+    console.log(`服务端插件：${file}，契约版本 ${apiVersion}，身份：${identity ? '有' : '无'}，通知：${notify ? '有' : '无'}`);
+  } else console.log('服务端插件：未配置');
   beforeOpen(config);
-  const store = await selectProviders(config).openStore(config.db, createClock(config.fixedToday), true);
+  const store = await openStore(config.db, clock, true);
   try {
     const health = await store.health();
     if (!health.writable || !health.readable || health.schemaVersion !== SCHEMA_VERSION) throw new Error(health.detail);
@@ -87,7 +93,7 @@ export async function selfcheck(config: Config, nodeWarning?: string) {
 }
 
 export async function manualBackup(config: Config) {
-  const store = await selectProviders(config).openStore(config.db, createClock(config.fixedToday));
+  const store = await openStore(config.db, createClock(config.fixedToday));
   try { console.log(await store.backup(join(config.dataDir, 'backups'))); }
   finally { await store.close(); }
 }
@@ -97,9 +103,8 @@ export async function resetDemo(config: Config) {
   const unlock = claimInstance(config);
   try {
     const { entries, batch } = await demoData(config.calendar);
-    const store = await selectProviders(config).openStore(config.db, createClock(config.fixedToday));
+    const store = await openStore(config.db, createClock(config.fixedToday));
     try {
-      if (!store.resetDemo) throw new Error('当前存储不支持重置体验实例');
       console.log(await store.backup(join(config.dataDir, 'backups')));
       await store.resetDemo(entries, batch);
       rmSync(dailyDateFile(config), { force: true });
@@ -116,14 +121,15 @@ function addressOf(server: Server): string {
 }
 
 export async function serve(config: Config, nodeWarning?: string) {
-  const providers = selectProviders(config);
   const unlock = claimInstance(config);
   const clock = createClock(config.fixedToday);
-  let store: Awaited<ReturnType<typeof providers.openStore>> | undefined;
+  let store: Awaited<ReturnType<typeof openStore>> | undefined;
   try {
     const log = createLogger(config.dataDir, clock, config.retentionDays);
+    let plugin: ReturnType<typeof loadPlugin>;
     try {
-      store = await providers.openStore(config.db, clock);
+      plugin = loadPlugin(config.plugin, log);
+      store = await openStore(config.db, clock);
     } catch (error) {
       log('startup-error', { message: error instanceof Error ? error.message : String(error) });
       throw error;
@@ -133,7 +139,7 @@ export async function serve(config: Config, nodeWarning?: string) {
       await store.appendEntries(entries, batch);
     }
     const reader = createViewReader(store, config.calendar, clock, log);
-    const notifier = providers.createNotifier(store, clock);
+    const notifier = createNotifier(store, clock, plugin?.notify, log);
     const taskDate = dailyDateFile(config);
     const runDaily = dailyTasks(clock, reader, notifier, log, () => {
       try { return readFileSync(taskDate, 'utf8').trim(); }
@@ -144,7 +150,8 @@ export async function serve(config: Config, nodeWarning?: string) {
     });
     await runDaily(true);
     const server = createApplication({
-      store, clock, identity: providers.identity, calendar: config.calendar, instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays,
+      store, clock, identity: plugin?.identity, plugin: plugin?.info, calendar: config.calendar,
+      instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays,
       notifier, reader,
       logError: (requestId, error) => log('error', { requestId, error: error instanceof Error ? error.stack : String(error) }),
       log,
@@ -174,7 +181,7 @@ export async function serve(config: Config, nodeWarning?: string) {
       address: addressOf(server), instance: config.instance, nodeVersion: process.versions.node,
       timezone: 'Asia/Shanghai', schemaVersion: SCHEMA_VERSION, version: buildInfo.version,
       message: 'node:sqlite 为实验特性，启动警告是预期的',
-      nodeWarning,
+      nodeWarning, plugin: plugin?.info,
     });
     if (nodeWarning) console.warn(nodeWarning);
     console.log(`已启动：${config.instance} ${addressOf(server)}`);
@@ -190,7 +197,7 @@ export function runEmbeddedTests() {
   const files = {
     template: readAsset('template').toString('base64'), calendar: readAsset('calendar').toString('base64'),
     demo: readAsset('demo').toString('base64'), schema: readAsset('schema').toString('base64'),
-    formulas: readAsset('formulas').toString('base64'),
+    formulas: readAsset('formulas').toString('base64'), gatewayPlugin: readAsset('gatewayPlugin').toString('base64'),
   };
   Function('require', 'CAPBOARD_EMBEDDED_ASSETS', script)(requires, files);
 }
@@ -204,15 +211,15 @@ export async function verify(entry: string, explicit?: string, trialFile?: strin
   const store = await checkedStore(config, nodeWarning);
   try {
     const trialConfig = readConfig(entry, trialFile ?? join(config.file, '..', 'local-trial.json'));
+    if (trialConfig.instance !== '体验') throw new Error('发布验证的体验配置必须指定 instance 为体验');
     console.log('3/4 启动临时体验实例');
     const clock = createClock('2027-03-04');
-    const providers = selectProviders(trialConfig);
-    const trialStore = await providers.openStore(':memory:', clock);
+    const trialStore = await openStore(':memory:', clock);
     let trialServer: Server | undefined;
     try {
       const { entries, batch } = await demoData(trialConfig.calendar);
       await trialStore.appendEntries(entries, batch);
-      trialServer = createApplication({ store: trialStore, clock, identity: providers.identity, calendar: trialConfig.calendar, instance: '体验' });
+      trialServer = createApplication({ store: trialStore, clock, calendar: trialConfig.calendar, instance: '体验' });
       trialServer.listen(trialConfig.port, trialConfig.host);
       await once(trialServer, 'listening');
       console.log('4/4 冒烟');

@@ -8,7 +8,7 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { dailyTasks } from '../src/server/daily-tasks.ts';
-import { selectProviders } from '../src/server/providers.ts';
+import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
 import { can, type Action } from '../src/server/permissions.ts';
 import { accepted, config, d1Entries } from './support/d1.ts';
@@ -164,8 +164,7 @@ test('T-05 日历末尾未上车，候选留空，预计超出日历范围', asy
 
 test('X-06 / D-93 启动补当天的提醒和冻结，同一天重启不重复', async (t) => {
   const { store, clock } = await start(t, '2027-03-11', true);
-  const providers = selectProviders({ identityProvider: 'self-declared', storeProvider: 'sqlite', notifyProvider: 'in-app' });
-  const notices = providers.createNotifier(store, clock);
+  const notices = createNotifier(store, clock);
   let lastDay = '';
   const log: string[] = [];
   const tasks = () => dailyTasks(clock, createViewReader(store, config, clock), notices, (event) => log.push(event),
@@ -218,8 +217,7 @@ test('E-25 老需求到期未验收发专用提醒，负责组为空时只发版
     status: '进行中', startDate: '2027-03-01', committedTrain: '双月版本', devPeople: 1, devDaysEach: 1,
     testPeople: 0, testDaysEach: 0 }, '版本经理甲');
   assert.equal(old.status, 200);
-  const notifier = selectProviders({ identityProvider: 'self-declared', storeProvider: 'sqlite', notifyProvider: 'in-app' })
-    .createNotifier(store, clock);
+  const notifier = createNotifier(store, clock);
   await dailyTasks(clock, createViewReader(store, config, clock), notifier, () => {}, () => '', () => {})(true);
   const note = (await store.listNotifications('姓名:版本经理甲')).find((row) => row.kind === 'overdue' && row.title.includes('老需求 C'));
   assert.match(note?.body ?? '', /请改剩余天数、登记验收通过，或把状态改成已完成$/);

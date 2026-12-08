@@ -19,16 +19,16 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
       if (!forecast.overdue) continue;
       const item = view.state.items.get(id)!.value;
       const people = [...to.versions, ...((item.testPeople ?? 0) > 0 ? to.testers : to.lead(item.group))];
-      const ids = [...new Set(people.map((person) => person.id))];
-      if (!ids.length) continue;
+      const unique = [...new Map(people.map((person) => [person.id, person])).values()];
+      if (!unique.length) continue;
       const choice = item.committedTrain === '双月版本' ? '请改剩余天数、登记验收通过，或把状态改成已完成' : '请改剩余天数或登记验收';
       const title = `${item.name} 到期未验收`;
       const lastWork = forecast.test.at(-1) ?? forecast.dev.at(-1);
       const finish = lastWork ? `${Number(lastWork.slice(5, 7))} 月 ${Number(lastWork.slice(8, 10))} 日` : '计划日期';
       try {
-        await notifier.send({ to: ids, kind: 'overdue', title, body: `${title}：预计 ${finish}完成，到今天还没登记验收通过。${choice}`,
+        await notifier.send({ to: unique, kind: 'overdue', title, body: `${title}：预计 ${finish}完成，到今天还没登记验收通过。${choice}`,
           link: `/#items/${encodeURIComponent(id)}` });
-        sent += ids.length;
+        sent += unique.length;
       } catch (error) { log('notification-error', { message: String(error), date: today, item: id }); }
     }
     saveDate(today);

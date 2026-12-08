@@ -10,9 +10,7 @@ interface FileConfig {
   calendar?: { file?: string };
   clock?: { fixedToday?: string };
   demo?: boolean;
-  identity?: { provider?: string };
-  store?: { provider?: string };
-  notify?: { provider?: string };
+  plugin?: { file: string; options?: unknown };
   alerts?: { freeSoonWorkdays?: number };
   log?: { retentionDays?: number };
 }
@@ -25,6 +23,14 @@ export function readConfig(entry: string, explicit?: string) {
   if (instance !== '正式' && instance !== '体验') throw new Error('instance 请填正式或体验');
   if (instance === '正式' && (input.clock?.fixedToday != null || input.demo === true)) {
     throw new Error('正式实例不能配置 clock.fixedToday 或启用 demo');
+  }
+  if (instance === '体验' && input.plugin !== undefined) throw new Error('体验实例不能配置 plugin');
+  let plugin: { file: string; options?: unknown } | undefined;
+  if (input.plugin !== undefined) {
+    if (typeof input.plugin?.file !== 'string' || !input.plugin.file.trim()) {
+      throw new Error('服务端插件 <未指定文件> 不能用：plugin.file 请填写文件路径');
+    }
+    plugin = { file: resolve(root, input.plugin.file), options: input.plugin.options };
   }
   const fixedToday = input.clock?.fixedToday;
   if (fixedToday !== undefined && (typeof fixedToday !== 'string' || !validDate(fixedToday))) {
@@ -42,9 +48,7 @@ export function readConfig(entry: string, explicit?: string) {
     file, instance, host: input.server?.host ?? '127.0.0.1', port, dataDir, db: resolve(dataDir, 'capboard.db'),
     calendar, fixedToday, demo: input.demo === true, freeSoonWorkdays: input.alerts?.freeSoonWorkdays ?? 10,
     retentionDays: input.log?.retentionDays ?? 90,
-    identityProvider: input.identity?.provider ?? 'self-declared',
-    storeProvider: input.store?.provider ?? 'sqlite',
-    notifyProvider: input.notify?.provider ?? 'in-app',
+    plugin,
   };
 }
 

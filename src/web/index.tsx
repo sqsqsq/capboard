@@ -30,7 +30,7 @@ const nav = [['home', '首页'], ['overview', '班次'], ['items', '需求'], ['
 const versionManager = ['版本经理'];
 const createRoles = ['产品', '版本经理'];
 
-const api = '/api/v1';
+const api = 'api/v1';
 
 async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
   try { return await fetch(api + path, init); }

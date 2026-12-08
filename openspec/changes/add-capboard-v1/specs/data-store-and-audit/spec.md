@@ -107,9 +107,9 @@ seq SHALL 全局严格递增，也是数据版本号：每条写入加 1，导�
 - **THEN** 拒绝启动，日志里报警，提示从备份恢复
 
 ### Requirement: 存储接口
-计算核心和客户端 SHALL 只通过 `StoreProvider` 接口用存储（说明书 6.10 节：`appendEntries`、`listEntries`、`getImport`、`listImports`、`writeFrozen`、`readFrozen`、`appendNotifications`、`listNotifications`、`markRead`、`currentVersion`、`backup`、`health`，都返回 Promise），由配置 `store.provider` 选用，第一版只有 `sqlite` 一种实现。换公司数据库时只换这一处。
+计算核心和客户端 SHALL 只通过 `StoreProvider` 接口用存储（说明书 6.10 节：`appendEntries`、`listEntries`、`getImport`、`listImports`、`writeFrozen`、`readFrozen`、`appendNotifications`、`listNotifications`、`markRead`、`currentVersion`、`backup`、`health`，都返回 Promise）。第一版只有 SQLite 一种实现，用到 `node:sqlite` 的代码只在 `sqlite-store.ts` 里。这个接口是服务端的内部接口，MUST NOT 开放给二次开发替换，没有配置项选它（D-103）：自动化测试用它接 `:memory:` 库；内网继续用 SQLite，真要换公司数据库，提给外网做，不在二次开发里做。
 
-（说明书 6.10、11.3 节；F-15；D-44、D-53）
+（说明书 6.10、11.3 节；F-15；D-53、D-103；R-14）
 
 #### Scenario: 换成内存库跑测试
 - **WHEN** 自动化测试用 `:memory:` 构造 `StoreProvider`

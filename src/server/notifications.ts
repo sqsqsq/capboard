@@ -23,11 +23,11 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
   actor: Person, batch?: NewImport, freeSoonWorkdays?: number) {
   const to = recipients(after);
   type Note = { kind: NoticeKind; title: string; link: string };
-  const notes = new Map<string, Note[]>();
+  const notes = new Map<string, { person: Person; notes: Note[] }>();
   function add(people: Person[], kind: NoticeKind, title: string, link: string) {
     for (const person of people) {
-      const direct = notes.get(person.id) ?? [];
-      if (!direct.some((note) => note.title === title && note.link === link)) direct.push({ kind, title, link });
+      const direct = notes.get(person.id) ?? { person, notes: [] };
+      if (!direct.notes.some((note) => note.title === title && note.link === link)) direct.notes.push({ kind, title, link });
       notes.set(person.id, direct);
     }
   }
@@ -91,8 +91,8 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     add([...to.versions, ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
       '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
   }
-  const results = await Promise.allSettled([...notes].map(([id, [first, ...rest]]) => Promise.resolve().then(() => notifier.send({
-    to: [id], ...first, body: [first, ...rest].map((note) => note.title).join('\n'),
+  const results = await Promise.allSettled([...notes.values()].map(({ person, notes: [first, ...rest] }) => Promise.resolve().then(() => notifier.send({
+    to: [person], ...first, body: [first, ...rest].map((note) => note.title).join('\n'),
   }))));
   const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
   if (failures.length) throw new AggregateError(failures, failures.map(String).join('；'));
