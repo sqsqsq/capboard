@@ -167,14 +167,14 @@ test('F-08 / F-42 班次条块上的状态：班次页数上车，人力页看�
   const { trains, items, details } = await rideData(get);
   assert.equal(currentTrain(trains, '2027-03-04'), '27.03');
   assert.deepEqual(rideBar(trains, details, {}, items, '2027-03-04').slice(0, 6).map(blockText), [
-    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 25 日计划发布 待确认发车 warn', '27.03 3 月 15 日封版 3 条 · 1 条依据不完整 warn 当前',
+    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 15 日封版 待确认发车 warn', '27.03 3 月 15 日封版 3 条 · 1 条依据不完整 warn 当前',
     '27.04 4 月 13 日封版 2 条 · 1 条依据不完整 warn', '27.05 5 月 13 日封版 没有需求', '27.06 6 月 15 日封版 没有需求']);
   assert.equal(rideBar(trains, details, {}, items, '2027-03-04').at(-1)!.train, '27.12');
   const capacity = await get('/capacity');
   assert.deepEqual(overloadedTrains(capacity), []);
   const people = peopleBar(trains, capacity, {}, '2027-03-04');
   assert.deepEqual(people.slice(0, 4).map(blockText), [
-    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 25 日计划发布 看不了人力 点不了', '27.03 3 月 15 日封版 超载 4 天 bad 当前', '27.04 4 月 13 日封版 人手够']);
+    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 15 日封版 看不了人力 点不了', '27.03 3 月 15 日封版 超载 4 天 bad 当前', '27.04 4 月 13 日封版 人手够']);
   assert.ok(people.slice(3).every((block) => partsText(block.status) === '人手够'));
 });
 
@@ -265,7 +265,7 @@ test('F-47 / H-12 / H-13 已发车的班：分组、结论、发车报告；D1 �
   assert.deepEqual(releaseReport(report, changes).map((row) => `${row.label}｜${row.lines?.join('；') ?? partsText(row.parts)}${row.sub ? `｜${row.sub}` : ''}`), [
     '四类｜按时 1 · 提前 1 · 顺延 1 · 撤出 1', '顺延的原因｜需求丁：“联调没完”', '提出到上线｜平均 25.5 个工作日 · 最长 30 个工作日（需求甲）',
     '同时进行｜最多 4 条需求', '实际发布日｜2 月 26 日｜开发经理乙 2 月 26 日填', '补填的｜是否按时发车：是 · 全量测试实际人天：没填 · 发布后缺陷：没填']);
-  assert.deepEqual(rideBar([train('27.02')], { '27.02': detail }, { '27.02': report }, items, '2027-03-04').map(blockText), ['27.02 2 月 25 日发布 上了 2 · 顺延 1 bad']);
+  assert.deepEqual(rideBar([train('27.02')], { '27.02': detail }, { '27.02': report }, items, '2027-03-04').map(blockText), ['27.02 2 月 15 日封版 上了 2 · 顺延 1 bad']);
 });
 
 test('F-42 / K-01 / K-07 / K-08 人力页的池展开：变化点、容量条、时间条、每天还剩、按人数的池一条一行、待确认池', async (t) => {
@@ -488,4 +488,33 @@ test('F-35 / V-01 需求看板列内的顺序：按承诺班次再按预计做�
   assert.deepEqual([...dev].sort(boardOrder).map((item: { name: string }) => item.name), ['需求 F', '需求 B', '大需求 A', '配置 E']);
   assert.ok(boardOrder({ committedTrain: '' }, { committedTrain: '27.04' }) > 0);
   assert.ok(boardOrder({ committedTrain: null }, { committedTrain: '27.03' }) > 0);
+});
+
+test('F-42 人力页按日子看本月：从今天算，测试跳过窗口里各班的全量测试', async (t) => {
+  const get = await d1(t);
+  const [capacity, board] = await Promise.all([get('/capacity?from=2027-03-04&to=2027-03-31&level=person', '开发经理乙'), get('/board?types=需求,专项,穿刺', '开发经理乙')]);
+  assert.equal(daySpan(capacity.from, capacity.to), '3 月 4～31 日');
+  const view = peopleView(capacity, undefined, board.items, '本月', '2027-03-04');
+  assert.equal(partsText(view.verdict), '接入组最紧：3 月 4～9 日每天超载 0.1 人');
+  assert.equal(view.summary, '本月每天至少还剩 SE 1.5、开发 7.4、测试 4 人。');
+  assert.equal(view.chartNote, '3 月 16～18 日是 27.03 的全量测试，测试全员在测。');
+  const testers = view.chart.find((row) => row.name === '测试')!;
+  assert.deepEqual(['2027-03-16', '2027-03-17', '2027-03-18'].map((date) => testers.values[view.dates.indexOf(date)]), [2, 2, 2]);
+  assert.equal(view.table.flatMap((group) => group.pools).find((row) => row.name === '测试')!.value, 2);
+});
+
+test('H-12 班次条上每块第二行一律写封版日，两页一样', async (t) => {
+  const get = await d1(t);
+  const { trains, items, details, train } = await rideData(get);
+  const capacity = await get('/capacity');
+  const block = (list: BarBlock[], id: string) => list.find((row) => row.train === id)!;
+  for (const list of [rideBar(trains, details, {}, items, '2027-03-04'), peopleBar(trains, capacity, {}, '2027-03-04')]) assert.equal(block(list, '27.02').date, '2 月 15 日封版');
+  assert.equal(partsText(block(rideBar(trains, details, {}, items, '2027-03-04'), '27.02').status), '待确认发车');
+  // H-12 ⑤⑥：27.03 实际 3 月 26 日或 3 月 25 日发布，条上照旧写封版日，日子一行写实际发布日。
+  for (const releasedOn of ['2027-03-26', '2027-03-25']) {
+    const detail = { ...details['27.03'], boarding: [], releasedOn };
+    const bar = rideBar([train('27.03')], { '27.03': detail }, { '27.03': { deferred: [] } }, items, '2027-03-30');
+    assert.equal(bar[0].date, '3 月 15 日封版');
+    assert.match(partsText(ridePage({ train: train('27.03'), detail, report: { deferred: [], withdrawn: [], onTime: [], early: [] }, items, today: '2027-03-30' }).date), new RegExp(`${day(releasedOn)}发布`));
+  }
 });

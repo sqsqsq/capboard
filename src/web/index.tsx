@@ -2940,8 +2940,8 @@ function V2Capacity({ env, train: wanted, pool }: { env: Env; train?: string; po
       onSelect={(train) => { setMode(''); location.replace(`#people?train=${encodeURIComponent(train)}`); }}/>
     <div key={`${selected ?? `${mode}:${range?.from}:${range?.to}`}:${pool ?? ''}`} class="tfade">
       <V2CapacityBody env={env} train={selected} current={current} windows={windows} trains={trains} mode={mode} range={range} setRange={setRange}
-        overlay={overlay} setOverlay={setOverlay} pool={pool} days={<details ref={menu} class="menu days-menu"><summary class="link">按日子</summary><div class="menu-content">
-          {[['month', '本月'], ['history', '最近 60 天'], ['custom', '自定义']].map(([key, text]) => <button key={key} type="button" class={mode === key ? 'on' : ''} onClick={() => pick(key)}>{text}</button>)}</div></details>}/></div></>;
+        overlay={overlay} setOverlay={setOverlay} pool={pool} days={<details ref={menu} class="menu days-menu"><summary class="link" data-help="本月（从今天到月底）、自定义（起日不早于今天）">按日子</summary><div class="menu-content">
+          {[['month', '本月'], ['custom', '自定义']].map(([key, text]) => <button key={key} type="button" class={mode === key ? 'on' : ''} onClick={() => pick(key)}>{text}</button>)}</div></details>}/></div></>;
 }
 
 function V2CapacityBody({ env, train, current, windows, trains, mode, range, setRange, overlay, setOverlay, pool, days }: {
@@ -2950,10 +2950,9 @@ function V2CapacityBody({ env, train, current, windows, trains, mode, range, set
 }) {
   const [open, setOpen] = useState<string[]>();
   const today = env.today ?? '';
-  const monthStart = `${today.slice(0, 8)}01`;
   const monthEnd = today && previousCivilDay(today.slice(5, 7) === '12' ? `${Number(today.slice(0, 4)) + 1}-01-01`
     : `${today.slice(0, 4)}-${String(Number(today.slice(5, 7)) + 1).padStart(2, '0')}-01`);
-  const params: Record<string, string> = train ? { train } : mode === 'month' ? { from: monthStart, to: monthEnd } : mode === 'history' ? { window: 'history' } : range ? { ...range } : {};
+  const params: Record<string, string> = train ? { train } : mode === 'month' ? { from: today, to: monthEnd } : range ? { ...range } : {};
   const path = (trial: boolean) => `/capacity?${new URLSearchParams({ ...params, level: 'person', ...trial ? { overlay: 'true' } : {} })}`;
   const data = useResource(path(false), env, true);
   const trial = useResource(overlay && !env.asOf ? path(true) : undefined, env, true);
@@ -2961,7 +2960,7 @@ function V2CapacityBody({ env, train, current, windows, trains, mode, range, set
   const board = useResource('/board?types=需求,专项,穿刺', env, true);
   const value = data.value;
   if (!value || !board.value) return <Loading error={data.error || board.error}/>;
-  const label = train ? `${train} 窗口` : mode === 'month' ? '本月' : mode === 'history' ? '最近 60 天' : slashSpan(value.from, value.to);
+  const label = train ? `${train} 窗口` : mode === 'month' ? '本月' : slashSpan(value.from, value.to);
   const seal = train && trains.find((row) => row.train === train)?.seal;
   const items: Data[] = board.value.items;
   const view = peopleView(value, load.value, items, label, today, seal);
@@ -2970,12 +2969,12 @@ function V2CapacityBody({ env, train, current, windows, trains, mode, range, set
   const columns = { gridTemplateColumns: `104px repeat(${view.dates.length}, minmax(0, 1fr)) 120px` };
   const negative = (n: number) => n < 0 ? 'bad' : n === 0 ? 'warn' : '';
   const shown = after ?? view;
-  const head = train ? windowLine(windows, train) : mode === 'month' ? `本月：${daySpan(value.from, value.to)}` : mode === 'history' ? `最近 60 天：${daySpan(value.from, value.to)}` : daySpan(value.from, value.to);
+  const head = train ? windowLine(windows, train) : mode === 'month' ? `本月：${daySpan(value.from, value.to)}（从今天算）` : daySpan(value.from, value.to);
   const poolAfter = (id: string) => after?.table.flatMap((group) => group.pools).find((row) => row.id === id);
   return <><div class="window-line"><span class="kicker num">{head}</span>{days}</div>
     {laterNote(train, current) && <p class="later-note">{laterNote(train, current)}</p>}
-    {mode === 'custom' && <div class="toolbar"><label>从<input type="date" value={range?.from ?? value.from} onChange={(event) => setRange({ from: event.currentTarget.value, to: range?.to ?? value.to })}/></label>
-      <label>到<input type="date" value={range?.to ?? value.to} onChange={(event) => setRange({ from: range?.from ?? value.from, to: event.currentTarget.value })}/></label></div>}
+    {mode === 'custom' && <div class="toolbar"><label>从<input type="date" min={today} value={range?.from ?? value.from} onChange={(event) => { const from = event.currentTarget.value < today ? today : event.currentTarget.value; setRange({ from, to: (range?.to ?? value.to) < from ? from : range?.to ?? value.to }); }}/></label>
+      <label>到<input type="date" min={range?.from ?? today} value={range?.to ?? value.to} onChange={(event) => setRange({ from: range?.from ?? value.from, to: event.currentTarget.value })}/></label></div>}
     <div class="card hero" style={{ marginTop: 0 }}><div class="hero-top"><div>
       <p class="verdict">{after && '算上试算，'}<Parts parts={shown.verdict}/></p>
       <p class="sub num">{shown.summary}</p></div>

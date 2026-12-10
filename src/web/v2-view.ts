@@ -317,9 +317,8 @@ export function trainStage(train: Data, detail: Data | undefined, today: string)
 }
 
 /** 块上的日子：没发车的写封版日，已发车的写发布日，待确认发车的写计划发布日。 */
-function blockDate(train: Data, stage: Stage) {
-  return stage === 'awaiting' ? `${day(train.release)}计划发布` : stage === 'departed' ? `${day(train.release)}发布` : `${day(train.seal)}封版`;
-}
+/** 条上每块第二行一律写封版日（两页一样；哪天发布写在班次页的日子一行）。 */
+const blockDate = (train: Data) => `${day(train.seal)}封版`;
 
 type Rows = Data[];
 /** 没封版的分组：延期、依据不完整、能上（按需求编号对 /board 的 delayed、incomplete）。 */
@@ -349,7 +348,7 @@ export function rideBar(trains: Data[], details: Record<string, Data | undefined
   return trains.map((train) => {
     const detail = details[train.train];
     const stage = trainStage(train, detail ?? {}, today);
-    const base = { train: train.train, current: train.train === current, off: stage === 'off', date: blockDate(train, stage) };
+    const base = { train: train.train, current: train.train === current, off: stage === 'off', date: blockDate(train) };
     if (stage === 'off') return { ...base, status: [{ text: '不发车' }], tip: `${train.train} 不发车` };
     if (stage === 'awaiting') return { ...base, status: [{ text: '待确认发车', tone: 'warn' }], tip: '过了计划发布日，还没人填实际发布日' };
     if (stage === 'departed') {
@@ -376,7 +375,7 @@ export function peopleBar(trains: Data[], capacity: Data, extra: Record<string, 
   const pending = new Set(capacity.pools.filter((pool: Data) => pool.pending).map((pool: Data) => pool.id));
   return trains.map((train) => {
     const stage = trainStage(train, undefined, today);
-    const base = { train: train.train, current: train.train === current, date: blockDate(train, stage) };
+    const base = { train: train.train, current: train.train === current, date: blockDate(train) };
     if (stage === 'off') return { ...base, off: true, status: [{ text: '不发车' }], tip: `${train.train} 不发车` };
     const window = capacity.windows.find((row: Data) => row.train === train.train);
     if (!window) return { ...base, off: true, status: [{ text: '看不了人力' }], tip: '以前的班没有按池的占用' };
@@ -827,16 +826,17 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const person = (id: string) => capacity.people.find((row: Data) => row.id === id);
 
   // D-95：窗口里有前一班的全量测试，测试类的池按每天剩余取最小值时不看那几天。
-  const fullTest = (capacity.trains ?? []).filter((train: Data) => train.depart !== false)
+  // 窗口里可能有几班的全量测试（按日子看的本月、自定义），都跳过。
+  const fullTests = (capacity.trains ?? []).filter((train: Data) => train.depart !== false)
     .map((train: Data) => ({ train: train.train as string, days: (train.fullTestDays ?? []).filter((date: string) => dates.includes(date)) as string[] }))
-    .find((train: Data) => train.days.length);
-  const skipped = new Set(fullTest?.days ?? []);
+    .filter((train: Data) => train.days.length) as { train: string; days: string[] }[];
+  const skipped = new Set(fullTests.flatMap((train) => train.days));
   const counted = (category: string) => dates.map((date, i) => ({ date, i })).filter(({ date }) => category !== '测试' || !skipped.has(date)).map(({ i }) => i);
   const lowest = (values: number[], category: string) => { const at = counted(category); return at.length ? round(Math.min(...at.map((i) => values[i]))) : 0; };
   const minimum = (pool: Data) => lowest(series(pool.id), pool.category);
   const sum = (ids: string[], key: 'remaining' | 'capacity') => days.map((row) => round(ids.reduce((n, id) => n + (row.pools[id]?.[key] ?? 0), 0)));
   const categoryMinimum = (category: string) => lowest(sum(pools.filter((pool) => pool.category === category).map((pool) => pool.id), 'remaining'), category);
-  const skipTip = fullTest ? `不算 ${daySpan(fullTest.days[0], fullTest.days.at(-1))}的全量测试` : '';
+  const skipTip = fullTests.length ? `不算 ${fullTests.map((train) => daySpan(train.days[0], train.days.at(-1))).join('、')}的全量测试` : '';
 
   // 池的顺序：有超载或还剩 0 的排这一类最前，其余按池管理里的顺序。
   const tight = (pool: Data) => spans.some((span) => span.pool === pool.id) || minimum(pool) <= 0;
@@ -867,7 +867,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       .map((pool) => ({ name: `其中${pool.name}`, values: series(pool.id), full: Math.max(0, ...sum([pool.id], 'capacity')) }));
     return [row, ...under].map((line) => ({ ...line, tail: `满额 ${people(line.full)} 人` }));
   });
-  const chartNote = fullTest ? `${daySpan(fullTest.days[0], fullTest.days.at(-1))}是 ${fullTest.train} 的全量测试，测试全员在测。` : '';
+  const chartNote = fullTests.map((train) => `${daySpan(train.days[0], train.days.at(-1))}是 ${train.train} 的全量测试，测试全员在测。`).join('');
 
   const table = categories.map((category) => {
     const total = capacity.categories[category] ?? {};
