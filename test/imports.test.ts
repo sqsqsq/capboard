@@ -294,8 +294,14 @@ test('E-22 第二版导入不修改已有需求的状态、开工日期和承诺
 });
 
 test('E-25 / E-26 第二版老需求校验和在制需求承接转换', async (t) => {
-  const { upload, store } = await fixture(t);
-  await upload(d1, 0);
+  const { upload, store, root } = await fixture(t);
+  assert.equal((await upload(d1, 0)).status, 200);
+  async function capacity() {
+    const response = await fetch(`${root}/capacity?from=2027-03-04&to=2027-03-04`);
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const before = await capacity();
   const changed = await changeWorkbook((book) => {
     const sheet = book.getWorksheet('事务')!;
     for (const [i, name] of ['旧事务E', '老需求F', '非法老工作'].entries()) {
@@ -315,6 +321,7 @@ test('E-25 / E-26 第二版老需求校验和在制需求承接转换', async (t
     }
   });
   const result = await upload(changed, 38, versionManager);
+  assert.equal(result.status, 200);
   assert.equal(result.body.counts.事务.added, 2);
   assert.equal(result.body.counts.事务.skipped, 1);
   const writes = (await store.listEntries({ afterSeq: 38 })).filter((row) => row.kind === 'item.create');
@@ -324,6 +331,20 @@ test('E-25 / E-26 第二版老需求校验和在制需求承接转换', async (t
     [['测试', '2027-03-05'], ['配合测试', undefined]]);
   const march = result.body.impact.trains.find((row: { train: string }) => row.train === '27.03');
   assert.deepEqual([march.dev.remaining, march.test.remaining], [[24, 18], [21, 18]]);
+  const pools = new Map<string, [number, number]>(march.pools.map((row: { name: string; remaining: [number, number] }) => [row.name, row.remaining]));
+  assert.deepEqual([
+    pools.get('开发甲组'), pools.get('开发（待确认）'), pools.get('测试'), pools.get('测试（待确认）'),
+  ], [[24, 20], [0, -2], [21, 20], [0, -2]]);
+
+  const after = await capacity();
+  const poolId = (name: string) => after.pools.find((pool: { name: string }) => pool.name === name).id;
+  const dev = poolId('开发甲组');
+  const testing = poolId('测试');
+  assert.deepEqual([before.days[0].date, after.days[0].date], ['2027-03-04', '2027-03-04']);
+  assert.deepEqual([before.days[0].pools[dev].remaining, after.days[0].pools[dev].remaining], [0, -1]);
+  assert.equal(before.days[0].pools[testing].remaining, after.days[0].pools[testing].remaining);
+  const april = (view: typeof before) => view.windows.find((row: { train: string }) => row.train === '27.04');
+  assert.deepEqual(april(before), april(after));
 });
 
 test('10.15 / S-01 / S-03 / S-04 计算与 Excel 原生重算的 AC、AD、AE、AF 一致', async () => {

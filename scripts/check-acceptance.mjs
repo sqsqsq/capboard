@@ -49,6 +49,6 @@ for (const [id, expected] of effective) {
   console.log(`${id}  ${evidence}\n  说明书预期 ${expected}\n  测试 ${tests.map(({ name }) => name).join(' ｜ ') || '—'}`);
 }
 console.log(`第二版有效用例 ${effective.length} 条，缺自动化关联 ${missing} 条，按说明书保留的取消用例 ${cancelled.size} 条。`);
-console.log('自动化关联使用测试名称中的用例编号。E-26 的原文仍列第一版当天阶段，验算采用第二版 6.4、7.3 节及修订后的 E-02。');
+console.log('自动化关联使用测试名称中的用例编号。');
 console.log(`自动化测试整体${run.status === 0 ? '通过' : '失败'}，通过 ${run.stdout.match(/^# pass (\d+)$/m)?.[1] ?? '未知'} 个测试。`);
 if (run.status !== 0 || missing) process.exitCode = 1;
