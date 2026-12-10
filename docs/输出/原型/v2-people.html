@@ -267,7 +267,7 @@ function strips(rows, n) {
       let c = 1;
       for (const [from, n, what, cut] of bars) {
         if (from > c) t += `<span style="grid-column:${c + 1} / span ${from - c}"></span>`;
-        t += `<span class="b${cut ? ' cut' : ''}" style="grid-column:${from + 1} / span ${n}" data-tip="${name} · ${what}" role="button" tabindex="0" aria-label="${name} · ${what}，点开看来源">${what}</span>`;
+        t += `<span class="b${cut ? ' cut' : ''}" style="grid-column:${from + 1} / span ${n}" data-tip="${name} · ${what}">${what}</span>`;
         c = from + n;
       }
       if (c <= n) t += `<span style="grid-column:${c + 1} / span ${n + 1 - c}"></span>`;
@@ -284,9 +284,10 @@ function detail(p) {
   const axs = '<span></span>' + ax.map((d, i) => `<span class="ax${i === n - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
   const left = '<span class="lab">每天还剩</span>' + p.left.map((v) => v == null ? '<span></span>' : `<span class="rv${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}">${fmt(v)}</span>`).join('') + '<span></span>';
   const sum = `已占 ${used} / 共 ${total} · ${used > total ? `超 ${+(used - total).toFixed(1)}` : `空 ${total - used}`} 人天`;
-  // 整根的入口是上方这个文字按钮（D-162）；条本身点“空着”也打开整根，但不进 Tab 顺序
+  // 整根的入口是上方这个文字按钮，时间条每个占用段也能点（D-162）。原型只展示版式：这两处不当按钮、不进 Tab 顺序，悬停有手形和提示；
+  // 实页上它们是按钮，名称“已占 Y / 共 X · 空 N 人天，点开看来源”，点开焦点进来源抽屉；条底留白是不领焦点的鼠标区域；请假段只能悬停
   return `<div class="pd-head"><div class="num" style="font-size:14px">${p.change}</div>
-      <div><div class="muted">这段日子的人力，被谁占着 · <span class="srcbtn num" role="button" tabindex="0" aria-label="${sum}，点开看来源">${sum}</span></div><div class="cap" style="margin-top:8px" data-tip="${sum}">${cap}</div><div class="legend">${lg}</div></div></div>
+      <div><div class="muted">这段日子的人力，被谁占着 · <span class="srcbtn num" data-tip="${sum}，点开看来源">${sum}</span></div><div class="cap" style="margin-top:8px" data-tip="${sum}">${cap}</div><div class="legend">${lg}</div></div></div>
     <div class="days tlx num" style="--n:${n}">${axs}${strips(p.rows, n)}${left}</div>
     ${p.note ? `<div class="pnote num">${p.note}</div>` : ''}
     ${p.intent ? `<div class="intent num"><span class="it">需求 C 意向</span>${p.intent}</div>` : ''}`;
