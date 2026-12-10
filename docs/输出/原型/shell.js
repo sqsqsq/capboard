@@ -217,10 +217,14 @@ function toast(html) {
     document.dispatchEvent(new CustomEvent('tbar', { detail: b.dataset.t }));
   }
 
-  // 打开时直接停在选中那班：它在从左数第 2 块，不播动画
+  // 打开时不播动画：上一页记下的位置（sessionStorage）里看得全选中那班，就停在那里，两页的条不跳；
+  // 看不全（或没记过），让它在从左数第 2 块。离开页面时记下位置
   mark(sel);
   frame.style.transform = `translateX(${sel.offsetLeft}px)`;
-  sc.scrollLeft = Math.max(0, pos(sel) - STEP);
+  const at = sessionStorage.getItem('tbar-at');
+  const fits = (s) => pos(sel) >= s && pos(sel) + sel.offsetWidth <= s + span();
+  sc.scrollLeft = at !== null && fits(+at) ? +at : Math.max(0, pos(sel) - STEP);
+  addEventListener('pagehide', () => sessionStorage.setItem('tbar-at', Math.round(sc.scrollLeft)));
   edges();
   sc.addEventListener('scroll', edges, { passive: true });
   addEventListener('resize', edges);
