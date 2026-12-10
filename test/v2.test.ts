@@ -17,6 +17,9 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { migrateV1 } from '../src/server/ops/migrate-v1.ts';
+import { dailyTasks } from '../src/server/daily-tasks.ts';
+import { createNotifier } from '../src/server/providers.ts';
+import { createViewReader } from '../src/server/views.ts';
 import { readWorkbook } from '../src/io/read-xlsx.ts';
 import { config, d1Entries, extraEntry } from './support/d1.ts';
 
@@ -46,7 +49,7 @@ async function instance(t: TestContext, demo = true, initialDate = '2027-03-04')
     return fetch(url + (preview ? '/imports?dryRun=true' : '/imports'), { method: 'POST', body: form,
       headers: user ? { 'X-Capboard-User': encodeURIComponent(user) } : {} });
   }
-  return { call, upload, store, onDate: (date: string) => { today = date; } };
+  return { call, upload, store, clock, onDate: (date: string) => { today = date; } };
 }
 
 const manager = '开发经理乙';
@@ -515,6 +518,125 @@ test('X-09① 已接纳的需求按原池重新试算，只去掉本次承接的
   assert.deepEqual([result.assignments[0].from, result.finish, result.train], ['2027-03-04', '2027-03-15', '27.03']);
   assert.ok(result.reasons.includes('依赖账号接口的就绪日期未定'));
   assert.equal(await store.currentVersion(), 75);
+});
+
+test('X-09②③ 依赖改晚只移动本需求，重新接纳时释放旧占用', async (t) => {
+  const { call } = await instance(t);
+  assert.equal((await call('/items/SW-0006/accept', 'POST', acceptance, manager)).status, 200);
+  const change = await call('/items/SW-0006', 'PATCH', { baseVersion: 74, dependency: '账号接口', dependencyReady: '2027-03-08' }, '产品甲');
+  const impact = (await change.json()).impact;
+  assert.equal(change.status, 200);
+  assert.deepEqual(impact.newDelays, ['SW-0006']);
+  assert.deepEqual(impact.newOverloads.filter((row: any) => row.pool === 'P-002').map((row: any) => [row.date, row.shortage]),
+    [['2027-03-16', 1], ['2027-03-17', 1]]);
+  const trial = (await (await call('/trials', 'POST', { itemId: 'SW-0006', assignments: acceptance.assignments })).json()).result;
+  assert.deepEqual([trial.assignments[0].from, trial.assignments[1].from, trial.finish, trial.train], ['2027-03-08', '2027-03-19', '2027-03-23', '27.04']);
+  const reaccept = await call('/items/SW-0006/accept', 'POST', { ...acceptance, baseVersion: 75, committedTrain: '27.04', reason: '依赖已更新' }, manager);
+  assert.equal(reaccept.status, 200);
+  const after = (await (await call('/items/SW-0006')).json()).item;
+  assert.deepEqual([after.firstCommit.train, after.committedTrain, after.assignments[0].planned.from, after.assignments[0].forecast.from],
+    ['27.03', '27.04', '2027-03-04', '2027-03-08']);
+});
+
+test('V-13 前置超期先只占今天，实际晚完成后推后续并保留三套日期', async (t) => {
+  const { call, onDate } = await instance(t);
+  const created = await call('/items', 'POST', { baseVersion: 73, name: '前置晚完成算例', totalPersonDays: 14 }, '产品甲');
+  const id = (await created.json()).item.id;
+  const accepted = await call(`/items/${id}/accept`, 'POST', { baseVersion: 74, committedTrain: '27.03', reason: '端云排期', assignments: [
+    { key: 'front', phase: '开发', pool: 'P-001', people: 2, personDays: 6, confirmed: true },
+    { key: 'cloud', phase: '开发', pool: 'P-006', people: 2, personDays: 4, confirmed: true },
+    { key: 'joint', phase: '开发', pool: 'P-001', people: 1, personDays: 1, predecessors: ['front', 'cloud'], confirmed: true },
+    { key: 'foretest', phase: '测试', pool: 'P-002', people: 1, personDays: 2, confirmed: true },
+    { key: 'cloudtest', phase: '测试', pool: 'P-008', people: 1, personDays: 1, side: '云侧', predecessors: ['cloud'], confirmed: true },
+  ] }, manager);
+  assert.equal(accepted.status, 200);
+  assert.equal((await call(`/assignments/${id}-2/start`, 'POST', { baseVersion: 75 }, manager)).status, 200);
+  onDate('2027-03-08');
+  const current = async () => (await (await call(`/items/${id}`)).json()).item;
+  const before = await current();
+  assert.deepEqual([before.assignments[1].forecast.overdue, before.assignments[1].forecast.days, before.assignments[2].forecast.from,
+    before.assignments[4].forecast.from, before.train], [true, ['2027-03-08'], '2027-03-09', '2027-03-09', '27.03']);
+  assert.equal((await call(`/assignments/${id}-1/finish`, 'POST', { baseVersion: 76, actualStart: '2027-03-04', actualFinish: '2027-03-08' }, manager)).status, 200);
+  onDate('2027-03-09');
+  assert.equal((await call(`/assignments/${id}-2/finish`, 'POST', { baseVersion: 77, actualFinish: '2027-03-09' }, '组长乙')).status, 200);
+  const after = await current();
+  assert.deepEqual([after.assignments[1].planned.to, after.assignments[1].actualFinish, after.assignments[2].forecast.from,
+    after.assignments[3].forecast.from, after.assignments[4].forecast.from, after.train, after.delayed],
+    ['2027-03-05', '2027-03-09', '2027-03-10', '2027-03-11', '2027-03-10', '27.04', true]);
+});
+
+test('E-25 老工作直接登记；启动补跑按承接通知且当天不重复', async (t) => {
+  const { call, onDate, clock, store } = await instance(t);
+  const input = { baseVersion: 73, type: '需求', name: '双月版本老工作', totalPersonDays: 5, legacy: true, committedTrain: '双月版本',
+    startDate: '2027-03-04', status: '进行中', assignments: [{ phase: '开发', pool: 'P-001', people: 1, personDays: 5, named: ['姓名:开发 7'] }] };
+  assert.equal((await call('/items', 'POST', { ...input, type: '专项' }, manager)).status, 422);
+  assert.equal((await call('/items', 'POST', input, '测试组长甲')).status, 403);
+  const created = await call('/items', 'POST', input, '开发组长甲');
+  const reply = await created.json();
+  assert.equal(created.status, 200, JSON.stringify(reply.error));
+  const item = (await (await call(`/items/${reply.item.id}`)).json()).item;
+  assert.deepEqual([item.assignments[0].actualStart, item.committedTrain, item.train, item.delayed], ['2027-03-04', '双月版本', undefined, false]);
+  onDate('2027-03-15');
+  let last = '';
+  const run = dailyTasks(clock, createViewReader(store, config, clock), createNotifier(store, clock), () => {}, () => last, (date) => { last = date; });
+  await run(true);
+  await run(true);
+  const reminders = (await store.listNotifications('姓名:开发 7')).filter(({ kind, title }) => kind === 'overdue' && title.includes(input.name));
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0].body, /请点完成，或改剩余天数$/);
+});
+
+test('A-05 / X-03 / X-10 开始日期锁定，可更正和重冻；更新与原预计一致时无影响', async (t) => {
+  const { call, onDate, store } = await instance(t);
+  assert.equal((await call('/items/SW-0006/accept', 'POST', acceptance, manager)).status, 200);
+  onDate('2027-03-05');
+  const zero = await call('/assignments/SW-0003-1/remaining', 'POST', { baseVersion: 74, remaining: 0, remainingAsOf: '2027-03-05' }, '开发 5');
+  assert.equal(zero.status, 200);
+  assert.deepEqual((await zero.json()).impact.trains, []);
+  assert.equal((await call('/assignments/SW-0006-1/start', 'POST', { baseVersion: 75, actualStart: '2027-03-04' }, manager)).status, 200);
+  onDate('2027-03-08');
+  assert.equal((await call('/assignments/SW-0006-1/start', 'POST', { baseVersion: 76, actualStart: '2027-03-05' }, manager)).status, 422);
+  assert.equal((await call('/corrections', 'POST', { baseVersion: 76, date: '2027-03-04', target: { type: 'assignment', id: 'SW-0006-1' },
+    fields: { actualStart: '2027-03-05' }, reason: '更正录入日期' }, manager)).status, 200);
+  await call('/capacity');
+  assert.equal((await store.readFrozen('2027-03-04'))?.correctedBy, 77);
+  onDate('2027-03-10');
+  const same = await call('/assignments/SW-0001-1/remaining', 'POST', { baseVersion: 77, remaining: 6, remainingAsOf: '2027-03-10' }, '开发 1');
+  assert.equal(same.status, 200);
+  assert.deepEqual((await same.json()).impact.trains, []);
+});
+
+test('7.9 / C-12 已取消接口返回 404，标不发车预览先列出承诺阻挡', async (t) => {
+  const { call } = await instance(t);
+  assert.equal((await call('/people-view')).status, 404);
+  assert.equal((await call('/items')).status, 404);
+  for (const path of ['remaining', 'acceptance', 'status']) assert.equal((await call(`/items/SW-0003/${path}`, 'POST', { baseVersion: 73 }, manager)).status, 404);
+  const input = { baseVersion: 73, depart: '否', reason: '检查不发车' };
+  const preview = await call('/calendar/trains/27.03?preview=true', 'PUT', input, manager);
+  assert.equal(preview.status, 200);
+  assert.ok((await preview.json()).blockers.some(({ id }: { id: string }) => id === 'SW-0003'));
+  assert.equal((await call('/calendar/trains/27.03', 'PUT', input, manager)).status, 422);
+});
+
+test('5.17 / K-01 / K-07 统计三层人力、实际来源、负载率和班次叠加', async (t) => {
+  const { call } = await instance(t);
+  const load = (await (await call('/capacity/load?from=2027-03-04&to=2027-03-15')).json()).pools.find((row: any) => row.id === 'P-007');
+  assert.deepEqual([load.load, load.soon, load.overloadDays], [0.625, true, ['2027-03-04', '2027-03-05', '2027-03-08', '2027-03-09']]);
+  const first = await (await call('/capacity?train=27.03&level=person')).json();
+  const total = Object.values(first.categories).reduce<number[]>((result, row: any) => [result[0] + row.capacity, result[1] + row.occupied, result[2] + row.remaining], [0, 0, 0]);
+  assert.deepEqual(total, [168, 48, 120]);
+  assert.ok(first.days[0].sources['P-007'].find(({ id }: { id: string }) => id === 'SW-0009-1'));
+  assert.ok(first.days[0].persons['姓名:开发 5'].occ.some(({ src }: { src: string }) => src === 'SW-0003-1'));
+  const board = (await (await call('/board')).json()).items;
+  assert.ok(board.find((row: any) => row.id === 'SW-0009').overloaded);
+  const forecast = await call('/trials/saved', 'POST', { ...acceptance, itemId: 'SW-0006' }, '产品甲');
+  assert.equal(forecast.status, 200);
+  const trains = (await (await call('/overview?overlay=true')).json()).trains;
+  const march = trains.find((row: any) => row.train === '27.03');
+  assert.deepEqual([march.capacity.dev.people, march.hypothetical.dev.people], [7.4, 4.4]);
+  const base = march.capacity.pools.find((row: any) => row.id === 'P-001');
+  const overlay = march.hypothetical.pools.find((row: any) => row.id === 'P-001');
+  assert.deepEqual([base.capacity, base.occupied, base.remaining, overlay.remaining], [64, 37, 27, 3]);
 });
 
 test('C-10 / C-09 起排日和不发车班次适用于第二版的成组试算', async (t) => {

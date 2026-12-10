@@ -460,7 +460,8 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
   if (resource === 'assignments' && method === 'POST' && id && operation && ['start', 'finish', 'remaining', 'actual'].includes(operation) && !force) {
     return execute(ctx, id, operation);
   }
-  if (resource !== 'items' || !ctx.view.pooled) return undefined;
+  if (resource !== 'items') return undefined;
+  if (!ctx.view.pooled && ctx.view.state.people.size) return undefined;
   if (method === 'GET' && !id || method === 'POST' && ['status', 'remaining', 'acceptance'].includes(operation)) return missing('接口不存在');
   const mutation = method === 'POST' && (!id || ['accept', 'assignments', 'reject', 'track', 'cancel', 'close', 'resubmit', 'recommit'].includes(operation))
     || method === 'PATCH' && id && !operation;
@@ -478,13 +479,27 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
         const item = nextItem(view, actor, body);
         item.withTrain = item.type === '需求';
         if (legacy) {
-          item.withTrain = bodyWithTrain(body.withTrain, item.withTrain);
-          const planned = evaluate(view, item, parseRows(view, item, body), body);
-          if (!planned.result.feasible) invalid(planned.result.problems[0]?.message ?? '承接排不下', { trial: planned.result });
-          item.assignments = planned.assignments;
-          if (!item.assignments.length) invalid('录老工作至少要有一条承接');
-          item.committedTrain = commitment(view, item, body, true);
-          item.decision = '已接纳';
+          if (item.type !== '需求' || body.committedTrain !== '双月版本') invalid('录老工作的类型须为需求，承诺班次须为双月版本');
+          const status = body.status ?? '已接纳';
+          if (!['已接纳', '进行中', '已完成', '已取消'].includes(String(status))) invalid('双月版本只给已接纳、进行中、已完成、已取消的需求用');
+          const start = dateValue(body.startDate, '开工日期');
+          if (!start) return invalid('录老工作须填开工日期');
+          if (status === '进行中' && start > view.today) invalid('实际开始日不能晚于今天');
+          const { parsed } = parseRows(view, item, body);
+          if (!parsed.length || parsed.some((row) => !row.poolId || !row.people
+            || (row.phase === '配合测试' ? !row.follows?.length : !row.personDays))) invalid('录老工作须填完整的承接');
+          const rows = parsed.map((row) => ({ ...row, confirmed: status !== '已取消', trialStart: start,
+            actualStart: status === '进行中' && ['设计', '开发'].includes(row.phase) ? start : undefined,
+            finished: status === '已完成' || undefined }));
+          item.assignments = [...rows, ...autoSupport(rows, [], item)];
+          item.decision = status === '已取消' ? '已取消' : '已接纳';
+          item.closed = status === '已完成' || undefined;
+          item.committedTrain = '双月版本';
+          const forecasts = forecastsFor(item, view.calendar, view.calendar.workdays.range.from);
+          for (const row of item.assignments) {
+            const forecast = forecasts.get(row.id);
+            if (forecast?.from && forecast.planEnd) row.planned = { from: forecast.from, to: forecast.planEnd };
+          }
         }
         const { status, id, ...fields } = item;
         return itemChange(item, [{ kind: 'item.create', target: itemTarget(id), payload: fieldChanges({}, fields), reason: reasonText(body) }]);
@@ -581,6 +596,8 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
       } else if (operation === 'finish') {
         if (row.actualFinish || forecast?.finished) invalid('实际完成日点过以后不能再改；录错了请管理员更正');
         const end = draftDate(body, 'actualFinish', view.today, '完成日期');
+        const suppliedStart = dateValue(body.actualStart, '开始日期');
+        if (row.actualStart && suppliedStart && suppliedStart !== row.actualStart) invalid('实际开始日点过以后不能再改；录错了请管理员更正');
         const start = row.actualStart ?? draftDate(body, 'actualStart', view.today, '开始日期');
         if (end < start) invalid('完成日期不能早于开始日期');
         fields.actualStart = start;
@@ -609,7 +626,11 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
       const updated = { ...row, ...fields };
       const next = { ...item, assignments: item.assignments!.map((entry) => entry.id === id ? updated : entry) };
       const train = itemSummary(next, forecastsFor(next, view.calendar, view.today), undefined, missedCandidate(view.calendar, view.state.boarding.get(item.id))).train;
-      const reason = reasonText(body, operation === 'remaining' && train !== view.pooled?.items.get(item.id)?.train);
+      const previousTrain = view.pooled?.items.get(item.id)?.train;
+      if (operation === 'remaining' && train !== previousTrain && !reasonText(body)) {
+        invalid(`${item.name} 的预计班次会从 ${previousTrain ?? '未定'} 变成 ${train ?? '未定'}，请填原因`);
+      }
+      const reason = reasonText(body);
       const payload = fieldChanges({ ...row }, fields);
       const drafts: Draft[] = Object.keys(payload).length ? [{ kind: `assign.${operation}` as Draft['kind'], target, payload, reason }] : [];
       return { drafts, result: { assignment: updated } };

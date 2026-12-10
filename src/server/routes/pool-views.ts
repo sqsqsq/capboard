@@ -57,8 +57,15 @@ export function boardItem(view: View, item: Item) {
   const { status, assignmentSeq, ...body } = item;
   const rows = (item.assignments ?? []).filter((row) => row.confirmed || row.phase !== '配合测试'
     || row.follows?.some((id) => !view.pooled?.forecasts.get(item.id)?.get(id)?.finished));
+  const overloaded = rows.some((row) => row.poolId && view.pooled?.forecasts.get(item.id)?.get(row.id)?.days.some((date) => {
+    const entry = view.pooled?.daily.get(date);
+    return (entry?.pools[row.poolId!]?.rem ?? 0) < 0 || row.named?.some((id) => {
+      const member = entry?.persons[id];
+      return !!member && member.occ.filter((use) => use.poolId === row.poolId).reduce((sum, use) => sum + use.pct, 0) > (member.poolId === row.poolId ? member.cap : 0);
+    });
+  }));
   return { ...body, ...summary, totalPersonDays: fraction(item.totalPersonDays ?? 0),
-    assignments: rows.map((row) => assignmentView(view, row)), firstCommit,
+    assignments: rows.map((row) => assignmentView(view, row)), firstCommit, overloaded,
     fromImport: firstCommit?.importId != null };
 }
 
@@ -102,7 +109,7 @@ export async function poolViewsRoute(ctx: RequestContext) {
       || kind === 'queue.reorder' && Array.isArray(payload.ids) && payload.ids.includes(id));
     return { item: boardItem(view, record), history };
   }
-  if (view.pooled && resource === 'people-view') return missing('接口不存在');
+  if ((view.pooled || !view.state.people.size && !view.state.version) && resource === 'people-view') return missing('接口不存在');
   if (view.pooled && resource === 'overview' && !id) {
     const overlay = url.searchParams.get('overlay') === 'true' ? savedOverlay(view) : undefined;
     const byTrain = new Map(view.pooled.windows.map((row) => [row.train, row]));
@@ -133,30 +140,34 @@ export async function poolViewsRoute(ctx: RequestContext) {
   if (id === 'load' && !operation) {
     const requested = Number(url.searchParams.get('days') ?? 10);
     if (!Number.isSafeInteger(requested) || requested < 1) return badRequest('days 须为正整数');
-    const last = wd.between(view.today, wd.range.to).slice(0, requested).at(-1);
+    const from = dateValue(url.searchParams.get('from'), '起始日') ?? view.today;
+    const last = dateValue(url.searchParams.get('to'), '结束日') ?? wd.between(from, wd.range.to).slice(0, requested).at(-1);
+    if (last && last < from) return badRequest('起始日不能晚于结束日');
     const nextTen = wd.between(view.today, wd.range.to).slice(0, 10).at(-1);
-    const rows = [...capacity.daily].filter(([date]) => date >= view.today && last && date <= last);
-    const incidents = last ? overloads(capacity, view.state, view.today, last) : [];
+    const rows = [...capacity.daily].filter(([date]) => date >= from && last && date <= last);
+    const incidents = last ? overloads(capacity, view.state, from, last) : [];
+    const upcoming = nextTen ? overloads(current, view.state, view.today, nextTen) : [];
     const personLoads = people.filter((person) => pools.some((pool) => pool.id === person.poolId && pool.source === '按成员')).map((person) => {
       const totals = rows.reduce((sum, [, day]) => ({ capacity: sum.capacity + (day.persons[person.id]?.cap ?? 0),
         occupied: sum.occupied + (day.persons[person.id]?.occ.reduce((total, entry) => total + entry.pct, 0) ?? 0) }), { capacity: 0, occupied: 0 });
       const affected = incidents.filter((row) => row.person === person.id);
       return { id: person.id, name: person.name, pool: person.poolId, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
-        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: !!nextTen && affected.some(({ date }) => date <= nextTen) };
+        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ person: id }) => id === person.id) };
     });
     return { people: personLoads, pools: pools.map((pool) => {
       const totals = rows.reduce((sum, [, day]) => ({ capacity: sum.capacity + (day.pools[pool.id]?.cap ?? 0),
         occupied: sum.occupied + (day.pools[pool.id]?.occ ?? 0) }), { capacity: 0, occupied: 0 });
       const affected = incidents.filter((row) => row.pool === pool.id);
       return { id: pool.id, name: pool.name, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
-        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: !!nextTen && affected.some(({ date }) => date <= nextTen) };
+        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ pool: id }) => id === pool.id) };
     }), overloads: incidents };
   }
   if (id) return undefined;
   const train = url.searchParams.get('train');
   const window = train ? capacity.windows.find((row) => row.train === train) : capacity.windows[0];
-  const from = dateValue(url.searchParams.get('from'), '起始日') ?? window?.days[0] ?? view.today;
-  const to = dateValue(url.searchParams.get('to'), '结束日') ?? window?.days.at(-1) ?? wd.between(from, wd.range.to).slice(0, 20).at(-1) ?? from;
+  const history = url.searchParams.get('window') === 'history' ? wd.days.filter((day) => day < view.today).slice(-60) : [];
+  const from = dateValue(url.searchParams.get('from'), '起始日') ?? history[0] ?? window?.days[0] ?? view.today;
+  const to = dateValue(url.searchParams.get('to'), '结束日') ?? history.at(-1) ?? window?.days.at(-1) ?? wd.between(from, wd.range.to).slice(0, 20).at(-1) ?? from;
   if (from > to) return badRequest('起始日不能晚于结束日');
   const level = url.searchParams.get('level') ?? 'team';
   if (!['team', 'pool', 'person'].includes(level)) return badRequest('level 须为 team、pool 或 person');
@@ -164,11 +175,11 @@ export async function poolViewsRoute(ctx: RequestContext) {
   const days = [...capacity.daily].filter(([date]) => date >= from && date <= to).map(([date, values]) => {
     const totals = Object.values(values.pools).reduce((total, row) => ({ capacity: total.capacity + row.cap,
       occupied: total.occupied + row.occ, remaining: total.remaining + row.rem }), { capacity: 0, occupied: 0, remaining: 0 });
-    return { date, capacity: fraction(totals.capacity), occupied: fraction(totals.occupied), remaining: fraction(totals.remaining),
+    return { date, capacity: fraction(totals.capacity), occupied: fraction(totals.occupied), remaining: fraction(totals.remaining), sources: values.sources,
       pools: Object.fromEntries(Object.entries(values.pools).map(([pool, row]) => [pool,
         { capacity: fraction(row.cap), occupied: fraction(row.occ), remaining: fraction(row.rem), overdue: row.overdue }])),
       persons: level !== 'person' ? undefined : Object.fromEntries(Object.entries(values.persons).map(([id, row]) => [id,
-        { cap: row.cap, occupied: row.occ.reduce((sum, source) => sum + source.pct, 0), occ: row.occ }])),
+        { cap: row.cap, poolId: row.poolId, unavailable: row.unavailable, occupied: row.occ.reduce((sum, source) => sum + source.pct, 0), occ: row.occ }])),
     };
   });
   const capacityWindows = capacity.windows.map((window) => ({ ...window,
@@ -177,6 +188,19 @@ export async function poolViewsRoute(ctx: RequestContext) {
     pools: Object.fromEntries(Object.entries(window.pools).map(([pool, row]) => [pool,
       { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people) }])),
   }));
-  return { from, to, level, days, pools, people, overloads: incidents, windows: capacityWindows, freeSoon: current.freeSoon,
+  const aggregate = (ids: string[]) => {
+    const parts = days.map((day) => {
+      const rows = ids.flatMap((id) => day.pools[id] ? [day.pools[id]] : []);
+      return rows.reduce((sum, row) => ({ capacity: sum.capacity + Math.round(row.capacity * 100), occupied: sum.occupied + Math.round(row.occupied * 100) }),
+        { capacity: 0, occupied: 0 });
+    });
+    const capacity = parts.reduce((sum, row) => sum + row.capacity, 0);
+    const occupied = parts.reduce((sum, row) => sum + row.occupied, 0);
+    return { capacity: fraction(capacity), occupied: fraction(occupied), remaining: fraction(capacity - occupied),
+      minimum: parts.length ? fraction(Math.min(...parts.map((row) => row.capacity - row.occupied))) : null };
+  };
+  const categories = Object.fromEntries(['SE', '开发', '测试'].map((category) => [category, aggregate(pools.filter((pool) => pool.category === category).map((pool) => pool.id))]));
+  const poolTotals = Object.fromEntries(pools.map(({ id }) => [id, aggregate([id])]));
+  return { from, to, level, days, pools, people, overloads: incidents, windows: capacityWindows, freeSoon: current.freeSoon, categories, poolTotals,
     trains: departingTrains(view.calendar), shared: capacity.shared, trialOccupations: overlay?.trials };
 }

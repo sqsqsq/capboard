@@ -36,7 +36,7 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
   }
   const reason = entries.find((entry) => entry.reason)?.reason ?? batch?.reason;
   const day = `${Number(after.today.slice(5, 7))} 月 ${Number(after.today.slice(8, 10))} 日`;
-  const operation = entries.some((entry) => entry.kind === 'remaining.update') ? '更新剩余天数' : '更新了数据';
+  const operation = entries.some((entry) => entry.kind === 'remaining.update' || entry.kind === 'assign.remaining') ? '更新剩余天数' : '更新了数据';
   const context = reason ? `（${actor.name} ${day}${operation}，原因：${reason}）` : '';
   for (const entry of entries) {
     const old = before.state.items.get(entry.target.id)?.value;
@@ -73,8 +73,9 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
         `${actor.name}改了退回的${item.name}，请决定是否改回排队`, link);
     }
     if (entry.kind === 'train.boarding') {
-      if (entry.payload.boardedTrain) add(proposer, 'boarded', `${item.name}已上 ${entry.payload.boardedTrain}`, link);
-      else add(proposer, 'not-boarded', `${item.name}没赶上 ${entry.payload.train}，下一候选 ${entry.payload.nextTrain ?? '超出日历范围'}`, link);
+      const listeners = after.pooled ? [...proposer, ...to.versions] : proposer;
+      if (entry.payload.boardedTrain) add(listeners, 'boarded', `${item.name}已上 ${entry.payload.boardedTrain}`, link);
+      else add(listeners, 'not-boarded', `${item.name}没赶上 ${entry.payload.train}，下一候选 ${entry.payload.nextTrain ?? '超出日历范围'}`, link);
     }
   }
   for (const change of impact.itemTrains) {
@@ -93,7 +94,7 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     const recipients = pool ? owner && to.people.some(({ id }) => id === owner.id) ? [owner] : to.versions
       : [...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')];
     const when = 'date' in issue ? `${issue.date} ${issue.cause}` : `${issue.from}～${issue.to} ${issue.type}`;
-    add(recipients, 'overload', `${issue.person ?? pool?.name ?? `${issue.pool}池`} ${when}${context}`, '/#people/availability');
+    add(recipients, 'overload', `${'personName' in issue ? issue.personName ?? issue.person ?? pool?.name ?? issue.pool : issue.person ?? `${issue.pool}池`} ${when}${context}`, '/#people/availability');
   }
   if (after.pooled) for (const { value: item } of after.state.items.values()) {
     if (after.pooled.items.get(item.id)?.status === '待上车' && before.pooled?.items.get(item.id)?.status !== '待上车') {

@@ -454,3 +454,9 @@ tr[data-open]:hover, tr[data-open]:focus-within { background: #fafaf8; }
 .v2-assignment-form { border: 1px solid rgba(127, 127, 127, .35); padding: .75rem; margin: .75rem 0; min-width: 0; }
 .v2-assignment-form legend { font-weight: 600; padding: 0 .4rem; }
 .v2-assignment-form select[multiple] { min-height: 4rem; }
+.v2-zero { color: #9a5c08; }
+.v2-grid { overflow-x: auto; }
+.v2-grid th, .v2-grid td { min-width: 3em; white-space: nowrap; }
+.v2-cell-line { display: block; }
+.v2-intent { display: inline-block; color: #536071; border: 1px dashed #8290a2; border-radius: .3rem; padding: .12rem .4rem; }
+.v2-marks { display: flex; flex-wrap: wrap; gap: .25rem; }

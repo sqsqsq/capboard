@@ -144,6 +144,8 @@ export function trialAssignments(input: {
     const row = ready[0];
     remaining.splice(remaining.indexOf(row), 1);
     const dependencies = predecessors(row, all);
+    const intent = dependencies.filter((id) => all.some((entry) => entry.id === id && !entry.confirmed));
+    if (intent.length) reasons.add(`${row.id} 的前置 ${intent.join('、')} 尚未确认，未占用试算日期`);
     if (dependencies.some((id) => problems.some((issue) => issue.id === id))) {
       problems.push({ id: row.id, message: '前置承接未排定' });
       continue;

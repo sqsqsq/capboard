@@ -28,7 +28,7 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
           const overdue = next.overdue;
           const status = overdue ? '超期' : next.late ? '晚开工' : '到了计划开始日';
           const title = `${item.name}的${row.phase}承接${status}`;
-          const body = overdue ? item.committedTrain === '双月版本' ? '尚未完成，请改剩余天数或点完成。' : '尚未完成，后续投入待重估。'
+          const body = overdue ? item.committedTrain === '双月版本' ? '尚未完成，请点完成，或改剩余天数' : '尚未完成，后续投入待重估。'
             : '请确认实际开始日。';
           try {
             await notifier.send({ to: [person], kind: overdue ? 'overdue' : 'late-start', title, body,
@@ -38,7 +38,7 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
         }
       }
     }
-    for (const [id, forecast] of view.capacity.forecasts) {
+    for (const [id, forecast] of view.pooled ? [] : view.capacity.forecasts) {
       if (!forecast.overdue) continue;
       const item = view.state.items.get(id)!.value;
       const people = [...to.versions, ...((item.testPeople ?? 0) > 0 ? to.testers : to.lead(item.group))];

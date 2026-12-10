@@ -6,8 +6,9 @@ import type { DateString, PoolCategory } from './model.ts';
 import type { Snapshot } from '../data/replay.ts';
 
 export interface FrozenCapacity {
-  persons: Record<string, { cap: number; poolId?: string; occ: { src: string; pct: number; poolId: string }[] }>;
+  persons: Record<string, { cap: number; poolId?: string; unavailable?: boolean; occ: { src: string; pct: number; poolId: string }[] }>;
   pools: Record<string, { cap: number; occ: number; rem: number; overdue: number }>;
+  sources?: Record<string, { id: string; name: string; amount: number; unassigned?: number; itemId?: string }[]>;
 }
 
 export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: DateString,
@@ -26,9 +27,10 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
   for (const pool of pools) attendance.set(pool.id, new Map(wd.days.map((date) => [date, poolCap(pool, date, people, leaves)])));
   const capacityAt = (poolId: string, date: DateString) => attendance.get(poolId)?.get(date) ?? 0;
   for (const date of wd.between(today, through)) {
-    const row: FrozenCapacity = { persons: Object.create(null), pools: Object.create(null) };
+    const row: FrozenCapacity = { persons: Object.create(null), pools: Object.create(null), sources: Object.create(null) };
     for (const person of people) {
       row.persons[person.id] = { cap: memberCap(person, date, leaves), poolId: person.poolId, occ: [] };
+      if (leaves.some((leave) => (leave.person === person.id || leave.person === person.name) && leave.from <= date && date <= leave.to)) row.persons[person.id].unavailable = true;
     }
     for (const pool of pools) {
       const cap = capacityAt(pool.id, date);
@@ -36,12 +38,14 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
     }
     daily.set(date, row);
   }
-  function occupy(date: DateString, poolId: string, amount: number, overdue = false) {
-    const pool = daily.get(date)?.pools[poolId];
+  function occupy(date: DateString, poolId: string, source: NonNullable<FrozenCapacity['sources']>[string][number], overdue = false) {
+    const day = daily.get(date);
+    const pool = day?.pools[poolId];
     if (!pool) return;
-    pool.occ += amount;
-    pool.rem -= amount;
+    pool.occ += source.amount;
+    pool.rem -= source.amount;
     if (overdue) pool.overdue += 1;
+    if (source.amount) (day!.sources![poolId] ??= []).push(source);
   }
   for (const [itemId, { value: item }] of state.items) {
     const itemForecasts = forecasts.get(itemId)!;
@@ -50,7 +54,8 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
       const forecast = itemForecasts.get(row.id);
       if (!forecast || !row.poolId) continue;
       for (const date of forecast.days) {
-        occupy(date, row.poolId, (row.people ?? 0) * row.pct, forecast.overdue);
+        occupy(date, row.poolId, { id: row.id, name: `${item.name} · ${row.phase}`, itemId,
+          amount: (row.people ?? 0) * row.pct, unassigned: ((row.people ?? 0) - (row.named?.length ?? 0)) * row.pct }, forecast.overdue);
         for (const person of row.named ?? []) daily.get(date)?.persons[person]?.occ.push({ src: row.id, pct: row.pct, poolId: row.poolId });
       }
     }
@@ -71,7 +76,7 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
       const pct = value.pct ?? 0;
       if (!person?.poolId) continue;
       for (const date of dates) {
-        occupy(date, person.poolId, pct);
+        occupy(date, person.poolId, { id: value.id, name: value.name ?? value.type, amount: pct, unassigned: 0 });
         daily.get(date)?.persons[person.id]?.occ.push({ src: value.id, pct, poolId: person.poolId });
       }
     } else if (value.poolId) {
@@ -80,7 +85,7 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
         const key = `${value.poolId}:${date}`;
         const used = value.type === '缓冲' ? Math.min(portions[index], buffer.get(key) ?? 0) : 0;
         if (used) buffer.set(key, buffer.get(key)! - used);
-        occupy(date, value.poolId!, portions[index] - used);
+        occupy(date, value.poolId!, { id: value.id, name: value.name ?? value.type, amount: portions[index] - used });
       });
     }
   }
@@ -114,7 +119,8 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
       automatic.forEach(({ id }, i) => { totals[id] = apportioned[i]; });
       for (const [id, amount] of Object.entries(totals)) {
         const portions = splitDays(amount, days.length);
-        days.forEach((date, i) => occupy(date, id, portions[i]));
+        const label = category === '测试' ? '全量测试' : '开发修问题';
+        days.forEach((date, i) => occupy(date, id, { id: `${train.train}-${label}`, name: `${train.train} ${label}`, amount: portions[i] }));
       }
       shared.push({ train: train.train, category, budget, totals, unallocated: candidates.length ? 0 : budget,
         charged: Object.values(totals).reduce((a, b) => a + b, 0) });
