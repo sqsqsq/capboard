@@ -789,3 +789,8 @@ a.row { color: inherit; text-decoration: none; }
 .pd .tlx button.b:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .drawer:focus { outline: none; }
 .pd .tlx .b.trial { background: white; border: 1px dashed var(--accent); line-height: 22px; padding: 0 4px; color: var(--accent); }
+/* 试算段按自己的宽度换写法：放不下“（试算）”（12px 字 4 个 = 48px）只写“试”，放不下“试”（12px）什么都不写（复检 4 第 2 条） */
+.pd .tlx .b.trial { container-type: inline-size; }
+.pd .tlx .b.trial .ts { display: none; }
+@container (max-width: 47.9px) { .pd .tlx .b.trial .tf { display: none; } .pd .tlx .b.trial .ts { display: inline; } }
+@container (max-width: 11.9px) { .pd .tlx .b.trial .ts { display: none; } }

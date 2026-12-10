@@ -1259,18 +1259,23 @@ const writeText = (entry: Data) =>
 
 /** 全量测试、开发修问题“来自哪一条写入”：用到的字段里那天有值的，各取最后一次设它的写入，再取最新的一条；都没设过（全用默认值）写“内置日历配置”。
  *  until 给了（今天以前）按 train.param 的 payload 算到那天结束；没给（今天起）有 GET /calendar 的班就用它逐字段的 sources，两边结果一样。 */
+/** 这条写入把字段设成了有值：null、空串、空对象 {}（设置页清空分摊写的）都算清空（复检 4 第 1 条）。两条路共用。 */
+const setsField = (entry: Data, field: string) => {
+  const value = (entry.payload?.[field] as unknown[] | undefined)?.[1];
+  return value != null && value !== '' && !(typeof value === 'object' && !Array.isArray(value) && !Object.keys(value as object).length);
+};
 function paramWrite(train: string, label: string, changes: Data[], until?: string, calendarTrain?: Data): string {
   const fields = paramFields[label];
   if (!until && calendarTrain) {
     // 字段“有值”看写入有没有设过它：日历 sources 记的最后一条写入把它清空了，就算默认；params 里代入的默认值也不算。
     const setBy = (field: string, source: Data) => { const entry = changes.find((row) => row.seq === source.seq);
-      return !entry || (entry.payload?.[field] as unknown[] | undefined)?.[1] != null; };
+      return !entry || setsField(entry, field); };
     const set = fields.map((field) => [field, calendarTrain.sources?.[field]] as const).filter(([field, source]) => source && setBy(field, source)).map(([, source]) => source) as Data[];
     return set.length ? writeText(set.reduce((a, b) => b.seq > a.seq ? b : a)) : '内置日历配置';
   }
   const latest = fields.map((field) => [...changes].reverse().find((row) => row.kind === 'train.param' && row.target?.id === train
     && (!until || String(row.at).slice(0, 10) <= until) && Object.hasOwn(row.payload ?? {}, field)))
-    .filter((row, i) => row && (row.payload[fields[i]] as unknown[])?.[1] != null) as Data[];
+    .filter((row, i) => row && setsField(row, fields[i])) as Data[];
   return latest.length ? writeText(latest.reduce((a, b) => b.seq > a.seq ? b : a)) : '内置日历配置';
 }
 
@@ -1308,4 +1313,14 @@ export function identityGroups(list: Data[], query: string) {
 export function boardOrder(a: Data, b: Data): number {
   const key = (value?: string | null) => value || '\uffff';
   return key(a.committedTrain).localeCompare(key(b.committedTrain)) || key(a.finish).localeCompare(key(b.finish));
+}
+
+/** 侧栏开着时 Tab 绕圈（复检 4 第 3 条）：at 是焦点在侧栏可聚焦元素里的位置（-1 是侧栏本身或侧栏外），
+ *  返回要跳到的位置；不用拦（在中间正常走）返回 undefined。 */
+export function wrapFocus(at: number, count: number, back: boolean): number | undefined {
+  if (!count) return -1;
+  if (at < 0) return back ? count - 1 : 0;
+  if (back && at === 0) return count - 1;
+  if (!back && at === count - 1) return 0;
+  return undefined;
 }

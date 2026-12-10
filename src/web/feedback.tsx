@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { wrapFocus } from './v2-view.ts';
 
 export interface Receipt {
   text: string;
@@ -57,6 +58,20 @@ export function DrawerLayer({ value, close }: { value: ComponentChildren; close:
     if (open) {
       if (!section.current?.contains(document.activeElement)) { opener.current = document.activeElement as HTMLElement | null; section.current?.focus(); }
     } else if (opener.current) { if (opener.current.isConnected) opener.current.focus(); opener.current = null; }
+    if (!open) return;
+    // 开着时 Tab、Shift+Tab 都留在侧栏里，碰不到遮罩后面的页面（复检 4 第 3 条）。
+    const trap = (event: KeyboardEvent) => {
+      const box = section.current;
+      if (event.key !== 'Tab' || !box) return;
+      const items = [...box.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => element.getClientRects().length);
+      const to = wrapFocus(items.indexOf(document.activeElement as HTMLElement), items.length, event.shiftKey);
+      if (to === undefined) return;
+      event.preventDefault();
+      (to < 0 ? box : items[to]).focus();
+    };
+    document.addEventListener('keydown', trap);
+    return () => document.removeEventListener('keydown', trap);
   }, [open]);
   useEffect(() => {
     if (value) { setRetained(value); return; }

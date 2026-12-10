@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -894,4 +894,34 @@ test('F-08 / F-42 自己换班，两页的兜底提示一起结束（D-162，复
   endFallbacks(); assert.equal(at('ride', '27.05'), undefined);
   endFallbacks(); assert.equal(at('ride', '27.12'), undefined);
   assert.equal(at('people', '27.12'), undefined);
+});
+
+test('F-08 / H-16 设置页清空分摊写成空对象也算清空（D-162，复检 4 第 1 条）：两条路都写“内置日历配置”，只清空分摊的仍回到设总人天那条', async (t) => {
+  const { call, get } = await live(t);
+  const put = async (baseVersion: number, data: object) => assert.equal((await call('/calendar/trains/27.03', 'PUT', { baseVersion, reason: '复检', ...data })).status, 200);
+  const both = async () => {
+    const [changes, calendar] = await Promise.all([get('/changes'), get('/calendar')]);
+    return [sourceWrite({ id: '27.03-全量测试' }, changes.entries, undefined, calendar.trains), sourceWrite({ id: '27.03-全量测试' }, changes.entries, '2027-03-16')];
+  };
+  // 设置页的做法：先设 4 天、12 人天、测试分摊 12（第 74 条）；只清空分摊写成 {}（第 75 条）——总人天还在，回到第 74 条。
+  await put(73, { fullTestDays: 4, fullTestPersonDays: 12, fullTestShares: { 'P-002': 12 } });
+  await put(74, { fullTestShares: {} });
+  assert.deepEqual(await both(), ['第 74 条写入', '第 74 条写入']);
+  // 三格都清空（第 76 条，分摊又是 {}）：两天都是内置日历配置。
+  await put(75, { fullTestDays: null, fullTestPersonDays: null, fullTestShares: {} });
+  assert.deepEqual(await both(), ['内置日历配置', '内置日历配置']);
+});
+
+test('F-08 侧栏开着时 Tab、Shift+Tab 绕圈留在侧栏里（D-162，复检 4 第 3 条）', () => {
+  // 3 个可聚焦元素：焦点在侧栏本身（刚打开）时 Shift+Tab 到最后一个、Tab 到第一个；两头绕圈；中间不拦；侧栏里没有可聚焦的就留在侧栏。
+  assert.deepEqual([wrapFocus(-1, 3, true), wrapFocus(-1, 3, false), wrapFocus(0, 3, true), wrapFocus(2, 3, false), wrapFocus(1, 3, false), wrapFocus(1, 3, true), wrapFocus(-1, 0, true)],
+    [2, 0, 2, 0, undefined, undefined, -1]);
+});
+
+test('F-08 / K-02 窄的试算段只写“试”，再窄只靠样式（D-162，复检 4 第 2 条）：样式表按 12px 字宽换写法', source, () => {
+  const css = readFileSync(join(web, 'style.css'), 'utf8');
+  // “（试算）”4 个字 48px 放不下就只写“试”，“试”12px 也放不下就不写字；按钮名、悬停、来源照旧写全（在页面上核）。
+  assert.match(css, /\.pd \.tlx \.b\.trial \{ container-type: inline-size; \}/);
+  assert.match(css, /@container \(max-width: 47\.9px\) \{ \.pd \.tlx \.b\.trial \.tf \{ display: none; \} \.pd \.tlx \.b\.trial \.ts \{ display: inline; \} \}/);
+  assert.match(css, /@container \(max-width: 11\.9px\) \{ \.pd \.tlx \.b\.trial \.ts \{ display: none; \} \}/);
 });

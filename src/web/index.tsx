@@ -3101,7 +3101,9 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
           // 时间条每一段是一个按钮，点开这一段的人、这几条占用在窗口里的来源（D-162）；请假那段没有占用，只悬停。
           const look = { class: `b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}${bar.trial ? ' trial' : ''}`, style: { gridColumn: `span ${bar.span}` }, 'data-help': bar.tip };
           return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, bar.pick
-            ? <button key={i} type="button" {...look} aria-label={`${bar.tip}，点开看来源`} onClick={() => onSources(bar.tip, { segment: bar.pick })}>{bar.text}</button>
+            ? <button key={i} type="button" {...look} aria-label={`${bar.tip}，点开看来源`} onClick={() => onSources(bar.tip, { segment: bar.pick })}>
+              {/* 试算段放不下全文时只写“试”，再窄就只靠样式认（复检 4 第 2 条，宽度判断在样式表里） */}
+              {bar.trial && bar.text ? <><span class="tf">{bar.text}</span><span class="ts">试</span></> : bar.text}</button>
             : <span key={i} {...look}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
           : <span class="track" style={{ gridColumn: `span ${width}` }}>空着</span>}<span class="tail">{line.tail}</span></Fragment>)}
       <span class="lab">每天还剩</span>{detail.counts.map((n, i) => n === null ? <span key={i}/> : <button key={i} type="button" class={`rv link ${negative(n)}`}
