@@ -1,0 +1,258 @@
+# ops-cli-and-deploy Specification
+
+## Purpose
+TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+## Requirements
+### Requirement: CLI 的通用规则
+CLI SHALL 是一个只依赖 Node.js 的单文件 `capboard.cjs`，只调 HTTP 接口，不解析 Excel（导入时把本地文件原样传给服务端）。
+
+- 服务端地址按顺序取：`--server`；环境变量 `CAPBOARD_SERVER`；用户目录下 `.capboard.json` 的 `server`；都没有就是 `http://127.0.0.1:8360`（D-57）。
+- 身份按顺序取：`--as`；环境变量 `CAPBOARD_USER`；`.capboard.json` 的 `user`。
+- 每次启动先调 `/version`，不在兼容范围内就提示“CLI 版本 x，服务端要求 y～z，请从 <地址>/downloads/cli 更新”，退出码 3。
+- 默认输出一两行中文结论；`--json` 输出和 HTTP 接口相同的 JSON。
+- 退出码：0 成功；1 用法错；2 业务上不通过（如只校验有错误、冒烟不通过）；3 连不上或版本不匹配；4 没有权限（D-32）。
+- 出错说清原因和怎么办，例：“连不上 http://127.0.0.1:8360：连接被拒绝。请确认服务已启动，或检查 --server、CAPBOARD_SERVER、.capboard.json”。
+
+（说明书 8.3 节；F-16；D-20、D-32、D-57）
+
+#### Scenario: 版本不兼容（O-01）
+- **WHEN** 用版本不兼容的 CLI 连服务端
+- **THEN** 提示更新、给出下载地址 `<地址>/downloads/cli`，退出码 3；从这个地址下载的 `capboard.cjs` 和服务端兼容
+
+#### Scenario: 服务端地址的优先级（O-07）
+- **GIVEN** 本机起了正式 8360、体验 8361
+- **WHEN** 依次：不带参数跑 `capboard version`；设环境变量 `CAPBOARD_SERVER=http://127.0.0.1:8361` 再跑；同时加 `--server http://127.0.0.1:8360` 再跑
+- **THEN** 依次连到 8360、8361、8360；浏览器打开两个地址都能用
+
+### Requirement: 第一版的运维命令
+CLI SHALL 提供五条运维命令：`capboard version`（CLI 和服务端版本、连的地址、是否兼容）；`capboard import --file <本地.xlsx> --dry-run`（只校验）；`capboard import --file <本地.xlsx> --reason "…" [--yes]`（先只校验、输出预览，终端里问一次“确认导入？”，加 `--yes` 不问；原因必填）；`capboard selfcheck`（调 `/health`）；`capboard smoke`（调一组接口并核对返回）。
+
+（说明书 8.3 节；F-16）
+
+#### Scenario: 只校验输出 JSON（O-02）
+- **WHEN** `capboard import --file d1.xlsx --dry-run --json`
+- **THEN** 文件传给服务端；输出 JSON（预览和问题清单，同 8.2 节例 5）；有错误时退出码 2，没有时 0；不写数据
+
+#### Scenario: 只校验的默认输出
+- **WHEN** 对空库 `capboard import --file d1.xlsx --dry-run`
+- **THEN** 输出“只校验：事务新增 6，人员新增 16，班次参数新增 12；更新 0，不采用 0；错误 0，提醒 11”
+
+### Requirement: 冒烟清单
+`capboard smoke` 和 `verify` 的冒烟 SHALL 按说明书 13.6 节的清单核对：体验实例跑 8 条（`GET /version`、`GET /health`、`GET /overview`、`POST /trials` K-02、`POST /trials` K-03、导出再只校验、`POST /items/SW-0006/accept`、`GET /items/SW-0006`），其中第 7 条写数据；对正式实例只跑只读的 4 条：第 1、2、6 条和第 3 条的“返回正常、有 12 个班次（含不发车的）”，不写数据。通过时体验输出“冒烟通过 8/8”，正式输出“只读冒烟通过 4/4”；不通过时说清哪条接口、期望、实际，退出码 2（2026-12-09 第二版：第 7、8 条按第二版核对）。
+
+- 第 7 条：请求体同说明书 8.2 节例 2，核对开发甲组余量 27 → 3。
+- 第 8 条：核对状态“待开发”，承诺 27.03，三条承接都已确认。
+- `capboard smoke` 先调 `GET /version`，按返回的实例类型选清单（D-71）。
+- 第 7 条会接纳 SW-0006，所以体验实例每次跑冒烟前都按 10.1 节第 7 步：停服务 → `reset-demo` → 启动 → `smoke`。`verify` 用的是 `:memory:` 临时实例，不用先重置。
+- 第 2 条 `GET /health`：Node.js 大版本和构建时不一样的提醒不算不过（D-100）。
+
+（说明书 8.3、10.1、10.4、13.6 节；F-16、F-17；D-44、D-71、D-100）
+
+#### Scenario: 重置后对体验实例冒烟（O-04）
+- **WHEN** 体验实例服务开着时跑 `node capboard-server.cjs reset-demo --config local-trial.json`；停掉服务再跑一次，再启动，然后对它跑 `capboard smoke`；再对正式实例跑 `reset-demo`
+- **THEN** 服务开着时：拒绝，“请先停掉体验实例的服务”，库不动。停掉以后：reset-demo 先备份，再重新导入 D1；冒烟按 `/version` 的实例类型“体验”选 8 条，“冒烟通过 8/8”。对正式实例：拒绝，“reset-demo 只能用于配置了 demo 的体验实例”，正式库不动
+
+#### Scenario: 冒烟第 7、8 条（第二版）
+- **GIVEN** 体验实例重置后，第二版 D1
+- **WHEN** 冒烟调 `POST /items/SW-0006/accept`（请求体同 8.2 节例 2），再调 `GET /items/SW-0006`
+- **THEN** 开发甲组余量 27 → 3；SW-0006 状态“待开发”，承诺 27.03，三条承接都已确认
+
+#### Scenario: 体验实例冒烟能反复跑
+- **GIVEN** 体验实例刚冒烟通过一次（SW-0006 已接纳）
+- **WHEN** 停服务 → `reset-demo` → 启动 → 再跑一次 `capboard smoke --server http://127.0.0.1:8361 --as 开发经理乙`
+- **THEN** 又是“冒烟通过 8/8”
+
+#### Scenario: 对正式实例冒烟只读
+- **WHEN** `capboard smoke --server http://127.0.0.1:8360`
+- **THEN** `GET /version` 返回实例类型“正式”；只跑只读的 4 条，输出“只读冒烟通过 4/4”；不写数据，数据版本号不变
+
+### Requirement: 服务端包自带的命令
+服务端单文件 SHALL 自带七条命令，在部署的机器上直接运行、不经过 HTTP：`serve --config <文件>`（启动服务；数据库不存在就建库；库结构比程序旧就先备份再升级，第一版的库除外；配了服务端插件的先加载并检查，不能用就拒绝启动，D-103）；`selfcheck --config <文件>`；`test`；`verify --config <正式配置> --trial-config <体验配置>`；`backup --config <文件>`；`reset-demo --config <文件>`；第二版加 `migrate-v1 --config <文件>`（把第一版的库转成第二版的新库，见 v1-migration）。服务收到普通的结束信号时关库再退出（2026-12-09 第二版）。
+
+- 带 `--config` 的命令不写它时读服务端文件所在目录的 `capboard.config.json`。
+- `serve` 遇到第一版的库（`schema_version` 是 1）拒绝启动，提示“这是第一版的库，请先跑 migrate-v1”（D-125）。`verify` 第 2 步自检遇到第一版的库 MUST 报同一句提示，退出码非 0，不报成别的错（D-151）。
+- `migrate-v1` 先在正式库的副本上演练：用第一版的 `backup` 取一致性备份，拷到另一个目录改名 `capboard.db`，配置指向那个目录再跑；演练不碰正式实例的库（说明书 6.11 节，D-151）。
+- `reset-demo` 只能用在配置了 `demo` 的实例上：先备份，再清空库，以“初始导入”身份重新导入内置的 D1，并写 D1 的补充记录（13.2 节）；正式实例运行它就拒绝，“reset-demo 只能用于配置了 demo 的体验实例”，不动数据。要先停体验实例的服务再跑；服务开着时运行就拒绝，提示“请先停掉体验实例的服务”（D-71）。
+- 同一个数据目录只能起一个服务：服务开着时，数据目录里有锁文件 `capboard.pid`，写着进程号，正常退出时删掉。同一个数据目录再起一个服务 MUST 拒绝，提示按配置的 `instance`（没写的按正式）：“请先停掉正式实例的服务”“请先停掉体验实例的服务”（2026-12-08 补）。
+- 锁文件里的进程号已经不在，或者正好就是自己的进程号，SHALL 当成上次没删掉的锁：删掉，照常启动（2026-12-08 补）。
+- 每条命令启动时先查 Node.js 版本（D-100）：低于 22.16.0 就拒绝，打印“需要 Node.js 22.16.0 或更新的版本，当前是 {版本}”，退出码非 0；不设上限；大版本和构建时不一样照常运行，给一条提醒，不算不过：“提醒：当前 Node.js {当前版本}，发布包是用 Node.js {构建大版本} 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”`serve` 在“已启动”那行之前打印这条提醒，并写进启动日志。
+- 版本检查是纯函数：输入当前版本和构建大版本，输出拒绝（带原因）、通过、通过带提醒三种之一。
+
+（说明书 6.8、6.11、8.3、9.4、10.1、10.3、10.4、11.1、11.5 节；F-17、F-45；D-42、D-71、D-100、D-103、D-125、D-151）
+
+#### Scenario: 重置体验实例（第二版）
+- **GIVEN** 体验实例上已接纳 SW-0006，服务已停
+- **WHEN** 运行 `node capboard-server.cjs reset-demo --config local-trial.json`，再启动
+- **THEN** `./data/trial/backups/` 下多一个备份；库里回到第二版 D1，数据版本号 73，27.03 开发甲组余量 27（同 K-01）
+
+#### Scenario: 正式实例不能重置
+- **WHEN** 运行 `node capboard-server.cjs reset-demo --config local-prod.json`
+- **THEN** 拒绝，“reset-demo 只能用于配置了 demo 的体验实例”；正式库不动
+
+#### Scenario: 第一次启动
+- **GIVEN** 本机模拟部署目录里有 `capboard-server.cjs`、`local-prod.json`
+- **WHEN** 运行 `node capboard-server.cjs serve --config local-prod.json`
+- **THEN** 打印“已启动：正式 http://127.0.0.1:8360”，自动建库（`schema_version` 2）
+
+#### Scenario: 第一版的库要先迁移
+- **GIVEN** 正式实例的数据目录里是第一版的 `capboard.db`
+- **WHEN** 用第二版的服务端文件运行 `serve`
+- **THEN** 拒绝启动，提示“这是第一版的库，请先跑 migrate-v1”；库不动
+
+#### Scenario: 先在副本上演练（H-14 ①②）
+- **GIVEN** 本机模拟部署上一套在用的第一版（第一版的服务端和 CLI，正式实例开着，库里有第一版的数据），不是空的第二版
+- **WHEN** ① 用第一版的 `backup` 取备份，拷到演练目录、改名 `capboard.db`；对演练配置先跑第二版的 `verify`，再跑 `migrate-v1`，再跑 `verify`。② 停写、最终备份、换上第二版的服务端和 CLI、对正式配置跑 `migrate-v1`、起服务、只读冒烟
+- **THEN** ① 第一次 `verify` 第 2 步报“这是第一版的库，请先跑 migrate-v1”，退出码非 0，不报成别的错；`migrate-v1` 以后演练目录里有 `capboard.db`（库结构版本 2）和 `capboard-v1-<时间>.db`，打印两条核对口径和待认领清单；第二次 `verify` 通过；正式实例的库没变。② 打印的核对结果、待认领清单和演练的一样；只读冒烟通过
+
+#### Scenario: 版本低于 22.16.0 拒绝
+- **GIVEN** 这台机器的 Node.js 是 22.15.0，发布包用 Node.js 22 构建
+- **WHEN** 运行服务端的任何一条命令，如 `node capboard-server.cjs serve --config local-prod.json`
+- **THEN** 拒绝，打印“需要 Node.js 22.16.0 或更新的版本，当前是 22.15.0”，退出码非 0；不打开数据库，不监听端口
+
+#### Scenario: 大版本和构建时不一样照常启动并提醒
+- **GIVEN** 发布包用 Node.js 22 构建，这台机器的 Node.js 是 24.11.0
+- **WHEN** 运行 `node capboard-server.cjs serve --config local-prod.json`，再运行 `node capboard-server.cjs selfcheck --config local-prod.json`
+- **THEN** 服务照常启动，“已启动”那行之前打印“提醒：当前 Node.js 24.11.0，发布包是用 Node.js 22 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”，启动日志里有同一条；`GET /health` 的结果里带这条提醒；`selfcheck` 的 Node.js 一项给这条提醒，自检仍算通过
+
+#### Scenario: 版本检查的五个例子（O-08）
+- **WHEN** 用版本检查的纯函数依次算：`22.15.0`、构建 22；`22.16.0`、构建 22；`22.23.2`、构建 22；`24.11.0`、构建 22；`22.23.2`、构建 24
+- **THEN** 依次是：拒绝，原因“需要 Node.js 22.16.0 或更新的版本，当前是 22.15.0”；通过，无提醒；通过，无提醒；通过，带提醒“提醒：当前 Node.js 24.11.0，发布包是用 Node.js 22 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”；通过，带提醒“提醒：当前 Node.js 22.23.2，发布包是用 Node.js 24 构建的。换了大版本，先在这台机器上跑一遍 verify，通过了再用。”
+
+### Requirement: 自检
+自检 SHALL 按正式配置检查：`node:sqlite` 能加载；数据库能打开（不存在就建）、库结构版本号和程序一致、`PRAGMA quick_check` 通过、能写（开一个写事务再回滚，不留数据）；录入记录的 seq 连续；数据目录和 `backups/` 能写；北京时间的今天和系统日期一致；Node.js 不低于 22.16.0，大版本和构建时不一样给提醒（原文见“服务端包自带的命令”），不算不过；磁盘剩余空间；日历配置的范围离今天不到 90 天时给警告；配了 `plugin` 的，加载服务端插件并检查（见“内网二次开发的对接点”，D-103），不过就算自检不过。不过时说清哪一项、实际值、期望值、怎么改。`GET /health` 返回同样的检查结果，含这条提醒；配了服务端插件的，写上插件文件、契约版本、提供了哪几项（身份、通知），不写 `plugin.options` 的值。
+
+（说明书 10.3 节、10.4 节第 2 步、8.2、8.3、11.5 节；F-16、F-17；D-45、D-100、D-103）
+
+#### Scenario: 数据库只读（O-03）
+- **GIVEN** 停掉服务，把本机模拟部署的 `capboard.db` 设成只读
+- **WHEN** 运行 `node capboard-server.cjs selfcheck --config local-prod.json`
+- **THEN** 输出“数据库不能写：./data/prod/capboard.db 只读。请检查数据目录的权限”，退出码 2
+
+### Requirement: 发布验证四步
+`verify` SHALL 依次做四步，任何一步不过就停下、打印原因、退出码非 0：① 在这台机器的 Node.js 上跑文件里内嵌的全部自动化测试（第 13 章的计算、导入、权限、接口用例）；② 按正式配置自检（Node.js 大版本和构建时不一样的提醒照样打出来，不影响通过；配了服务端插件的照样加载并检查，不过就停，D-103）；③ 用体验配置的端口和固定的今天（2027-03-04）启动一个临时实例，数据库用 `:memory:`，灌入演示数据 D1，等 `/health` 正常（体验配置自己的数据目录不动，所以能反复跑）；④ 对临时实例跑冒烟清单（含写），跑完停掉。通过以后打印“可以更新正式实例”，并自动备份正式实例的数据库。换了 Node.js 大版本能不能用，就由第 1 步和第 3、4 步判断，不看版本号（D-100）。
+
+（说明书 10.4 节；F-17；D-44、D-55、D-100、D-103）
+
+#### Scenario: 测试失败就停（O-05）
+- **WHEN** 故意放一个会失败的测试，跑 `verify`
+- **THEN** 停在第 1 步，不启动体验实例，列出失败的用例名、期望值、实际值
+
+#### Scenario: 更新和回退（O-06）
+- **WHEN** 正常跑 `verify`，再按 10.4 节更新正式实例，然后按 10.5 节回退
+- **THEN** 四步通过；`backups/` 下有 `capboard-<时间>.db`；更新后只读冒烟通过；回退后只读冒烟通过
+
+### Requirement: 配置和两个实例
+服务端 SHALL 读一份配置文件：默认读服务端文件所在目录的 `capboard.config.json`；用 `--config` 时以传入的为准；配置里的相对路径按配置文件所在目录算。配置项见说明书 10.2 节：`instance`、`server.host`、`server.port`、`data.dir`、`calendar.file`、`clock.fixedToday`、`demo`、`plugin.file`、`plugin.options`、`alerts.freeSoonWorkdays`、`log.retentionDays`，第二版加 `roleLevels`、`overload.windowDays`、`overload.minDays`。同一个 `capboard-server.cjs` 加不同配置跑正式、体验两个实例（2026-12-09 第二版）。
+
+- `roleLevels`：角色对应的默认等级（2.3 节的表）；库里有 `rolelevel.set` 记录的，以记录为准；配置只给新库用（D-110）。
+- `overload.windowDays`、`overload.minDays`：【第二批】长期超载看最近几个工作日、其中超载日不少于几天，默认 60、12（D-133）。
+- 本机模拟部署：正式 `127.0.0.1:8360`、`./data/prod`、空库；体验 `127.0.0.1:8361`、`./data/trial`、`demo: true`、今天固定 2027-03-04（D-58）。
+- `clock.fixedToday` 和 `demo` 只允许体验实例用：正式实例配了它们，拒绝启动，打印原因（D-77）；固定今天以后，写入时间取这一天加当时的时刻（D-24）。
+- `demo: true` 且库是空的：启动时以“初始导入”身份导入内置的 D1，导入时间记成 2027-03-03 18:30；第二版接着写 D1 的补充记录，时间记成 2027-03-04 09:00～09:30（13.2 节）。
+- `plugin` 只允许正式实例配（D-103）。时区不做配置：固定按北京时间取今天。
+- 发布包附两份配置样例 `local-prod.json`、`local-trial.json`。
+
+（说明书 2.3、7.7、10.1、10.2、13.2 节；F-17；D-24、D-42、D-58、D-77、D-103、D-110、D-133）
+
+#### Scenario: 体验实例自动带演示数据（10.1 节第 5 步，第二版）
+- **GIVEN** 按 10.1 节起了体验实例，`./data/trial` 是空的
+- **WHEN** 浏览器打开 `http://127.0.0.1:8361`，选身份“开发经理乙”
+- **THEN** 首页的当前班次卡显示 27.03 还剩 SE 1.5 人、开发 7.4 人、测试 4 人，下一行“接入组 3 月 4～9 日超载 0.1 人”；点进班次详情，开发甲组容量条悬停看到“已占 37 / 共 64 · 剩 27 人天”（同 K-01）
+
+#### Scenario: 正式实例不能固定今天
+- **WHEN** 正式实例的配置里写了 `clock.fixedToday` 或 `demo: true`
+- **THEN** 拒绝启动，打印原因：这两项只允许体验实例用
+
+#### Scenario: 不写 --config
+- **GIVEN** 服务端文件所在目录里有 `capboard.config.json`，另有一份 `local-trial.json`
+- **WHEN** 运行 `node capboard-server.cjs serve`；再运行 `node capboard-server.cjs serve --config local-trial.json`
+- **THEN** 第一次读 `capboard.config.json`；第二次只读 `local-trial.json`
+
+#### Scenario: 配置的默认等级只给新库用
+- **GIVEN** 配置的 `roleLevels` 把测试组长写成 4；库里已有一条 `rolelevel.set` 把测试组长定成 3
+- **WHEN** 启动服务，看设置页的“角色和等级”
+- **THEN** 测试组长是 3 级（以库里的记录为准）
+
+### Requirement: 发布包
+构建 SHALL 只产出两个发布件：`capboard-server.cjs`（一个文件，内含网页、计算核心、自动化测试、输入模板、默认日历配置、演示数据 D1、建表语句、配套的 CLI 文件 `capboard.cjs`、版本信息：构建时间、构建用的 Node.js 大版本、库结构版本号）和 `capboard.cjs`（CLI；服务端带着同一份，`GET /downloads/cli` 下载）。部署的机器上只需要 Node.js 22.16.0 或更新的版本，不联网装依赖。
+
+- 发布包另附两份配置样例 `local-prod.json`、`local-trial.json` 和示例服务端插件 `plugins/gateway-header.cjs`（原样发布），这三个不打进服务端文件（D-103）。
+- 只用纯 JavaScript 的依赖；`node:sqlite` 是自带模块，不打进包；esbuild 只在开发电脑上用。
+- 构建只要求 Node.js 不低于 22.16.0，建议在和内网服务器同一大版本（现在是 22）上构建；打包目标是 node22.16，打出来的包在 22 和更新的大版本上都能跑；版本信息记构建用的 Node.js 大版本（D-100）。
+- 编译器的文件名大小写检查打开；运行时读的文件名统一小写；路径用 `path` 模块拼；换行统一 `\n`；不调用系统命令。
+
+（说明书 8.2、9.3、9.6、10.3 节、第 12 章兼容性；F-16、F-17；D-01、D-23、D-100、D-103）
+
+#### Scenario: 只放两个文件就能跑
+- **GIVEN** 一台只装了 Node.js（不低于 22.16.0）的电脑，一个新目录里放 `capboard-server.cjs`、`capboard.cjs`、`local-prod.json`、`local-trial.json`
+- **WHEN** 运行 `node capboard-server.cjs verify --config local-prod.json --trial-config local-trial.json`
+- **THEN** 四步通过，打印“可以更新正式实例”，过程中不联网装任何东西
+
+### Requirement: 备份和回退
+系统 SHALL 用 `node:sqlite` 的 `backup()` 做在线备份，放到 `<数据目录>/backups/capboard-<时间>.db`：每次 verify 通过后自动一份；升级库结构前自动一份；`backup` 命令手动一份。恢复数据和回退程序按说明书 10.5 节的步骤；回退时保留上一版 `capboard-server.prev.cjs`。第二版回退到第一版 MUST 按这个顺序（D-125、D-151，2026-12-09 第二版）：
+
+| 步 | 做什么 |
+|---|---|
+| ① | 停第二版的实例 |
+| ② | 把在用的第二版库改名保全，如 `capboard-v2-<时间>.db` |
+| ③ | 把留档的 `capboard-v1-<时间>.db` 改回 `capboard.db` |
+| ④ | 换回第一版的服务端文件和 CLI |
+| ⑤ | 启动，只读冒烟 |
+
+- 改名时 `-wal`、`-shm` 文件跟着库文件一起改（正常停下的实例没有这两个文件）。Windows 上改名不能覆盖同名文件，每次改名前先确认目标名不存在：第 ③ 步的 `capboard.db` 已在第 ② 步改走。
+- 第二版上线以后的写入不会带回第一版，回退以后要在第一版里补录；保全的第二版库留着对账。
+- 回看迁移以前的日子：第一版没有只读模式。拿留档库的一致性副本（留档库没有进程在用，连同 `-wal`、`-shm` 直接拷贝就一致），放进独立目录，用独立端口、不配服务端插件的配置起第一版的服务端；留档原件不动；这个实例只用来看，在上面写的不会回到任何地方（D-152）。
+
+（说明书 6.11、10.4、10.5 节；F-17、F-45；D-55、D-125、D-151、D-152）
+
+#### Scenario: 手动备份
+- **GIVEN** 正式实例正在运行
+- **WHEN** 运行 `node capboard-server.cjs backup --config local-prod.json`
+- **THEN** `./data/prod/backups/` 下多一个完整的 .db 文件，服务不停
+
+#### Scenario: 从第二版回退到第一版
+- **GIVEN** 正式实例已用 `migrate-v1` 迁移，数据目录里有留档的 `capboard-v1-<时间>.db`
+- **WHEN** 在 Windows 上，先不保全第二版的库，直接把 `capboard-v1-<时间>.db` 改名成 `capboard.db`；再按①～⑤的顺序做（H-14 ③）
+- **THEN** 直接改名报目标已存在，什么都没改；按顺序做：第二版的库改名 `capboard-v2-<时间>.db`，留档库改回 `capboard.db`，换回第一版的服务端和 CLI，启动，只读冒烟通过，数据版本号和迁移前一样；第二版上线以后的写入不在库里，`capboard-v2-<时间>.db` 留着对账
+
+#### Scenario: 回看迁移以前的日子（H-14 ④）
+- **GIVEN** 正式实例已用 `migrate-v1` 迁移
+- **WHEN** 把留档的 `capboard-v1-<时间>.db` 连同 `-wal`、`-shm` 拷到独立目录，用独立端口、不配服务端插件的配置起第一版的服务端
+- **THEN** 第一版在独立目录、独立端口起来，能看迁移以前的日子；留档原件的 SHA-256 不变；正式实例照常运行
+
+### Requirement: 日志
+服务端 SHALL 写日志到 `<数据目录>/logs/capboard-YYYYMMDD.log`，每天一个，JSON Lines，保留 `log.retentionDays`（默认 90）天。记启动信息（版本、配置摘要、Node.js 版本、时区、库结构版本号，并写明 `node:sqlite` 实验特性警告是预期的；Node.js 大版本和构建时不一样时的那条提醒；配了服务端插件的，插件文件、契约版本、提供了哪几项）、服务端插件用 `ctx.log` 写的记录、每个请求（请求编号、方法、路径、身份、状态码、耗时）、每次写入（seq、kind、对象）、每次导入（摘要）、错误（原文和调用栈，含服务端插件 `resolve`、`callback`、`send` 抛的错）；不记请求体全文、请假说明和 `plugin.options` 的值。页面和 CLI 的错误信息带请求编号。
+
+- 服务端插件的 `callback` 抛错：`error` 记录 MUST 带插件抛的原文和调用栈，不只是服务端包的那一层；`resolve`、`send` 抛错，`identity-error`、`notification-error` 记录也 MUST 带调用栈（2026-12-08 补）。
+
+（说明书 10.6 节；F-17；D-33、D-100、D-103；R-14）
+
+#### Scenario: 按请求编号查错
+- **WHEN** 一个请求在服务端出错
+- **THEN** 返回 500，信息里带请求编号；日志里能按这个编号查到错误原文和调用栈
+
+### Requirement: 内网二次开发的对接点
+外网交付 SHALL 让内网二次开发做成插拔式：内网写的代码不碰外网的任何文件；外网每发一版，内网只换服务端文件，不用合并、不用在内网构建（D-103）。
+
+- 部署只改配置和运维：监听地址和端口、数据目录、启动命令（`serve --config`）、CLI 地址都来自配置。
+- 网页只用相对地址，挂在网关的任何子路径下都能用（见 web-shell 的“页面清单”）；CLI 本来就支持带子路径的地址（`--server https://网关/capboard`）。
+- 要写代码的只有统一账号，外加可选的通知渠道，写在一个服务端插件文件里：CommonJS 的 `.cjs` 文件，配置 `plugin.file` 指向它，`plugin.options` 原样交给它，服务端启动时加载；只用 Node.js 自带的能力（`fetch`、`node:crypto` 等）就够写。只有正式实例能配（见“配置和两个实例”）。没有别的选身份、存储、通知实现的配置项，统一由 `plugin` 决定；存储不开放替换（见 data-store-and-audit）。
+- 契约第 1 版：导出 `apiVersion: 1`（必需）、`identity(options, ctx)`、`notify(options, ctx)`（都可选）；`options` 是配置里的 `plugin.options`，`ctx.log(event, detail)` 写进工具日志。身份见 identity-and-permissions，通知见 change-impact-and-notification。契约要改时 `apiVersion` 加 1，发布说明写明。
+- 校验：`serve` 启动、`selfcheck`、`verify` 第 2 步按正式配置加载服务端插件并检查：文件找得到；加载不报错；`apiVersion` 是 1；有 `identity`、`notify` 的都是函数；调用它们不抛错（插件自己校验 `options` 缺项就在这里报）；返回的对象身份有 `resolve`、`loginMode`，通知有 `send`。任何一项不过：`serve` 拒绝启动，`selfcheck`、`verify` 不过；都打印“服务端插件 <文件> 不能用：<原因>”，退出码非 0。MUST NOT 悄悄退回选人：退回去等于谁都能冒充任何人。
+- 文件归属：`capboard-server.cjs`、`capboard.cjs`、示例服务端插件和源码仓里的全部文件归外网，升级时整个替换；正式、体验两份配置，`plugins/` 目录里内网写的服务端插件，数据目录归内网，升级时不动。升级按说明书 10.4 节，只换服务端文件。
+- 示例服务端插件 `plugins/gateway-header.cjs`：放在仓库根目录的 `plugins/`，发布包附带，不打进服务端文件。按 `options.header`（如 `x-emp-no`）读网关放进请求头的工号，只按工号在名单里找人；`loginMode` 返回 `{ kind: 'redirect', url: options.loginUrl }`；没有 `callback`；`send` 只用 `ctx.log` 记一条；`options.header`、`options.loginUrl` 缺了在启动时报错。用网关请求头时，服务端端口只能让网关访问（绑 `127.0.0.1` 或用防火墙限制），否则谁都能伪造请求头。
+
+（说明书 8.1、10.1～10.4、第 11 章；F-17；D-44、D-77、D-103）
+
+#### Scenario: 换监听地址
+- **WHEN** 把体验配置的 `server.host` 改成本机的另一个地址再启动
+- **THEN** 服务在新地址上监听，`capboard version --server <新地址>` 能连上，`verify` 通过
+
+#### Scenario: 服务端插件不能用就不启动（O-10）
+- **WHEN** 依次：正式配置的 `plugin.file` 指向不存在的文件；指向一个 `apiVersion` 写成 2 的插件；用示例服务端插件，`options` 里不给 `header`；体验配置配了 `plugin`。每种都跑 `serve` 和 `selfcheck`
+- **THEN** 每种都拒绝，打印原因，退出码非 0；`serve` 不监听端口，不退回选人。前三种打印“服务端插件 <文件> 不能用：<原因>”，原因依次是找不到文件、apiVersion 是 2（这一版要求 1）、options.header 没填；第四种打印“体验实例不能配置 plugin”
+
+#### Scenario: 配了示例服务端插件的自检
+- **GIVEN** 正式配置配了 O-09 的 `plugin`（示例服务端插件，`options` 有 `header`、`loginUrl`）
+- **WHEN** 运行 `node capboard-server.cjs selfcheck --config <正式配置>`，再调 `GET /health`
+- **THEN** 自检通过，先打印一行“服务端插件：<插件文件的绝对路径>，契约版本 1，身份：有，通知：有”；`/health` 带同样的插件文件、契约版本和提供的几项，不带 `plugin.options` 的值
