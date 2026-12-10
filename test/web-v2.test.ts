@@ -972,3 +972,27 @@ test('F-08 / K-02 选完“＋ 再加一个池”，焦点落到新行的“池�
   assert.match(tsx, /\.drawer \[data-row="\$\{focusRow\}"\] select\[aria-label="池"\]`\)\?\.focus\(\)/);
   assert.match(tsx, /<div key=\{key\} data-row=\{key\}/);
 });
+
+test('F-08 / K-02 一段时间条只放一个试算标记（D-162，复检 7）：同一天两条试算，标记放最前，名称用“、”连起来；悬停逐条列全', async (t) => {
+  const { call, get } = await live(t);
+  let version = 73;
+  for (const name of ['结算核对', '消息核对']) {
+    const created = await call('/items', 'POST', { baseVersion: version++, name, type: '需求', urgency: '普通', cloud: '否', totalPersonDays: 10, withTrain: true }, '产品甲');
+    assert.equal(created.status, 200);
+    const saved = await call('/trials/saved', 'POST', { baseVersion: version++, itemId: (await created.json()).item.id, assignments: [
+      { key: 'dev', phase: '开发', pool: 'P-001', people: 1, pct: 50, personDays: 0.5, confirmed: true, named: ['姓名:开发 7'] }] }, '产品甲');
+    assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+  }
+  const [overlay, board] = await Promise.all([get('/capacity?train=27.03&level=person&overlay=true'), get('/board?types=需求,专项,穿刺')]);
+  const bar = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').lines.find((row) => row.name === '开发 7')!.segments[0];
+  assert.equal(bar.trial, true);
+  assert.equal(bar.parts!.filter((part) => part.mark).length, 1);
+  assert.deepEqual(bar.parts, [{ text: '（试算）', mark: true }, { text: '结算核对' }, { text: ' · 50%' }, { text: '、' }, { text: '消息核对' }, { text: ' · 50%' }]);
+  assert.equal(bar.tip, '开发 7 · 结算核对（试算） · 50%、消息核对（试算） · 50%');
+  assert.deepEqual(segmentSources(overlay, 'P-001', bar.pick!).map((row) => `${row.name} ${row.personDays}${row.trial ? ' 试算' : ''}`), ['结算核对 · 开发 0.5 试算', '消息核对 · 开发 0.5 试算']);
+});
+
+test('F-08 / K-02 试算段相邻的字并成一块，只出一个省略号（D-162，复检 7）', source, () => {
+  const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+  assert.match(tsx, /if \(last && !last\.mark && !part\.mark\) last\.text \+= part\.text; else list\.push\(\{ \.\.\.part \}\);/);
+});

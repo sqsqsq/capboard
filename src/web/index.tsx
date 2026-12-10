@@ -3086,7 +3086,10 @@ function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; ca
 /** 试算段的全写：“（试算）”单独一块不缩，省略号只截前后的名称和人数（复检 5 第 2 条）。 */
 function TrialText({ parts }: { parts: BarPart[] }) {
   // 标记按数据单独一块（复检 6 第 2 条），需求名里本来带的“（试算）”照原文。
-  return <span class="tf">{parts.map((part, i) => <span key={i} class={part.mark ? 'tm' : 'tx'}>{part.text}</span>)}</span>;
+  // 相邻的字并成一块，只出一个省略号，不会每块各剩一截。
+  const blocks = parts.reduce<BarPart[]>((list, part) => { const last = list.at(-1);
+    if (last && !last.mark && !part.mark) last.text += part.text; else list.push({ ...part }); return list; }, []);
+  return <span class="tf">{blocks.map((part, i) => <span key={i} class={part.mark ? 'tm' : 'tx'}>{part.text}</span>)}</span>;
 }
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
 function PoolDetail({ view, after, id, columns, seal, onSources }: { view: ReturnType<typeof peopleView>; after?: ReturnType<typeof peopleView>; id: string; columns: JSX.CSSProperties; seal?: string;

@@ -1074,15 +1074,21 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1) as (PersonBar & { key?: string }) | undefined;
         if (last && last.key === key && last.from + last.span === i) { last.span++; return; }
         const occ: Data[] = row!.persons[member.id]?.occ ?? [];
-        const parts: BarPart[] = key === 'away' ? [{ text: '请假' }] : occ.flatMap((entry, n): BarPart[] => {
+        // 一段只放一个试算标记（复检 7）：只有一条试算，标记跟在它的名称后面；两条以上，标记放到最前面，名称照旧用“、”连起来。
+        const trials = occ.filter((entry) => trialMark(poolId, entry.src)).length;
+        const parts: BarPart[] = key === 'away' ? [{ text: '请假' }] : [...trials > 1 ? [{ text: '（试算）', mark: true }] : [], ...occ.flatMap((entry, n): BarPart[] => {
           const full = sources(entry.src); const phase = full.split(' · ')[1] ?? '';
-          const mark = trialMark(poolId, entry.src);
+          const mark = trials === 1 && trialMark(poolId, entry.src);
           const rest = used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? ` · ${entry.pct}%` : phase ? ` ${phase}` : '';
           return [...n ? [{ text: '、' }] : [], { text: itemOf(full) }, ...mark ? [{ text: mark, mark: true }] : [], ...rest ? [{ text: rest }] : []];
-        });
+        })];
         const text = parts.map((part) => part.text).join('');
+        // 悬停和按钮名逐条列全：每条试算各带自己的标记。
+        const full = key === 'away' ? text : occ.map((entry) => { const name = sources(entry.src); const phase = name.split(' · ')[1] ?? '';
+          const rest = used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? ` · ${entry.pct}%` : phase ? ` ${phase}` : '';
+          return `${itemOf(name)}${trialMark(poolId, entry.src)}${rest}`; }).join('、');
         const pct = occ.reduce((n, entry) => n + entry.pct, 0);
-        segments.push(Object.assign({ from: i, span: 1, text, parts, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}`,
+        segments.push(Object.assign({ from: i, span: 1, text, parts, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${full}${pct > 100 ? ` · ${pct}%` : ''}`,
           pick: key === 'away' ? undefined : { persons: [member.id as string], srcs: occ.map((entry) => entry.src as string) } }, { key }));
       });
       const end = segments.at(-1);
