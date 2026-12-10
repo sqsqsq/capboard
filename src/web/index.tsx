@@ -2226,7 +2226,7 @@ function V2Promise({ item }: { item: Data }) {
   const heading = [item.delayed && '预计延期', item.committedTrain && `承诺 ${item.committedTrain}`,
     item.train && `预计${item.incomplete ? '至少' : ''} ${item.train}`].filter(Boolean).join(' · ');
   return <><span class={item.delayed ? 'negative' : ''}>{heading}</span>{item.incomplete &&
-    <span class="v2-zero">{heading && ' · '}依据不完整：还有 {item.assigned[1] - item.assigned[0]} 条承接没分配</span>}</>;
+    <span class="warn">{heading && ' · '}依据不完整：还有 {item.assigned[1] - item.assigned[0]} 条承接没分配</span>}</>;
 }
 
 function V2CardForm({ env, item }: { env: Env; item?: Data }) {
@@ -2681,7 +2681,7 @@ function V2ItemReview({ env, id }: { env: Env; id: string }) {
     [blank(row.train), stamp(row.at), row.by, blank(row.reason)])}/>
     <h3>承接</h3><Table empty="还没有承接。分配以后，这里一段一行。" headings={['阶段', '首次计划', '实际日期', '计划人天', '实际人天', '开工偏差（工作日）']} rows={value.assignments.map((row: Data) =>
       [row.phase, daySpan(row.planned?.from, row.planned?.to), daySpan(row.actualStart, row.actualFinish), amount(row.planPersonDays),
-        row.actualPending ? <span class="v2-zero">待确认</span> : amount(row.actualPersonDays), blank(row.startVariance)])}/>
+        row.actualPending ? <span class="warn">待确认</span> : amount(row.actualPersonDays), blank(row.startVariance)])}/>
     <p>实际 {amount(value.actualPersonDays)} 人天 · 实际人天待确认 {value.actualPending} 条</p>
     <p>提出到发布 {blank(value.cycle.proposedToRelease)} 个工作日 · 接纳到发布 {blank(value.cycle.acceptedToRelease)} 个工作日</p>
     <p>等分配 {blank(value.waits.allocation)} · 等开发 {blank(value.waits.development)} · 等测试 {blank(value.waits.test)} · 等版本 {blank(value.waits.release)}（工作日）</p>
@@ -2873,21 +2873,21 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
         rows={rows.map((row) => [rowLink(row.name, 'people', row), row.empNo ?? '', (row.pct ?? 100) === 100 ? '' : `${row.pct}%`,
           row.joinDate ? day(row.joinDate) : '', row.leaveDate ? day(row.leaveDate) : '', row.roles.join('、')])}/></div>)
       : <p class="sec-note">还没有人。导入人员表或点“加人”以后，会按池列在这里。</p>}</Block>
-    <Panel title="请假和借调"><LevelButton env={env} level={3} action={(active) => open(active, 'leaves')}>加请假借调</LevelButton>
+    <Section title="请假和借调"><LevelButton env={env} level={3} action={(active) => open(active, 'leaves')}>加请假借调</LevelButton>
       <Table empty="没有登记请假借调。登记以后，人力和班次的余量会跟着扣。" headings={['人员', '起止', '说明', '标记']} rows={data.value.leaves.map((row: Data) => [rowLink(row.person, 'leaves', row), daySpan(row.from, row.to),
-        blank(row.note), row.overloaded ? '超载' : ''])}/></Panel>
-    <Panel title="并行任务"><LevelButton env={env} level={3} action={(active) => open(active, 'parallel')}>加并行任务</LevelButton>
+        blank(row.note), row.overloaded ? '超载' : ''])}/></Section>
+    <Section title="并行任务"><LevelButton env={env} level={3} action={(active) => open(active, 'parallel')}>加并行任务</LevelButton>
       <Table empty="没有登记并行任务。登记以后，人力和班次的余量会跟着扣。" headings={['任务', '人或池', '起止', '占用']} rows={data.value.parallel.map((row: Data) => [rowLink(row.name ?? row.type, 'parallel', row, row.type === '缓冲' ? 4 : 3),
         row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId), daySpan(row.from, row.to),
-        row.personId ? `${row.pct}%` : `${amount(row.personDays)} 人天 · ${row.workdays} 个工作日`])}/></Panel>
-    <Panel title="月度数字"><label>月份<input type="month" value={month} onInput={(event) => setMonth(event.currentTarget.value)}/></label>
+        row.personId ? `${row.pct}%` : `${amount(row.personDays)} 人天 · ${row.workdays} 个工作日`])}/></Section>
+    <Section title="月度数字"><label>月份<input type="month" value={month} onInput={(event) => setMonth(event.currentTarget.value)}/></label>
       <Table empty="没有池。" headings={['池', '工作日', '总量（人天）', '已占（人天）', '余量（人天）']} rows={allPools.map((pool) => {
         const [total, occupied] = totals(pool.id);
         return [pool.name, days.value?.days.length ?? 0, amount(total / 100), amount(occupied / 100), amount((total - occupied) / 100)];
-      })}/></Panel></>;
+      })}/></Section></>;
 }
 
-const amountColor = (n?: number) => n == null ? '' : n < 0 ? 'negative' : n === 0 ? 'v2-zero' : '';
+const amountColor = (n?: number) => n == null ? '' : n < 0 ? 'negative' : n === 0 ? 'warn' : '';
 
 /** 人力页（5.17 节第二版，原型 v2-people.html）。 */
 function V2Capacity({ env }: { env: Env }) {
@@ -3001,10 +3001,10 @@ function V2Release({ env, train, codes }: { env: Env; train: string; codes: stri
     <label>全量测试实际人天<input type="number" name="effort" step="0.01" min="0" defaultValue={report.value?.fill.fullTestPersonDays}/></label>
     <label>发布后缺陷<input type="number" name="defects" step="1" min="0" defaultValue={report.value?.fill.defects}/></label>
   </EditForm></>);
-  return <Panel title="封版和发车"><div class="toolbar">
+  return <Section title="封版和发车" right={<span class="seg">
     {([['boarding', '封版检查'], ['list', '上车清单'], ['report', '发车报告'], ['review', '复盘']] as const).map(([key, label]) =>
-      <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}>{label}</button>)}
-  </div>{value.awaitingRelease && <p class="v2-zero">待确认发车</p>}
+      <button key={key} type="button" class={section === key ? 'on' : ''} aria-pressed={section === key} onClick={() => setSection(key)}>{label}</button>)}
+  </span>}>{value.awaitingRelease && <p class="warn">待确认发车</p>}
     {section === 'boarding' && <Table empty="这一班没有预计上车的需求。" headings={['需求', '状态', '承接的截止和测试报告', '操作']} rows={(value.boarding ?? []).map((row: Data) => [
       <a href={itemLinkV2(row.id)}>{row.name}</a>, <>{row.status}{row.missed && ` · 本班未上车，下一候选 ${row.missed.nextTrain}`}</>,
       <>{row.assignments.map((line: Data) => <p key={line.id}>{line.phase} · {line.side} {day(line.seal)}{line.reportNo ? ` · ${day(line.actualFinish)} ${line.reportNo}` : ''}</p>)}</>,
@@ -3022,10 +3022,10 @@ function V2Release({ env, train, codes }: { env: Env; train: string; codes: stri
       <V2Commitments value={report.value}/><Table empty="这一班还没有发布的需求。" headings={['已发布需求', '提出到发布（工作日）']} rows={report.value.leadTimes.map((row: Data) => [row.name, row.workdays])}/>
       <LevelButton env={env} level={4} action={fill}>补填发车报告</LevelButton></> : <Loading error={report.error}/>)}
     {section === 'review' && <V2TrainReview env={env} train={train} codes={codes}/>}
-  </Panel>;
+  </Section>;
 }
 
-const toneOf = (value?: number | null) => value == null ? '' : value < 0 ? 'negative' : value === 0 ? 'v2-zero' : '';
+const toneOf = (value?: number | null) => value == null ? '' : value < 0 ? 'negative' : value === 0 ? 'warn' : '';
 
 /** 人 × 天格子（第二版）：一人或一条承接一行，比例小于 100% 的从下往上填；最后一行每天还剩几人。 */
 function V2Seats({ env, pool, view, dates, capacity }: { env: Env; pool: Data; view: PoolView; dates: string[]; capacity: Data }) {
@@ -3078,7 +3078,7 @@ function V2TrainDetail({ env, train, codes, showRelease }: { env: Env; train: Da
   const board = useResource('/board?types=需求,专项,穿刺', env, true);
   const head = <><a class="link" href="#overview">← 班次</a><h1 class="num">{id} 班</h1>
     <p class="kicker num">{sealDay(train.seal)}<Term name="封版"/> · {day(train.release)}发布{train.workdays && ` · 还有 ${train.workdays.length} 个工作日`}
-      {train.awaitingRelease && <span class="v2-zero"> · 待确认发车</span>}</p></>;
+      {train.awaitingRelease && <span class="warn"> · 待确认发车</span>}</p></>;
   if (showRelease) return <>{head}<V2Release env={env} train={id} codes={codes}/><p><a class="link" href={`#overview/${encodeURIComponent(id)}`}>回到人力 →</a></p></>;
   if (!capacity.value || !board.value) return <>{head}<Loading error={capacity.error || board.error}/></>;
   const view = trainDetail(capacity.value, train, board.value.items);
@@ -3111,7 +3111,7 @@ function V2Overview({ env, id, showRelease = false }: { env: Env; id?: string; s
   return <><div class="page-heading"><div><h1>接下来四班，各<Term name="还剩"/>几人</h1>
     <p class="kicker">人数是到<Term name="封版"/>前每天都还剩的人。点一班看每个池哪天空、上车清单和发车报告。</p></div>
     <label><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>显示试算</label></div>
-    <div class="card grid-rows train-list v2-trains"><div class="gr gh"><span>班次</span><span>SE</span><span>开发</span><span>测试</span><span>预计上车</span><span/></div>
+    <div class="card grid-rows train-list pool-trains"><div class="gr gh"><span>班次</span><span>SE</span><span>开发</span><span>测试</span><span>预计上车</span><span/></div>
       {view.rows.map((row) => row.depart ? <a key={row.train} class={`gr${row.current ? ' cur' : ''}`} href={trainHref(row.train)}>
         <div><div class="title num">{row.train}{row.current && <span class="tag current-tag">当前</span>}</div><div class="sub num" data-help={row.tip}>{row.sub}</div></div>
         {row.columns.map((column, i) => <div key={i}><span class={`v num ${toneOf(column.after ?? column.value)}`}>{column.value == null ? '—'
@@ -3198,6 +3198,11 @@ function V2Queue({ env }: { env: Env }) {
         : <p class="sec-note">还没有。接纳或退回以后，这里一条一行，可以复制。</p>}</Block></>;
 }
 
+/** 第二版的块：卡外的块标题，卡里放表或几行字（5.12 节公共写法）。 */
+function Section({ title, right, children }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren }) {
+  return <Block title={title} right={right}><div class="card pad">{children}</div></Block>;
+}
+
 function Block({ title, right, children, note }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren; note?: ComponentChildren }) {
   return <section class="sec"><div class="sec-h"><span>{title}</span>{right && <span class="acts">{right}</span>}</div>
     {children}{note && <div class="sec-note">{note}</div>}</section>;
@@ -3229,7 +3234,7 @@ function V2TrainCard({ env, capacity }: { env: Env; capacity?: Data }) {
   if (!window) return null;
   const card = trainCard(window, capacity.pools, capacity.overloads, capacity.trains.find((train: Data) => train.train === window.train)?.seal);
   return <TrainCard kicker={<>{card.kicker.split('封版')[0]}<Term name="封版"/>{card.kicker.split('封版')[1]}</>} href={trainHref(window.train)} link={card.link}
-    columns={card.columns.map((column, index) => ({ ...column, value: amount(column.value) || '—', tone: column.tone === 'neg' ? 'negative' : column.tone === 'zero' ? 'v2-zero' : '',
+    columns={card.columns.map((column, index) => ({ ...column, value: amount(column.value) || '—', tone: column.tone === 'neg' ? 'negative' : column.tone === 'zero' ? 'warn' : '',
       label: index === 0 ? <>SE <Term name="还剩"/></> : column.label }))}/>;
 }
 
@@ -3274,7 +3279,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const load = useResource(roles.some((name) => ['开发经理', '开发组长', 'SE 组长', '测试组长', '测试经理'].includes(name)) ? '/capacity/load?days=10' : undefined, env);
   const mine = useResource(env.actor ? '/me/assignments' : undefined, env);
   if (!people) return <Loading/>;
-  if (!people.length) return <Panel title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Panel>;
+  if (!people.length) return <Section title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Section>;
   const card = <V2TrainCard env={env} capacity={capacity.value}/>;
   if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title="选身份后，这里显示要你处理的事">
     <button type="button" class="primary" onClick={env.choose}>选身份</button></Row></div></Block></>;

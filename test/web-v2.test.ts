@@ -300,6 +300,13 @@ test('F-35 第二版的样式不用 rem、Canvas、半透明灰，页面上不�
   for (const part of v2) assert.doesNotMatch(part, /<Table (?![^>]*empty=)/, part.slice(0, part.indexOf('(')));
 });
 
+test('F-42 悬停一律用深色浮层：网页上的元素不用 title 提示，第二版不再用 .v2-* 样式', source, () => {
+  for (const file of readdirSync(web).filter((name) => name.endsWith('.tsx'))) {
+    assert.doesNotMatch(readFileSync(join(web, file), 'utf8'), /<[a-z][a-z0-9]*\b[^<>{}]*\stitle=/, file);
+  }
+  assert.doesNotMatch(readFileSync(join(web, 'style.css'), 'utf8'), /\.v2-/);
+});
+
 const spec = join(process.cwd(), 'docs', '输出', '工具详细设计说明书.md');
 test('第二版新词的悬停原文和说明书 5.12 节的表一致', { skip: !existsSync(spec) && '没有说明书' }, async () => {
   const { terms } = await import('../src/web/terms.ts');
