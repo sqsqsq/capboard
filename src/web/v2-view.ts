@@ -323,6 +323,15 @@ export function fallbackNote(held: { train: string; text: string } | undefined, 
   if (held && wanted === held.train) return { held, note: held.text };
   return { held: undefined, note: pick.note };
 }
+/** 每页记着的兜底提示，放在组件外，换页再回来还在。 */
+const fallbacks: Record<string, { train: string; text: string } | undefined> = {};
+export function pageNote(page: string, wanted: string | undefined, pick: { selected?: string; note?: string }) {
+  const next = fallbackNote(fallbacks[page], wanted, pick);
+  fallbacks[page] = next.held;
+  return next;
+}
+/** 自己在班次条上换了班，两页的兜底提示一起结束（复检 3 第 4 条）。 */
+export function endFallbacks() { for (const page in fallbacks) fallbacks[page] = undefined; }
 
 /** 班次号旁边的状态圆点：有红字的红，有琥珀字的琥珀，其余灰，点不了的也灰。 */
 export function barDot(block: BarBlock): Tone {
@@ -851,8 +860,8 @@ export function mergeNames(names: string[]): string {
 
 /** 时间条一段点开看来源时取哪些：persons 是这一段的人（合成一行的几个人），srcs 是这一段的占用；
  *  loose 是不分到人的那几行（whole 整池按人数的承接，unassigned 承接里没指定人的部分）。请假那段没有占用，不给。 */
-export interface SegmentPick { persons?: string[]; srcs: string[]; loose?: 'whole' | 'unassigned' }
-export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string; pick?: SegmentPick }
+export interface SegmentPick { persons?: string[]; srcs: string[]; loose?: 'whole' | 'unassigned'; dates?: string[] }
+export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string; pick?: SegmentPick; trial?: boolean }
 
 /** 人力页（5.17 节第二版，D-159、D-160、D-161）。capacity 是 /capacity?…&level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”），
  *  seal 是选中那一班的封版日（按日子看的不传），workdays 是窗口里的工作日（今天以前的日子取每天的快照，days 里没有的就是没有记录，D-160）。
@@ -1036,7 +1045,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1);
         if (last && last.over === over && last.from + last.span === i) { last.span++; return; }
         const next = !!last && last.from + last.span === i;
-        segments.push({ from: i, span: 1, text: next ? '' : text, cut: false, over, tip: `${itemOf(source?.name ?? id)}${trialMark(poolId, id)} · ${text}`, pick: { srcs: [id], loose: whole ? 'whole' : 'unassigned' } });
+        segments.push({ from: i, span: 1, text: next ? '' : `${trialMark(poolId, id)}${text}`, cut: false, over, tip: `${itemOf(source?.name ?? id)}${trialMark(poolId, id)} · ${text}`, pick: { srcs: [id], loose: whole ? 'whole' : 'unassigned' } });
       });
       const end = segments.at(-1);
       const to = past ? undefined : assignments.get(id)?.forecast?.to ?? (end ? dates[end.from + end.span - 1] : undefined);
@@ -1044,7 +1053,12 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       return { name: twice(id) ? `${itemOf(named(id))} ${assignments.get(id)?.phase ?? ''}`.trim() : itemOf(named(id)), segments, tail: to ? `到 ${slash(to)}` : '', over: segments.some((bar) => bar.over) };
     });
   };
-  const bars = (poolId: string) => {
+  // 点开一段只算这一段覆盖的日子（复检 3 第 2 条）：同一条占用被并行事项切成几段时，各段各算各的。
+  const bars = (poolId: string) => lineBars(poolId).map((line) => ({ ...line,
+    segments: line.segments.map((bar) => ({ ...bar, pick: bar.pick && { ...bar.pick, dates: dates.slice(bar.from, bar.from + bar.span) },
+      // 整段都是试算的，用试算的样式（白底、深蓝虚线框，复检 3 第 5 条）。
+      ...bar.pick?.srcs.every((src) => trialMark(poolId, src)) ? { trial: true } : {} })) }));
+  const lineBars = (poolId: string) => {
     if (capacity.pools.find((pool: Data) => pool.id === poolId)?.source === '按人数') return looseLines(poolId, true);
     const lines: { name: string; person: string; segments: PersonBar[]; tail: string; over: boolean; sign: string }[] = capacity.people.filter((row: Data) => row.poolId === poolId).map((member: Data) => {
       const sources = (src: string) => sourcesOf(poolId).find((entry) => entry.id === src)?.name ?? src;
@@ -1209,7 +1223,7 @@ export function poolSources(capacity: Data, poolId: string, { only, date }: { on
 export function segmentSources(capacity: Data, poolId: string, pick: SegmentPick) {
   const named = (row: Data, src: string) => (row.sources?.[poolId] ?? []).find((source: Data) => source.id === src) as Data | undefined;
   const names = new Map<string, string>((capacity.people ?? []).map((row: Data) => [row.id, row.name]));
-  const hits = (capacity.days as Data[]).flatMap((row): SourceHit[] => {
+  const hits = (capacity.days as Data[]).filter((row) => !pick.dates || pick.dates.includes(row.date)).flatMap((row): SourceHit[] => {
     if (pick.loose) return pick.srcs.flatMap((src) => { const source = named(row, src);
       return source ? [{ date: String(row.date), id: src, name: String(source.name), itemId: source.itemId, amount: pick.loose === 'whole' ? source.amount : source.unassigned }] : []; });
     return (pick.persons ?? []).flatMap((person) => (row.persons?.[person]?.occ ?? [] as Data[])
@@ -1248,8 +1262,10 @@ const writeText = (entry: Data) =>
 function paramWrite(train: string, label: string, changes: Data[], until?: string, calendarTrain?: Data): string {
   const fields = paramFields[label];
   if (!until && calendarTrain) {
-    // 字段清空以后日历的 sources 还记着清空那一条，那天没有值的字段不算。
-    const set = fields.filter((field) => calendarTrain.params?.[field] != null).map((field) => calendarTrain.sources?.[field]).filter(Boolean) as Data[];
+    // 字段“有值”看写入有没有设过它：日历 sources 记的最后一条写入把它清空了，就算默认；params 里代入的默认值也不算。
+    const setBy = (field: string, source: Data) => { const entry = changes.find((row) => row.seq === source.seq);
+      return !entry || (entry.payload?.[field] as unknown[] | undefined)?.[1] != null; };
+    const set = fields.map((field) => [field, calendarTrain.sources?.[field]] as const).filter(([field, source]) => source && setBy(field, source)).map(([, source]) => source) as Data[];
     return set.length ? writeText(set.reduce((a, b) => b.seq > a.seq ? b : a)) : '内置日历配置';
   }
   const latest = fields.map((field) => [...changes].reverse().find((row) => row.kind === 'train.param' && row.target?.id === train

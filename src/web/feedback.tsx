@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 export interface Receipt {
   text: string;
@@ -49,6 +49,15 @@ export function HoverTip() {
 
 export function DrawerLayer({ value, close }: { value: ComponentChildren; close: () => void }) {
   const [retained, setRetained] = useState<ComponentChildren>(null);
+  // 打开时焦点进侧栏，关上时回到打开它的入口（复检 3 第 3 条）；入口已不在页面上就不动。
+  const section = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const open = !!value;
+  useEffect(() => {
+    if (open) {
+      if (!section.current?.contains(document.activeElement)) { opener.current = document.activeElement as HTMLElement | null; section.current?.focus(); }
+    } else if (opener.current) { if (opener.current.isConnected) opener.current.focus(); opener.current = null; }
+  }, [open]);
   useEffect(() => {
     if (value) { setRetained(value); return; }
     const clear = setTimeout(() => setRetained(null), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160);
@@ -56,7 +65,7 @@ export function DrawerLayer({ value, close }: { value: ComponentChildren; close:
   }, [value]);
   if (!value && !retained) return null;
   return <div class={value ? 'overlay' : 'overlay out'} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <section class="drawer" role="dialog" aria-modal={value ? 'true' : undefined} aria-hidden={value ? undefined : 'true'}>
+    <section ref={section} tabIndex={-1} class="drawer" role="dialog" aria-modal={value ? 'true' : undefined} aria-hidden={value ? undefined : 'true'}>
       <button class="close" onClick={close} aria-label="关闭侧栏">关闭</button>{value || retained}</section></div>;
 }
 

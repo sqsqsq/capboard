@@ -8,7 +8,7 @@ import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
-  pickTrain, fallbackNote, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
@@ -2919,12 +2919,10 @@ function Parts({ parts }: { parts: readonly Part[] }) {
 
 /** 地址里带的班：不能选的选当前班、条上方写原因，把实际选中的班写回地址（导航的两个入口跟着地址走，D-162）。 */
 // 兜底那句按页记在组件外：兜底改地址以后页面会因为取新班的数重新挂上，组件里的状态会丢。
-const fallbacks: Record<string, { train: string; text: string } | undefined> = {};
 function useTrainPick(blocks: BarBlock[], wanted: string | undefined, current: string | undefined, hash: (train: string) => string, off = false) {
   const pick = off ? {} : pickTrain(blocks, wanted, current);
   const page = hash('').replace(/[?/].*$/, '');
-  const next = fallbackNote(fallbacks[page], wanted, pick);
-  fallbacks[page] = next.held;
+  const next = pageNote(page, wanted, pick);
   useEffect(() => { if (pick.selected && pick.selected !== wanted) location.replace(hash(pick.selected)); }, [pick.selected, wanted]);
   return { selected: pick.selected, note: next.note };
 }
@@ -2991,7 +2989,7 @@ function V2CapacityPage({ env, wanted, pool, focus, trains, base, roster, calend
   const block = longTermBlock(longTerm);
   return <><p class="faint num team-line"><span data-help="按池的产能算：按成员的池是每人的可投入比例相加，按人数的池是人数 × 比例。请假不扣">{team.full}</span>{team.rest}　<a class="link" href="#people/roster">看名单 →</a></p>
     <TrainBar blocks={blocks} selected={selected} note={mode ? undefined : note}
-      onSelect={(train) => { setMode(''); location.replace(peopleHash(train)); }}/>
+      onSelect={(train) => { endFallbacks(); setMode(''); location.replace(peopleHash(train)); }}/>
     {scope && <div key={`${selected ?? `${mode}:${range?.from}:${range?.to}`}:${pool ?? ''}`} class="tfade">
       <V2CapacityBody env={env} train={selected} current={current} scope={scope} onLoaded={loaded} mode={mode} range={range ?? scope.params as { from: string; to: string }} setRange={setRange}
         overlay={overlay} setOverlay={setOverlay} pool={pool} days={<details ref={menu} class="menu days-menu"><summary class="link" data-help="本月（1 号到月底）、最近 60 天、自定义（不限）">按日子</summary><div class="menu-content">
@@ -3086,11 +3084,13 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
   const tip = after && base.bar.remaining !== detail.bar.remaining ? `${detail.bar.tip.split(' · 空')[0]} · 空 ${amount(base.bar.remaining)} → ${amount(detail.bar.remaining)} 人天 · 含试算` : detail.bar.tip;
   const negative = (n: number | null) => n === null ? '' : n < 0 ? 'bad' : n === 0 ? 'warn' : '';
   const width = view.dates.length;
+  const entry = useRef<HTMLButtonElement>(null);
   return <div class="pd"><div class="pd-head"><div class="num" style={{ fontSize: '14px' }}>{detail.change}</div>
-    <div><div class="muted">这段日子的人力，被谁占着 · <button type="button" class="link num" data-help="点开看整根容量条的来源"
-      onClick={() => onSources('整根容量条')}>{tip}</button></div>
-      {/* 整根的入口是上面那行的文字按钮；条底下垫的一层只给鼠标点“空着”的部分，不进 Tab 顺序。段各是一个按钮，不嵌套（复检第 2 条）。 */}
-      <div class="cap cap-keys" style={{ marginTop: '8px' }}><button type="button" class="cap-all" tabIndex={-1} aria-hidden="true" data-help={tip} onClick={() => onSources('整根容量条')}/>
+    <div><div class="muted">这段日子的人力，被谁占着 · <button ref={entry} type="button" class="link num" data-help="点开看整根容量条的来源"
+      aria-label={`${tip}，点开看来源`} onClick={() => onSources('整根容量条')}>{tip}</button></div>
+      {/* 整根的入口是上面那行的文字按钮；条底下垫的一层只是鼠标区域，点“空着”的部分用，不领焦点（复检 3 第 3 条）：
+          先把焦点放到文字入口再打开，关上侧栏就回到文字入口。段各是一个按钮，不嵌套。 */}
+      <div class="cap cap-keys" style={{ marginTop: '8px' }}><span class="cap-all" data-help={tip} onClick={() => { entry.current?.focus(); onSources('整根容量条'); }}/>
         {detail.bar.parts.map((part, i) => <button key={part.name} type="button" class={`c${i + 1}${part.trial ? ' trial' : ''}`} data-help={part.tip} aria-label={`${part.tip}，点开看来源`}
         style={{ width: `${100 * part.personDays / Math.max(1, detail.bar.total, detail.bar.parts.reduce((n, row) => n + row.personDays, 0))}%` }}
         onClick={() => onSources(part.name, { only: part.ids })}/>)}</div>
@@ -3099,7 +3099,7 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
       {detail.lines.map((line) => <Fragment key={line.name}><span class={`lab${line.over ? ' bad' : ''}`}>{line.name}</span>
         {line.segments.length ? (() => { let at = 0; return line.segments.flatMap((bar, i) => { const gap = bar.from - at; at = bar.from + bar.span;
           // 时间条每一段是一个按钮，点开这一段的人、这几条占用在窗口里的来源（D-162）；请假那段没有占用，只悬停。
-          const look = { class: `b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}`, style: { gridColumn: `span ${bar.span}` }, 'data-help': bar.tip };
+          const look = { class: `b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}${bar.trial ? ' trial' : ''}`, style: { gridColumn: `span ${bar.span}` }, 'data-help': bar.tip };
           return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, bar.pick
             ? <button key={i} type="button" {...look} aria-label={`${bar.tip}，点开看来源`} onClick={() => onSources(bar.tip, { segment: bar.pick })}>{bar.text}</button>
             : <span key={i} {...look}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
@@ -3157,7 +3157,7 @@ function V2TrainsPage({ env, id, trains, blocks, byTrain, reportOf, items }: { e
   const hash = (code: string) => `#overview/${encodeURIComponent(code)}`;
   const { selected, note } = useTrainPick(blocks, id, currentTrainOf(trains, env.today ?? ''), hash);
   const train = trains.find((row) => row.train === selected);
-  return <><TrainBar blocks={blocks} selected={selected} note={note} onSelect={(code) => location.replace(hash(code))}/>
+  return <><TrainBar blocks={blocks} selected={selected} note={note} onSelect={(code) => { endFallbacks(); location.replace(hash(code)); }}/>
     {train && <div key={selected} class="tfade"><V2TrainRide env={env} train={train} detail={byTrain[train.train]} report={reportOf[train.train]} items={items} trains={trains}/></div>}</>;
 }
 
