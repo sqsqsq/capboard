@@ -32,6 +32,18 @@
 .track { grid-column: 2 / span 8; height: 24px; border-radius: 6px; background: #f1f0ec; display: flex; align-items: center; padding-left: 10px; font-size: 12px; color: var(--ink-3); }
 .b { height: 24px; line-height: 24px; border-radius: 6px; background: #dedcd6; color: var(--ink-2); font-size: 12px; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .b.cut { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+a.pr { color: inherit; text-decoration: none; }
+a.pr:hover { background: #fafaf8; }
+.it { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 8px; border: 1px dashed var(--line-2); border-radius: 4px; font-size: 12px; font-weight: 400; color: var(--ink-2); vertical-align: 1px; }
+/* 点开一个池：原来班次详情的那一段，格子换成时间条 */
+.pd { padding: 18px 20px 20px; background: #fafaf8; border-top: 1px solid var(--line); }
+.pd-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; margin-bottom: 18px; }
+.pd .tlx { row-gap: 8px; }
+.pd .left { grid-column: span 1; }
+.pd .rv { font-size: 13px; font-weight: 600; text-align: center; align-self: center; }
+.pd .pnote { font-size: 12px; color: var(--ink-3); margin-top: 10px; }
+.pd .intent { font-size: 13px; color: var(--ink-2); margin-top: 12px; }
+.pd .intent .it { margin: 0 6px 0 0; }
 </style></head>
 <body data-page="people" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 4 日 09:30">
 <main class="main">
@@ -44,10 +56,10 @@
     <div class="hero-top">
       <div>
         <div class="verdict">接入组最紧：<span class="bad">3 月 4～9 日每天<span class="term">超载</span> 0.1 人</span></div>
-        <div class="sub num" style="font-size:14px;margin-top:6px">27.03 窗口每天至少还剩 SE 1.5、开发 7.4、测试 4 人。<a class="link" href="v2-train.html">看 27.03 每个池 →</a></div>
+        <div class="sub num" style="font-size:14px;margin-top:6px">27.03 窗口每天至少还剩 SE 1.5、开发 7.4、测试 4 人。</div>
       </div>
       <div style="display:flex;gap:12px;align-items:center;white-space:nowrap">
-        <div class="seg"><a class="on" href="#">当前班</a><a href="#">本月</a><a href="#">最近 60 天</a><a href="#">自定义</a></div>
+        <div class="seg"><a class="on" href="#">班次 27.03 ▾</a><a href="#">本月</a><a href="#">最近 60 天</a><a href="#">自定义</a></div>
         <label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox">显示<span class="term">试算</span></label>
       </div>
     </div>
@@ -59,17 +71,23 @@
     <div class="card">
       <div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span></span></div>
       <div class="pr cat"><span>SE</span><span></span><span></span><span></span><span></span></div>
-      <div class="pr"><div><div class="title">SE 组</div><div class="sub">按成员 3 人 · 组长 SE 组长甲</div></div><span class="r v num">1.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/8</span><span class="r faint"></span><span class="caret">▾</span></div>
+      <a class="pr" href="#se"><div><div class="title">SE 组</div><div class="sub">按成员 3 人 · 组长 SE 组长甲</div></div><span class="r v num">1.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/8</span><span class="r faint"></span><span class="caret" data-k="se">▾</span></a>
+      <div class="pd" id="pd-se" hidden></div>
       <div class="pr cat"><span>开发</span><span></span><span></span><span></span><span></span></div>
-      <div class="pr"><div><div class="title">接入组</div><div class="sub">按人数 2 人 × 50% · 组长 接入组长甲</div></div><span class="r v num bad">−0.1<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/9</span><span class="r bad num">4 天</span><span class="caret">▾</span></div>
-      <div class="pr"><div><div class="title">开发甲组</div><div class="sub">按成员 8 人 · 组长 开发组长甲</div></div><span class="r v num">3<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/10</span><span class="r faint"></span><span class="caret">▴</span></div>
-      <div class="days tl num" id="tl"></div>
-      <div class="pr"><div><div class="title">云组</div><div class="sub">按成员 5 人 · 组长 组长乙</div></div><span class="r v num">4.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret">▾</span></div>
+      <a class="pr" href="#acc"><div><div class="title">接入组</div><div class="sub">按人数 2 人 × 50% · 组长 接入组长甲</div></div><span class="r v num bad">−0.1<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/9</span><span class="r bad num">4 天</span><span class="caret" data-k="acc">▾</span></a>
+      <div class="pd" id="pd-acc" hidden></div>
+      <a class="pr" href="#dev"><div><div class="title">开发甲组<span class="it">需求 C 意向</span></div><div class="sub">按成员 8 人 · 组长 开发组长甲</div></div><span class="r v num">3<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/10</span><span class="r faint"></span><span class="caret" data-k="dev">▾</span></a>
+      <div class="pd" id="pd-dev" hidden></div>
+      <a class="pr" href="#cloud"><div><div class="title">云组<span class="it">需求 C 意向</span></div><div class="sub">按成员 5 人 · 组长 组长乙</div></div><span class="r v num">4.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret" data-k="cloud">▾</span></a>
+      <div class="pd" id="pd-cloud" hidden></div>
       <div class="pr cat"><span>测试</span><span></span><span></span><span></span><span></span></div>
-      <div class="pr"><div><div class="title">测试</div><div class="sub">按成员 3 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/8～3/10</span><span class="r faint"></span><span class="caret">▾</span></div>
-      <div class="pr"><div><div class="title">测试二组</div><div class="sub">按成员 2 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret">▾</span></div>
+      <a class="pr" href="#test"><div><div class="title">测试</div><div class="sub">按成员 3 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/8～3/10</span><span class="r faint"></span><span class="caret" data-k="test">▾</span></a>
+      <div class="pd" id="pd-test" hidden></div>
+      <a class="pr" href="#test2"><div><div class="title">测试二组</div><div class="sub">按成员 2 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret" data-k="test2">▾</span></a>
+      <div class="pd" id="pd-test2" hidden></div>
     </div>
-    <div class="faint" style="font-size:12px;margin-top:8px">待确认池产能是 0，不列在这里；里面的意向在排序会认领。</div>
+    <div class="faint num" style="font-size:13px;margin-top:10px">开发（<span class="term">待确认池</span>）有 2 条意向等认领：15 人天的新事务的开发、配合测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
+    <div class="faint num" style="font-size:13px;margin-top:4px">测试（待确认池）有 1 条意向等认领：15 人天的新事务的测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
   </section>
 
   <section class="sec">
@@ -103,29 +121,71 @@ for (const [name, vals, full, tail] of ROWS) {
 }
 document.getElementById('chart').innerHTML = h;
 
-// 开发甲组展开到人：条从第几列开始、占几列。安排一样的人合成一行（同第一版）
-const P = [
-  ['开发 1～3', [[1, 8, '大需求 A · 100%', true]], '到 3/18'],
-  ['开发 4', [[1, 8, '年度专项 · 100%', true]], ''],
-  ['开发 5', [[1, 2, '需求 B 开发'], [3, 3, '需求 B 配合测试']], '3/11 起空'],
-  ['开发 6～8', [], ''],
-];
-let t = '';
-for (const [name, bars, tail] of P) {
-  t += `<span class="lab">${name}</span>`;
-  if (!bars.length) t += '<span class="track">空着</span>';
-  else {
-    let c = 1;
-    for (const [from, n, what, cut] of bars) {
-      if (from > c) t += `<span style="grid-column:${c + 1} / span ${from - c}"></span>`;
-      t += `<span class="b${cut ? ' cut' : ''}" style="grid-column:${from + 1} / span ${n}" data-tip="${name} · ${what}">${what}</span>`;
-      c = from + n;
+// 点开一个池：变化点、容量条（人天在悬停）、时间条（安排一样的人合成一行）、每天还剩、意向。
+// 默认展开第一个有超载或还剩 0 的池（接入组）；链接带了池的（#dev）展开那个池
+const AX = ['3/4', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15'];
+const POOLS = {
+  se: { change: '3 月 9 日起 2.5 人：SE 1 设计做完', cap: [3, 20, [['需求 C', 3, '需求 C 设计：3 人天']]],
+    rows: [['SE 1', [[1, 3, '需求 C 设计 · 100%']], '3/9 起空'], ['SE 2', [], ''], ['SE 组长甲', [], '只投入 50%']],
+    left: [1.5, 1.5, 1.5, 2.5, 2.5, 2.5, 2.5, 2.5] },
+  acc: { change: '3 月 10 日 0.4 人，3 月 11 日起 1 人', cap: [5, 8, [['配置 E', 3, '配置 E：3 人天'], ['需求 F', 2, '需求 F：2 人天']]],
+    rows: [['配置 E', [[1, 5, '60%']], '到 3/10'], ['需求 F', [[1, 4, '50% · 硬派']], '到 3/9']],
+    left: [-0.1, -0.1, -0.1, -0.1, 0.4, 1, 1, 1],
+    note: '按人数的池不分到人：一条承接一行。需求 F 是接入组长甲<span class="term">硬派</span>的，原因“赶 27.03 封版”。' },
+  dev: { change: '3 月 11 日起 4 人：开发 5 忙完需求 B', cap: [37, 64, [['大需求 A', 24, '大需求 A：24 人天'], ['年度专项', 8, '年度专项：8 人天'], ['需求 B', 5, '需求 B：5 人天（开发 2，配合测试 3）']]],
+    rows: [['开发 1～3', [[1, 8, '大需求 A · 100%', true]], '到 3/18'], ['开发 4', [[1, 8, '年度专项 · 100%', true]], ''],
+      ['开发 5', [[1, 2, '需求 B 开发'], [3, 3, '需求 B 配合测试']], '3/11 起空'], ['开发 6～8', [], '']],
+    left: [3, 3, 3, 3, 3, 4, 4, 4],
+    intent: '2 人、10 人天，开发组长甲还没分配，不占人。<a class="link" href="v2-item.html">去分配 →</a>' },
+  cloud: { change: '到封版前都空着', cap: [0, 36, []],
+    rows: [['小王、云开发 2～4', [], ''], ['组长乙', [], '只投入 50%']], left: [4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5, 4.5],
+    intent: '人数和人天没写，组长乙还没分配，不占人。<a class="link" href="v2-item.html">去分配 →</a>' },
+  test: { change: '3 月 11 日起 3 人：测试 2 测完需求 B', cap: [3, 24, [['需求 B', 3, '需求 B 测试：3 人天']]],
+    rows: [['测试 1、3', [], ''], ['测试 2', [[3, 3, '需求 B 测试 · 100%']], '3/11 起空']], left: [3, 3, 2, 2, 2, 3, 3, 3] },
+  test2: { change: '到封版前都空着', cap: [0, 16, []], rows: [['测试 4、5', [], '']], left: [2, 2, 2, 2, 2, 2, 2, 2] },
+};
+const C = ['c1', 'c2', 'c3', 'c4'], LG = ['#4b5563', '#8b929c', '#b9bdc4', '#d6d9dd'];
+function strips(rows) {
+  let t = '';
+  for (const [name, bars, tail] of rows) {
+    t += `<span class="lab">${name}</span>`;
+    if (!bars.length) t += '<span class="track">空着</span>';
+    else {
+      let c = 1;
+      for (const [from, n, what, cut] of bars) {
+        if (from > c) t += `<span style="grid-column:${c + 1} / span ${from - c}"></span>`;
+        t += `<span class="b${cut ? ' cut' : ''}" style="grid-column:${from + 1} / span ${n}" data-tip="${name} · ${what}">${what}</span>`;
+        c = from + n;
+      }
+      if (c <= 8) t += `<span style="grid-column:${c + 1} / span ${9 - c}"></span>`;
     }
-    if (c <= 8) t += `<span style="grid-column:${c + 1} / span ${9 - c}"></span>`;
+    t += `<span class="tail">${tail}</span>`;
   }
-  t += `<span class="tail">${tail}</span>`;
+  return t;
 }
-document.getElementById('tl').innerHTML = t;
+function detail(p) {
+  const [used, total, segs] = p.cap;
+  const cap = segs.map(([n, d, tip], i) => `<span class="${C[i]}" style="width:${(d / total * 100).toFixed(1)}%" data-tip="${tip}"></span>`).join('');
+  const lg = segs.map(([n], i) => `<span><i style="background:${LG[i]}"></i>${n}</span>`).join('') + '<span><i style="box-shadow:inset 0 0 0 1px var(--line-2)"></i>空着</span>';
+  const ax = '<span></span>' + AX.map((d, i) => `<span class="ax${i === 7 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
+  const left = '<span class="lab">每天还剩</span>' + p.left.map((v) => `<span class="rv${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}">${fmt(v)}</span>`).join('') + '<span></span>';
+  return `<div class="pd-head"><div class="num" style="font-size:14px">${p.change}</div>
+      <div><div class="muted">这段日子的人力，被谁占着</div><div class="cap" style="margin-top:8px" data-tip="已占 ${used} / 共 ${total} · 空 ${total - used} 人天">${cap}</div><div class="legend">${lg}</div></div></div>
+    <div class="days tlx num">${ax}${strips(p.rows)}${left}</div>
+    ${p.note ? `<div class="pnote num">${p.note}</div>` : ''}
+    ${p.intent ? `<div class="intent num"><span class="it">需求 C 意向</span>${p.intent}</div>` : ''}`;
+}
+function render() {
+  const open = POOLS[location.hash.slice(1)] ? location.hash.slice(1) : 'acc';
+  for (const k of Object.keys(POOLS)) {
+    const el = document.getElementById('pd-' + k);
+    el.hidden = k !== open;
+    if (k === open) el.innerHTML = detail(POOLS[k]);
+    document.querySelector(`.caret[data-k="${k}"]`).textContent = k === open ? '▴' : '▾';
+  }
+}
+window.addEventListener('hashchange', render);
+render();
 </script>
 </body>
 </html>

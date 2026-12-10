@@ -5,6 +5,7 @@
   const who = b.dataset.who || '版本经理甲';
   const bell = b.dataset.bell || '0';
   const asof = b.dataset.asof || '3 月 3 日 18:30';
+  const today = b.dataset.today || '3 月 4 日（周四）';
   // 第二版原型（v2- 开头的页）在 body 上写 data-nav="v2"，导航指到第二版的页
   const nav = b.dataset.nav === 'v2' ? [
     ['home', '首页', 'v2-index.html'],
@@ -23,7 +24,7 @@
     <div class="brand">产能看板<span class="tag">体验实例</span></div>
     <div class="top-right">
       <span class="num faint" data-tip="最后一次写入、最近一次导入里较晚的那个">数据截至 ${asof}</span>
-      <span class="num">今天 3 月 4 日（周四）</span>
+      <span class="num">今天 ${today}</span>
       <a class="bell" href="index-notice.html" aria-label="通知"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>${bell !== '0' ? `<b>${bell}</b>` : ''}</a>
       <span class="who">${who}</span>
     </div>

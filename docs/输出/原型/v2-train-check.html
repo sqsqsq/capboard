@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>27.03 班 · 封版检查 · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 上车：复用产品首页“我提的”的行，加一列“做完” */
+.ride .gr { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 16px; }
+.ride .gr .r { text-align: right; }
+.ride .id { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
+.mk { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; border: 1px solid; vertical-align: 1px; }
+.mk.bad { color: var(--bad); border-color: #f8dcd8; background: #f8dcd8; }
+.concl { font-size: 15px; margin-top: 14px; }
+.acts { display: flex; gap: 8px; align-items: center; }
+/* 人力小卡：摘要，22 号字 */
+.mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 24px; align-items: start; padding: 18px 24px; }
+.mini > a.link { align-self: center; }
+.mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+.mini .v small { font-size: 14px; font-weight: 400; margin-left: 2px; }
+.chk { display: flex; gap: 6px; align-items: center; justify-content: flex-end; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
+</style></head>
+<body data-page="trains" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 15 日 10:05" data-today="3 月 15 日（周一）">
+<main class="main">
+  <!-- 假设的样子：D1 照计划走到 3 月 15 日。需求 B 3 月 10 日测完（报告编号 YS-B1 是假设的），需求 F 3 月 9 日做完，都是待上车；需求 C 开发、测试还没排。开发经理乙已给需求 F 记了上车 -->
+  <a class="link" href="v2-trains.html">← 班次</a>
+  <div class="h1 num" style="margin-top:12px">27.03 班</div>
+  <div class="kicker num" style="margin-top:4px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 今天封版</div>
+  <div class="concl num">上车：承诺本班 2 条，都是待上车，已记上车 1 条；需求 C 承诺 27.04，预计至少本班，<span class="term">依据不完整</span>。</div>
+
+  <section class="sec">
+    <div class="sec-h" style="align-items:center"><span>封版检查 · 还有 2 条没定</span><span class="acts"><a class="btn" href="v2-train.html">退出检查</a></span></div>
+    <div class="card grid-rows ride">
+      <div class="gr gh"><span>需求</span><span>现在</span><span>做完</span><span class="r">上车</span></div>
+      <div class="gr">
+        <div><div class="title">需求 C<span class="id num">SW-0007</span></div><div class="sub">产品甲提</div></div>
+        <div><div><span class="dot"></span>待分配</div><div class="sub num">端侧 3 月 15 日、云侧 3 月 9 日封版</div></div>
+        <div class="num"><div>算不出</div><div class="sub"><span class="warn">还有 3 组没排定</span></div></div>
+        <div class="r num"><div class="chk">不是待上车，只能记本班未上车</div><a class="btn" href="#">本班未上车</a></div>
+      </div>
+      <div class="gr">
+        <div><div class="title">需求 B<span class="id num">SW-0003</span></div><div class="sub">产品甲提</div></div>
+        <div><div><span class="dot"></span>待上车</div><div class="sub num">端侧 · 3 月 15 日封版</div></div>
+        <div class="num"><div>3 月 10 日</div><div class="sub">测试 2 测完 · 报告 YS-B1</div></div>
+        <div class="r num"><label class="chk"><input type="checkbox">已按各侧截止合入主干</label><span class="acts" style="justify-content:flex-end"><a class="btn" href="#">本班未上车</a><a class="btn primary" href="#">上车</a></span></div>
+      </div>
+      <div class="gr">
+        <div><div class="title">需求 F<span class="id num">SW-0009</span></div><div class="sub">产品甲提</div></div>
+        <div><div><span class="dot"></span>待上车</div><div class="sub num">端侧 · 3 月 15 日封版</div></div>
+        <div class="num"><div>3 月 9 日</div><div class="sub">不测试</div></div>
+        <div class="r num"><span class="ok">✓ 已上车</span><div class="sub">开发经理乙 3 月 15 日 10:05 记</div></div>
+      </div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">上车要先勾“已按各侧截止合入主干”；不是待上车的只能记本班未上车。记完以后，这一块就是 27.03 的上车清单。</div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>人力 · 到封版前每天至少<span class="term">还剩</span></span></div>
+    <div class="card mini num">
+      <div><div class="muted">SE</div><div class="v">2.5<small>人</small></div></div>
+      <div><div class="muted">开发</div><div class="v">9.5<small>人</small></div></div>
+      <div><div class="muted">测试</div><div class="v">5<small>人</small></div></div>
+      <a class="link" href="v2-people.html">看 27.03 的人力 →</a>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。</div>
+  </section>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>
