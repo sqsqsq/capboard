@@ -54,19 +54,21 @@ a.pr:hover { background: #fafaf8; }
   </div>
 
   <div class="faint num" style="font-size:13px;margin-top:10px"><span data-tip="按池的产能算：按成员的池是每人的投入比例相加，按人数的池是人数 × 比例。请假不扣">全团队每天满额 SE 2.5、开发 13.5、测试 5 人</span> · 6 个池 · 名单上 22 人　<a class="link" href="#">看名单 →</a></div>
-  <!-- 班次条：和班次页同一条、记同一个选择。人力只从当前班开始（以前的班算不出人力），右头“按日子 ▾”是本月、最近 60 天、自定义 -->
+  <!-- 班次条：和班次页同一条、记同一个选择，一块对一块。以前的班算不出人力，“更早”和 27.02 灰显、点不了 -->
   <nav class="tbar">
+    <span class="more off" data-tip="27.01（不发车）。以前的班看不了人力">更早 ▾</span>
+    <div class="tb off" data-t="27.02" data-tip="以前的班没有按池的占用"><div class="n num">27.02</div><div class="d num">2 月 25 日计划发布</div><div class="s num">看不了人力</div></div>
     <a class="tb" href="#27.03" data-t="27.03"><div class="n num">27.03<span class="tag">当前</span></div><div class="d num">3 月 15 日封版</div><div class="s num"><span class="bad">超载 4 天</span></div></a>
     <a class="tb" href="#27.04" data-t="27.04"><div class="n num">27.04</div><div class="d num">4 月 13 日封版</div><div class="s num">人手够</div></a>
     <a class="tb" href="#" data-t="27.05"><div class="n num">27.05</div><div class="d num">5 月 13 日封版</div><div class="s num">人手够</div></a>
     <a class="tb" href="#" data-t="27.06"><div class="n num">27.06</div><div class="d num">6 月 15 日封版</div><div class="s num">人手够</div></a>
     <a class="tb" href="#" data-t="27.07"><div class="n num">27.07</div><div class="d num">7 月 13 日封版</div><div class="s num">人手够</div></a>
     <a class="more" href="#" data-tip="27.08～27.12">更后 ▾</a>
-    <a class="more end" href="#" data-tip="本月、最近 60 天、自定义">按日子 ▾</a>
   </nav>
 
   <section class="sec">
-    <div class="kicker num" id="dh" style="margin-bottom:10px"></div>
+    <!-- “按日子 ▾”管窗口，放在窗口这一行右头。选了某个时段：条上不选哪一班，这一行写“本月：3 月 1～31 日”；点条上任一班回到按班次看 -->
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="kicker num" id="dh"></span><a class="link" style="font-size:13px" href="#" data-tip="本月、最近 60 天、自定义">按日子 ▾</a></div>
     <div class="card hero" style="margin-top:0">
       <div class="hero-top">
         <div>
