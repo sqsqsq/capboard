@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Impact } from '../src/core/impact.ts';
-import { receiptMetric } from '../src/web/receipt-metric.ts';
+import { poolReceiptMetric, receiptMetric } from '../src/web/receipt-metric.ts';
 
 const empty: Impact = { trains: [], itemTrains: [], newRisks: [], newOverloads: [] };
 const line = (train: string, devPeople: [number, number], testPeople: [number, number] = [2, 2]): Impact['trains'][number] =>
@@ -51,3 +51,33 @@ test('D-99 测试人数较小时优先测试，同值选开发，让路两条从
   assert.equal(receiptMetric({ ...empty, trains: [line('27.03', [4, 4], [3, 3])] }), undefined);
 });
 
+
+// 第二版：要紧的数按池取（5.12 节“第二版写操作的回执”）
+const pools = [{ id: 'se', category: 'SE' }, { id: 'dev-a', category: '开发' }, { id: 'cloud', category: '开发' }, { id: 'access', category: '开发' }, { id: 'test', category: '测试' }];
+const none = { trains: [], itemTrains: [], newDelays: [], newOverloads: [] };
+const pool = (id: string, name: string, from: number, to: number) => ({ pool: id, name, people: [from, to] as [number, number] });
+
+test('F-13 / K-02 第二版接纳：取变了的池，测试没变不取', () => {
+  assert.equal(poolReceiptMetric({ ...none, itemTrains: [], trains: [{ train: '27.03', pools: [pool('dev-a', '开发甲组', 3, 0), pool('test', '测试', 2, 2)] }] },
+    { item: 'new', train: '27.03', pools }), '开发甲组还剩 3 → 0 人');
+});
+
+test('F-13 第二版：两个池都变取新值小的，一样小按 SE、开发、测试', () => {
+  const metric = (rows: ReturnType<typeof pool>[]) => poolReceiptMetric({ ...none, trains: [{ train: '27.04', pools: rows }] }, { pools });
+  assert.equal(metric([pool('test', '测试', 4, 1), pool('dev-a', '开发甲组', 5, 2)]), '27.04 测试还剩 4 → 1 人');
+  assert.equal(metric([pool('test', '测试', 4, 2), pool('dev-a', '开发甲组', 5, 2), pool('se', 'SE 组', 3, 2)]), '27.04 SE 组还剩 3 → 2 人');
+});
+
+test('F-13 第二版：新值负数照写', () => {
+  assert.equal(poolReceiptMetric({ ...none, trains: [{ train: '27.03', pools: [pool('access', '接入组', 0.4, -0.1)] }] }, { train: '27.03', pools }),
+    '接入组还剩 0.4 → −0.1 人');
+});
+
+test('F-13 第二版：只有池超载写哪个池哪几天超载多少', () => {
+  const rows = ['2027-03-04', '2027-03-05', '2027-03-08', '2027-03-09'].map((date) => ({ date, pool: 'access', poolName: '接入组', shortage: 0.1 }));
+  assert.equal(poolReceiptMetric({ ...none, newOverloads: rows }, { pools }), '接入组 3 月 4～9 日超载 0.1 人');
+});
+
+test('F-13 第二版：都没有不写数', () => {
+  assert.equal(poolReceiptMetric(none, { pools }), undefined);
+});

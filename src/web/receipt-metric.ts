@@ -1,5 +1,6 @@
 import type { Impact } from '../core/impact.ts';
 import { peopleDateSpan } from './people-conclusion.ts';
+import { people as amount } from './v2-view.ts';
 
 interface Context {
   item?: string;
@@ -47,8 +48,57 @@ export function receiptMetric(impact: Impact | undefined, { item, train, exclude
 }
 
 
-/** 第二版的影响（按池，带 newDelays）不进第一版的取数。 */
-export function writeMetric(impact: Record<string, any> | undefined, context: Context = {}): string | undefined {
-  if (!impact || 'newDelays' in impact) return;
-  return receiptMetric(impact as Impact, context);
+type Pair = [number | null, number | null];
+export interface PoolImpactLike {
+  trains: { train: string; pools: { pool: string; name?: string; people: Pair }[] }[];
+  itemTrains: { item: string; from: string | null; to: string | null }[];
+  newDelays: string[];
+  newOverloads: { date: string; pool: string; poolName?: string; person?: string; personName?: string; shortage: number }[];
+}
+
+/** 第二版回执“要紧的数”（5.12 节“第二版写操作的回执”）。pools 是池管理里的顺序，带类别。 */
+export function poolReceiptMetric(impact: PoolImpactLike | undefined, { item, train, exclude = [], names = {}, pools = [] }:
+  Context & { pools?: readonly { id: string; category: string }[] } = {}): string | undefined {
+  if (!impact) return;
+  const shifts = impact.itemTrains.filter(({ item: id, from, to }) => from && from !== to && !exclude.includes(id) && (!item || item === id));
+  if (shifts.length) {
+    if (!item && shifts.length > 1) return `${shifts.length} 条需求预计班次变了`;
+    return `${item ? '' : names[shifts[0].item] ?? '该需求'}预计 ${shifts[0].from} → ${shifts[0].to ?? '没有预计班次'}`;
+  }
+  const categories = ['SE', '开发', '测试'];
+  const rank = (id: string) => {
+    const index = pools.findIndex((pool) => pool.id === id);
+    return index < 0 ? [categories.length, pools.length] : [categories.indexOf(pools[index].category), index];
+  };
+  for (const row of [...impact.trains].sort((a, b) => a.train.localeCompare(b.train))) {
+    const changed = row.pools.filter(({ people: [from, to] }) => from != null && to != null && from !== to)
+      .sort((a, b) => a.people[1]! - b.people[1]! || rank(a.pool)[0] - rank(b.pool)[0] || rank(a.pool)[1] - rank(b.pool)[1]);
+    if (changed.length) {
+      const { name, pool, people: [from, to] } = changed[0];
+      return `${train === row.train ? '' : row.train + ' '}${name ?? pool}还剩 ${amount(from)} → ${amount(to)} 人`;
+    }
+  }
+  const delay = impact.newDelays.find((id) => !exclude.includes(id));
+  if (delay) return `${names[delay] ?? '该需求'}有预计延期`;
+  const poolRows = impact.newOverloads.filter((row) => !row.person);
+  if (poolRows.length) {
+    // ponytail: 不知道工作日，“第一段”按这个池所有超载日的头尾算。
+    const first = [...poolRows].sort((a, b) => a.date.localeCompare(b.date))[0];
+    const rows = poolRows.filter((row) => row.pool === first.pool);
+    const dates = rows.map((row) => row.date).sort();
+    return `${first.poolName ?? first.pool} ${peopleDateSpan(dates[0], dates.at(-1)!)}超载 ${amount(Math.max(...rows.map((row) => row.shortage)))} 人`;
+  }
+  const persons = new Map<string, Set<string>>();
+  for (const row of impact.newOverloads) {
+    const key = row.personName ?? row.person!;
+    persons.set(key, (persons.get(key) ?? new Set()).add(row.date));
+  }
+  const [person, days] = persons.entries().next().value ?? [];
+  if (person) return persons.size > 1 ? `${person} 等 ${persons.size} 人超载` : `${person}有 ${days!.size} 天超载`;
+}
+
+/** 写入回执的数：第二版的影响（按池，带 newDelays）按池取，第一版的照旧。 */
+export function writeMetric(impact: Record<string, any> | undefined, context: Context & { pools?: readonly { id: string; category: string }[] } = {}): string | undefined {
+  if (!impact) return;
+  return 'newDelays' in impact ? poolReceiptMetric(impact as PoolImpactLike, context) : receiptMetric(impact as Impact, context);
 }
