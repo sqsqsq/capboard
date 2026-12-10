@@ -8,7 +8,7 @@ import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
-  pickTrain, pastWindow, longTermBlock, poolSources, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  pickTrain, fallbackNote, pastWindow, longTermBlock, poolSources, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
@@ -2918,15 +2918,15 @@ function Parts({ parts }: { parts: readonly Part[] }) {
 }
 
 /** 地址里带的班：不能选的选当前班、条上方写原因，把实际选中的班写回地址（导航的两个入口跟着地址走，D-162）。 */
+// 兜底那句按页记在组件外：兜底改地址以后页面会因为取新班的数重新挂上，组件里的状态会丢。
+const fallbacks: Record<string, { train: string; text: string } | undefined> = {};
 function useTrainPick(blocks: BarBlock[], wanted: string | undefined, current: string | undefined, hash: (train: string) => string, off = false) {
   const pick = off ? {} : pickTrain(blocks, wanted, current);
-  const [held, setHeld] = useState<{ train: string; text: string }>();
-  useEffect(() => {
-    if (!pick.selected || pick.selected === wanted) return;
-    if (pick.note) setHeld({ train: pick.selected, text: pick.note });
-    location.replace(hash(pick.selected));
-  }, [pick.selected, wanted]);
-  return { selected: pick.selected, note: pick.note ?? (held && held.train === wanted ? held.text : undefined) };
+  const page = hash('').replace(/[?/].*$/, '');
+  const next = fallbackNote(fallbacks[page], wanted, pick);
+  fallbacks[page] = next.held;
+  useEffect(() => { if (pick.selected && pick.selected !== wanted) location.replace(hash(pick.selected)); }, [pick.selected, wanted]);
+  return { selected: pick.selected, note: next.note };
 }
 
 /** 换班时改地址里的班，别的参数（池、focus）不动。 */
@@ -3069,11 +3069,12 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
 /** 来源抽屉（D-162）：一个池在这段日子里由哪些占用组成，每条来自哪一条写入。数取 GET /capacity 每天的 sources，写入取 GET /changes，不加接口。 */
 function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; capacity: Data; pool: string; poolId: string; what: string; pick: { only?: string[]; date?: string } }) {
   const changes = useResource('/changes', env, true);
+  const calendar = useResource('/calendar', env, true);
   const rows = poolSources(capacity, poolId, pick);
   const total = rows.reduce((n, row) => n + row.personDays, 0);
   return <><h2>{pool} · 来源</h2><p class="muted num">{what}：{rows.length ? `${rows.length} 条占用，共 ${amount(total)} 人天` : '没有占用'}</p>
-    {!changes.value ? <Loading error={changes.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
-      [row.trial ? <>{row.name} <span class="it">试算</span></> : row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '') || ''])}/>}</>;
+    {!changes.value || !calendar.value ? <Loading error={changes.error || calendar.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
+      [row.trial ? <>{row.name} <span class="it">试算</span></> : row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '', calendar.value!.trains) || ''])}/>}</>;
 }
 
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
@@ -3085,9 +3086,10 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
   const negative = (n: number | null) => n === null ? '' : n < 0 ? 'bad' : n === 0 ? 'warn' : '';
   const width = view.dates.length;
   return <div class="pd"><div class="pd-head"><div class="num" style={{ fontSize: '14px' }}>{detail.change}</div>
-    <div><div class="muted">这段日子的人力，被谁占着</div>
-      {/* 整根和每一段各是一个按钮，不嵌套：整根垫在底下铺满，段叠在上面（复检第 3 条）。 */}
-      <div class="cap cap-keys" style={{ marginTop: '8px' }}><button type="button" class="cap-all" data-help={tip} aria-label={`${tip}，点开看来源`} onClick={() => onSources('整根容量条')}/>
+    <div><div class="muted">这段日子的人力，被谁占着 · <button type="button" class="link num" data-help="点开看整根容量条的来源"
+      onClick={() => onSources('整根容量条')}>{tip}</button></div>
+      {/* 整根的入口是上面那行的文字按钮；条底下垫的一层只给鼠标点“空着”的部分，不进 Tab 顺序。段各是一个按钮，不嵌套（复检第 2 条）。 */}
+      <div class="cap cap-keys" style={{ marginTop: '8px' }}><button type="button" class="cap-all" tabIndex={-1} aria-hidden="true" data-help={tip} onClick={() => onSources('整根容量条')}/>
         {detail.bar.parts.map((part, i) => <button key={part.name} type="button" class={`c${i + 1}${part.trial ? ' trial' : ''}`} data-help={part.tip} aria-label={`${part.tip}，点开看来源`}
         style={{ width: `${100 * part.personDays / Math.max(1, detail.bar.total, detail.bar.parts.reduce((n, row) => n + row.personDays, 0))}%` }}
         onClick={() => onSources(part.name, { only: part.ids })}/>)}</div>

@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, pastWindow, longTermBlock, pastPeopleLine, poolSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pastWindow, longTermBlock, pastPeopleLine, poolSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -702,7 +702,7 @@ test('F-08 人力页的数接回来源（D-162）：整根容量条、一段、�
   assert.deepEqual(poolSources(capacity, 'P-001', { date: '2027-03-04' }).map((row) => `${row.name} ${row.personDays}`), ['大需求 A · 开发 3', '年度专项 · 开发 1', '需求 B · 开发 1']);
   // 来自哪一条写入按承接对（D-162）：年度专项的承接 3 月 4 日开工记过一笔，取它；大需求 A、需求 B 的两条承接都只有导入那一笔。
   assert.deepEqual(whole.map((row) => `${row.name.split(/ · |（/)[0]} ${sourceWrites(row, changes.entries, '2027-03-04')}`),
-    ['大需求 A 第 1 次导入 · 事务!2', '年度专项 第 61 条写入', '需求 B 第 1 次导入 · 事务!4']);
+    ['大需求 A 第 33 条写入（第 1 次导入 · 事务!2）', '年度专项 第 61 条写入', '需求 B 第 35 条写入（第 1 次导入 · 事务!4）']);
   // 不带承接编号的写入（需求 C 的 item.create 没有承接）不顶替；对不上的承接不写。
   assert.deepEqual([sourceWrite({ id: 'SW-0007-1', itemId: 'SW-0007' }, changes.entries), sourceWrite({ id: 'SW-9999-1', itemId: 'SW-9999' }, changes.entries)], ['第 66 条写入', '']);
   const view = peopleView(capacity, undefined, (await get('/board?types=需求,专项,穿刺')).items, '27.03 窗口', '2027-03-04', '2027-03-15');
@@ -736,7 +736,7 @@ test('F-08 来源按那一天取写入（D-162）：今天以前的日子取那�
   assert.deepEqual([finish.kind, finish.target.id], ['assign.finish', 'SW-0001-1']);
   const row = poolSources(capacity, 'P-001').find((source) => source.itemId === 'SW-0001')!;
   // 27.03 的窗口到 3 月 15 日，那时大需求 A 的承接还只有导入那一笔；3 月 18 日的做完不算。
-  assert.equal(sourceWrites(row, changes.entries, '2027-03-26'), '第 1 次导入 · 事务!2');
+  assert.equal(sourceWrites(row, changes.entries, '2027-03-26'), '第 33 条写入（第 1 次导入 · 事务!2）');
   assert.equal(sourceWrite({ id: 'SW-0001-1', itemId: 'SW-0001' }, changes.entries), `第 ${finish.seq} 条写入`);
 });
 
@@ -744,10 +744,10 @@ test('F-08 / H-16 来源对所有占用写来自哪一条写入（D-162）：全
   const { call, get } = await live(t);
   const [full, changes] = await Promise.all([get('/capacity?from=2027-03-16&to=2027-03-18&level=person'), get('/changes')]);
   const test = poolSources(full, 'P-002');
-  assert.deepEqual(test.map((row) => `${row.name} ${row.personDays} ${sourceWrites(row, changes.entries, '2027-03-04')}`), ['27.03 全量测试 9 第 1 次导入 · 班次参数!4']);
+  assert.deepEqual(test.map((row) => `${row.name} ${row.personDays} ${sourceWrites(row, changes.entries, '2027-03-04')}`), ['27.03 全量测试 9 第 23 条写入（第 1 次导入 · 班次参数!4）']);
   // 那时还没设过班次参数（导入在 3 月 3 日）、日历以外的班：用的是内置日历的默认值。
   assert.deepEqual([sourceWrite({ id: '27.03-全量测试' }, changes.entries, '2027-03-02'), sourceWrite({ id: '28.02-全量测试' }, changes.entries),
-    sourceWrite({ id: '27.03-开发修问题' }, changes.entries)], ['内置日历配置', '内置日历配置', '']);
+    sourceWrite({ id: '27.03-开发修问题' }, changes.entries)], ['内置日历配置', '内置日历配置', '内置日历配置']);
   // H-09 第一步：小王 60% 公共事务，来源是这一条 parallel.upsert。
   const res = await call('/pool/parallel', 'POST', { baseVersion: 73, type: '公共事务', personId: '姓名:小王', pct: 60, from: '2027-03-04', to: '2027-05-31' });
   assert.equal(res.status, 200);
@@ -793,4 +793,51 @@ test('F-08 / F-42 日历用完、没有当前班（D-162）：两页默认和地
   }
   const gap = peopleBar(overview.trains, capacity, {}, '2027-12-16').map((block) => block.train === '27.12' ? { ...block, off: true, gap: true } : block);
   assert.deepEqual(pickTrain(gap, '27.12', undefined), { selected: '27.11', note: '27.12 的日历没配全；日历里已经没有当前班，显示最后一班 27.11。' });
+});
+
+test('F-08 / H-16 班次参数的来源按字段对（D-162）：只清空分摊不算默认，改天数的写入算进去；今天以前按 payload、今天起按日历，两边一样', async (t) => {
+  const { call, get } = await live(t);
+  const put = async (baseVersion: number, data: object) => assert.equal((await call('/calendar/trains/27.03', 'PUT', { baseVersion, reason: '复检', ...data })).status, 200);
+  const look = async () => {
+    const [capacity, changes, calendar] = await Promise.all([get('/capacity?train=27.04&level=person'), get('/changes'), get('/calendar')]);
+    const row = poolSources(capacity, 'P-002').find((source) => source.name === '27.03 全量测试')!;
+    const viaPayload = sourceWrites(row, changes.entries, '2027-03-04');
+    assert.equal(sourceWrites(row, changes.entries, '2027-03-04', calendar.trains), viaPayload);
+    return `${row.personDays} ${daySpan(row.days[0], row.days.at(-1))} ${viaPayload}`;
+  };
+  await put(73, { fullTestPersonDays: 12, fullTestShares: { 'P-002': 12 } });
+  assert.equal(await look(), '12 3 月 16～18 日 第 74 条写入');
+  await put(74, { fullTestShares: null });
+  assert.equal(await look(), '12 3 月 16～18 日 第 74 条写入');
+  await put(75, { fullTestDays: 4 });
+  assert.equal(await look(), '12 3 月 15～18 日 第 76 条写入');
+  const { entries } = await get('/changes');
+  assert.equal(sourceWrite({ id: '27.03-全量测试' }, entries, '2027-03-02'), '内置日历配置');
+});
+
+test('F-08 / K-02 并进“其他”的段里有试算，写“其他（含试算）”（D-162）', async (t) => {
+  const { call, get } = await live(t);
+  let version = 73;
+  for (const number of [6, 7, 8]) {
+    const res = await call('/pool/parallel', 'POST', { baseVersion: version++, type: '公共事务', name: `公共事务 ${number}`, personId: `姓名:开发 ${number}`, pct: 50, from: '2027-03-04', to: '2027-03-15' });
+    assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+  }
+  const saved = await call('/trials/saved', 'POST', { baseVersion: version, itemId: 'SW-0006', assignments: [
+    { id: 'SW-0006-1', phase: '开发', pool: 'P-001', people: 1, pct: 100, personDays: 1, confirmed: true }] }, '产品甲');
+  assert.equal(saved.status, 200);
+  const [overlay, board] = await Promise.all([get('/capacity?train=27.03&level=person&overlay=true'), get('/board?types=需求,专项,穿刺')]);
+  const other = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').bar.parts.at(-1)!;
+  assert.deepEqual([other.name, other.personDays, other.tip], ['其他（含试算）', 13, '其他（含试算）：13 人天']);
+  assert.deepEqual(poolSources(overlay, 'P-001', { only: other.ids }).filter((row) => row.trial).map((row) => row.personDays), [1]);
+});
+
+test('F-08 / F-42 地址兜底的提示只在兜底那一下出（D-162）：自己换班以后不再出，切回最后一班也不出', () => {
+  const blocks = [{ train: '27.05' }, { train: '27.12' }].map((row) => ({ ...row, date: '', status: [], off: false })) as unknown as BarBlock[];
+  let held: { train: string; text: string } | undefined;
+  const step = (wanted: string | undefined) => { const next = fallbackNote(held, wanted, pickTrain(blocks, wanted, undefined)); held = next.held; return next.note; };
+  assert.deepEqual([step('99.99'), step('27.12'), step('27.12'), step('27.05'), step('27.12')], [
+    '没有 99.99 这一班；日历里已经没有当前班，显示最后一班 27.12。', '没有 99.99 这一班；日历里已经没有当前班，显示最后一班 27.12。',
+    '没有 99.99 这一班；日历里已经没有当前班，显示最后一班 27.12。', undefined, undefined]);
+  held = undefined;
+  assert.deepEqual([step(undefined), step('27.12'), step('27.05'), step('27.12')], ['日历里已经没有当前班，显示最后一班 27.12。', '日历里已经没有当前班，显示最后一班 27.12。', undefined, undefined]);
 });
