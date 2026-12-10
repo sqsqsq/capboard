@@ -71,8 +71,8 @@ a.pr:hover { background: #fafaf8; }
   </nav>
 
   <section class="sec">
-    <!-- “按日子 ▾”管窗口，放在窗口这一行右头。选了某个时段：条上不选哪一班，这一行写“本月：3 月 1～31 日”；点条上任一班回到按班次看 -->
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="kicker num" id="dh"></span><a class="link" style="font-size:13px" href="#" data-tip="本月、最近 60 天、自定义">按日子 ▾</a></div>
+    <!-- “按日子 ▾”管窗口，放在窗口这一行右头。选了某个时段：条上不选哪一班，这一行写“本月：3 月 4～31 日（从今天算）”；按池的占用只从今天算，所以没有“最近 60 天”，自定义的起日不早于今天；点条上任一班回到按班次看 -->
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="kicker num" id="dh"></span><a class="link" style="font-size:13px" href="#" data-tip="本月（从今天到月底）、自定义（起日不早于今天）">按日子 ▾</a></div>
     <div class="card hero" style="margin-top:0">
       <div class="hero-top">
         <div>
