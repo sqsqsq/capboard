@@ -8,6 +8,8 @@
 .ride .id { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
 .mk { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; border: 1px solid; vertical-align: 1px; }
 .mk.bad { color: var(--bad); border-color: #f8dcd8; background: #f8dcd8; }
+.nav-h { display: flex; align-items: baseline; gap: 18px; margin-top: 12px; }
+.nav-h .link { font-size: 14px; }
 .concl { font-size: 15px; margin-top: 14px; }
 .acts { display: flex; gap: 8px; align-items: center; }
 /* 人力小卡：摘要，22 号字 */
@@ -21,19 +23,19 @@
 <main class="main">
   <!-- 假设的样子：D1 照计划走到 3 月 15 日。需求 B 3 月 10 日测完（报告编号 YS-B1 是假设的），需求 F 3 月 9 日做完，都是待上车；需求 C 开发、测试还没排。开发经理乙已给需求 F 记了上车 -->
   <a class="link" href="v2-trains.html">← 班次</a>
-  <div class="h1 num" style="margin-top:12px">27.03 班</div>
+  <div class="nav-h num"><a class="link" href="#">‹ 27.02</a><span class="h1">27.03 班</span><a class="link" href="#">27.04 ›</a></div>
   <div class="kicker num" style="margin-top:4px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 今天封版</div>
-  <div class="concl num">上车：承诺本班 2 条，都是待上车，已记上车 1 条；需求 C 承诺 27.04，预计至少本班，<span class="term">依据不完整</span>。</div>
+  <div class="concl num">已记上车 1 条，还有 1 条没定。</div>
 
   <section class="sec">
-    <div class="sec-h" style="align-items:center"><span>封版检查 · 还有 2 条没定</span><span class="acts"><a class="btn" href="v2-train.html">退出检查</a></span></div>
+    <div class="sec-h" style="align-items:center"><span>封版检查 · 还有 1 条没定</span><span class="acts"><a class="btn" href="v2-train.html">退出检查</a></span></div>
     <div class="card grid-rows ride">
       <div class="gr gh"><span>需求</span><span>现在</span><span>做完</span><span class="r">上车</span></div>
       <div class="gr">
         <div><div class="title">需求 C<span class="id num">SW-0007</span></div><div class="sub">产品甲提</div></div>
         <div><div><span class="dot"></span>待分配</div><div class="sub num">端侧 3 月 15 日、云侧 3 月 9 日封版</div></div>
         <div class="num"><div>算不出</div><div class="sub"><span class="warn">还有 3 组没排定</span></div></div>
-        <div class="r num"><div class="chk">不是待上车，只能记本班未上车</div><a class="btn" href="#">本班未上车</a></div>
+        <div class="r num"><span class="faint">没承诺本班，不用定</span></div>
       </div>
       <div class="gr">
         <div><div class="title">需求 B<span class="id num">SW-0003</span></div><div class="sub">产品甲提</div></div>
@@ -48,7 +50,7 @@
         <div class="r num"><span class="ok">✓ 已上车</span><div class="sub">开发经理乙 3 月 15 日 10:05 记</div></div>
       </div>
     </div>
-    <div class="faint" style="font-size:13px;margin-top:10px">上车要先勾“已按各侧截止合入主干”；不是待上车的只能记本班未上车。记完以后，这一块就是 27.03 的上车清单。</div>
+    <div class="faint" style="font-size:13px;margin-top:10px">上车要先勾“已按各侧截止合入主干”。没承诺本班、又不是待上车的只列出来，不用定；它提前做完了，照样能点“上车”。记完以后，这一块就是 27.03 的上车清单。</div>
   </section>
 
   <section class="sec">

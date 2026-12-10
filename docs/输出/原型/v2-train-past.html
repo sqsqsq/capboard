@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>27.03 班 · 已发车 · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 上车：复用产品首页“我提的”的行，加一列“做完” */
+.ride .gr { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 16px; }
+.ride .gr .r { text-align: right; }
+.ride .id { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
+.mk { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; border: 1px solid; vertical-align: 1px; }
+.mk.bad { color: var(--bad); border-color: #f8dcd8; background: #f8dcd8; }
+.nav-h { display: flex; align-items: baseline; gap: 18px; margin-top: 12px; }
+.nav-h .link { font-size: 14px; }
+.concl { font-size: 15px; margin-top: 14px; }
+.acts { display: flex; gap: 8px; align-items: center; }
+/* 人力小卡：摘要，22 号字 */
+.mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 24px; align-items: start; padding: 18px 24px; }
+.mini > a.link { align-self: center; }
+.mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+.mini .v small { font-size: 14px; font-weight: 400; margin-left: 2px; }
+.chk { display: flex; gap: 6px; align-items: center; justify-content: flex-end; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
+.rep .gr { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; }
+.rep .k { color: var(--ink-2); }
+</style></head>
+<body data-page="trains" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 26 日 09:10" data-today="3 月 26 日（周五）">
+<main class="main">
+  <!-- 假设的样子：第 13 章 L3 的走法走到 3 月 26 日。3 月 4 日接纳 15 人天的新事务（K-02，承诺 27.03）；3 月 5 日需求 B 改剩余天数，预计改到 27.04；
+       3 月 15 日封版检查：新事务（3 月 15 日测完，报告 YS-N1）、需求 F 上车，需求 B 记本班未上车；3 月 26 日开发经理乙填了实际发布日 3 月 25 日 -->
+  <a class="link" href="v2-trains.html">← 班次</a>
+  <div class="nav-h num"><a class="link" href="#">‹ 27.02</a><span class="h1">27.03 班</span><a class="link" href="#">27.04 ›</a></div>
+  <div class="kicker num" style="margin-top:4px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 已发车</div>
+  <div class="concl num">3 月 25 日发车：上了 2 条，按时 2；<span class="bad">顺延 1（承诺未兑现）</span>。</div>
+
+  <section class="sec">
+    <div class="sec-h" style="align-items:center"><span>上车清单 · 2 条</span><span class="acts"><a class="link" href="#" data-tip="复制清单、下载清单">更多 ▾</a></span></div>
+    <div class="card grid-rows ride">
+      <div class="gr gh"><span>需求</span><span>现在</span><span>做完</span><span class="r">上车</span></div>
+      <a class="gr" href="#">
+        <div><div class="title">15 人天的新事务<span class="id num">SW-0006</span></div><div class="sub">产品甲提</div></div>
+        <div><div><span class="dot"></span>已发布</div><div class="sub num">3 月 25 日发布</div></div>
+        <div class="num"><div>3 月 15 日</div><div class="sub">测试测完 · 报告 YS-N1</div></div>
+        <div class="r num"><span class="ok">✓ 按时</span><div class="sub">承诺 27.03</div></div>
+      </a>
+      <a class="gr" href="#">
+        <div><div class="title">需求 F<span class="id num">SW-0009</span></div><div class="sub">产品甲提</div></div>
+        <div><div><span class="dot"></span>已发布</div><div class="sub num">3 月 25 日发布</div></div>
+        <div class="num"><div>3 月 9 日</div><div class="sub">不测试</div></div>
+        <div class="r num"><span class="ok">✓ 按时</span><div class="sub">承诺 27.03</div></div>
+      </a>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h" style="align-items:center"><span>发车报告</span><a class="btn" href="#">补填</a></div>
+    <div class="card grid-rows rep num">
+      <div class="gr"><span class="k">按时 2 条</span><span>15 人天的新事务、需求 F</span></div>
+      <div class="gr"><span class="k">提前</span><span class="faint">没有</span></div>
+      <div class="gr"><span class="bad">顺延 1 条</span><div><div>需求 B · 承诺未兑现 · 下一候选 27.04</div><div class="sub">原因“接口联调问题，测试 3 月 16 日才完”</div></div></div>
+      <div class="gr"><span class="k">撤出</span><span class="faint">没有</span></div>
+      <div class="gr"><span class="k">提出到上线</span><span>15 人天的新事务 16 个工作日 · 需求 F 15 个工作日</span></div>
+      <div class="gr"><span class="k">同时进行</span><span>最多 6 条需求（3 月 4～8 日）</span></div>
+      <div class="gr"><span class="k">实际发布日</span><div><div>3 月 25 日</div><div class="sub">开发经理乙 3 月 26 日填</div></div></div>
+      <div class="gr"><span class="k">补填的</span><span>是否按时发车：是 · 全量测试实际人天：<span class="faint">没填</span> · 发布后缺陷：<span class="faint">没填</span></span></div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">承诺过 27.03 的需求分四类：按时、提前、顺延、撤出。复盘是第二批，做好以后接在这里。</div>
+  </section>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

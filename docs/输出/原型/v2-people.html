@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>人力 · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
 <style>
 /* 柱图和“谁在忙”的条用同一套列：名字 104｜8 个工作日｜行尾 */
-.days { display: grid; grid-template-columns: 104px repeat(8, minmax(0, 1fr)) 120px; column-gap: 6px; }
+.days { display: grid; grid-template-columns: 104px repeat(var(--n, 8), minmax(0, 1fr)) 120px; column-gap: 6px; }
 .days .lab { font-size: 13px; color: var(--ink-2); white-space: nowrap; align-self: center; }
 .days .tail { font-size: 12px; color: var(--ink-3); white-space: nowrap; align-self: center; padding-left: 8px; }
 .ax { font-size: 12px; color: var(--ink-3); text-align: center; white-space: nowrap; }
@@ -44,6 +44,18 @@ a.pr:hover { background: #fafaf8; }
 .pd .pnote { font-size: 12px; color: var(--ink-3); margin-top: 10px; }
 .pd .intent { font-size: 13px; color: var(--ink-2); margin-top: 12px; }
 .pd .intent .it { margin: 0 6px 0 0; }
+.mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 24px; align-items: center; padding: 18px 24px; }
+.mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+.mini .v small { font-size: 14px; font-weight: 400; margin-left: 2px; }
+/* 各班人力：时间线同班次页，只列当前班和以后的班。点一行选中那一班 */
+.tr .gr { grid-template-columns: minmax(0, 1.3fr) 0.7fr minmax(0, 1.2fr) 0.7fr 0.8fr 24px; gap: 16px; align-items: start; }
+.tr .gr .v { font-size: 22px; font-weight: 600; }
+.tr .gr .neck { font-size: 12px; margin-top: 2px; }
+.tr .gr.sel { background: #fafaf8; box-shadow: inset 3px 0 0 var(--accent); }
+.tr .see { display: none; margin-left: 6px; color: var(--accent); border-color: var(--accent); }
+.tr .gr.sel .see { display: inline; }
+.fold { display: block; padding: 10px 20px; font-size: 13px; color: var(--ink-3); border-top: 1px solid var(--line); }
+.cnote { font-size: 12px; color: var(--ink-3); margin-top: 12px; }
 </style></head>
 <body data-page="people" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 4 日 09:30">
 <main class="main">
@@ -52,74 +64,139 @@ a.pr:hover { background: #fafaf8; }
     <div class="seg"><a class="on" href="v2-people.html">人力</a><a href="#">名单和请假</a></div>
   </div>
 
-  <div class="card hero">
-    <div class="hero-top">
-      <div>
-        <div class="verdict">接入组最紧：<span class="bad">3 月 4～9 日每天<span class="term">超载</span> 0.1 人</span></div>
-        <div class="sub num" style="font-size:14px;margin-top:6px">27.03 窗口每天至少还剩 SE 1.5、开发 7.4、测试 4 人。</div>
-      </div>
-      <div style="display:flex;gap:12px;align-items:center;white-space:nowrap">
-        <div class="seg"><a class="on" href="#">班次 27.03 ▾</a><a href="#">本月</a><a href="#">最近 60 天</a><a href="#">自定义</a></div>
-        <label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox">显示<span class="term">试算</span></label>
-      </div>
+  <section class="sec">
+    <div class="sec-h"><span data-tip="按池的产能算：按成员的池是每人的投入比例相加，按人数的池是人数 × 比例。请假不扣">总人力 · 每天满额</span></div>
+    <div class="card mini num">
+      <div><div class="muted">SE</div><div class="v">2.5<small>人</small></div></div>
+      <div><div class="muted">开发</div><div class="v">13.5<small>人</small></div></div>
+      <div><div class="muted">测试</div><div class="v">5<small>人</small></div></div>
+      <div class="muted" style="font-size:13px">6 个池 · 名单上 22 人　<a class="link" href="#">看名单 →</a></div>
     </div>
-    <div class="days chart num" id="chart"></div>
-  </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>各班人力 · 到封版前每天至少<span class="term">还剩</span></span><span class="faint" style="font-weight:400">点一班看它的明细</span></div>
+    <div class="card grid-rows tr num">
+      <div class="gr gh"><span>班次</span><span>SE</span><span>开发</span><span>测试</span><span>超载</span><span></span></div>
+      <a class="gr cur" href="#27.03" data-t="27.03">
+        <div><div class="title">27.03 <span class="tag" style="margin-left:6px">当前</span><span class="tag see">正在看</span></div><div class="sub">3 月 15 日封版 · 还有 8 个工作日</div></div>
+        <span class="v">1.5 人</span>
+        <div><span class="v">7.4 人</span><span class="neck bad" style="display:block;cursor:pointer" onclick="event.preventDefault();location.hash='acc'" data-tip="7.4 是各开发池加起来的；接入组自己不够，别的池的人不能顶。点了展开接入组">接入组 3 月 4～9 日超载 0.1 人</span></div>
+        <span class="v">4 人</span>
+        <span class="bad">接入组 4 天</span>
+        <span class="faint">›</span>
+      </a>
+      <a class="gr" href="#27.04" data-t="27.04">
+        <div><div class="title">27.04<span class="tag see">正在看</span></div><div class="sub">4 月 13 日封版</div></div>
+        <span class="v">2.5 人</span><span class="v">9.5 人</span><span class="v">4 人</span><span></span><span class="faint">›</span>
+      </a>
+      <a class="gr" href="#">
+        <div><div class="title">27.05</div><div class="sub">5 月 13 日封版</div></div>
+        <span class="v">2.5 人</span><span class="v">12.5 人</span><span class="v">5 人</span><span></span><span class="faint">›</span>
+      </a>
+      <a class="gr" href="#">
+        <div><div class="title">27.06</div><div class="sub">6 月 15 日封版</div></div>
+        <span class="v">2.5 人</span><span class="v">12.5 人</span><span class="v">5 人</span><span></span><span class="faint">›</span>
+      </a>
+      <a class="fold" href="#">更后面的 6 班 ▾</a>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">测试人数不算前一班<span class="term">全量测试</span>的那几天，那几天测试全员在测。</div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span id="dh"></span></div>
+    <div class="card hero" style="margin-top:0">
+      <div class="hero-top">
+        <div>
+          <div class="verdict" id="verdict"></div>
+          <div class="sub num" style="font-size:14px;margin-top:6px" id="vsub"></div>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;white-space:nowrap">
+          <div class="seg"><a class="on" href="#">按班次</a><a href="#">本月</a><a href="#">最近 60 天</a><a href="#">自定义</a></div>
+          <label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox">显示<span class="term">试算</span></label>
+        </div>
+      </div>
+      <div class="days chart num" id="chart"></div>
+      <div class="cnote num" id="cnote"></div>
+    </div>
+  </section>
 
   <section class="sec">
     <div class="sec-h"><span>全团队 → 池 → 人</span><span class="faint" style="font-weight:400">点一个池展开到人</span></div>
-    <div class="card">
-      <div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span></span></div>
-      <div class="pr cat"><span>SE</span><span></span><span></span><span></span><span></span></div>
-      <a class="pr" href="#se"><div><div class="title">SE 组</div><div class="sub">按成员 3 人 · 组长 SE 组长甲</div></div><span class="r v num">1.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/8</span><span class="r faint"></span><span class="caret" data-k="se">▾</span></a>
-      <div class="pd" id="pd-se" hidden></div>
-      <div class="pr cat"><span>开发</span><span></span><span></span><span></span><span></span></div>
-      <a class="pr" href="#acc"><div><div class="title">接入组</div><div class="sub">按人数 2 人 × 50% · 组长 接入组长甲</div></div><span class="r v num bad">−0.1<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/9</span><span class="r bad num">4 天</span><span class="caret" data-k="acc">▾</span></a>
-      <div class="pd" id="pd-acc" hidden></div>
-      <a class="pr" href="#dev"><div><div class="title">开发甲组<span class="it">需求 C 意向</span></div><div class="sub">按成员 8 人 · 组长 开发组长甲</div></div><span class="r v num">3<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/4～3/10</span><span class="r faint"></span><span class="caret" data-k="dev">▾</span></a>
-      <div class="pd" id="pd-dev" hidden></div>
-      <a class="pr" href="#cloud"><div><div class="title">云组<span class="it">需求 C 意向</span></div><div class="sub">按成员 5 人 · 组长 组长乙</div></div><span class="r v num">4.5<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret" data-k="cloud">▾</span></a>
-      <div class="pd" id="pd-cloud" hidden></div>
-      <div class="pr cat"><span>测试</span><span></span><span></span><span></span><span></span></div>
-      <a class="pr" href="#test"><div><div class="title">测试</div><div class="sub">按成员 3 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="muted num">3/8～3/10</span><span class="r faint"></span><span class="caret" data-k="test">▾</span></a>
-      <div class="pd" id="pd-test" hidden></div>
-      <a class="pr" href="#test2"><div><div class="title">测试二组</div><div class="sub">按成员 2 人 · 组长 测试组长甲</div></div><span class="r v num">2<small style="font-size:13px;font-weight:400"> 人</small></span><span class="faint">都空着</span><span class="r faint"></span><span class="caret" data-k="test2">▾</span></a>
-      <div class="pd" id="pd-test2" hidden></div>
-    </div>
+    <div class="card" id="plist"></div>
     <div class="faint num" style="font-size:13px;margin-top:10px">开发（<span class="term">待确认池</span>）有 2 条意向等认领：15 人天的新事务的开发、配合测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
     <div class="faint num" style="font-size:13px;margin-top:4px">测试（待确认池）有 1 条意向等认领：15 人天的新事务的测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
   </section>
 
   <section class="sec">
-    <div class="sec-h"><span>负载 · 27.03 窗口</span></div>
-    <div class="card grid-rows">
-      <div class="gr gh" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span>池</span><span style="text-align:right">负载</span><span style="text-align:right">已占 / 产能</span></div>
-      <div class="gr" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span>接入组</span><span class="num" style="text-align:right">62.5%</span><span class="num faint" style="text-align:right">5 / 8 人天</span></div>
-      <div class="gr" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span>开发甲组</span><span class="num" style="text-align:right">57.8%</span><span class="num faint" style="text-align:right">37 / 64 人天</span></div>
-      <div class="gr" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span>SE 组</span><span class="num" style="text-align:right">15%</span><span class="num faint" style="text-align:right">3 / 20 人天</span></div>
-      <div class="gr" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span>测试</span><span class="num" style="text-align:right">12.5%</span><span class="num faint" style="text-align:right">3 / 24 人天</span></div>
-      <div class="gr" style="grid-template-columns:minmax(0,1fr) 120px 160px"><span class="faint">云组、测试二组</span><span class="num faint" style="text-align:right">0%</span><span></span></div>
-    </div>
+    <div class="sec-h"><span id="lh"></span></div>
+    <div class="card grid-rows" id="load"></div>
   </section>
 </main>
 <script src="shell.js"></script>
 <script>
-// 演示数据 D1，今天 3 月 4 日。当前班 27.03 窗口 8 个工作日，最后一天 3 月 15 日封版。
-const D = ['3/4 今天', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15 封版'];
-const ROWS = [ // [名字, 每天还剩, 满额（画柱子的高度基准）, 行尾]
-  ['SE', [1.5, 1.5, 1.5, 2.5, 2.5, 2.5, 2.5, 2.5], 2.5, '满额 2.5 人'],
-  ['开发', [7.4, 7.4, 7.4, 7.4, 7.9, 9.5, 9.5, 9.5], 13.5, '满额 13.5 人'],
-  ['　其中接入组', [-0.1, -0.1, -0.1, -0.1, 0.4, 1, 1, 1], 1, '满额 1 人'],
-  ['测试', [5, 5, 4, 4, 4, 5, 5, 5], 5, '满额 5 人'],
-];
+// 演示数据 D1，今天 3 月 4 日。地址带 #27.04 选中 27.04；带池（#dev）的选中 27.03、展开那个池
 const fmt = (n) => (n < 0 ? '−' + -n : String(n));
-let h = '<span></span>' + D.map((d, i) => `<span class="ax${i === D.length - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
-for (const [name, vals, full, tail] of ROWS) {
-  h += `<span class="lab">${name}</span>`;
-  h += vals.map((v) => `<span class="col${v < 0 ? ' neg' : ''}"><b>${fmt(v)}</b><i style="--h:${Math.max(0, v / full * 100)}%"></i></span>`).join('');
-  h += `<span class="tail">${tail}</span>`;
+const R = (v, n) => Array(n).fill(v);
+const TR = {
+  '27.03': { head: '27.03 的明细 · 3 月 4～15 日（从今天算）',
+    verdict: '接入组最紧：<span class="bad">3 月 4～9 日每天<span class="term">超载</span> 0.1 人</span>',
+    sub: '27.03 窗口每天至少还剩 SE 1.5、开发 7.4、测试 4 人。',
+    ax: ['3/4 今天', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15 封版'],
+    chart: [['SE', [1.5, 1.5, 1.5, 2.5, 2.5, 2.5, 2.5, 2.5], 2.5], ['开发', [7.4, 7.4, 7.4, 7.4, 7.9, 9.5, 9.5, 9.5], 13.5],
+      ['　其中接入组', [-0.1, -0.1, -0.1, -0.1, 0.4, 1, 1, 1], 1], ['测试', [5, 5, 4, 4, 4, 5, 5, 5], 5]],
+    pools: [['SE'], ['se', 'SE 组', '按成员 3 人 · 组长 SE 组长甲', 1.5, '3/4～3/8'],
+      ['开发'], ['acc', '接入组', '按人数 2 人 × 50% · 组长 接入组长甲', -0.1, '3/4～3/9', '4 天'],
+      ['dev', '开发甲组', '按成员 8 人 · 组长 开发组长甲', 3, '3/4～3/10', '', '需求 C 意向'],
+      ['cloud', '云组', '按成员 5 人 · 组长 组长乙', 4.5, '都空着', '', '需求 C 意向'],
+      ['测试'], ['test', '测试', '按成员 3 人 · 组长 测试组长甲', 2, '3/8～3/10'], ['test2', '测试二组', '按成员 2 人 · 组长 测试组长甲', 2, '都空着']],
+    open: 'acc', expand: true,
+    load: [['接入组', '62.5%', '5 / 8 人天'], ['开发甲组', '57.8%', '37 / 64 人天'], ['SE 组', '15%', '3 / 20 人天'], ['测试', '12.5%', '3 / 24 人天'], ['云组、测试二组', '0%', '']] },
+  '27.04': { head: '27.04 的明细 · 3 月 16 日～4 月 13 日',
+    verdict: '接入组最紧：3 月 16 日～4 月 13 日只剩 1 人',
+    sub: '27.04 窗口每天至少还剩 SE 2.5、开发 9.5、测试 4 人。',
+    ax: ['3/16', '3/17', '3/18', '3/19', '3/22', '3/23', '3/24', '3/25', '3/26', '3/29', '3/30', '3/31', '4/1', '4/2', '4/6', '4/7', '4/8', '4/9', '4/12', '4/13'],
+    chart: [['SE', R(2.5, 20), 2.5], ['开发', [...R(9.5, 18), 12.5, 12.5], 13.5], ['测试', [2, 2, 2, ...R(4, 15), 5, 5], 5]],
+    note: '3 月 16～18 日是 27.03 的全量测试，测试全员在测。',
+    pools: [['SE'], ['se', 'SE 组', '按成员 3 人 · 组长 SE 组长甲', 2.5, '都空着'],
+      ['开发'], ['dev', '开发甲组', '按成员 8 人 · 组长 开发组长甲', 4, '3/16～4/9', '', '需求 C 意向'],
+      ['cloud', '云组', '按成员 5 人 · 组长 组长乙', 4.5, '都空着', '', '需求 C 意向'],
+      ['acc', '接入组', '按人数 2 人 × 50% · 组长 接入组长甲', 1, '都空着'],
+      ['测试'], ['test', '测试', '按成员 3 人 · 组长 测试组长甲', 2, '3/19～4/9', '', '', '不算 3 月 16～18 日的全量测试'], ['test2', '测试二组', '按成员 2 人 · 组长 测试组长甲', 2, '都空着']],
+    open: null, expand: false,
+    load: [['开发甲组', '46.3%', '74 / 160 人天'], ['测试', '40%', '24 / 60 人天'], ['SE 组、云组、接入组、测试二组', '0%', '']] },
+};
+function chart(t) {
+  const n = t.ax.length, el = document.getElementById('chart');
+  el.style.setProperty('--n', n);
+  let h = '<span></span>' + t.ax.map((d, i) => `<span class="ax${i === n - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
+  for (const [name, vals, full] of t.chart) {
+    h += `<span class="lab">${name}</span>`;
+    h += vals.map((v) => `<span class="col${v < 0 ? ' neg' : ''}"><b>${fmt(v)}</b><i style="--h:${Math.max(0, v / full * 100)}%"></i></span>`).join('');
+    h += `<span class="tail">满额 ${full} 人</span>`;
+  }
+  el.innerHTML = h;
+  document.getElementById('cnote').textContent = t.note || '';
 }
-document.getElementById('chart').innerHTML = h;
+function plist(t, key) {
+  let h = '<div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span></span></div>';
+  for (const [k, title, sub, v, tight, over, tag, tip] of t.pools) {
+    if (!title) { h += `<div class="pr cat"><span>${k}</span><span></span><span></span><span></span><span></span></div>`; continue; }
+    const href = t.expand ? '#' + k : location.hash || '#';
+    h += `<a class="pr" href="${href}"><div><div class="title">${title}${tag ? `<span class="it">${tag}</span>` : ''}</div><div class="sub">${sub}</div></div>`
+      + `<span class="r v num${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}"${tip ? ` data-tip="${tip}"` : ''}>${fmt(v)}<small style="font-size:13px;font-weight:400"> 人</small></span>`
+      + `<span class="${tight === '都空着' ? 'faint' : 'muted num'}">${tight}</span><span class="r ${over ? 'bad' : 'faint'} num">${over || ''}</span>`
+      + `<span class="caret">${k === key ? '▴' : '▾'}</span></a>`;
+    if (k === key) h += `<div class="pd">${detail(POOLS[k])}</div>`;
+  }
+  document.getElementById('plist').innerHTML = h;
+}
+function load(t, name) {
+  document.getElementById('lh').textContent = `负载 · ${name} 窗口`;
+  const g = 'grid-template-columns:minmax(0,1fr) 120px 160px';
+  document.getElementById('load').innerHTML = `<div class="gr gh" style="${g}"><span>池</span><span style="text-align:right">负载</span><span style="text-align:right">已占 / 产能</span></div>`
+    + t.load.map(([p, r, o]) => `<div class="gr" style="${g}"><span${o ? '' : ' class="faint"'}>${p}</span><span class="num${o ? '' : ' faint'}" style="text-align:right">${r}</span><span class="num faint" style="text-align:right">${o}</span></div>`).join('');
+}
 
 // 点开一个池：变化点、容量条（人天在悬停）、时间条（安排一样的人合成一行）、每天还剩、意向。
 // 默认展开第一个有超载或还剩 0 的池（接入组）；链接带了池的（#dev）展开那个池
@@ -176,13 +253,14 @@ function detail(p) {
     ${p.intent ? `<div class="intent num"><span class="it">需求 C 意向</span>${p.intent}</div>` : ''}`;
 }
 function render() {
-  const open = POOLS[location.hash.slice(1)] ? location.hash.slice(1) : 'acc';
-  for (const k of Object.keys(POOLS)) {
-    const el = document.getElementById('pd-' + k);
-    el.hidden = k !== open;
-    if (k === open) el.innerHTML = detail(POOLS[k]);
-    document.querySelector(`.caret[data-k="${k}"]`).textContent = k === open ? '▴' : '▾';
-  }
+  const h = location.hash.slice(1);
+  const name = TR[h] ? h : '27.03', t = TR[name];
+  const key = t.expand ? (POOLS[h] ? h : t.open) : null;
+  document.getElementById('dh').textContent = t.head;
+  document.getElementById('verdict').innerHTML = t.verdict;
+  document.getElementById('vsub').textContent = t.sub;
+  chart(t); plist(t, key); load(t, name);
+  document.querySelectorAll('.tr a.gr[data-t]').forEach((a) => a.classList.toggle('sel', a.dataset.t === name));
 }
 window.addEventListener('hashchange', render);
 render();
