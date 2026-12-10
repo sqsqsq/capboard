@@ -177,36 +177,41 @@ a { color: inherit; text-decoration: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* 班次条：班次、人力两页顶部共用（第二版第三轮；8.7 改成能左右滑）。日历里所有班排成一整条，每块三行：班次号、日子、一句状态。
-   块的宽、高、间距是定值，两页一块对一块。拖动、箭头、键盘、选中框的脚本在 shell.js */
+/* 班次条：班次、人力两页顶部共用（第二版第三轮；8.8 改成居中放大的滚轮）。日历里所有班排成一整条：
+   选中的在正中间、最大、浮起来，两边按离中线的远近连续变小、变淡；缩小的块只留班次号和状态圆点。
+   大小、透明度、往中间靠都由 shell.js 在滚动时算（transform、opacity），这里只放静态的样子 */
 .tbar { position: relative; margin-top: 20px; }
-/* 条往两边伸出 28px（落在页边距里）放渐隐：整块和下面的内容左边对齐，渐隐那一截只露相邻那班的边 */
-.tbar-sc { position: relative; display: flex; gap: 8px; margin: 0 -28px; padding: 0 28px; scroll-padding-inline: 28px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; outline: none; user-select: none;
-  --fl: 0px; --fr: 0px;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
+.tbar-sc { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; user-select: none;
+  padding: 16px calc(50% - 99px) 26px; outline: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
 .tbar-sc::-webkit-scrollbar { display: none; }
-.tbar-sc.fl { --fl: 28px; }   /* 左边还有班：渐隐 */
-.tbar-sc.fr { --fr: 28px; }
 .tbar-sc.drag { scroll-snap-type: none; cursor: grabbing; }
-.tbar .tb { flex: 0 0 142px; height: 78px; scroll-snap-align: start; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.tbar-sc:focus-visible .tb.sel { outline: 3px solid rgba(20, 40, 75, .2); outline-offset: 3px; }
+/* 块：每块套一个 198 宽的格子（不缩放，吸附到正中），块本身 200 宽、两边各探出 1px。--c 是“在中线上”的程度（深色边、阴影），--kd 是日子和状态字露多少，--kn 是班次号还在顶上的程度 */
+.tslot { flex: 0 0 198px; scroll-snap-align: center; }
+.tbar .tb { position: relative; width: 200px; height: 110px; margin: 0 -1px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  cursor: pointer; transform-origin: 50% 50%; will-change: transform, opacity;
+  box-shadow: 0 calc(var(--c, 0) * 6px) calc(var(--c, 0) * 18px) rgba(20, 40, 75, calc(var(--c, 0) * .2)); }
+.tbar .tb::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 12px; opacity: var(--c, 0); pointer-events: none; }
 .tbar .tb:hover { border-color: var(--line-2); }
-.tbar .tb .n { font-size: 14px; font-weight: 600; }
-.tbar .tb .n .tag { margin-left: 6px; font-weight: 400; }
-.tbar .tb .d, .tbar .tb .s { font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
-.tbar .tb.off { opacity: .45; cursor: default; }   /* 不发车的班；人力页上以前的班 */
+.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; line-height: 28px; transform: translateY(calc((1 - var(--kn, 1)) * 27px)); }
+.tbar .tb .n .tag { font-size: 12px; font-weight: 400; }
+.tbar .tb .d, .tbar .tb .s { font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
+.tbar .tb.off { cursor: default; }   /* 不发车的班；人力页上以前的班 */
 .tbar .tb.off:hover { border-color: var(--line); }
-/* 选中框：单独一个框，换班时从原来那块移过去 */
-.tbar-sel { position: absolute; left: 0; top: 0; width: 142px; height: 78px; border: 2px solid var(--accent); border-radius: 8px; pointer-events: none; }
-.tbar-sel.go { transition: transform 250ms ease-out; }
-.tbar-sc:focus-visible .tbar-sel { box-shadow: 0 0 0 3px rgba(20, 40, 75, .18); }
-/* 两头的圆形箭头：鼠标移到条上才显出来，那一边还有班才有 */
-.tbar-arr { position: absolute; top: 50%; z-index: 2; width: 32px; height: 32px; margin-top: -16px; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); font: inherit; font-size: 18px; line-height: 28px; color: var(--ink); cursor: pointer; opacity: 0; transition: opacity 150ms ease-out; }
-.tbar-arr.l { left: -14px; }
-.tbar-arr.r { right: -14px; }
+.tbar .tb.off .n { color: var(--ink-3); }
+/* 状态圆点：红是有延期或超载，琥珀是依据不完整、待确认发车、有排满的日子，灰是没问题 */
+.tdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); }
+.tdot.bad { background: var(--bad); }
+.tdot.warn { background: #d08d16; }
+/* 两头的圆形箭头：鼠标移到条上才显出来，那一边还有能选的班才有，每次挪一班 */
+.tbar-arr { position: absolute; top: 50%; z-index: 30; width: 34px; height: 34px; margin-top: -17px; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); font: inherit; font-size: 18px; line-height: 30px; color: var(--ink); cursor: pointer; opacity: 0; transition: opacity 150ms ease-out; }
+.tbar-arr.l { left: 6px; }
+.tbar-arr.r { right: 6px; }
 .tbar:hover .tbar-arr, .tbar-arr:focus-visible { opacity: 1; }
 .tbar .tbar-arr.no { opacity: 0; pointer-events: none; }
-/* 回到当前：当前班滑出视野才出现，在条上方右边 */
+/* 回到当前：当前班滑出视野才出现，在条上方右边；带来的班这页看不了时，条上方左边一行小字 */
 .tbar-back { position: absolute; right: 0; bottom: 100%; margin-bottom: 4px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 150ms ease-out; }
 .tbar-back.on { opacity: 1; pointer-events: auto; }
 .tbar-note { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; font-size: 12px; color: var(--ink-3); }

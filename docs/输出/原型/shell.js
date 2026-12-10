@@ -128,27 +128,44 @@ function toast(html) {
   setTimeout(() => t.remove(), 5200);
 }
 
-// 班次条（第二版 8.7）：日历里所有班排成一整条，能左右滑。只用浏览器自带的 scroll-snap、平滑滚动、过渡，加几行拖动的脚本。
+// 班次条（第二版 8.8）：日历里所有班排成一整条，像选日期的滚轮。选中的班永远在正中间、最大；两边按离中线的远近
+// 连续变小、变淡，往中间靠，看上去间距一样。滚动时每一帧按位置算 transform 和 opacity，不动布局；拖、滑、点、箭头都一样顺。
+// 滑停以后停在中线上的那块就是选中的班；停在点不了的班上，自己滑回最近一个能选的。只用 scroll-snap、平滑滚动，不引入轮播库。
 // 页面写 <nav class="tbar" data-sel="选中的班" data-cur="当前班"> 和一排 .tb 块；地址里的 ?train= 定选中哪班（人力页也认 #27.04）。
-// 选中一班时：选中框移过去、条滑到它整块露出来、下面的内容淡入、地址和左侧“班次”“人力”的链接带上这一班，再发一个 tbar 事件给页面。
 (function () {
   const nav = document.querySelector('.tbar');
   if (!nav) return;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const how = still ? 'auto' : 'smooth';
-  const STEP = 150;  // 块宽 142 + 间距 8
-  const PAD = 28;    // 条往两边伸出、放渐隐的宽（同 style.css）
-  const pos = (b) => b.offsetLeft - PAD;   // 块在条上的位置，第 i 块是 i × 150
-  const span = () => sc.clientWidth - 2 * PAD;  // 渐隐之间看得全的宽
+  const W = 200;   // 中间那块的宽（同 style.css）
+  const P = 198;   // 版面上的步长：拖 198px 换一班，和中间到隔壁看上去的距离一样
+  const G = 12;    // 缩小以后块之间看上去的间距
+  const SCALE = [1, 0.86, 0.74, 0.66];   // 隔 0、1、2、3 块及更远
+  const ALPHA = [1, 0.9, 0.7, 0.5];
+  const at = (arr, a) => {   // 按离中线几块（可以带小数）在两档之间插值，最远一档不再变
+    const i = Math.floor(a);
+    return i >= arr.length - 1 ? arr[arr.length - 1] : arr[i] + (arr[i + 1] - arr[i]) * (a - i);
+  };
+  const X = (a) => {   // 离中线 a 块的那块，中心看上去离中线多远：一路把块宽（缩过的）和间距加过去
+    let x = 0, k = 0;
+    for (; k + 1 <= a; k++) x += W * (at(SCALE, k) + at(SCALE, k + 1)) / 2 + G;
+    const f = a - k;
+    return x + (W * (at(SCALE, k) + at(SCALE, k + f)) / 2 + G) * f;
+  };
+
   const blocks = [...nav.querySelectorAll('.tb')];
+  blocks.forEach((b) => {   // 班次号旁边的状态圆点，颜色跟着状态字
+    const s = b.querySelector('.s'), n = b.querySelector('.n');
+    const dot = document.createElement('i');
+    dot.className = 'tdot' + (b.classList.contains('off') ? '' : s.querySelector('.bad') ? ' bad' : s.querySelector('.warn') ? ' warn' : '');
+    n.insertBefore(dot, n.firstChild.nextSibling);
+  });
   const sc = document.createElement('div');
   sc.className = 'tbar-sc';
   sc.tabIndex = 0;
   sc.setAttribute('aria-label', '班次条：← → 换班');
-  sc.append(...blocks);
-  const frame = document.createElement('div');
-  frame.className = 'tbar-sel';
-  sc.appendChild(frame);
+  // 每块套一层不缩放的格子，吸附按格子算：块自己在缩放、平移，拿它当吸附点会跟着滚动来回变
+  sc.append(...blocks.map((b) => { const g = document.createElement('div'); g.className = 'tslot'; g.append(b); return g; }));
   const button = (cls, text, label) => {
     const a = document.createElement('button');
     a.type = 'button';
@@ -157,27 +174,47 @@ function toast(html) {
     a.setAttribute('aria-label', label);
     return a;
   };
-  const L = button('l', '‹', '往前看'), R = button('r', '›', '往后看');
+  const L = button('l', '‹', '前一班'), R = button('r', '›', '后一班');
   const cur = blocks.find((b) => b.dataset.t === nav.dataset.cur);
   const back = document.createElement('a');
   back.className = 'tbar-back link';
   back.href = '#';
   back.textContent = `回到当前 ${nav.dataset.cur}`;
   nav.replaceChildren(back, sc, L, R);
+
+  const ok = (b) => b && !b.classList.contains('off');
+  const idx = (b) => blocks.indexOf(b);
+  const q = new URLSearchParams(location.search).get('train');
+  const qh = (location.hash.match(/^#(\d\d\.\d\d)$/) || [])[1];
   // 带来的班这一页看不了（人力页上以前的班）：选当前班，条上面左边一行小字，文字由页面在 data-off-note 里给
-  const q0 = new URLSearchParams(location.search).get('train');
-  if (nav.dataset.offNote && blocks.some((b) => b.dataset.t === q0 && b.classList.contains('off'))) {
+  if (nav.dataset.offNote && blocks.some((b) => b.dataset.t === q && !ok(b))) {
     const n = document.createElement('div');
     n.className = 'tbar-note';
     n.textContent = nav.dataset.offNote;
     nav.prepend(n);
   }
+  let sel = blocks.find((b) => b.dataset.t === (q || qh) && ok(b)) || blocks.find((b) => b.dataset.t === nav.dataset.sel) || cur;
 
-  const ok = (b) => b && !b.classList.contains('off');
-  const q = new URLSearchParams(location.search).get('train') || (location.hash.match(/^#(\d\d\.\d\d)$/) || [])[1];
-  let sel = blocks.find((b) => b.dataset.t === q && ok(b)) || blocks.find((b) => b.dataset.t === nav.dataset.sel) || cur;
+  // 每一帧：按离中线的远近定大小、透明度、往中间靠多少，中线上的那块描深色边、浮起来
+  function draw() {
+    const m = sc.scrollLeft / P;   // 中线上是第几块（带小数）
+    blocks.forEach((b, i) => {
+      const d = i - m, a = Math.abs(d), s = at(SCALE, a);
+      b.style.transform = `translateX(${(Math.sign(d) * X(a) - d * P).toFixed(1)}px) scale(${s.toFixed(3)})`;
+      b.style.opacity = (at(ALPHA, a) * (ok(b) ? 1 : 0.55)).toFixed(3);
+      b.style.zIndex = 20 - Math.round(a);
+      // 缩到 0.86 → 0.78 之间：前一半日子和状态字淡出，后一半班次号挪到块的竖直中间，两样不叠在一起
+      const k = Math.min(1, Math.max(0, (s - 0.78) / 0.08));
+      b.style.setProperty('--kd', Math.max(0, 2 * k - 1).toFixed(3));
+      b.style.setProperty('--kn', Math.min(1, 2 * k).toFixed(3));
+      b.style.setProperty('--c', Math.max(0, 1 - a * 1.6).toFixed(3));
+    });
+    if (cur) back.classList.toggle('on', Math.abs(idx(cur) - m) > 2.5);
+  }
+  let raf = 0;
+  const paint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
 
-  function links(t) {  // 两页记同一班：左侧“班次”“人力”带上 ?train=
+  function links(t) {   // 两页记同一班：左侧“班次”“人力”带上 ?train=
     document.querySelectorAll('nav.nav a[href^="v2-train.html"], nav.nav a[href^="v2-people.html"]').forEach((a) => {
       a.setAttribute('href', a.getAttribute('href').replace(/[?#].*$/, '') + '?train=' + t);
     });
@@ -186,66 +223,54 @@ function toast(html) {
     blocks.forEach((x) => x.classList.toggle('sel', x === b));
     nav.dataset.sel = b.dataset.t;
     links(b.dataset.t);
+    const on = blocks.filter(ok);
+    L.classList.toggle('no', on.indexOf(b) <= 0);
+    R.classList.toggle('no', on.indexOf(b) >= on.length - 1);
   }
-  function edges() {
-    const s = sc.scrollLeft, max = sc.scrollWidth - sc.clientWidth;
-    sc.classList.toggle('fl', s > 1);
-    sc.classList.toggle('fr', s < max - 1);
-    L.classList.toggle('no', s <= 1);
-    R.classList.toggle('no', s >= max - 1);
-    if (cur) back.classList.toggle('on', pos(cur) < s || pos(cur) + cur.offsetWidth > s + span());
-  }
-  function select(b) {
+  function commit(b) {   // 定下选中的班：地址、链接、下面的内容淡入，再发一个 tbar 事件给页面
     if (!ok(b) || b === sel) return;
     sel = b;
     mark(b);
-    frame.classList.toggle('go', !still);
-    frame.style.transform = `translateX(${b.offsetLeft}px)`;
-    // 有一截在渐隐里看不全的，条滑过去让它整块露出来：在左边的，左边再露一班
-    const l = pos(b), r = l + b.offsetWidth, vl = sc.scrollLeft, vr = vl + span();
-    if (l < vl) sc.scrollTo({ left: Math.max(0, l - STEP), behavior: how });
-    else if (r > vr) sc.scrollTo({ left: Math.ceil((r - span()) / STEP) * STEP, behavior: how });
     const u = new URL(location.href);
     u.searchParams.set('train', b.dataset.t);
     if (/^#\d\d\.\d\d$/.test(u.hash)) u.hash = '';
     history.replaceState(null, '', u);
-    for (let n = nav.nextElementSibling; n; n = n.nextElementSibling) {  // 下面的内容淡入
+    for (let n = nav.nextElementSibling; n; n = n.nextElementSibling) {
       n.classList.remove('tfade');
       void n.offsetWidth;
       n.classList.add('tfade');
     }
     document.dispatchEvent(new CustomEvent('tbar', { detail: b.dataset.t }));
   }
+  const go = (b) => { if (ok(b)) { sc.scrollTo({ left: idx(b) * P, behavior: how }); commit(b); } };
+  const nearest = (i) => blocks.filter(ok).sort((x, y) => Math.abs(idx(x) - i) - Math.abs(idx(y) - i))[0];
+  function settle() {   // 滑停了：中线上的那块就是选中的班；点不了的，滑回最近一个能选的
+    if (down) return;
+    const i = Math.round(sc.scrollLeft / P);
+    if (ok(blocks[i])) commit(blocks[i]);
+    else go(nearest(i));
+  }
 
-  // 打开时不播动画：上一页记下的位置（sessionStorage）里看得全选中那班，就停在那里，两页的条不跳；
-  // 看不全（或没记过），让它在从左数第 2 块。离开页面时记下位置
+  // 打开时：选中那班直接在正中间，不播动画。两页选的是同一班，条的位置自然一样
   mark(sel);
-  frame.style.transform = `translateX(${sel.offsetLeft}px)`;
-  const at = sessionStorage.getItem('tbar-at');
-  const fits = (s) => pos(sel) >= s && pos(sel) + sel.offsetWidth <= s + span();
-  sc.scrollLeft = at !== null && fits(+at) ? +at : Math.max(0, pos(sel) - STEP);
-  addEventListener('pagehide', () => sessionStorage.setItem('tbar-at', Math.round(sc.scrollLeft)));
-  edges();
-  sc.addEventListener('scroll', edges, { passive: true });
-  addEventListener('resize', edges);
+  sc.scrollLeft = idx(sel) * P;
+  draw();
+  let quiet = 0;
+  sc.addEventListener('scroll', () => { paint(); clearTimeout(quiet); quiet = setTimeout(settle, 160); }, { passive: true });
+  sc.addEventListener('scrollend', () => { clearTimeout(quiet); settle(); });
+  addEventListener('resize', () => { if (!down) sc.scrollLeft = idx(sel) * P; draw(); });
 
-  // 箭头：滑过一屏，少一块，留一块看得到上一屏的边
-  const page = () => (Math.floor((span() + 8) / STEP) - 1) * STEP;
-  L.onclick = () => sc.scrollBy({ left: -page(), behavior: how });
-  R.onclick = () => sc.scrollBy({ left: page(), behavior: how });
-  back.onclick = (e) => {
-    e.preventDefault();
-    select(cur);
-    sc.scrollTo({ left: Math.max(0, pos(cur) - STEP), behavior: how });
-  };
+  const step = (k) => { const on = blocks.filter(ok); go(on[on.indexOf(sel) + k]); };
+  L.onclick = () => step(-1);
+  R.onclick = () => step(1);
+  back.onclick = (e) => { e.preventDefault(); go(cur); };
   sc.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const on = blocks.filter(ok);
-    select(on[on.indexOf(sel) + (e.key === 'ArrowRight' ? 1 : -1)]);
+    step(e.key === 'ArrowRight' ? 1 : -1);
   });
 
-  // 鼠标按住拖；松手吸附到整块。触控板、触屏用浏览器自己的滚动和 scroll-snap
+  // 鼠标按住拖，大小跟着手实时变；松手吸附到最近一班。触控板、触屏用浏览器自己的滚动和 scroll-snap
   let x0 = 0, s0 = 0, down = false, moved = false;
   sc.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -261,14 +286,14 @@ function toast(html) {
     if (!down) return;
     down = false;
     if (!moved) return;
-    const max = sc.scrollWidth - sc.clientWidth;
-    sc.scrollTo({ left: Math.min(max, Math.round(sc.scrollLeft / STEP) * STEP), behavior: how });
+    const i = Math.min(blocks.length - 1, Math.max(0, Math.round(sc.scrollLeft / P)));
+    sc.scrollTo({ left: i * P, behavior: how });
     const done = () => sc.classList.remove('drag');
     sc.addEventListener('scrollend', done, { once: true });
     setTimeout(done, 600);
   });
   sc.addEventListener('click', (e) => {
-    if (moved) { moved = false; return; }  // 拖完松手不算点
-    select(e.target.closest('.tb'));
+    if (moved) { moved = false; return; }   // 拖完松手不算点
+    go(e.target.closest('.tb'));
   });
 })();
