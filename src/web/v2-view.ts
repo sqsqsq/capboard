@@ -861,7 +861,9 @@ export function mergeNames(names: string[]): string {
 /** 时间条一段点开看来源时取哪些：persons 是这一段的人（合成一行的几个人），srcs 是这一段的占用；
  *  loose 是不分到人的那几行（whole 整池按人数的承接，unassigned 承接里没指定人的部分）。请假那段没有占用，不给。 */
 export interface SegmentPick { persons?: string[]; srcs: string[]; loose?: 'whole' | 'unassigned'; dates?: string[] }
-export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string; pick?: SegmentPick; trial?: boolean }
+/** parts：条上的字按块分开，试算标记是单独一块（mark），不靠在字里找“（试算）”（复检 6 第 2 条）；text 是各块连起来。 */
+export type BarPart = { text: string; mark?: boolean };
+export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string; pick?: SegmentPick; trial?: boolean; parts?: BarPart[] }
 
 /** 人力页（5.17 节第二版，D-159、D-160、D-161）。capacity 是 /capacity?…&level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”），
  *  seal 是选中那一班的封版日（按日子看的不传），workdays 是窗口里的工作日（今天以前的日子取每天的快照，days 里没有的就是没有记录，D-160）。
@@ -1045,7 +1047,8 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1);
         if (last && last.over === over && last.from + last.span === i) { last.span++; return; }
         const next = !!last && last.from + last.span === i;
-        segments.push({ from: i, span: 1, text: next ? '' : `${trialMark(poolId, id)}${text}`, cut: false, over, tip: `${itemOf(source?.name ?? id)}${trialMark(poolId, id)} · ${text}`, pick: { srcs: [id], loose: whole ? 'whole' : 'unassigned' } });
+        const parts: BarPart[] = next ? [] : [...trialMark(poolId, id) ? [{ text: trialMark(poolId, id), mark: true }] : [], { text }];
+        segments.push({ from: i, span: 1, text: parts.map((part) => part.text).join(''), parts, cut: false, over, tip: `${itemOf(source?.name ?? id)}${trialMark(poolId, id)} · ${text}`, pick: { srcs: [id], loose: whole ? 'whole' : 'unassigned' } });
       });
       const end = segments.at(-1);
       const to = past ? undefined : assignments.get(id)?.forecast?.to ?? (end ? dates[end.from + end.span - 1] : undefined);
@@ -1071,13 +1074,15 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1) as (PersonBar & { key?: string }) | undefined;
         if (last && last.key === key && last.from + last.span === i) { last.span++; return; }
         const occ: Data[] = row!.persons[member.id]?.occ ?? [];
-        const text = key === 'away' ? '请假' : occ.map((entry) => {
+        const parts: BarPart[] = key === 'away' ? [{ text: '请假' }] : occ.flatMap((entry, n): BarPart[] => {
           const full = sources(entry.src); const phase = full.split(' · ')[1] ?? '';
           const mark = trialMark(poolId, entry.src);
-          return used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? `${itemOf(full)}${mark} · ${entry.pct}%` : `${itemOf(full)}${mark}${phase ? ` ${phase}` : ''}`;
-        }).join('、');
+          const rest = used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? ` · ${entry.pct}%` : phase ? ` ${phase}` : '';
+          return [...n ? [{ text: '、' }] : [], { text: itemOf(full) }, ...mark ? [{ text: mark, mark: true }] : [], ...rest ? [{ text: rest }] : []];
+        });
+        const text = parts.map((part) => part.text).join('');
         const pct = occ.reduce((n, entry) => n + entry.pct, 0);
-        segments.push(Object.assign({ from: i, span: 1, text, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}`,
+        segments.push(Object.assign({ from: i, span: 1, text, parts, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}`,
           pick: key === 'away' ? undefined : { persons: [member.id as string], srcs: occ.map((entry) => entry.src as string) } }, { key }));
       });
       const end = segments.at(-1);
@@ -1088,7 +1093,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         if (to && to > dates.at(-1)!) { tail.push(`到 ${slash(to)}`); end.cut = true; }
       }
       if ((member.pct ?? 100) < 100) tail.push(`只投入 ${member.pct}%`);
-      const clean = segments.map(({ from, span, text, cut, over, tip, pick }) => ({ from, span, text, cut, over, tip, pick }));
+      const clean = segments.map(({ from, span, text, parts, cut, over, tip, pick }) => ({ from, span, text, parts, cut, over, tip, pick }));
       return { name: member.name, person: member.id as string, segments: clean, tail: tail.join('，'), over: clean.some((bar) => bar.over),
         sign: JSON.stringify([clean.map(({ tip, pick, ...rest }) => ({ ...rest, srcs: pick?.srcs, tip: tip.split(' · ').slice(1).join() })), tail]) };
     });

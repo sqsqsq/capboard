@@ -928,7 +928,7 @@ test('F-08 / K-02 窄的试算段只写“试”，再窄只靠样式（D-162，
   const block = css.indexOf('.pd .tlx .b.trial .tm { flex: none; }');
   assert.ok(block > 0 && block < css.indexOf('@container (max-width: 47.9px)'));
   assert.match(css, /\.pd \.tlx \.b\.trial \.tf \{ display: flex; min-width: 0; \}/);
-  assert.match(css, /\.pd \.tlx \.b\.trial \.tx \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+  assert.match(css, /\.pd \.tlx \.b\.trial \.tx \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; \}/);
 });
 
 test('F-08 侧栏 Tab 的边界按浏览器能停的元素算（D-162，复检 5 第 1 条）：含 summary，不含收起的 details 里的内容', () => {
@@ -947,4 +947,28 @@ test('F-08 / H-16 字段“有值”的判断：null、空串、空对象都算�
   const write = (value: unknown) => ({ payload: { fullTestShares: [{ 'P-002': 12 }, value] } });
   assert.deepEqual([null, undefined, '', {}, 0, 12, { 'P-002': 12 }].map((value) => setsField(write(value), 'fullTestShares')),
     [false, false, false, false, true, true, true]);
+});
+
+test('F-08 / K-02 试算标记按数据单独一块，需求名里带的“（试算）”照原文（D-162，复检 6 第 2 条）', async (t) => {
+  const { call, get } = await live(t);
+  const created = await call('/items', 'POST', { baseVersion: 73, name: '支付灰度（试算）第二阶段', type: '需求', urgency: '普通', cloud: '否', totalPersonDays: 200, withTrain: true }, '产品甲');
+  assert.equal(created.status, 200, JSON.stringify(await created.clone().json()));
+  const id = (await created.json()).item.id;
+  const saved = await call('/trials/saved', 'POST', { baseVersion: 74, itemId: id, assignments: [
+    { key: 'dev', phase: '开发', pool: 'P-001', people: 1, pct: 100, personDays: 1, confirmed: true, named: ['姓名:开发 6'] }] }, '产品甲');
+  assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+  const [overlay, board] = await Promise.all([get('/capacity?train=27.03&level=person&overlay=true'), get('/board?types=需求,专项,穿刺')]);
+  const line = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-05').detail('P-001').lines.find((row) => row.name === '开发 6')!;
+  const bar = line.segments[0];
+  assert.equal(bar.trial, true);
+  assert.deepEqual(bar.parts, [{ text: '支付灰度（试算）第二阶段' }, { text: '（试算）', mark: true }, { text: ' · 100%' }]);
+  assert.equal(bar.text, '支付灰度（试算）第二阶段（试算） · 100%');
+});
+
+test('F-08 / K-02 选完“＋ 再加一个池”，焦点落到新行的“池”下拉（D-162，复检 6 第 1 条）', source, () => {
+  // 网页源码：菜单项选完记下新行，渲染以后把焦点放到这一行的“池”下拉（键盘走法在页面上核）。
+  const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+  assert.match(tsx, /onClick=\{\(event\) => \{ setFocusRow\(add\(phase\)\); event\.currentTarget\.closest\('details'\)\?\.removeAttribute\('open'\); \}\}/);
+  assert.match(tsx, /\.drawer \[data-row="\$\{focusRow\}"\] select\[aria-label="池"\]`\)\?\.focus\(\)/);
+  assert.match(tsx, /<div key=\{key\} data-row=\{key\}/);
 });
