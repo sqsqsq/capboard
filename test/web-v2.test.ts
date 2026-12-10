@@ -996,3 +996,27 @@ test('F-08 / K-02 试算段相邻的字并成一块，只出一个省略号（D-
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   assert.match(tsx, /if \(last && !last\.mark && !part\.mark\) last\.text \+= part\.text; else list\.push\(\{ \.\.\.part \}\);/);
 });
+
+test('F-08 / K-02 正式占用和试算混在一段：正式的在前，“｜”隔开，再写“（试算）”和试算名称（D-162，复检 8）', async (t) => {
+  const { call, get } = await live(t);
+  const duty = await call('/pool/parallel', 'POST', { baseVersion: 73, type: '公共事务', name: '正式值班', personId: '姓名:开发 7', pct: 50, from: '2027-03-04', to: '2027-03-04' });
+  assert.equal(duty.status, 200, JSON.stringify(await duty.clone().json()));
+  let version = 74;
+  for (const name of ['结算核对', '消息核对']) {
+    const created = await call('/items', 'POST', { baseVersion: version++, name, type: '需求', urgency: '普通', cloud: '否', totalPersonDays: 10, withTrain: true }, '产品甲');
+    assert.equal(created.status, 200);
+    const saved = await call('/trials/saved', 'POST', { baseVersion: version++, itemId: (await created.json()).item.id, assignments: [
+      { key: 'dev', phase: '开发', pool: 'P-001', people: 1, pct: 20, personDays: 0.2, confirmed: true, named: ['姓名:开发 7'] }] }, '产品甲');
+    assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+  }
+  const [overlay, board] = await Promise.all([get('/capacity?from=2027-03-04&to=2027-03-05&level=person&overlay=true'), get('/board?types=需求,专项,穿刺')]);
+  const bar = peopleView(overlay, undefined, board.items, '3 月 4～5 日', '2027-03-04', '2027-03-05').detail('P-001').lines.find((row) => row.name === '开发 7')!.segments[0];
+  // 混合段不是试算样式，整句从尾部截断；只有一个标记。
+  assert.equal(bar.trial, undefined);
+  assert.equal(bar.text, '正式值班 · 50%｜（试算）结算核对 · 20%、消息核对 · 20%');
+  assert.equal(bar.parts!.filter((part) => part.mark).length, 1);
+  // 悬停逐条列全，每条试算各带标记。
+  assert.equal(bar.tip, '开发 7 · 正式值班 · 50%、结算核对（试算） · 20%、消息核对（试算） · 20%');
+  assert.deepEqual(segmentSources(overlay, 'P-001', bar.pick!).map((row) => `${row.name} ${row.personDays}${row.trial ? ' 试算' : ''}`),
+    ['正式值班 0.5', '结算核对 · 开发 0.2 试算', '消息核对 · 开发 0.2 试算']);
+});

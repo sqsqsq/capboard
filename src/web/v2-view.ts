@@ -1074,17 +1074,25 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1) as (PersonBar & { key?: string }) | undefined;
         if (last && last.key === key && last.from + last.span === i) { last.span++; return; }
         const occ: Data[] = row!.persons[member.id]?.occ ?? [];
-        // 一段只放一个试算标记（复检 7）：只有一条试算，标记跟在它的名称后面；两条以上，标记放到最前面，名称照旧用“、”连起来。
-        const trials = occ.filter((entry) => trialMark(poolId, entry.src)).length;
-        const parts: BarPart[] = key === 'away' ? [{ text: '请假' }] : [...trials > 1 ? [{ text: '（试算）', mark: true }] : [], ...occ.flatMap((entry, n): BarPart[] => {
+        // 一段只放一个试算标记（复检 7）。全是试算：只有一条，标记跟在名称后面；两条以上，标记放最前，名称用“、”连起来。
+        // 正式占用和试算混在一段（复检 8）：正式的在前，用“｜”隔开，再写“（试算）”和试算的名称；放不下照常从尾部截断。
+        const piece = (entry: Data): BarPart[] => {
           const full = sources(entry.src); const phase = full.split(' · ')[1] ?? '';
-          const mark = trials === 1 && trialMark(poolId, entry.src);
           const rest = used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? ` · ${entry.pct}%` : phase ? ` ${phase}` : '';
-          return [...n ? [{ text: '、' }] : [], { text: itemOf(full) }, ...mark ? [{ text: mark, mark: true }] : [], ...rest ? [{ text: rest }] : []];
-        })];
+          return [{ text: itemOf(full) }, ...rest ? [{ text: rest }] : []];
+        };
+        const joined = (list: Data[]) => list.flatMap((entry, n): BarPart[] => [...n ? [{ text: '、' }] : [], ...piece(entry)]);
+        const formal = occ.filter((entry) => !trialMark(poolId, entry.src));
+        const trialOcc = occ.filter((entry) => trialMark(poolId, entry.src));
+        const mark: BarPart = { text: '（试算）', mark: true };
+        const parts: BarPart[] = key === 'away' ? [{ text: '请假' }]
+          : !trialOcc.length ? joined(formal)
+          : formal.length ? [...joined(formal), { text: '｜' }, mark, ...joined(trialOcc)]
+          : trialOcc.length === 1 ? (([name, ...rest]) => [name, mark, ...rest])(piece(trialOcc[0]))
+          : [mark, ...joined(trialOcc)];
         const text = parts.map((part) => part.text).join('');
         // 悬停和按钮名逐条列全：每条试算各带自己的标记。
-        const full = key === 'away' ? text : occ.map((entry) => { const name = sources(entry.src); const phase = name.split(' · ')[1] ?? '';
+        const full = key === 'away' ? text : [...formal, ...trialOcc].map((entry) => { const name = sources(entry.src); const phase = name.split(' · ')[1] ?? '';
           const rest = used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? ` · ${entry.pct}%` : phase ? ` ${phase}` : '';
           return `${itemOf(name)}${trialMark(poolId, entry.src)}${rest}`; }).join('、');
         const pct = occ.reduce((n, entry) => n + entry.pct, 0);
