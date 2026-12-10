@@ -3267,7 +3267,7 @@ function V2Mine({ env, primary = true, drawer = false }: { env: Env; primary?: b
   const content = rows.length ? <MineList env={env} rows={rows} items={board.value?.items ?? []} primary={primary}/>
     : <p class="sec-note">你名下没有承接。组长分配给你以后，会列在这里。</p>;
   const note = rows.length > 0 && <>只列你名下的。全组的安排看 {train ? <a class="link" href={trainHref(train)}>{train} 班 →</a> : <a class="link" href="#overview">班次 →</a>}</>;
-  return drawer ? <><h2>我的承接 · {rows.length}</h2>{content}{note && <div class="sec-note">{note}</div>}</>
+  return drawer ? <><h2 class="drawer-title">我的承接 · {rows.length}</h2>{content}{note && <div class="sec-note">{note}</div>}</>
     : <Block title={<>我的<Term name="承接"/> · {rows.length}</>} note={note}>{content}</Block>;
 }
 

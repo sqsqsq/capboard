@@ -279,7 +279,7 @@
 
 ## 4. 收尾
 
-- [ ] 4.1 全部做完以后
+- [x] 4.1 全部做完以后
   - `npm test`、`npm run typecheck`、`npm run build` 都过；`openspec validate v2-ui-polish --strict` 通过。
   - `docs/输出/原型/截图/第二版/` 22 张都重拍过，文件名不变，没有新增文件。
   - 给架构师会话写几句：改了哪些页，和原型不一样的地方，说明书没写清、自己先定了做法的地方。

@@ -564,13 +564,13 @@ button.text.bad { color: var(--bad); }
 .lab2 { font-size: 13px; color: var(--ink-2); margin: 20px 0 8px; display: flex; justify-content: space-between; align-items: center; }
 .lab2 .faint { font-size: 12px; }
 .seg.multi button.on::before { content: '✓ '; }
-.ar { display: grid; grid-template-columns: 76px 132px 112px 56px 104px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.ar { display: grid; grid-template-columns: 76px 128px 128px 56px 104px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .ar.h { padding: 0 0 6px; border-top: none; font-size: 12px; color: var(--ink-3); }
 .ar select, .ar input { height: 30px; min-height: 30px; border: 1px solid var(--line-2); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 13px; background: var(--surface); width: 100%; }
 .ar .phase { font-size: 13px; color: var(--ink); text-align: left; padding: 0; min-height: 0; }
 .ar .xp { display: flex; align-items: center; gap: 4px; color: var(--ink-3); }
 .ar .xp input { width: 40px; padding: 0 4px; }
-.ar .xp input.p { width: 50px; }
+.ar .xp input.p { width: 58px; }
 .ar .seg button { padding: 4px 10px; }
 .ar .res { min-width: 0; }
 .ar .res button { margin-left: 6px; }
