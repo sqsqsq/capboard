@@ -127,3 +127,144 @@ function toast(html) {
   setTimeout(() => t.classList.add('out'), 5000);
   setTimeout(() => t.remove(), 5200);
 }
+
+// 班次条（第二版 8.7）：日历里所有班排成一整条，能左右滑。只用浏览器自带的 scroll-snap、平滑滚动、过渡，加几行拖动的脚本。
+// 页面写 <nav class="tbar" data-sel="选中的班" data-cur="当前班"> 和一排 .tb 块；地址里的 ?train= 定选中哪班（人力页也认 #27.04）。
+// 选中一班时：选中框移过去、条滑到它整块露出来、下面的内容淡入、地址和左侧“班次”“人力”的链接带上这一班，再发一个 tbar 事件给页面。
+(function () {
+  const nav = document.querySelector('.tbar');
+  if (!nav) return;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const how = still ? 'auto' : 'smooth';
+  const STEP = 150;  // 块宽 142 + 间距 8
+  const PAD = 28;    // 条往两边伸出、放渐隐的宽（同 style.css）
+  const pos = (b) => b.offsetLeft - PAD;   // 块在条上的位置，第 i 块是 i × 150
+  const span = () => sc.clientWidth - 2 * PAD;  // 渐隐之间看得全的宽
+  const blocks = [...nav.querySelectorAll('.tb')];
+  const sc = document.createElement('div');
+  sc.className = 'tbar-sc';
+  sc.tabIndex = 0;
+  sc.setAttribute('aria-label', '班次条：← → 换班');
+  sc.append(...blocks);
+  const frame = document.createElement('div');
+  frame.className = 'tbar-sel';
+  sc.appendChild(frame);
+  const button = (cls, text, label) => {
+    const a = document.createElement('button');
+    a.type = 'button';
+    a.className = 'tbar-arr ' + cls;
+    a.textContent = text;
+    a.setAttribute('aria-label', label);
+    return a;
+  };
+  const L = button('l', '‹', '往前看'), R = button('r', '›', '往后看');
+  const cur = blocks.find((b) => b.dataset.t === nav.dataset.cur);
+  const back = document.createElement('a');
+  back.className = 'tbar-back link';
+  back.href = '#';
+  back.textContent = `回到当前 ${nav.dataset.cur}`;
+  nav.replaceChildren(back, sc, L, R);
+  // 带来的班这一页看不了（人力页上以前的班）：选当前班，条上面左边一行小字，文字由页面在 data-off-note 里给
+  const q0 = new URLSearchParams(location.search).get('train');
+  if (nav.dataset.offNote && blocks.some((b) => b.dataset.t === q0 && b.classList.contains('off'))) {
+    const n = document.createElement('div');
+    n.className = 'tbar-note';
+    n.textContent = nav.dataset.offNote;
+    nav.prepend(n);
+  }
+
+  const ok = (b) => b && !b.classList.contains('off');
+  const q = new URLSearchParams(location.search).get('train') || (location.hash.match(/^#(\d\d\.\d\d)$/) || [])[1];
+  let sel = blocks.find((b) => b.dataset.t === q && ok(b)) || blocks.find((b) => b.dataset.t === nav.dataset.sel) || cur;
+
+  function links(t) {  // 两页记同一班：左侧“班次”“人力”带上 ?train=
+    document.querySelectorAll('nav.nav a[href^="v2-train.html"], nav.nav a[href^="v2-people.html"]').forEach((a) => {
+      a.setAttribute('href', a.getAttribute('href').replace(/[?#].*$/, '') + '?train=' + t);
+    });
+  }
+  function mark(b) {
+    blocks.forEach((x) => x.classList.toggle('sel', x === b));
+    nav.dataset.sel = b.dataset.t;
+    links(b.dataset.t);
+  }
+  function edges() {
+    const s = sc.scrollLeft, max = sc.scrollWidth - sc.clientWidth;
+    sc.classList.toggle('fl', s > 1);
+    sc.classList.toggle('fr', s < max - 1);
+    L.classList.toggle('no', s <= 1);
+    R.classList.toggle('no', s >= max - 1);
+    if (cur) back.classList.toggle('on', pos(cur) < s || pos(cur) + cur.offsetWidth > s + span());
+  }
+  function select(b) {
+    if (!ok(b) || b === sel) return;
+    sel = b;
+    mark(b);
+    frame.classList.toggle('go', !still);
+    frame.style.transform = `translateX(${b.offsetLeft}px)`;
+    // 有一截在渐隐里看不全的，条滑过去让它整块露出来：在左边的，左边再露一班
+    const l = pos(b), r = l + b.offsetWidth, vl = sc.scrollLeft, vr = vl + span();
+    if (l < vl) sc.scrollTo({ left: Math.max(0, l - STEP), behavior: how });
+    else if (r > vr) sc.scrollTo({ left: Math.ceil((r - span()) / STEP) * STEP, behavior: how });
+    const u = new URL(location.href);
+    u.searchParams.set('train', b.dataset.t);
+    if (/^#\d\d\.\d\d$/.test(u.hash)) u.hash = '';
+    history.replaceState(null, '', u);
+    for (let n = nav.nextElementSibling; n; n = n.nextElementSibling) {  // 下面的内容淡入
+      n.classList.remove('tfade');
+      void n.offsetWidth;
+      n.classList.add('tfade');
+    }
+    document.dispatchEvent(new CustomEvent('tbar', { detail: b.dataset.t }));
+  }
+
+  // 打开时直接停在选中那班：它在从左数第 2 块，不播动画
+  mark(sel);
+  frame.style.transform = `translateX(${sel.offsetLeft}px)`;
+  sc.scrollLeft = Math.max(0, pos(sel) - STEP);
+  edges();
+  sc.addEventListener('scroll', edges, { passive: true });
+  addEventListener('resize', edges);
+
+  // 箭头：滑过一屏，少一块，留一块看得到上一屏的边
+  const page = () => (Math.floor((span() + 8) / STEP) - 1) * STEP;
+  L.onclick = () => sc.scrollBy({ left: -page(), behavior: how });
+  R.onclick = () => sc.scrollBy({ left: page(), behavior: how });
+  back.onclick = (e) => {
+    e.preventDefault();
+    select(cur);
+    sc.scrollTo({ left: Math.max(0, pos(cur) - STEP), behavior: how });
+  };
+  sc.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const on = blocks.filter(ok);
+    select(on[on.indexOf(sel) + (e.key === 'ArrowRight' ? 1 : -1)]);
+  });
+
+  // 鼠标按住拖；松手吸附到整块。触控板、触屏用浏览器自己的滚动和 scroll-snap
+  let x0 = 0, s0 = 0, down = false, moved = false;
+  sc.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    down = true; moved = false; x0 = e.clientX; s0 = sc.scrollLeft;
+  });
+  addEventListener('pointermove', (e) => {
+    if (!down || (!moved && Math.abs(e.clientX - x0) < 5)) return;
+    moved = true;
+    sc.classList.add('drag');
+    sc.scrollLeft = s0 - (e.clientX - x0);
+  });
+  addEventListener('pointerup', () => {
+    if (!down) return;
+    down = false;
+    if (!moved) return;
+    const max = sc.scrollWidth - sc.clientWidth;
+    sc.scrollTo({ left: Math.min(max, Math.round(sc.scrollLeft / STEP) * STEP), behavior: how });
+    const done = () => sc.classList.remove('drag');
+    sc.addEventListener('scrollend', done, { once: true });
+    setTimeout(done, 600);
+  });
+  sc.addEventListener('click', (e) => {
+    if (moved) { moved = false; return; }  // 拖完松手不算点
+    select(e.target.closest('.tb'));
+  });
+})();

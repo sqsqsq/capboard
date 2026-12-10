@@ -23,16 +23,20 @@
 <body data-page="trains" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 15 日 10:05" data-today="3 月 15 日（周一）">
 <main class="main">
   <div class="h1">班次</div>
-  <div class="kicker" style="margin-top:4px">每一班谁上车、能不能赶上。点上面一班换一班。</div>
-  <nav class="tbar">
-    <a class="more" href="#" data-tip="27.01（不发车，灰显）">更早 ▾</a>
-    <a class="tb" href="#" data-t="27.02" data-tip="过了计划发布日，还没人填实际发布日"><div class="n num">27.02</div><div class="d num">2 月 25 日计划发布</div><div class="s num"><span class="warn">待确认发车</span></div></a>
-    <a class="tb sel" href="v2-train.html" data-t="27.03"><div class="n num">27.03<span class="tag">当前</span></div><div class="d num">3 月 15 日封版</div><div class="s num">已上车 1 · <span class="warn">没定 1</span></div></a>
-    <a class="tb" href="#" data-t="27.04"><div class="n num">27.04</div><div class="d num">4 月 13 日封版</div><div class="s num">2 条 · <span class="warn">1 条依据不完整</span></div></a>
-    <a class="tb" href="#" data-t="27.05"><div class="n num">27.05</div><div class="d num">5 月 13 日封版</div><div class="s num">没有需求</div></a>
-    <a class="tb" href="#" data-t="27.06"><div class="n num">27.06</div><div class="d num">6 月 15 日封版</div><div class="s num">没有需求</div></a>
-    <a class="tb" href="#" data-t="27.07"><div class="n num">27.07</div><div class="d num">7 月 13 日封版</div><div class="s num">没有需求</div></a>
-    <a class="more" href="#" data-tip="27.08～27.12">更后 ▾</a>
+  <div class="kicker" style="margin-top:4px">每一班谁上车、能不能赶上。条可以左右滑，点一班换一班。</div>
+  <nav class="tbar" data-sel="27.03" data-cur="27.03">
+    <div class="tb off" data-t="27.01" data-tip="27.01 不发车"><div class="n num">27.01</div><div class="d num">1 月 13 日封版</div><div class="s num">不发车</div></div>
+    <div class="tb" data-t="27.02" data-tip="过了计划发布日，还没人填实际发布日"><div class="n num">27.02</div><div class="d num">2 月 25 日计划发布</div><div class="s num"><span class="warn">待确认发车</span></div></div>
+    <div class="tb" data-t="27.03"><div class="n num">27.03<span class="tag">当前</span></div><div class="d num">3 月 15 日封版</div><div class="s num">已上车 1 · <span class="warn">没定 1</span></div></div>
+    <div class="tb" data-t="27.04"><div class="n num">27.04</div><div class="d num">4 月 13 日封版</div><div class="s num">2 条 · <span class="warn">1 条依据不完整</span></div></div>
+    <div class="tb" data-t="27.05"><div class="n num">27.05</div><div class="d num">5 月 13 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.06"><div class="n num">27.06</div><div class="d num">6 月 15 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.07"><div class="n num">27.07</div><div class="d num">7 月 13 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.08"><div class="n num">27.08</div><div class="d num">8 月 13 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.09"><div class="n num">27.09</div><div class="d num">9 月 13 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.10"><div class="n num">27.10</div><div class="d num">10 月 13 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.11"><div class="n num">27.11</div><div class="d num">11 月 15 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb" data-t="27.12"><div class="n num">27.12</div><div class="d num">12 月 14 日封版</div><div class="s num">没有需求</div></div>
   </nav>
   <div class="kicker num" style="margin-top:18px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 今天封版</div>
   <div class="concl num">已记上车 1 条，还有 1 条没定。</div>
@@ -72,7 +76,7 @@
       <div><div class="muted">SE</div><div class="v">2.5<small>人</small></div></div>
       <div><div class="muted">开发</div><div class="v">9.5<small>人</small></div></div>
       <div><div class="muted">测试</div><div class="v">5<small>人</small></div></div>
-      <a class="link" href="v2-people.html#27.03">看 27.03 的人力 →</a>
+      <a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a>
     </div>
     <div class="faint" style="font-size:13px;margin-top:10px">封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。</div>
   </section>
