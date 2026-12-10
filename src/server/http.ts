@@ -4,7 +4,9 @@ import { readAsset } from '../assets.ts';
 import { validDate, type CalendarConfig } from '../core/calendar.ts';
 import { calculateCapacity, freeSoon, usedSources } from '../core/capacity.ts';
 import { compareCapacity, type Impact } from '../core/impact.ts';
-import type { Item, Person, Sourced } from '../core/model.ts';
+import type { Identity, Item, Sourced } from '../core/model.ts';
+import { identify } from '../core/role-levels.ts';
+import { toHundredths } from '../core/quantities.ts';
 import { createTrialEngine, trialErrors, trialReply, trialVariants, type TrialInput } from '../core/trial.ts';
 import type { StoreProvider } from '../data/store.ts';
 import { findPerson, identityCookieName, requireIdentity, selfDeclared, type IdentityProvider } from './auth.ts';
@@ -20,6 +22,10 @@ import { estimated, itemMutation } from './routes/items.ts';
 import { importsRoute } from './routes/imports.ts';
 import { poolRoute } from './routes/pool.ts';
 import { queueRoute } from './routes/queue.ts';
+import { roleLevelsRoute } from './routes/role-levels.ts';
+import { workPoolsRoute } from './routes/work-pools.ts';
+import { assignmentsRoute } from './routes/assignments.ts';
+import { poolViewsRoute } from './routes/pool-views.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { isProposer, visibleEntry } from './permissions.ts';
 import { describePeopleOccupations } from './people-occupations.ts';
@@ -47,7 +53,7 @@ export interface RequestContext {
   url: URL;
   path: string[];
   view: View;
-  who?: Person;
+  who?: Identity;
   store: StoreProvider;
   writer: Writer;
   preview: boolean;
@@ -103,6 +109,18 @@ export function dateValue(value: unknown, name: string): string | undefined {
 export function numeric(value: unknown, label: string): number {
   if (typeof value !== 'number') return badRequest(`${label}必须是数字`);
   return value;
+}
+
+export function personDaysValue(value: unknown, label = '人天'): number {
+  const result = toHundredths(numeric(value, label));
+  if (result === undefined) return badRequest(`${label}最多两位小数`);
+  return result;
+}
+
+export function percentValue(value: unknown, label = '比例'): number {
+  const percent = numeric(value, label);
+  if (percent < 10 || percent > 100 || percent % 10 !== 0) return badRequest(`${label}须为 10～100 的整数，10 一档`);
+  return percent;
 }
 
 export function formatTrial(body: Body, view: View) {
@@ -176,7 +194,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
       plugin: options.plugin };
   }
   if (method === 'GET' && resource === 'people' && !id) {
-    return { people: [...view.state.people.values()].map(({ value }) => value) };
+    return { people: [...view.state.people.values()].map(({ value }) => ({ ...identify(value, view.state.roleLevels),
+      poolName: value.poolId ? view.state.pools.get(value.poolId)?.value.name : undefined })) };
   }
   if (method === 'POST' && resource === 'session' && !id) {
     if (options.identity?.loginMode().kind === 'redirect') {
@@ -187,10 +206,10 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     const identity = findPerson([...view.state.people.values()].map(({ value }) => value), token);
     if (!identity) return missing('人员表中没有这个人');
     response.setHeader('Set-Cookie', `${identityCookieName(request)}=${encodeURIComponent(identity.id)}; Path=/; HttpOnly; SameSite=Lax`);
-    return { user: identity };
+    return { user: identify(identity, view.state.roleLevels) };
   }
   if (method === 'GET' && resource === 'session' && !id) {
-    return { user: ctx.who ?? null, loginMode: (options.identity ?? selfDeclared).loginMode() };
+    return { user: ctx.who ?? null, level: ctx.who?.level ?? 0, loginMode: (options.identity ?? selfDeclared).loginMode() };
   }
   if (method === 'GET' && resource === 'changes' && !id) {
     const entries = await store.listEntries({
@@ -204,9 +223,16 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (method === 'GET' && resource === 'downloads' && id === 'template' && !action) {
     return { data: readAsset('template'), fileName: 'template.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
   }
+  const assigned = await assignmentsRoute(ctx);
+  if (assigned) return assigned;
+  const poolView = await poolViewsRoute(ctx);
+  if (poolView) return poolView;
   if (method === 'POST' && resource === 'trials' && !id) return formatTrial(await readJson(request), view);
   if (method === 'GET' && resource === 'calendar' && !id) return {
     config: options.calendar, trains: view.calendar.trains, problems: view.calendar.problems,
+    ...(view.pooled ? { shared: view.pooled.shared, shares: Object.fromEntries([...view.state.trainParams].map(([train, { value }]) => [train, {
+      fullTestShares: value.fullTestShares, devFixShares: value.devFixShares,
+    }])) } : {}),
   };
   if (method === 'GET' && resource === 'overview' && !id) {
     const overlay = url.searchParams.get('overlay') === 'true' ? withSavedTrials(view) : undefined;
@@ -329,6 +355,10 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (boardingResult) return boardingResult;
   const itemResult = await itemMutation(ctx);
   if (itemResult) return itemResult;
+  const levelsResult = await roleLevelsRoute(ctx);
+  if (levelsResult) return levelsResult;
+  const workPools = await workPoolsRoute(ctx);
+  if (workPools) return workPools;
   const poolResult = await poolRoute(ctx, options.freeSoonWorkdays);
   if (poolResult) return poolResult;
   const calendarResult = await calendarMutation(ctx, options.calendar);
@@ -429,18 +459,20 @@ export function createApplication(options: AppOptions) {
         dataVersion: view.state.version,
         asOf: { today: view.today, lastWriteAt: view.state.lastWriteAt, lastImportAt: imports.at(-1)?.at ?? null },
       };
-      const people = [...view.state.people.values()].map(({ value }) => value);
+      const identityState = asOf && asOf !== clock.today() ? (await reader.read()).state : view.state;
+      const people = [...identityState.people.values()].map(({ value }) => value);
       if (request.method === 'GET' && path.length === 2 && path[0] === 'auth' && path[1] === 'callback') {
         if (!identity.callback) return missing('接口不存在');
         try { await identity.callback(request, response, structuredClone(people)); }
         catch (error) { throw new Error('服务端插件身份回调失败', { cause: error }); }
         return;
       }
-      let who: Person | undefined;
+      let who: Identity | undefined;
       try {
         const resolved = await identity.resolve(request, options.identity ? structuredClone(people) : people);
         if (resolved !== undefined) {
-          who = view.state.people.get(resolved?.id)?.value;
+          const current = identityState.people.get(resolved.id)?.value;
+          if (current) who = identify(current, identityState.roleLevels);
           if (!who) options.log?.('identity-error', { requestId, message: '服务端插件返回的人不在名单里', id: resolved?.id });
         }
       } catch (error) {

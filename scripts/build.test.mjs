@@ -47,7 +47,7 @@ test('1.2 两个单文件可独立启动，下载 CLI 与同次构建完全一�
     const info = await (await fetch(`${address}/api/v1/version`)).json();
     assert.ok(Number.isFinite(Date.parse(info.builtAt)));
     assert.equal(info.nodeMajor, Number(process.versions.node.split('.')[0]));
-    assert.equal(info.schemaVersion, 1);
+    assert.equal(info.schemaVersion, 2);
   } finally {
     if (server?.exitCode === null && server.signalCode === null) {
       server.kill();

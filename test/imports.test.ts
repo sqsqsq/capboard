@@ -1,4 +1,3 @@
-import { personDayChange } from './support/acceptance.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
@@ -63,18 +62,19 @@ test('E-01 / E-02 / E-03 / E-19 从空库只校验、正式导入和重复导入
   assert.deepEqual(await store.listImports(), []);
   const first = await upload(d1, 0);
   assert.equal(first.status, 200);
-  assert.equal(first.body.dataVersion, 34);
+  assert.equal(first.body.dataVersion, 38);
   assert.equal(first.body.importId, 1);
   assert.equal(first.body.asOf.lastImportAt, '2027-03-04T18:30:00+08:00');
   assert.ok((await store.listEntries()).every((line) => line.importId === 1 && line.by === '系统:初始导入'));
-  const overview = await (await fetch(`${root}/overview`)).json();
-  const march = overview.trains.find((train: { train: string }) => train.train === '27.03');
-  assert.equal(march.capacity.开发.free, 27);
-  assert.equal((await upload(d1, 34)).status, 401);
-  const second = await upload(d1, 34, versionManager);
+  const overview = await (await fetch(`${root}/capacity?train=27.03`)).json();
+  const march = overview.windows.find((train: { train: string }) => train.train === '27.03');
+  assert.equal(march.pools['P-001'].remaining, 24, '仅导入时专项 P、穿刺 S 按 D-124 当天继续占用');
+  assert.deepEqual(first.body.overdue.map((row: { item: string; people: number }) => [row.item, row.people]), [['SW-0004', 2], ['SW-0005', 1]]);
+  assert.equal((await upload(d1, 38)).status, 401);
+  const second = await upload(d1, 38, versionManager);
   assert.equal(second.status, 200);
   assert.equal(second.body.importId, 2);
-  assert.equal(second.body.dataVersion, 34);
+  assert.equal(second.body.dataVersion, 38);
   assert.equal(second.body.counts.事务.unchanged, 6);
   assert.equal((await store.getImport(2))?.firstSeq, null);
 });
@@ -89,17 +89,14 @@ test('E-04 / E-05 / E-16 / E-17 只更新发生变化且未锁定的字段', asy
     items.getCell('S2').value = new Date('2027-03-08T00:00:00Z');
     for (let col = 1; col <= 25; col++) items.getRow(6).getCell(col).value = null;
   });
-  const result = await upload(bytes, 34, versionManager);
+  const result = await upload(bytes, 38, versionManager);
   assert.equal(result.status, 200);
   assert.equal(result.body.errors, 0, JSON.stringify(result.body.issues));
-  assert.equal(result.body.counts.事务.updated, 1);
-  assert.equal(result.body.counts.事务.unchanged, 4);
-  const [write] = await store.listEntries({ afterSeq: 34 });
-  assert.equal(write.importRow, '事务!4');
-  assert.equal(write.target.id, 'SW-0003');
-  assert.deepEqual(write.payload, { devDaysEach: [2, 3] });
-  assert.ok(result.body.issues.some((issue: { message: string }) => /开工日期不采用/.test(issue.message)));
-  assert.ok(result.body.issues.some((issue: { message: string }) => /剩余天数更新日期晚于今天/.test(issue.message)));
+  assert.equal(result.body.counts.事务.updated, 0);
+  assert.equal(result.body.counts.事务.unchanged, 5);
+  assert.deepEqual(await store.listEntries({ afterSeq: 38 }), []);
+  assert.ok(result.body.issues.some((issue: { row?: number; message: string }) => issue.row === 2 && /分配抽屉/.test(issue.message)));
+  assert.ok(result.body.issues.some((issue: { row?: number; message: string }) => issue.row === 4 && /分配抽屉/.test(issue.message)));
   const notes = await store.listNotifications('姓名:版本经理甲');
   assert.ok(notes.some((note) => note.body.includes('导入有不采用的行或字段')));
 });
@@ -120,7 +117,7 @@ test('E-08 / E-09 / E-10 / E-12 不规范单元格和缺列按范围拒绝', asy
   const result = await upload(missing, 0);
   assert.equal(result.status, 200);
   assert.equal(result.body.counts.事务.skipped, 6);
-  assert.equal(result.body.dataVersion, 28);
+  assert.equal(result.body.dataVersion, 30);
 });
 
 test('E-14 / E-15 下载模板逐字节一致，导出后原样导入没有变化', async (t) => {
@@ -139,10 +136,34 @@ test('E-14 / E-15 下载模板逐字节一致，导出后原样导入没有变�
   assert.equal(read.请假和借调?.rows.length, 0);
   assert.equal(read.并行占用?.rows.length, 0);
   assert.equal(read.事务?.rows[2].values.id, 'SW-0003');
-  const imported = await upload(out, 34, versionManager);
+  assert.ok(workbook.getWorksheet('第二版导出说明'));
+  const imported = await upload(out, 38, versionManager);
   assert.equal(imported.status, 200);
   assert.equal(imported.body.errors, 0, JSON.stringify(imported.body.issues));
-  assert.equal(imported.body.dataVersion, 34);
+  assert.equal(imported.body.dataVersion, 38);
+});
+
+test('E-14 同一个旧并行任务拆到两个池，导出预算合计并原样重导', async (t) => {
+  const { upload, store, root } = await fixture(t);
+  const workbook = await changeWorkbook((book) => {
+    book.getWorksheet('人员')!.getCell('D2').value = '乙组';
+    const sheet = book.getWorksheet('并行占用')!;
+    ['公共事务', '按池分摊算例', '开发', new Date('2027-03-08T00:00:00Z'), new Date('2027-03-10T00:00:00Z'), 7]
+      .forEach((value, i) => { sheet.getRow(2).getCell(i + 1).value = value; });
+  });
+  const imported = await upload(workbook, 0);
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  const before = (await store.listEntries()).filter(({ kind }) => kind === 'parallel.upsert');
+  assert.equal(before.length, 2);
+  const exported = Buffer.from(await (await fetch(`${root}/downloads/export`)).arrayBuffer());
+  const rows = (await readXlsx(exported)).并行占用?.rows;
+  assert.deepEqual(rows?.map((row) => row.values.personDays), [7]);
+  const again = await upload(exported, imported.body.dataVersion, versionManager);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.errors, 0, JSON.stringify(again.body.issues));
+  assert.equal(again.body.counts.并行占用.unchanged, 1);
+  assert.equal(again.body.dataVersion, imported.body.dataVersion);
+  assert.deepEqual((await store.listEntries()).filter(({ kind }) => kind === 'parallel.upsert'), before);
 });
 
 test('10.1 原始模板可直接上传，八张表、批注和公式保留', async (t) => {
@@ -191,10 +212,10 @@ test('E-06 / E-07 / E-11 忽略示例，重复行都跳过，相近名称照常�
       row.getCell('B').value = name;
     }
   });
-  const result = await upload(mixed, 34, versionManager);
+  const result = await upload(mixed, 38, versionManager);
   assert.equal(result.body.counts.事务.added, 1);
   assert.equal(result.body.counts.事务.skipped, 2);
-  assert.equal(result.body.dataVersion, 35);
+  assert.equal(result.body.dataVersion, 39);
   assert.equal(result.body.errors, 2);
   assert.ok(result.body.issues.some((entry: { message: string }) => /名称.*相近/.test(entry.message)));
 });
@@ -207,18 +228,18 @@ test('E-18 / E-20 / E-21 并发校验、空白列不覆盖，缺少更新日期�
     sheet.getCell('H4').value = '客户在问进度';
     for (let row = 2; row <= 7; row++) for (let col = 12; col <= 25; col++) sheet.getRow(row).getCell(col).value = null;
   });
-  const adopted = await upload(changes, 34, versionManager);
-  assert.equal(adopted.body.dataVersion, 35);
-  assert.deepEqual((await store.listEntries({ afterSeq: 34 }))[0].payload, { urgencyReason: [null, '客户在问进度'] });
-  const older = await changeWorkbook((book) => { book.getWorksheet('事务')!.getCell('M4').value = 3; });
-  assert.equal((await upload(older, 35, versionManager, true)).body.counts.事务.updated, 1);
+  const adopted = await upload(changes, 38, versionManager);
+  assert.equal(adopted.body.dataVersion, 39);
+  assert.deepEqual((await store.listEntries({ afterSeq: 38 }))[0].payload, { urgencyReason: [null, '客户在问进度'] });
+  const older = await changeWorkbook((book) => { book.getWorksheet('事务')!.getCell('H4').value = '旧表改需求卡'; });
+  assert.equal((await upload(older, 39, versionManager, true)).body.counts.事务.updated, 1);
   changeDate('2027-03-05');
-  const changed = await fetch(`${root}/items/SW-0003/remaining`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('开发组长甲') },
-    body: JSON.stringify({ baseVersion: 35, devDaysEach: 4, testDaysEach: 3, remainingAsOf: '2027-03-05', reason: '接口联调问题' }),
+  const changed = await fetch(`${root}/items/SW-0003`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('开发组长甲') },
+    body: JSON.stringify({ baseVersion: 39, urgencyReason: '网页改需求卡' }),
   });
   assert.equal(changed.status, 200);
-  const stale = await upload(older, 35, versionManager);
+  const stale = await upload(older, 39, versionManager);
   assert.equal(stale.status, 409);
   assert.equal((await store.listImports()).length, 2);
   const noUpdateDate = await changeWorkbook((book) => {
@@ -226,12 +247,12 @@ test('E-18 / E-20 / E-21 并发校验、空白列不覆盖，缺少更新日期�
     sheet.getCell('M4').value = 6;
     sheet.getCell('S4').value = null;
   });
-  const dropped = await upload(noUpdateDate, 36, versionManager);
-  assert.equal(dropped.body.dataVersion, 36);
-  assert.ok(dropped.body.issues.some((issue: { message: string }) => issue.message.includes('表里更新日期空着而天数不同')));
+  const dropped = await upload(noUpdateDate, 40, versionManager);
+  assert.equal(dropped.body.dataVersion, 40);
+  assert.ok(dropped.body.issues.some((issue: { message: string }) => issue.message.includes('分配抽屉')));
 });
 
-test('E-22 / E-23 导入接纳行的测试先紧接开发，可改测试计划与待定席位', async (t) => {
+test('E-22 第二版导入不修改已有需求的状态、开工日期和承诺', async (t) => {
   const { upload, root } = await fixture(t);
   await upload(d1, 0);
   const changed = await changeWorkbook((book) => {
@@ -240,28 +261,16 @@ test('E-22 / E-23 导入接纳行的测试先紧接开发，可改测试计划�
     sheet.getCell('W7').value = new Date('2027-03-05T00:00:00Z');
     sheet.getCell('X7').value = '27.04';
   });
-  const imported = await upload(changed, 34, versionManager);
-  assert.equal(imported.body.dataVersion, 35);
-  assert.ok(imported.body.impact.newOverloads.some((issue: { pool: string; from: string; shortage: number }) =>
-    issue.pool === '测试' && issue.from === '2027-03-16' && issue.shortage === 1));
-  const inbox = await fetch(`${root}/notifications`, { headers: { 'X-Capboard-User': encodeURIComponent('测试经理甲') } });
-  assert.equal(inbox.status, 200);
-  const { notifications } = await inbox.json();
-  assert.ok(notifications.some((note: { kind: string; body: string }) =>
-    note.kind === 'overload' && /测试池.*2027-03-16.*缺口/.test(note.body)));
-  const change = (payload: object, user = versionManager) => fetch(`${root}/items/SW-0006`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent(user) }, body: JSON.stringify(payload),
-  });
-  assert.equal((await change({ baseVersion: 35, plannedTestStart: '2027-03-11' })).status, 422);
-  assert.equal((await change({ baseVersion: 35, plannedTestStart: '2027-03-19' })).status, 200);
-  assert.equal((await change({ baseVersion: 36, testNames: ['测试 3'] }, '测试经理甲')).status, 200);
-  assert.equal((await change({ baseVersion: 37, testNames: ['测试 1', '测试 3'] }, '测试经理甲')).status, 422);
-  const exported = await fetch(`${root}/downloads/export`);
-  const workbook = await readWorkbook(Buffer.from(await exported.arrayBuffer()));
-  assert.equal(workbook.getWorksheet('事务')?.getCell('R7').value, '测试 3');
+  const imported = await upload(changed, 38, versionManager);
+  assert.equal(imported.body.dataVersion, 38);
+  assert.ok(imported.body.issues.some((row: { row?: number; message: string }) => row.row === 7 && row.message.includes('分配抽屉')));
+  const { item } = await (await fetch(`${root}/items/SW-0006`)).json();
+  assert.equal(item.status, '待接纳');
+  assert.equal(item.committedTrain, undefined);
+  assert.ok(item.assignments.every((row: { confirmed: boolean }) => !row.confirmed));
 });
 
-test('E-25 / E-26 老需求校验，新增在制事务当天按剩余天数记录阶段', async (t) => {
+test('E-25 第二版老需求校验和在制需求承接转换', async (t) => {
   const { upload, store } = await fixture(t);
   await upload(d1, 0);
   const changed = await changeWorkbook((book) => {
@@ -282,11 +291,14 @@ test('E-25 / E-26 老需求校验，新增在制事务当天按剩余天数记�
       row.getCell('X').value = '双月版本';
     }
   });
-  const result = await upload(changed, 34, versionManager);
+  const result = await upload(changed, 38, versionManager);
   assert.equal(result.body.counts.事务.added, 2);
   assert.equal(result.body.counts.事务.skipped, 1);
-  assert.deepEqual((await store.listEntries({ afterSeq: 34 })).map((row) => row.payload.todayPhase), [[null, '开发'], [null, '测试']]);
-  assert.deepEqual(personDayChange(result.body.impact.trains[0]), { train: '27.03', devFree: [27, 20], testFree: [21, 17] });
+  const writes = (await store.listEntries({ afterSeq: 38 })).filter((row) => row.kind === 'item.create');
+  assert.ok(writes.every((row) => !Object.hasOwn(row.payload, 'todayPhase')));
+  assert.deepEqual((writes[0].payload.assignments as [null, { phase: string }[]])[1].map((row) => row.phase), ['开发', '测试', '配合测试']);
+  assert.deepEqual((writes[1].payload.assignments as [null, { phase: string; manualStart?: string }[]])[1].map((row) => [row.phase, row.manualStart]),
+    [['测试', '2027-03-05'], ['配合测试', undefined]]);
 });
 
 test('10.15 / S-01 / S-03 / S-04 计算与 Excel 原生重算的 AC、AD、AE、AF 一致', async () => {
@@ -306,26 +318,24 @@ test('10.15 / S-01 / S-03 / S-04 计算与 Excel 原生重算的 AC、AD、AE、
   }
 });
 
-test('E-13 / A-13 旧 Excel 明确列出回退字段，回看保留当日记录', async (t) => {
+test('E-13 / A-13 旧 Excel 不覆盖承接剩余天数，回看保留当日记录', async (t) => {
   const { upload, root, changeDate, store } = await fixture(t);
   await upload(d1, 0);
   changeDate('2027-03-05');
   const api = `${root}/items/SW-0003`;
-  const update = await fetch(`${api}/remaining`, {
+  const update = await fetch(`${root}/assignments/SW-0003-1/remaining`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('开发组长甲') },
-    body: JSON.stringify({ baseVersion: 34, devDaysEach: 4, testDaysEach: 3, remainingAsOf: '2027-03-05', reason: '接口联调问题' }),
+    body: JSON.stringify({ baseVersion: 38, remaining: 4, remainingAsOf: '2027-03-05', reason: '接口联调问题' }),
   });
   assert.equal(update.status, 200);
   changeDate('2027-03-08');
-  const preview = await upload(d1, 35, versionManager, true);
-  const changes = preview.body.changes.find((entry: { id: string }) => entry.id === 'SW-0003');
-  assert.ok(changes.fields.some((entry: { from: unknown; to: unknown }) => entry.from === 4 && entry.to === 2));
-  assert.ok(changes.fields.some((entry: { from: unknown; to: unknown }) => entry.from === '2027-03-05' && entry.to === '2027-03-03'));
-  const confirmed = await upload(d1, 35, versionManager);
-  assert.equal(confirmed.body.dataVersion, 36);
-  assert.equal((await (await fetch(api)).json()).devDaysEach, 2);
-  assert.equal((await (await fetch(`${api}?asOf=2027-03-05`)).json()).devDaysEach, 4);
-  assert.equal((await store.listEntries({ afterSeq: 34 }))[0].kind, 'remaining.update');
+  const preview = await upload(d1, 39, versionManager, true);
+  assert.ok(preview.body.issues.some((row: { row?: number; message: string }) => row.row === 4 && row.message.includes('分配抽屉')));
+  const confirmed = await upload(d1, 39, versionManager);
+  assert.equal(confirmed.body.dataVersion, 39);
+  assert.equal((await (await fetch(api)).json()).item.assignments[0].remaining, 4);
+  assert.equal((await (await fetch(`${api}?asOf=2027-03-05`)).json()).item.assignments[0].remaining, 4);
+  assert.equal((await store.listEntries({ afterSeq: 38 }))[0].kind, 'assign.remaining');
 });
 
 test('C-11 / E-24 承诺不发车是错误，并行占用改开始日期按新增提醒', async (t) => {
@@ -334,18 +344,18 @@ test('C-11 / E-24 承诺不发车是错误，并行占用改开始日期按新�
   const changed = await changeWorkbook((book) => {
     book.getWorksheet('事务')!.getCell('X4').value = '27.01';
   });
-  const unavailable = await upload(changed, 34, versionManager, true);
+  const unavailable = await upload(changed, 38, versionManager, true);
   assert.ok(unavailable.body.issues.some((entry: { message: string }) => entry.message.includes('27.01')));
   const parallel = await fetch(`${root}/pool/parallel`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('开发经理甲') },
-    body: JSON.stringify({ baseVersion: 34, name: '4 月问题处理', type: '问题处理', pool: '开发', from: '2027-04-01', to: '2027-04-30', personDays: 50 }),
+    body: JSON.stringify({ baseVersion: 38, name: '4 月问题处理', type: '问题处理', poolId: 'P-001', from: '2027-04-01', to: '2027-04-30', personDays: 50 }),
   });
   assert.equal(parallel.status, 200);
   const exported = await fetch(`${root}/downloads/export`);
   const book = await readWorkbook(Buffer.from(await exported.arrayBuffer()));
   book.getWorksheet('并行占用')!.getCell('D2').value = new Date('2027-04-02T00:00:00Z');
   const candidate = Buffer.from(await book.xlsx.writeBuffer());
-  const preview = await upload(candidate, 35, versionManager, true);
+  const preview = await upload(candidate, 39, versionManager, true);
   assert.equal(preview.body.counts.并行占用.added, 1);
   assert.match(preview.body.issues.find((entry: { sheet: string }) => entry.sheet === '并行占用').message, /日期重叠/);
 });

@@ -163,14 +163,14 @@ function defaultRelease(config: CalendarConfig, train: string): DateString | und
   return `${year}-${match[2]}-${pad(config.defaults.releaseDay)}`;
 }
 
-function calculateTrain(config: CalendarConfig, wd: Workdays, key: string, source?: Sourced<TrainParam>): Train {
+function calculateTrain(config: CalendarConfig, wd: Workdays, key: string, source: Sourced<TrainParam> | undefined, scale: number): Train {
   const overrides = source?.value;
   const params = {
     crowdDays: overrides?.crowdDays ?? config.defaults.crowdDays,
     fullTestDays: overrides?.fullTestDays ?? config.defaults.fullTestDays,
     cloudAheadDays: overrides?.cloudAheadDays ?? config.defaults.cloudAheadDays,
-    fullTestPersonDays: overrides?.fullTestPersonDays ?? config.defaults.fullTestPersonDays,
-    devFixPersonDays: overrides?.devFixPersonDays,
+    fullTestPersonDays: overrides?.fullTestPersonDays == null ? config.defaults.fullTestPersonDays : overrides.fullTestPersonDays / scale,
+    devFixPersonDays: overrides?.devFixPersonDays == null ? undefined : overrides.devFixPersonDays / scale,
     note: overrides?.note,
   };
   const base = {
@@ -207,14 +207,14 @@ function calculateTrain(config: CalendarConfig, wd: Workdays, key: string, sourc
   };
 }
 
-export function calculateCalendar(config: CalendarConfig, params: ReadonlyMap<string, Sourced<TrainParam>> = new Map()): CalendarResult {
+export function calculateCalendar(config: CalendarConfig, params: ReadonlyMap<string, Sourced<TrainParam>> = new Map(), scale = 1): CalendarResult {
   const workdays = new Workdays(config);
   const keys = new Set(config.trainYears.flatMap((year) =>
     Array.from({ length: 12 }, (_, i) => `${pad(year % 100)}.${pad(i + 1)}`)));
   for (const train of params.keys()) keys.add(train);
   const nominal = (key: string) => defaultRelease(config, key) ?? params.get(key)?.value.releaseDate ?? '';
   const trains = [...keys].sort((a, b) => nominal(a).localeCompare(nominal(b)) || a.localeCompare(b))
-    .map((key) => calculateTrain(config, workdays, key, params.get(key)));
+    .map((key) => calculateTrain(config, workdays, key, params.get(key), scale));
   const problems = trains.flatMap((train) => 'problem' in train ? [{ train: train.train, message: train.problem }] : []);
   const dated = trains.filter((train): train is DatedTrain => !('problem' in train));
   const fields = ['seal', 'cloudSeal', 'crowd', 'cloudCrowd', 'release', 'cloudRelease'] as const;

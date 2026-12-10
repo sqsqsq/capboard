@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,7 +21,7 @@ async function memoryStore(t: TestContext): Promise<SQLiteStore> {
 }
 
 const entry = (at: string, index = 1): NewEntry => ({
-  at, by: '姓名:版本经理甲', byName: '版本经理甲', roles: ['版本经理', '管理员'],
+  at, by: '姓名:开发经理乙', byName: '开发经理乙', roles: ['开发经理', '管理员'], level: 5,
   client: 'web', kind: 'item.create', target: { type: 'item', id: `SW-${String(index).padStart(4, '0')}` },
   baseVersion: 0, payload: { name: [null, '需求 B'] }, reason: '测试录入', effect: { trains: [] },
 });
@@ -32,13 +32,13 @@ const batch: NewImport = {
   fileName: 'd1.xlsx', fileSize: 100, fileSha256: 'test', summary: {}, issues: [],
 };
 
-test('2.1 第一次启动建库，版本为 1，文件库使用 WAL', async (t) => {
+test('H-07 第一次启动建库，版本为 2，文件库使用 WAL', async (t) => {
   const path = await temporaryDb(t);
   const clock = createClock('2027-03-04', () => new Date('2026-12-03T10:00:00Z'));
   const store = await SQLiteStore.open(path, clock);
   try {
     assert.deepEqual(await store.health(), {
-      readable: true, writable: true, schemaVersion: 1, detail: '数据库可读写',
+      readable: true, writable: true, schemaVersion: 2, detail: '数据库可读写',
     });
     const probe = new DatabaseSync(path);
     try {
@@ -46,7 +46,8 @@ test('2.1 第一次启动建库，版本为 1，文件库使用 WAL', async (t) 
       assert.deepEqual(names.map((row) => row.name), ['entries', 'frozen', 'imports', 'notifications', 'schema_version']);
       assert.equal(probe.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
       const initial = probe.prepare('SELECT version, applied_at FROM schema_version').all();
-      assert.deepEqual(initial.map((row) => [row.version, row.applied_at]), [[1, '2027-03-04T18:00:00+08:00']]);
+      assert.deepEqual(initial.map((row) => [row.version, row.applied_at]), [[2, '2027-03-04T18:00:00+08:00']]);
+      assert.ok(probe.prepare('PRAGMA table_info(entries)').all().some((column) => column.name === 'level'));
     } finally {
       probe.close();
     }
@@ -59,9 +60,20 @@ test('2.1 库比程序新时拒绝启动', async (t) => {
   const path = await temporaryDb(t);
   (await SQLiteStore.open(path)).close();
   const probe = new DatabaseSync(path);
-  probe.exec("INSERT INTO schema_version VALUES (2, '2027-03-04T08:00:00+08:00', '2.0.0')");
+  probe.exec("INSERT INTO schema_version VALUES (3, '2027-03-04T08:00:00+08:00', '3.0.0')");
   probe.close();
   await assert.rejects(SQLiteStore.open(path), /数据库是新版本建的/);
+});
+
+test('H-07 第二版拒绝打开第一版库，库文件保持原样', async (t) => {
+  const path = await temporaryDb(t);
+  const probe = new DatabaseSync(path);
+  probe.exec('CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, app_version TEXT NOT NULL)');
+  probe.exec("INSERT INTO schema_version VALUES (1, '2027-03-04T08:00:00+08:00', '0.1.0')");
+  probe.close();
+  const before = await readFile(path);
+  await assert.rejects(SQLiteStore.open(path), /这是第一版的库，请先跑 migrate-v1/);
+  assert.deepEqual(await readFile(path), before);
 });
 
 test('2.1 库文件损坏时拒绝启动并提示从备份恢复', async (t) => {
@@ -79,7 +91,7 @@ test('2.1 库结构升级前备份原版本', async (t) => {
   const clock = createClock('2027-03-04', () => new Date('2026-12-03T10:00:00Z'));
   const store = await SQLiteStore.open(path, clock);
   try {
-    assert.equal((await store.health()).schemaVersion, 1);
+    assert.equal((await store.health()).schemaVersion, 2);
     const copy = new DatabaseSync(join(dirname(path), 'backups/capboard-20270304-180000.db'), { readOnly: true });
     try {
       assert.equal(copy.prepare('SELECT max(version) AS version FROM schema_version').get()?.version, 0);

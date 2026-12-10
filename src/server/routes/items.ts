@@ -213,15 +213,7 @@ function updateRemaining(view: View, actor: Person, old: Item, body: Body): Prep
   const previous = itemTiming(old, workdays, view.today);
   const remainingDev = previous.occupiedDev.length;
   const action = remainingDev > 0 ? 'remainingDevelopment' : 'remainingTesting';
-  const role = remainingDev > 0 ? '开发组长' : '测试经理';
-  try {
-    requirePermission(actor, action, '改剩余天数');
-  } catch (error) {
-    if (!(error instanceof ApiError)) throw error;
-    throw new ApiError(403, 'FORBIDDEN',
-      `改剩余天数需要开发组长（剩余开发天数大于 0 时）或测试经理（等于 0 时）角色。${old.name}剩余开发天数${remainingDev > 0 ? '大于' : '等于'} 0，进度有偏差请告诉${role}`,
-      { required: [role], have: actor.roles });
-  }
+  requirePermission(actor, action, '改剩余天数');
   const { remainingAsOf, devDaysEach, testDaysEach } = itemFields(body, ['remainingAsOf', 'devDaysEach', 'testDaysEach']);
   if (typeof remainingAsOf !== 'string' || typeof devDaysEach !== 'number' || typeof testDaysEach !== 'number') {
     return invalid('剩余天数更新日期、剩余开发天数和剩余测试天数必须一起填写');

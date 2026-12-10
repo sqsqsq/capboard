@@ -1,0 +1,182 @@
+import { departingTrains } from '../../core/calendar.ts';
+import type { Assignment, Item } from '../../core/model.ts';
+import { overloads } from '../../core/pool-impact.ts';
+import { poolCapacity } from '../../core/pool-capacity.ts';
+import { toHundredths } from '../../core/quantities.ts';
+import { requireIdentity } from '../auth.ts';
+import { badRequest, missing } from '../errors.ts';
+import { dateValue, type RequestContext } from '../http.ts';
+import type { View } from '../views.ts';
+import { ownerOf } from './assignments.ts';
+
+const fraction = (amount: number) => amount / 100;
+
+function savedOverlay(view: View) {
+  const items = new Map(view.state.items);
+  const trials = [];
+  for (const entry of view.state.savedTrials.values()) {
+    const { trialId, input, result, name } = entry.payload as { trialId: string; input?: { assignments?: Record<string, unknown>[] }; result?: { assignments?: { key: string; from: string; to: string }[] }; name?: string };
+    if (!input?.assignments || !result?.assignments?.length) continue;
+    const source = new Map(input.assignments.map((row) => [row.key ?? row.id, row]));
+    const keys = new Map(result.assignments.map((row, idx) => [row.key, `${trialId}-${idx + 1}`]));
+    const rows = result.assignments.flatMap((placement): Assignment[] => {
+      const row = source.get(placement.key);
+      if (!row || typeof (row.pool ?? row.poolId) !== 'string') return [];
+      return [{ id: keys.get(placement.key)!, itemId: trialId, phase: row.phase as Assignment['phase'],
+        poolId: (row.pool ?? row.poolId) as string, people: Number(row.people), pct: Number(row.pct ?? 100),
+        personDays: row.personDays == null ? undefined : toHundredths(Number(row.personDays)), confirmed: true,
+        named: row.named as string[] | undefined, side: '不限', manualStart: placement.from,
+        follows: (row.follows as string[] | undefined)?.flatMap((key) => keys.has(key) ? [keys.get(key)!] : []),
+        span: row.span as Assignment['span'], planned: { from: placement.from, to: placement.to } }];
+    });
+    if (!rows.length) continue;
+    const title = name ?? '未命名试算';
+    items.set(trialId, { value: { id: trialId, name: title, status: '已接纳', decision: '已接纳', proposer: entry.byName,
+      withTrain: false, type: '需求', assignments: rows }, sourceRef: { seq: entry.seq }, fieldSources: {} });
+    trials.push({ id: trialId, name: title, assignments: rows });
+  }
+  return { trials, capacity: poolCapacity({ ...view.state, items }, view.calendar, view.today) };
+}
+
+export function assignmentView(view: View, row: Assignment) {
+  const forecast = view.pooled?.forecasts.get(row.itemId)?.get(row.id);
+  const owner = ownerOf(view, row);
+  return { ...row,
+    personDays: row.personDays == null ? undefined : fraction(row.personDays),
+    actualPersonDays: row.actualPersonDays == null ? undefined : fraction(row.actualPersonDays),
+    owner, ownerName: owner ? view.state.people.get(owner)?.value.name : undefined,
+    poolName: row.poolId ? view.state.pools.get(row.poolId)?.value.name : undefined,
+    names: row.named?.map((id) => view.state.people.get(id)?.value.name ?? id),
+    forecast,
+  };
+}
+
+export function boardItem(view: View, item: Item) {
+  const summary = view.pooled?.items.get(item.id);
+  const firstCommit = view.state.firstCommits.get(item.id);
+  const { status, assignmentSeq, ...body } = item;
+  const rows = (item.assignments ?? []).filter((row) => row.confirmed || row.phase !== '配合测试'
+    || row.follows?.some((id) => !view.pooled?.forecasts.get(item.id)?.get(id)?.finished));
+  return { ...body, ...summary, totalPersonDays: fraction(item.totalPersonDays ?? 0),
+    assignments: rows.map((row) => assignmentView(view, row)), firstCommit,
+    fromImport: firstCommit?.importId != null };
+}
+
+export async function poolViewsRoute(ctx: RequestContext) {
+  const [resource, id, operation] = ctx.path;
+  if (ctx.request.method !== 'GET') return undefined;
+  const { view, url } = ctx;
+  if (resource === 'me' && id === 'assignments' && !operation) {
+    const actor = requireIdentity(ctx.who);
+    const rows = [...view.state.items.values()].flatMap(({ value }) =>
+      (value.assignments ?? []).filter((row) => row.confirmed && !row.cancelledOn && !value.cancelledOn && ownerOf(view, row) === actor.id)
+        .map((row) => ({ ...assignmentView(view, row), itemName: value.name, committedTrain: value.committedTrain })));
+    const priority = (row: typeof rows[number]) => row.forecast?.finished ? 3 : row.forecast?.overdue ? 0 : row.actualStart ? 1 : 2;
+    rows.sort((a, b) => priority(a) - priority(b) || (a.forecast?.from ?? '').localeCompare(b.forecast?.from ?? '') || a.id.localeCompare(b.id));
+    return { assignments: rows };
+  }
+  if (resource === 'board' && !id) {
+    const pool = url.searchParams.get('pool');
+    const owner = url.searchParams.get('owner');
+    const train = url.searchParams.get('train');
+    const marked = url.searchParams.get('marked');
+    const types = (url.searchParams.get('types') ?? '需求').split(',');
+    const items = [...view.state.items.values()].filter(({ value }) => types.includes(value.type)).map(({ value }) => boardItem(view, value))
+      .filter((item) => (!pool || item.assignments.some((row) => row.poolId === pool))
+        && (!owner || item.assignments.some((row) => row.owner === owner))
+        && (!train || item.committedTrain === train || item.train === train)
+        && (!marked || (marked === '预计延期' ? item.delayed : marked === '超期' ? item.assignments.some((row) => row.forecast?.overdue)
+          : item.marks?.some((mark) => mark.includes(marked)))));
+    const columns = ['待接纳', '待分配', '设计', '开发', '测试', '待上车', '待发布', '已发布'];
+    const column = (status?: string) => status === '退回' ? '待接纳' : status?.match(/设计|开发|测试/)?.[0] ?? status;
+    return { columns: columns.map((name) => ({ name, items: items.filter((item) => column(item.status) === name) })),
+      tracking: items.filter(({ status }) => status === '跟踪中'),
+      ended: items.filter(({ status }) => status === '已完成' || status === '已取消'), items };
+  }
+  if (view.pooled && resource === 'items' && id && (!operation || operation === 'history')) {
+    const record = view.state.items.get(id)?.value;
+    if (!record) return missing(`没有需求 ${id}`);
+    const all = await ctx.store.listEntries({ untilTime: `${view.today}T23:59:59+08:00` });
+    const history = all.filter(({ target, payload, kind }) => (target.type === 'item' && target.id === id)
+      || target.type === 'assignment' && target.id.startsWith(`${id}-`)
+      || kind === 'queue.reorder' && Array.isArray(payload.ids) && payload.ids.includes(id));
+    return { item: boardItem(view, record), history };
+  }
+  if (view.pooled && resource === 'people-view') return missing('接口不存在');
+  if (view.pooled && resource === 'overview' && !id) {
+    const overlay = url.searchParams.get('overlay') === 'true' ? savedOverlay(view) : undefined;
+    const byTrain = new Map(view.pooled.windows.map((row) => [row.train, row]));
+    const alternatives = new Map(overlay?.capacity.windows.map((row) => [row.train, row]));
+    const measure = (row: { capacity: number; people: number | null; remaining: number }) => ({
+      remaining: fraction(row.remaining), capacity: fraction(row.capacity), occupied: fraction(row.capacity - row.remaining),
+      people: row.people == null ? null : fraction(row.people),
+    });
+    const summary = (window?: typeof view.pooled.windows[number]) => window && ({
+      se: measure(window.categories.SE), dev: measure(window.categories.开发), test: measure(window.categories.测试),
+      pools: Object.entries(window.pools).map(([id, row]) => ({ id, name: view.state.pools.get(id)?.value.name, ...measure(row),
+        alwaysFree: row.alwaysFree, shortageDays: row.shortageDays })),
+    });
+    return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train)),
+      hypothetical: summary(alternatives.get(train.train)),
+      expectedBoarding: [...view.state.items.values()].filter(({ value }) => value.withTrain && !value.boardedTrain
+        && view.pooled?.items.get(value.id)?.train === train.train).map(({ value }) => ({ id: value.id, name: value.name })),
+      riskCount: [...view.state.items.values()].filter(({ value }) => value.committedTrain === train.train && view.pooled?.items.get(value.id)?.delayed).length,
+    })), freeSoon: view.pooled.freeSoon, trialOccupations: overlay?.trials };
+  }
+  if (resource !== 'capacity') return undefined;
+  const current = view.pooled ?? poolCapacity(view.state, view.calendar, view.today);
+  const overlay = url.searchParams.get('overlay') === 'true' ? savedOverlay(view) : undefined;
+  const capacity = overlay?.capacity ?? current;
+  const wd = view.calendar.workdays;
+  const people = [...view.state.people.values()].map(({ value }) => value);
+  const pools = [...view.state.pools.values()].map(({ value }) => value);
+  if (id === 'load' && !operation) {
+    const requested = Number(url.searchParams.get('days') ?? 10);
+    if (!Number.isSafeInteger(requested) || requested < 1) return badRequest('days 须为正整数');
+    const last = wd.between(view.today, wd.range.to).slice(0, requested).at(-1);
+    const nextTen = wd.between(view.today, wd.range.to).slice(0, 10).at(-1);
+    const rows = [...capacity.daily].filter(([date]) => date >= view.today && last && date <= last);
+    const incidents = last ? overloads(capacity, view.state, view.today, last) : [];
+    const personLoads = people.filter((person) => pools.some((pool) => pool.id === person.poolId && pool.source === '按成员')).map((person) => {
+      const totals = rows.reduce((sum, [, day]) => ({ capacity: sum.capacity + (day.persons[person.id]?.cap ?? 0),
+        occupied: sum.occupied + (day.persons[person.id]?.occ.reduce((total, entry) => total + entry.pct, 0) ?? 0) }), { capacity: 0, occupied: 0 });
+      const affected = incidents.filter((row) => row.person === person.id);
+      return { id: person.id, name: person.name, pool: person.poolId, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
+        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: !!nextTen && affected.some(({ date }) => date <= nextTen) };
+    });
+    return { people: personLoads, pools: pools.map((pool) => {
+      const totals = rows.reduce((sum, [, day]) => ({ capacity: sum.capacity + (day.pools[pool.id]?.cap ?? 0),
+        occupied: sum.occupied + (day.pools[pool.id]?.occ ?? 0) }), { capacity: 0, occupied: 0 });
+      const affected = incidents.filter((row) => row.pool === pool.id);
+      return { id: pool.id, name: pool.name, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
+        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: !!nextTen && affected.some(({ date }) => date <= nextTen) };
+    }), overloads: incidents };
+  }
+  if (id) return undefined;
+  const train = url.searchParams.get('train');
+  const window = train ? capacity.windows.find((row) => row.train === train) : capacity.windows[0];
+  const from = dateValue(url.searchParams.get('from'), '起始日') ?? window?.days[0] ?? view.today;
+  const to = dateValue(url.searchParams.get('to'), '结束日') ?? window?.days.at(-1) ?? wd.between(from, wd.range.to).slice(0, 20).at(-1) ?? from;
+  if (from > to) return badRequest('起始日不能晚于结束日');
+  const level = url.searchParams.get('level') ?? 'team';
+  if (!['team', 'pool', 'person'].includes(level)) return badRequest('level 须为 team、pool 或 person');
+  const incidents = overloads(capacity, view.state, from, to);
+  const days = [...capacity.daily].filter(([date]) => date >= from && date <= to).map(([date, values]) => {
+    const totals = Object.values(values.pools).reduce((total, row) => ({ capacity: total.capacity + row.cap,
+      occupied: total.occupied + row.occ, remaining: total.remaining + row.rem }), { capacity: 0, occupied: 0, remaining: 0 });
+    return { date, capacity: fraction(totals.capacity), occupied: fraction(totals.occupied), remaining: fraction(totals.remaining),
+      pools: Object.fromEntries(Object.entries(values.pools).map(([pool, row]) => [pool,
+        { capacity: fraction(row.cap), occupied: fraction(row.occ), remaining: fraction(row.rem), overdue: row.overdue }])),
+      persons: level !== 'person' ? undefined : Object.fromEntries(Object.entries(values.persons).map(([id, row]) => [id,
+        { cap: row.cap, occupied: row.occ.reduce((sum, source) => sum + source.pct, 0), occ: row.occ }])),
+    };
+  });
+  const capacityWindows = capacity.windows.map((window) => ({ ...window,
+    categories: Object.fromEntries(Object.entries(window.categories).map(([category, row]) => [category,
+      { remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people) }])),
+    pools: Object.fromEntries(Object.entries(window.pools).map(([pool, row]) => [pool,
+      { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people) }])),
+  }));
+  return { from, to, level, days, pools, people, overloads: incidents, windows: capacityWindows, freeSoon: current.freeSoon,
+    trains: departingTrains(view.calendar), shared: capacity.shared, trialOccupations: overlay?.trials };
+}

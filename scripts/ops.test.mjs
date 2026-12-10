@@ -94,13 +94,13 @@ test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种�
   assert.equal(JSON.parse(importCheck.stdout).errors, 0);
   assert.match((await run(node, [cli, 'smoke', '--server', prod.address])).stdout, /只读冒烟通过 4\/4/);
   await assert.rejects(run(node, [server, 'reset-demo', '--config', demoConfig]), (error) =>
-    error.code === 2 && /请先停掉体验实例/.test(error.stderr));
+    error.code === 2 && /请先停掉此数据目录的服务/.test(error.stderr));
   await assert.rejects(run(node, [server, 'reset-demo', '--config', formalConfig]), (error) =>
     error.code === 2 && /只能用于配置了 demo/.test(error.stderr));
   await stop(trial.child);
   assert.match((await run(node, [server, 'reset-demo', '--config', demoConfig])).stdout, /已重新导入 D1/);
   trial = await start(demoConfig);
-  assert.match((await run(node, [cli, 'smoke', '--server', trial.address, '--as', '版本经理甲'])).stdout, /冒烟通过 8\/8/);
+  assert.match((await run(node, [cli, 'smoke', '--server', trial.address, '--as', '开发经理乙'])).stdout, /冒烟通过 8\/8/);
   await stop(prod.child);
   const old = join(dir, 'capboard-server.prev.cjs');
   await copyFile(server, old);

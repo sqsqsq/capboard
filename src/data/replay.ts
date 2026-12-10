@@ -1,9 +1,11 @@
-import type { BufferUse, Item, Leave, Parallel, Person, Sourced, SourceRef, TrainParam } from '../core/model.ts';
+import type { Assignment, BufferUse, FirstCommit, Item, Leave, Parallel, Person, RoleLevels, Sourced, SourceRef, TrainParam, WorkPool } from '../core/model.ts';
 import { requestFields } from '../core/request-fields.ts';
+import { defaultRoleLevels, updateRoleLevels } from '../core/role-levels.ts';
 import type { Entry } from './store.ts';
 
 export interface Snapshot {
   version: number;
+  pooled: boolean;
   lastWriteAt: string | null;
   people: Map<string, Sourced<Person>>;
   items: Map<string, Sourced<Item>>;
@@ -15,6 +17,9 @@ export interface Snapshot {
   bufferUses: Sourced<BufferUse>[];
   boarding: Map<string, Entry>;
   reports: Map<string, Entry>;
+  roleLevels: RoleLevels;
+  pools: Map<string, Sourced<WorkPool>>;
+  firstCommits: Map<string, FirstCommit>;
 }
 
 function source(entry: Entry): SourceRef {
@@ -43,10 +48,34 @@ function apply<T>(
   records.set(key, { value: value as T, sourceRef: ref, fieldSources });
 }
 
-function changes(payload: Record<string, unknown>): Record<string, unknown> {
+export function changes(payload: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(payload).map(([key, pair]) => [
     key, Array.isArray(pair) && pair.length === 2 ? pair[1] : pair,
   ]));
+}
+
+function applyAssignments(old: Assignment[] = [], updates: Record<string, unknown>[], remove: readonly string[] = []): Assignment[] {
+  const next = new Map(old.map((row) => [row.id, row]));
+  for (const id of remove) next.delete(id);
+  for (const update of updates) {
+    const id = String(update.id);
+    const previous = next.get(id);
+    if (typeof update.phase === 'string') {
+      const row = update as unknown as Assignment;
+      next.set(id, previous?.planned ? { ...row, planned: previous.planned } : row);
+      continue;
+    }
+    const { planned: plan, ...fields } = update;
+    const row = { ...previous, ...changes(fields), id } as Assignment;
+    if (previous?.planned) row.planned = previous.planned;
+    else if (Array.isArray(plan)) row.planned = { from: plan[0], to: plan[1] };
+    next.set(id, row);
+  }
+  return [...next.values()];
+}
+
+function assignmentFields(item: Item | undefined, assignments: Assignment[]) {
+  return { assignments, assignmentSeq: assignments.reduce((max, row) => Math.max(max, Number(row.id.slice(row.id.lastIndexOf('-') + 1))), item?.assignmentSeq ?? 0) };
 }
 
 function accept(payload: Record<string, unknown>): Record<string, unknown> {
@@ -67,8 +96,12 @@ export function replay(entries: readonly Entry[]): Snapshot {
   const latest = ordered.at(-1);
   const state: Snapshot = {
     version: latest?.seq ?? 0, lastWriteAt: latest?.at ?? null, people: new Map(), items: new Map(),
+    pooled: ordered.some(({ kind, payload }) => kind === 'pool.upsert' || kind === 'person.upsert' && Object.hasOwn(payload, 'pct')
+      || kind === 'item.create' && Object.hasOwn(payload, 'decision')),
     leaves: new Map(), parallel: new Map(), trainParams: new Map(), savedTrials: new Map(), bufferUses: [],
     boarding: new Map(), reports: new Map(), returnedCardChanges: new Set(),
+    roleLevels: { ...defaultRoleLevels },
+    pools: new Map(), firstCommits: new Map(),
   };
   const revoked = new Set(ordered.filter((entry) => entry.kind === 'entry.revoke').map((entry) => entry.payload.seq));
   for (const entry of ordered) {
@@ -76,7 +109,19 @@ export function replay(entries: readonly Entry[]): Snapshot {
     const id = entry.target.id;
     const { payload } = entry;
     const date = entry.at.slice(0, 10);
+    if (['item.create', 'item.accept', 'item.recommit'].includes(entry.kind) && !state.firstCommits.has(id)) {
+      const first = payload.firstCommit as FirstCommit | undefined;
+      const train = changes(payload).committedTrain;
+      if (first) state.firstCommits.set(id, first);
+      else if (typeof train === 'string' && train) state.firstCommits.set(id, { train, at: entry.at, by: entry.by, importId: entry.importId });
+    }
     switch (entry.kind) {
+      case 'rolelevel.set':
+        state.roleLevels = updateRoleLevels(changes(payload), state.roleLevels);
+        break;
+      case 'pool.upsert':
+        apply(state.pools, id, entry, { ...changes(payload), id });
+        break;
       case 'person.upsert':
         apply(state.people, id, entry, { ...changes(payload), id });
         break;
@@ -106,7 +151,9 @@ export function replay(entries: readonly Entry[]): Snapshot {
           && (item.proposer === entry.byName || item.proposer === entry.by || item.proposer === state.people.get(entry.by)?.value.empNo)
           && requestFields.some((field) => Object.hasOwn(next, field))) state.returnedCardChanges.add(id);
         if (Object.hasOwn(next, 'todayPhase')) next.todayPhaseDate = date;
-        apply(state.items, id, entry, { ...(entry.kind === 'item.create' ? { status: '排队' } : {}), ...next, id });
+        const list = next.assignments as Assignment[] | undefined;
+        apply(state.items, id, entry, { ...(entry.kind === 'item.create' ? { status: '排队' } : {}), ...next, id,
+          ...(list ? assignmentFields(item, list) : {}) });
         break;
       }
       case 'queue.reorder': {
@@ -114,9 +161,56 @@ export function replay(entries: readonly Entry[]): Snapshot {
         ids.forEach((itemId, index) => apply(state.items, itemId, entry, { queueOrder: index + 1 }));
         break;
       }
-      case 'item.accept':
-        apply(state.items, id, entry, accept(payload));
+      case 'item.accept': {
+        if (!Array.isArray(payload.assignments)) {
+          apply(state.items, id, entry, accept(payload));
+          break;
+        }
+        const item = state.items.get(id)?.value;
+        const { assignments, remove, ...fields } = payload;
+        apply(state.items, id, entry, { ...changes(fields), status: '已接纳', decision: '已接纳',
+          ...assignmentFields(item, applyAssignments(item?.assignments, assignments as Record<string, unknown>[], remove as string[] | undefined)) });
         break;
+      }
+      case 'item.recommit':
+        apply(state.items, id, entry, changes(payload));
+        break;
+      case 'item.reject':
+        apply(state.items, id, entry, { decision: '退回', status: '退回' });
+        break;
+      case 'item.resubmit':
+        apply(state.items, id, entry, { decision: '待接纳', status: '排队' });
+        break;
+      case 'item.track':
+        apply(state.items, id, entry, { decision: '跟踪中', assignments: [] });
+        break;
+      case 'item.close':
+        apply(state.items, id, entry, { closed: true });
+        break;
+      case 'item.cancel':
+        apply(state.items, id, entry, { decision: '已取消', status: '已取消', cancelledOn: date });
+        break;
+      case 'assign.save':
+      case 'assign.force': {
+        const item = state.items.get(id)?.value;
+        const updates = payload.assignments as Record<string, unknown>[];
+        const rows = applyAssignments(item?.assignments, updates, payload.remove as string[] | undefined);
+        if (entry.kind === 'assign.force') for (const row of rows) {
+          if (row.forced && updates.some((update) => update.id === row.id)) row.forcedBy = entry.byName;
+        }
+        apply(state.items, id, entry, assignmentFields(item, rows));
+        break;
+      }
+      case 'assign.start':
+      case 'assign.finish':
+      case 'assign.remaining':
+      case 'assign.actual': {
+        const itemId = id.slice(0, id.lastIndexOf('-'));
+        const item = state.items.get(itemId)?.value;
+        const assignments = item?.assignments?.map((row) => row.id === id ? { ...row, ...changes(payload) } : row);
+        if (assignments) apply(state.items, itemId, entry, { assignments });
+        break;
+      }
       case 'acceptance.pass':
         apply(state.items, id, entry, { acceptance: { ...payload, by: entry.by, recordedOn: date } });
         break;
@@ -139,6 +233,12 @@ export function replay(entries: readonly Entry[]): Snapshot {
         state.bufferUses.push({ value: payload as unknown as BufferUse, sourceRef: source(entry), fieldSources: {} });
         break;
       case 'correction':
+        if (entry.target.type === 'assignment') {
+          const itemId = id.slice(0, id.lastIndexOf('-'));
+          const old = state.items.get(itemId)?.value.assignments;
+          if (old) apply(state.items, itemId, entry, { assignments: old.map((row) => row.id === id
+            ? { ...row, ...changes(payload.fields as Record<string, unknown>) } : row) });
+        }
         if (entry.target.type === 'item' && state.items.has(id)) {
           apply(state.items, id, entry, changes(payload.fields as Record<string, unknown>));
         }

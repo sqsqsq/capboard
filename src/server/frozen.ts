@@ -2,11 +2,12 @@ import { calculateCalendar, nextCivilDay, previousCivilDay, type CalendarConfig 
 import { dailyCapacity, type PoolDay } from '../core/capacity.ts';
 import type { Pool } from '../core/model.ts';
 import { generateOccupations } from '../core/occupancy.ts';
+import { poolCapacity, type FrozenCapacity } from '../core/pool-capacity.ts';
 import { replay } from '../data/replay.ts';
 import type { Entry, StoreProvider } from '../data/store.ts';
 import type { Clock } from './clock.ts';
 
-type FrozenData = Record<Pool, PoolDay>;
+type FrozenData = Record<Pool, PoolDay> | FrozenCapacity;
 
 export function createFreezer(store: StoreProvider, config: CalendarConfig, clock: Clock,
   log?: (event: string, details: Record<string, unknown>) => void,
@@ -18,6 +19,7 @@ export function createFreezer(store: StoreProvider, config: CalendarConfig, cloc
 
   async function freeze(entries: Entry[], today: string) {
     const corrections = entries.filter((entry) => entry.kind === 'correction' && typeof entry.payload.date === 'string');
+    const pooled = !entries.length || entries.some(({ kind }) => kind === 'pool.upsert');
     const yesterday = previousCivilDay(today);
     if (yesterday < config.range.from) return;
     const oldest = entries.reduce((minimum, entry) => entry.at.slice(0, 10) < minimum ? entry.at.slice(0, 10) : minimum, yesterday);
@@ -32,9 +34,9 @@ export function createFreezer(store: StoreProvider, config: CalendarConfig, cloc
         const input = entries.filter((entry) => entry.at.slice(0, 10) <= date);
         for (const correction of updated) if (!input.includes(correction)) input.push(correction);
         const replayed = replay(input);
-        const calendar = calculateCalendar(config, replayed.trainParams);
-        const { occupations } = generateOccupations(replayed, calendar, date);
-        const daily = dailyCapacity([...replayed.people.values()].map(({ value }) => value), [date], occupations).get(date)!;
+        const calendar = calculateCalendar(config, replayed.trainParams, replayed.pooled ? 100 : 1);
+        const daily = pooled ? poolCapacity(replayed, calendar, date, date).daily.get(date) ?? { persons: {}, pools: {} }
+          : dailyCapacity([...replayed.people.values()].map(({ value }) => value), [date], generateOccupations(replayed, calendar, date).occupations).get(date)!;
         frozen = { data: daily, dataVersion: replayed.version, frozenAt: clock.now(), correctedBy: latestCorrection };
         await store.writeFrozen(date, frozen);
         log?.('freeze', { date, version: replayed.version, correctedBy: latestCorrection, backfill: date < yesterday });

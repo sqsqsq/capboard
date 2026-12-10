@@ -67,15 +67,21 @@ export async function smoke(connection: ReturnType<typeof client>, version: Json
   const overview = await connection.get('/overview');
   check('/overview', '返回 12 个班次（含不发车）', overview.trains?.length === 12, overview.trains?.length);
   if (isDemo) {
-    const march = overview.trains.find((train: Json) => train.train === '27.03')?.capacity?.开发;
-    check('/overview', '27.03 开发空余 27，每天至少 3 人，全程空闲开发 6、7、8',
-      march?.free === 27 && march?.minimum === 3 && JSON.stringify(march?.alwaysFree) === JSON.stringify(['开发 6', '开发 7', '开发 8']),
-      march && [march.free, march.minimum, march.alwaysFree]);
+    const accepted = (await connection.get('/items/SW-0006')).item;
+    const repeating = accepted.committedTrain === '27.03' && accepted.assignments.every((row: Json) => row.confirmed);
+    const capacity = await connection.get('/capacity?train=27.03');
+    const march = capacity.windows.find((window: Json) => window.train === '27.03')?.pools['P-001'];
+    check('/capacity', repeating ? '接纳后 27.03 开发甲组余量 3' : '27.03 开发甲组余量 27，最少还剩 3 人',
+      repeating ? march?.remaining === 3 && march?.people === 0 : march?.remaining === 27 && march?.people === 3, march);
     for (const [start, finish, train] of [['2027-03-04', '2027-03-15', '27.03'], ['2027-03-05', '2027-03-23', '27.04']]) {
       const trial = await connection.post('/trials', {
-        dev: { people: 3, daysEach: 5 }, test: { people: 1, daysEach: 3 }, earliestStart: start, variants: false,
+        ...(repeating ? { itemId: 'SW-0006', replan: true } : {}), assignments: repeating
+          ? smokeAssignments.map((row, index) => ({ ...row, id: `SW-0006-${index + 1}` })) : smokeAssignments,
+        earliestStart: start, variants: false,
       });
       check('/trials', `${finish} 完成，上 ${train}`, trial.result?.finish === finish && trial.result?.train === train, trial.result);
+      if (start === '2027-03-04') check('/trials', '开发 6、7、8 全程能接',
+        JSON.stringify(trial.result.assignments[0]?.candidates) === JSON.stringify(['开发 6', '开发 7', '开发 8']), trial.result.assignments[0]);
     }
   }
   const exported = await connection.raw('/downloads/export');
@@ -84,13 +90,24 @@ export async function smoke(connection: ReturnType<typeof client>, version: Json
     preview.counts && Object.values(preview.counts).every((value: any) => value.added === 0 && value.updated === 0)
     && (!isDemo || preview.errors === 0), preview.counts);
   if (isDemo) {
+    const id = 'SW-0006';
+    const item = await connection.get(`/items/${id}`);
+    if (item.item.committedTrain === '27.03' && item.item.assignments.every((row: Json) => row.confirmed)) return { passed: 8, instance: version.instance };
     const accepted = await connection.post('/items/SW-0006/accept', {
-      baseVersion: version.dataVersion, startDate: '2027-03-04', committedTrain: '27.03', reason: '体验实例冒烟',
+      baseVersion: item.dataVersion, withTrain: true, committedTrain: '27.03', reason: '体验实例冒烟',
+      assignments: smokeAssignments.map((row, index) => ({ ...row, id: `SW-0006-${index + 1}`, confirmed: true })),
     });
     const result = accepted.impact?.trains?.find((train: Json) => train.train === '27.03');
-    check('/items/SW-0006/accept', '开发空余 27 → 3', result?.devFree?.[0] === 27 && result?.devFree?.[1] === 3, result);
-    const item = await connection.get('/items/SW-0006');
-    check('/items/SW-0006', '已接纳、承诺 27.03', item.status === '已接纳' && item.committedTrain === '27.03', [item.status, item.committedTrain]);
+    const dev = result?.pools?.find((pool: Json) => pool.pool === 'P-001');
+    check('/items/SW-0006/accept', '开发甲组余量 27 → 3', dev?.remaining?.[0] === 27 && dev?.remaining?.[1] === 3, result);
+    const after = (await connection.get('/items/SW-0006')).item;
+    check('/items/SW-0006', '已接纳、承诺 27.03', after.decision === '已接纳' && after.committedTrain === '27.03', [after.status, after.committedTrain]);
   }
   return { passed: isDemo ? 8 : 4, instance: version.instance };
 }
+
+const smokeAssignments = [
+  { key: 'a1', phase: '开发', pool: 'P-001', people: 3, pct: 100, personDays: 15 },
+  { key: 'a2', phase: '测试', pool: 'P-002', people: 1, pct: 100, personDays: 3, predecessors: ['a1'] },
+  { key: 'a3', phase: '配合测试', pool: 'P-001', people: 3, pct: 100, follows: ['a2'], span: '全程' },
+];

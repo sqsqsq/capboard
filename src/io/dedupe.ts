@@ -5,7 +5,9 @@ import type { Sheet } from './read-xlsx.ts';
 export function lookup(sheet: Sheet, values: Body, state: Snapshot): { id?: string; key: string; current?: Body } {
   const text = (key: string) => String(values[key] ?? '');
   if (sheet === '人员') {
-    const existing = [...state.people.values()].find(({ value }) => values.empNo ? values.empNo === value.empNo : value.name === values.name);
+    const people = [...state.people.values()];
+    const existing = values.empNo ? people.find(({ value }) => value.empNo === values.empNo)
+      ?? people.find(({ value }) => !value.empNo && value.name === values.name) : people.find(({ value }) => value.name === values.name);
     return existing
       ? { key: existing.value.id, id: existing.value.id, current: existing.value as unknown as Body }
       : { key: text('empNo') || `姓名:${text('name')}` };

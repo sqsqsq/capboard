@@ -90,7 +90,7 @@ test('O-09 示例服务端插件按网关工号认人，查询和写权限按契
   assert.equal(session.status, 200);
   const { user, loginMode } = await session.json();
   assert.equal(user.name, '版本经理甲');
-  assert.ok(user.roles.includes('版本经理'));
+  assert.ok(user.roles.includes('开发经理'));
   assert.deepEqual(loginMode, { kind: 'redirect', url: 'https://login.example/' });
   assert.equal((await submitItem(api, 34)).status, 401);
   assert.equal((await submitItem(api, 34, { 'X-Capboard-User': encodeURIComponent('版本经理甲') })).status, 401);
@@ -171,7 +171,7 @@ test('O-11 外部通知和站内通知一起发，外部失败后写入照常', 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].details.kind, 'item-new');
   const { user } = await (await fetch(`${api}/session`, { headers: { 'X-Capboard-User': 'V001' } })).json();
-  assert.deepEqual(sent[0].details.to, [user]);
+  assert.deepEqual((sent[0].details.to as Array<{ id: string }>).map(({ id }) => id), [user.id]);
   assert.equal((sent[0].details.to as Array<{ empNo: string }>)[0].empNo, 'V001');
   assert.match(String(sent[0].details.link), /^\/#items\/SW-0007$/);
   const second = await submitItem(api, 35, headers);

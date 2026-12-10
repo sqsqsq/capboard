@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
-  accessSync, constants, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statfsSync, unlinkSync, writeFileSync,
+  accessSync, constants, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statfsSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -17,6 +17,8 @@ import { createApplication } from '../http.ts';
 import { createNotifier, loadPlugin, openStore } from '../providers.ts';
 import { createViewReader } from '../views.ts';
 import { demoData } from './demo.ts';
+import { SQLiteStore } from '../../data/sqlite-store.ts';
+import { migrateV1 } from './migrate-v1.ts';
 import { createLogger } from './log.ts';
 
 function claimInstance(config: Config): () => void {
@@ -37,14 +39,20 @@ function claimInstance(config: Config): () => void {
         const pid = Number(readFileSync(lock, 'utf8'));
         if (!Number.isSafeInteger(pid) || pid < 1) throw new Error('实例正在启动');
         process.kill(pid, 0);
-        throw new Error('请先停掉体验实例的服务');
+        throw new Error('请先停掉此数据目录的服务');
       } catch (check) {
-        if ((check as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error('请先停掉体验实例的服务');
+        if ((check as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error('请先停掉此数据目录的服务');
       }
       unlinkSync(lock);
     }
   }
-  throw new Error('请先停掉体验实例的服务');
+  throw new Error('请先停掉此数据目录的服务');
+}
+
+export async function migrate(config: Config) {
+  const unlock = claimInstance(config);
+  try { await migrateV1(config); }
+  finally { unlock(); }
 }
 
 function beforeOpen(config: Config): void {
@@ -65,7 +73,7 @@ async function checkedStore(config: Config, nodeWarning?: string) {
     console.log(`服务端插件：${file}，契约版本 ${apiVersion}，身份：${identity ? '有' : '无'}，通知：${notify ? '有' : '无'}`);
   } else console.log('服务端插件：未配置');
   beforeOpen(config);
-  const store = await openStore(config.db, clock, true);
+  const store = await openStore(config.db, clock, true, config.roleLevels);
   try {
     const health = await store.health();
     if (!health.writable || !health.readable || health.schemaVersion !== SCHEMA_VERSION) throw new Error(health.detail);
@@ -93,7 +101,7 @@ export async function selfcheck(config: Config, nodeWarning?: string) {
 }
 
 export async function manualBackup(config: Config) {
-  const store = await openStore(config.db, createClock(config.fixedToday));
+  const store = await openStore(config.db, createClock(config.fixedToday), false, config.roleLevels);
   try { console.log(await store.backup(join(config.dataDir, 'backups'))); }
   finally { await store.close(); }
 }
@@ -102,11 +110,11 @@ export async function resetDemo(config: Config) {
   if (config.instance !== '体验' || !config.demo) throw new Error('reset-demo 只能用于配置了 demo 的体验实例');
   const unlock = claimInstance(config);
   try {
-    const { entries, batch } = await demoData(config.calendar);
-    const store = await openStore(config.db, createClock(config.fixedToday));
+    const { entries, batch, supplement } = await demoData(config.calendar, config.roleLevels);
+    const store = await openStore(config.db, createClock(config.fixedToday), false, config.roleLevels);
     try {
       console.log(await store.backup(join(config.dataDir, 'backups')));
-      await store.resetDemo(entries, batch);
+      await store.resetDemo(entries, batch, supplement);
       rmSync(dailyDateFile(config), { force: true });
       console.log('已重新导入 D1');
     } finally { await store.close(); }
@@ -129,14 +137,14 @@ export async function serve(config: Config, nodeWarning?: string) {
     let plugin: ReturnType<typeof loadPlugin>;
     try {
       plugin = loadPlugin(config.plugin, log);
-      store = await openStore(config.db, clock);
+      store = await openStore(config.db, clock, false, config.roleLevels);
     } catch (error) {
       log('startup-error', { message: error instanceof Error ? error.message : String(error) });
       throw error;
     }
-    if (config.demo && await store.currentVersion() === 0) {
-      const { entries, batch } = await demoData(config.calendar);
-      await store.appendEntries(entries, batch);
+    if (config.demo && await store.isFresh()) {
+      const { entries, batch, supplement } = await demoData(config.calendar, config.roleLevels);
+      await store.resetDemo(entries, batch, supplement);
     }
     const reader = createViewReader(store, config.calendar, clock, log);
     const notifier = createNotifier(store, clock, plugin?.notify, log);
@@ -203,10 +211,13 @@ export function runEmbeddedTests() {
 }
 
 export async function verify(entry: string, explicit?: string, trialFile?: string, nodeWarning?: string) {
+  const configFile = resolve(explicit ?? join(entry, '..', 'capboard.config.json'));
+  const preflight = existsSync(configFile) ? readConfig(entry, configFile) : undefined;
+  if (preflight) SQLiteStore.rejectLegacy(preflight.db);
   console.log('1/4 运行自动化测试');
   const tested = spawnSync(process.execPath, [entry, 'test'], { stdio: 'inherit' });
   if (tested.status !== 0) throw new Error('自动化测试未通过，发布验证停止');
-  const config = readConfig(entry, explicit);
+  const config = preflight ?? readConfig(entry, explicit);
   console.log('2/4 正式配置自检');
   const store = await checkedStore(config, nodeWarning);
   try {
@@ -214,16 +225,16 @@ export async function verify(entry: string, explicit?: string, trialFile?: strin
     if (trialConfig.instance !== '体验') throw new Error('发布验证的体验配置必须指定 instance 为体验');
     console.log('3/4 启动临时体验实例');
     const clock = createClock('2027-03-04');
-    const trialStore = await openStore(':memory:', clock);
+    const trialStore = await openStore(':memory:', clock, false, trialConfig.roleLevels);
     let trialServer: Server | undefined;
     try {
-      const { entries, batch } = await demoData(trialConfig.calendar);
-      await trialStore.appendEntries(entries, batch);
+      const { entries, batch, supplement } = await demoData(trialConfig.calendar, trialConfig.roleLevels);
+      await trialStore.resetDemo(entries, batch, supplement);
       trialServer = createApplication({ store: trialStore, clock, calendar: trialConfig.calendar, instance: '体验' });
       trialServer.listen(trialConfig.port, trialConfig.host);
       await once(trialServer, 'listening');
       console.log('4/4 冒烟');
-      const connection = client({ server: addressOf(trialServer), user: '版本经理甲' });
+      const connection = client({ server: addressOf(trialServer), user: '开发经理乙' });
       await smoke(connection, await connection.compatible());
     } finally {
       if (trialServer?.listening) {

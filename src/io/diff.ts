@@ -1,10 +1,13 @@
 import { calculateCalendar } from '../core/calendar.ts';
+import { convertV1 } from '../core/v1-conversion.ts';
+import { largestRemainder, toHundredths } from '../core/quantities.ts';
 import { itemTiming, phaseForRemaining } from '../core/occupancy.ts';
 import type { Item, Leave, Parallel, Person, Sourced, TrainParam } from '../core/model.ts';
 import type { Snapshot } from '../data/replay.ts';
 import type { EntryKind } from '../data/store.ts';
 import { invalid } from '../server/errors.ts';
-import { missingRequiredRoles } from '../server/permissions.ts';
+import { missingRequiredLevels } from '../core/role-levels.ts';
+import type { Level } from '../core/model.ts';
 import { lastItemId, nextQueueOrder, validateItem } from '../server/routes/items.ts';
 import { roleList } from '../server/routes/pool.ts';
 import type { View } from '../server/views.ts';
@@ -12,6 +15,7 @@ import { fieldChanges, type Body, type Draft } from '../server/write.ts';
 import { lookup, similarName } from './dedupe.ts';
 import type { ExcelRow, ReadSheet, Sheet } from './read-xlsx.ts';
 import { headerErrors, issueFromError, label, normalizeRow, type Issue } from './validate.ts';
+import { legacyItem, legacyParallel, legacyParallelGroups, legacyParallelKey, legacyPerson, legacyTrainParam } from './legacy-projection.ts';
 
 const order: Sheet[] = ['人员', '班次参数', '请假和借调', '并行占用', '事务'];
 const targetTypes = { 人员: 'person', 班次参数: 'train', 请假和借调: 'leave', 并行占用: 'parallel', 事务: 'item' } as const;
@@ -24,8 +28,11 @@ export interface Preview {
   changes: Change[];
   issues: Issue[];
   drafts: Draft[];
-  missingRoles: string[];
+  missingLevels: Level[];
   hasPeopleSheet: boolean;
+  converted?: { pools: number; assignments: number };
+  unclaimed?: ReturnType<typeof convertV1>['unclaimed'];
+  overdue?: ReturnType<typeof convertV1>['overdue'];
 }
 
 function example(row: ExcelRow): boolean {
@@ -71,8 +78,18 @@ function normalizeRemaining(values: Body, old: Body, view: View, warn: (message:
   return incomingDate === view.today && (incomingDate !== previousDate || daysDiffer);
 }
 
-export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, original: View, config: Parameters<typeof calculateCalendar>[0]): Preview {
+export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, original: View,
+  config: Parameters<typeof calculateCalendar>[0], level: Level = 0, convert = false,
+): Preview {
   const view: View = { ...original, state: shadow(original.state), capacity: { ...original.capacity } };
+  const parallelGroups = convert ? legacyParallelGroups(original.state) : new Map<string, never>();
+  if (convert) for (const [id, sourced] of view.state.people) {
+    view.state.people.set(id, { ...sourced, value: legacyPerson(sourced.value, original.state) });
+  }
+  if (convert) {
+    for (const [id, sourced] of view.state.trainParams) view.state.trainParams.set(id, { ...sourced, value: legacyTrainParam(sourced.value, original.state) });
+    for (const [id, sourced] of view.state.parallel) view.state.parallel.set(id, { ...sourced, value: legacyParallel(sourced.value) });
+  }
   const counts = Object.fromEntries(order.map((sheet) => [sheet, { added: 0, updated: 0, unchanged: 0, skipped: 0 }])) as Preview['counts'];
   const changes: Change[] = [];
   const issues: Issue[] = [];
@@ -120,10 +137,15 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             mode = 'person.upsert';
             next = { ...current, ...values };
             if (!next.name) invalid('姓名必填');
-            if (next.pool !== '开发' && next.pool !== '测试' && next.pool !== '不占池') invalid('所在池请填开发、测试或不占池');
-            if (!next.roles) next.roles = next.pool === '不占池' ? [] : [next.pool];
-            next.roles = roleList(next.roles);
-            if (next.pool === '不占池' && !(next.roles as string[]).length) invalid('不占池的人员必须填写工具角色');
+            if (next.pool !== '开发' && next.pool !== '测试' && next.pool !== 'SE' && next.pool !== '不占池') invalid('所在池请填开发、测试、SE 或不占池');
+            const defaultRoles = next.pool === '不占池' ? [] : [next.pool];
+            const previous = roleList(current?.roles ?? defaultRoles, true);
+            const roles = roleList(values.roles ?? previous, true);
+            const rolesChanged = roles.length !== previous.length || roles.some((role) => !previous.includes(role));
+            if (original.state.people.size && level < 5 && rolesChanged) {
+              next.roles = previous;
+              warn('改工具角色要 5 级');
+            } else next.roles = rolesChanged ? roles : previous;
             if (typeof next.joinDate === 'string' && typeof next.leaveDate === 'string' && next.joinDate > next.leaveDate) {
               invalid('离池日期不能早于入池日期');
             }
@@ -136,6 +158,9 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             next = { ...current, ...values };
             if (!id) invalid('班次版本号必填');
             if (next.depart !== undefined && next.depart !== '是' && next.depart !== '否') invalid('是否发车请填是或否');
+            for (const field of ['fullTestPersonDays', 'devFixPersonDays']) {
+              if (next[field] != null && toHundredths(Number(next[field])) === undefined) invalid('总人天最多两位小数');
+            }
             const trialParams = new Map(view.state.trainParams);
             trialParams.set(id, { value: next as unknown as TrainParam, sourceRef: { seq }, fieldSources: {} });
             const trial = calculateCalendar(config, trialParams).trains.find((train) => train.train === id);
@@ -154,11 +179,34 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             if (sheet === '请假和借调') {
               if (!view.capacity.people.some((person) => person.name === next.person && person.pool !== '不占池')) invalid('请假和借调的姓名必须在人员表里');
             } else {
+              const group = parallelGroups.get(legacyParallelKey(values));
+              if (group && !group.projected) invalid('旧表无法区分这几条并行任务，请在人力页按池修改');
               if (!['问题处理', '公共事务', '缓冲', '专项', '穿刺'].includes(String(next.type))) invalid('并行占用类型无效');
               if ((next.type === '专项' || next.type === '穿刺') && !next.name) invalid('专项、穿刺要填名称');
               if (next.pool !== '开发' && next.pool !== '测试') invalid('并行占用的所在池请填开发或测试');
               if (typeof next.personDays !== 'number' || next.personDays <= 0) invalid('总人天必须大于 0');
+              if (toHundredths(Number(next.personDays)) === undefined) invalid('总人天最多两位小数');
               if (!view.calendar.workdays.between(next.from, next.to).length) invalid('开始和结束日期之间没有工作日');
+              if (group?.projected && group.rows.length > 1) {
+                const delta = fieldChanges({ ...group.projected }, values);
+                if (Object.keys(delta).length) {
+                  const budget = toHundredths(Number(next.personDays))!;
+                  const amounts = largestRemainder(budget, group.rows.map((part) => part.poolId ? part.personDays : toHundredths(part.personDays)!));
+                  for (const [i, part] of group.rows.entries()) {
+                    const updated = { ...delta };
+                    if (updated.personDays) {
+                      if (amounts[i] === part.personDays) delete updated.personDays;
+                      else updated.personDays = [part.personDays / 100, amounts[i] / 100];
+                    }
+                    if (Object.keys(updated).length) drafts.push({ kind: 'parallel.upsert', target: { type: 'parallel', id: part.id },
+                      payload: updated, importRow: `${sheet}!${row.line}` });
+                  }
+                  counts[sheet].updated++;
+                  changes.push({ sheet, row: row.line, id: group.projected.id, action: '更新', fields: Object.entries(delta)
+                    .map(([key, pair]) => ({ field: label(sheet, key), from: (pair as unknown[])[0], to: (pair as unknown[])[1] })) });
+                } else counts[sheet].unchanged++;
+                continue;
+              }
             }
             if (!current) {
               const overlap = sheet === '请假和借调' ? [...view.state.leaves.values()].map(({ value }) => value)
@@ -176,6 +224,38 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             mode = current ? 'item.update' : 'item.create';
             if (values.id && !current) invalid('事务编号不存在，请从工具导出当前数据核对编号');
             delete values.id;
+            if (convert && current?.decision) {
+              const item = legacyItem(current as unknown as Item, view.state);
+              const cardFields = ['name', 'type', 'proposer', 'proposedOn', 'urgency', 'expectedRelease', 'urgencyReason', 'dependency', 'dependencyReady'];
+              if (item.decision === '待接纳') cardFields.push('queueOrder');
+              if (item.decision === '已接纳' && item.withTrain) cardFields.push('committedTrain');
+              const card = Object.fromEntries(Object.entries(values).filter(([key]) => cardFields.includes(key)));
+              const ignored = fieldChanges({ ...item }, Object.fromEntries(Object.entries(values)
+                .filter(([key]) => key !== 'note' && !cardFields.includes(key))));
+              if (Object.keys(ignored).length) warn('已转成承接的列不采用。第二版里请在需求的分配抽屉里改承接');
+              if (values.cloud === '是') warn('请给云侧的工作加一条云侧池的承接');
+              const revised = { ...item, ...card };
+              if (!revised.name || !revised.proposer || !['需求', '专项', '穿刺'].includes(revised.type)) invalid('请填写名称、类型和提出人');
+              if ([...view.state.items.values()].some(({ value }) => value.id !== id && value.name === revised.name)) invalid('需求名称不能重名');
+              if (revised.urgency === '固定日期' && !revised.expectedRelease) invalid('固定日期的需求须填期望上线日期');
+              if (revised.urgency && ['紧急', '固定日期'].includes(revised.urgency) && !revised.urgencyReason) invalid('请填写紧急或固定日期的理由');
+              if (card.committedTrain && card.committedTrain !== '双月版本' && !view.calendar.trains.some((train) =>
+                train.train === card.committedTrain && train.depart && !('problem' in train))) invalid(`${card.committedTrain} 不是可承诺的发车班次`);
+              const payload = fieldChanges(current, card);
+              const committed = String(revised.committedTrain ?? '');
+              if (committed && Object.hasOwn(payload, 'committedTrain') && item.committedTrain && committed > item.committedTrain) {
+                drafts.push({ kind: 'item.recommit', target: { type: 'item', id: id! },
+                  payload: { committedTrain: payload.committedTrain }, importRow: `事务!${row.line}` });
+                delete payload.committedTrain;
+              }
+              if (Object.keys(payload).length) drafts.push({ kind: 'item.update', target: { type: 'item', id: id! }, payload, importRow: `事务!${row.line}` });
+              const change = fieldChanges(current, card);
+              counts[sheet][Object.keys(change).length ? 'updated' : 'unchanged']++;
+              if (Object.keys(change).length) changes.push({ sheet, row: row.line, id: id!, action: '更新', fields: Object.entries(change)
+                .map(([key, pair]) => ({ field: label(sheet, key), from: (pair as unknown[])[0], to: (pair as unknown[])[1] })) });
+              if (Object.keys(change).length) view.state.items.set(id!, { ...view.state.items.get(id!)!, value: { ...current, ...card } as unknown as Item });
+              continue;
+            }
             if (current && current.status === '进行中' && values.startDate && values.startDate !== current.startDate) {
               delete values.startDate;
               warn(`${current.name}已是进行中，开工日期不采用新值。要反映进度变化请改剩余天数，录错了找管理员更正`);
@@ -213,6 +293,12 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
           }
         }
         const payload = fieldChanges(current ?? {}, next);
+        if (sheet === '人员' && convert && current?.poolId && typeof next.group === 'string') {
+          const own = view.state.pools.get(String(current.poolId))?.value;
+          if (own && (next.group === own.name || String(next.pool) + next.group === own.name) && next.pool === own.category) {
+            delete payload.group;
+          }
+        }
         if (storePhase) payload.todayPhase = [current?.todayPhase ?? null, next.todayPhase];
         if (!Object.keys(payload).length) {
           counts[sheet].unchanged++;
@@ -238,9 +324,26 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
     if (sheet === '人员') view.capacity.people = [...view.state.people.values()].map(({ value }) => value);
     if (sheet === '班次参数') view.calendar = calculateCalendar(config, view.state.trainParams);
   }
-  const missingRoles = missingRequiredRoles(view.capacity.people);
-  for (const role of missingRoles) issues.push({
-    sheet: '人员', level: '错误', message: `导入以后没有${role}${role === '管理员' ? '，没人能分配工具角色' : '，没人能组织排序和接纳'}`,
+  const missingLevels = missingRequiredLevels(view.capacity.people, view.state.roleLevels);
+  for (const level of missingLevels) issues.push({
+    sheet: '人员', level: '错误', message: `导入以后库里没有 ${level} 级的人`,
   });
-  return { counts, changes, issues, drafts, missingRoles, hasPeopleSheet: !!sheets.人员 };
+  const preview: Preview = { counts, changes, issues, drafts, missingLevels, hasPeopleSheet: !!sheets.人员 };
+  if (!convert) return preview;
+  const result = convertV1(view.state, config, view.today, original.state);
+  for (const issue of result.issues) issues.push({ sheet: '事务', level: '提醒', message: `${issue.item} ${issue.message}` });
+  const existingDrafts = drafts.filter(({ target }) => target.type === 'item' ? original.state.items.has(target.id)
+    : target.type === 'train' ? original.state.trainParams.has(target.id)
+      : target.type === 'leave' ? original.state.leaves.has(target.id)
+        : target.type === 'parallel' && original.state.parallel.has(target.id)).map((entry) => {
+    const fields = entry.target.type === 'train' ? ['fullTestPersonDays', 'devFixPersonDays'] : entry.target.type === 'parallel' ? ['personDays'] : [];
+    const payload = { ...entry.payload };
+    for (const field of fields) if (Array.isArray(payload[field])) {
+      payload[field] = (payload[field] as (number | null)[]).map((value) => value == null ? null : toHundredths(value));
+    }
+    return { ...entry, payload };
+  });
+  return { ...preview, drafts: [...result.drafts, ...existingDrafts],
+    converted: { pools: result.pools.size - original.state.pools.size,
+      assignments: result.items.reduce((count, item) => count + (item.assignments?.length ?? 0), 0) }, unclaimed: result.unclaimed, overdue: result.overdue };
 }

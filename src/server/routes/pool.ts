@@ -1,18 +1,18 @@
 import type { Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
 import { freeSoon } from '../../core/capacity.ts';
+import { toolRole, toolRoles } from '../../core/role-levels.ts';
 import { requireIdentity, findPerson } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
-import { dateValue, numeric, readJson, textValue, type RequestContext } from '../http.ts';
-import { ensureRequiredRoles, leaveNote, requirePermission } from '../permissions.ts';
+import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
+import { ensureRequiredLevels, leaveNote, requirePermission } from '../permissions.ts';
 import { fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
+import { overloads } from '../../core/pool-impact.ts';
 import type { View } from '../views.ts';
 
-export const roles = ['产品', '开发', '测试', '开发组长', '开发经理', '测试经理', '版本经理', '管理员'] as const;
-
-export function roleList(value: unknown): Role[] {
+export function roleList(value: unknown, legacy = false): Role[] {
   if (!Array.isArray(value) || value.some((role) => typeof role !== 'string')) return badRequest('工具角色必须是列表');
-  if (value.some((role) => !roles.includes(role))) invalid('工具角色包含未知角色');
-  return [...new Set(value as Role[])];
+  if (value.some((role) => !toolRoles.includes(role) && !(legacy && role === '版本经理'))) invalid('工具角色包含未知角色');
+  return [...new Set((value as Role[]).map(toolRole))];
 }
 
 function poolValue(value: unknown, allowNone: boolean): Person['pool'] {
@@ -29,6 +29,7 @@ function draftFields(body: Body, writable: string[]): Body {
     if (dates.includes(key)) values[key] = dateValue(value, key) ?? null;
     else if (key === 'roles') values[key] = roleList(value);
     else if (key === 'personDays') values[key] = numeric(value, '总人天');
+    else if (key === 'pct') values[key] = percentValue(value);
     else values[key] = textValue(value, key) ?? null;
   }
   return values;
@@ -42,32 +43,39 @@ function editableDates(old: Leave | Parallel | undefined, next: Leave | Parallel
 }
 
 function personDraft(view: View, who: Person, body: Body, id?: string): Draft | undefined {
-  const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'joinDate', 'leaveDate', 'roles']);
+  const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'poolId', 'pct', 'joinDate', 'leaveDate', 'roles']);
   const existing = id ? view.state.people.get(id)?.value : undefined;
   if (id && !existing) return missing('人员不存在');
   const merged = { ...existing, ...values };
-  const pool = poolValue(merged.pool, true);
+  const poolId = textValue(merged.poolId, '所在池');
+  const group = poolId ? view.state.pools.get(poolId)?.value : undefined;
+  if (poolId && !group) return invalid('人力池不存在');
+  const pool = group?.category ?? (view.pooled ? '不占池' : poolValue(merged.pool, true));
   const name = textValue(merged.name, '姓名');
   if (!name) return invalid('姓名必填');
   const empNo = textValue(merged.empNo, '工号');
   const key = existing?.id ?? empNo ?? `姓名:${name}`;
   if (!existing && view.state.people.has(key)) invalid('人员工号或姓名已存在');
-  const person: Person = { ...merged, id: key, name, empNo, pool, roles: (merged.roles as Role[] | undefined)
+  const person: Person = { ...merged, id: key, name, empNo, pool, poolId, pct: merged.pct as number | undefined ?? 100, roles: (merged.roles as Role[] | undefined)
     ?? (pool === '不占池' ? [] : [pool]) };
   if (person.joinDate && person.leaveDate && person.joinDate > person.leaveDate) invalid('离池日期不能早于入池日期');
-  if (pool === '不占池' && !person.roles.length) invalid('不占池的人员必须填写工具角色');
   if ([...view.state.people.values()].some(({ value }) => value.id !== key && (value.name === name || (empNo && value.empNo === empNo)))) {
     invalid('人员工号或姓名已存在');
   }
-  const changes = fieldChanges((existing ?? {}) as Body, existing ? values : { ...person });
+  const { pool: legacyPool, group: legacyGroup, ...pooledFields } = person;
+  const { pct, poolId: ignoredPool, ...legacyFields } = person;
+  const changes = fieldChanges((existing ?? {}) as Body, existing ? values : view.pooled ? pooledFields : legacyFields);
   if (!existing || Object.keys(changes).some((field) => field !== 'roles')) {
-    requirePermission(who, 'person', '维护人员', { pool });
-    if (existing && existing.pool !== pool) requirePermission(who, 'person', '修改人员原来所在池', { pool: existing.pool });
+    requirePermission(who, 'person', '维护人员');
   }
   if (Object.hasOwn(values, 'roles') && Object.hasOwn(changes, 'roles')) requirePermission(who, 'roles', '改工具角色');
-  ensureRequiredRoles([...view.state.people.values()].flatMap(({ value }) => value.id === key ? [] : [value]).concat(person));
+  ensureRequiredLevels([...view.state.people.values()].flatMap(({ value }) => value.id === key ? [] : [value]).concat(person), view.state.roleLevels);
   if (!Object.keys(changes).length) return undefined;
-  return { kind: 'person.upsert', target: { type: 'person', id: key }, payload: changes, reason: reasonText(body) };
+  const pastDateChanged = ['joinDate', 'leaveDate'].some((field) => {
+    const change = changes[field] as (string | null)[] | undefined;
+    return change?.some((date) => date && date < view.today);
+  });
+  return { kind: 'person.upsert', target: { type: 'person', id: key }, payload: changes, reason: reasonText(body, !!pastDateChanged) };
 }
 
 export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promise<Body | undefined> {
@@ -82,15 +90,17 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
       && ctx.view.calendar.workdays.idx(day) >= 0 && (month !== ctx.view.today.slice(0, 7) || day >= ctx.view.today));
     return {
       month, workdays: days.length, people: ctx.view.capacity.people.filter((person) =>
-        (!pool || pool === person.pool) && (!group || group === person.group)),
+        (!pool || pool === person.pool || pool === person.poolId) && (!group || group === person.group)),
       totals: ctx.view.capacity.months.get(month) ?? null,
       leaves: [...ctx.view.state.leaves.values()].filter(({ value }) => value.to >= `${month}-01`)
         .map(({ value }) => ({ ...value, note: leaveNote(ctx.who, value.note),
-          overloaded: ctx.view.capacity.conflicts.some((entry) => entry.type === '人超载'
-            && entry.sources.some((source) => source.sourceId === value.id)) })),
+          overloaded: ctx.view.pooled ? overloads(ctx.view.pooled, ctx.view.state, value.from, value.to).some((entry) =>
+            entry.person && [ctx.view.state.people.get(entry.person)?.value.name, entry.person].includes(value.person))
+            : ctx.view.capacity.conflicts.some((entry) => entry.type === '人超载' && entry.sources.some((source) => source.sourceId === value.id)) })),
       parallel: [...ctx.view.state.parallel.values()].map(({ value }) => {
         const workdays = ctx.view.calendar.workdays.between(value.from, value.to).length;
-        return { ...value, workdays, perDay: workdays ? Math.ceil(value.personDays / workdays) : 0 };
+        const personDays = value.poolId ? value.personDays / 100 : value.personDays;
+        return { ...value, personDays, workdays, perDay: workdays ? value.poolId ? personDays / workdays : Math.ceil(personDays / workdays) : 0 };
       }),
       conflicts: ctx.view.capacity.conflicts,
       freeSoon: freeSoon(ctx.view.capacity.occupations, ctx.view.calendar.workdays, ctx.view.today, soonLimit),
@@ -122,13 +132,9 @@ function leaveDraft(view: View, actor: Person, body: Body, id: string | undefine
   const record = id ? view.state.leaves.get(id)?.value : undefined;
   if (id && !record) return missing('请假和借调记录不存在');
   const fields = method === 'DELETE' ? {} : draftFields(body, ['person', 'from', 'to', 'note']);
-  const previousPerson = record ? findPerson(view.capacity.people, record.person) : undefined;
   const newPerson = findPerson(view.capacity.people, textValue(fields.person ?? record?.person, '姓名'));
-  if (!newPerson || newPerson.pool === '不占池') return invalid('请假人员必须在开发池或测试池');
-  requirePermission(actor, 'leave', '维护请假和借调', { pool: newPerson.pool });
-  if (previousPerson && previousPerson.pool !== newPerson.pool) {
-    requirePermission(actor, 'leave', '修改原来的请假和借调', { pool: previousPerson.pool });
-  }
+  if (!newPerson || (view.pooled ? !newPerson.poolId : newPerson.pool === '不占池')) return invalid('请假人员必须在池里');
+  requirePermission(actor, 'leave', method === 'POST' ? '录请假' : '维护请假和借调');
   const target = { type: 'leave', id: id ?? `LE-${view.state.version + 1}` };
   if (method === 'DELETE') {
     if (record!.from <= view.today) invalid('已经开始的请假和借调不能删除，请改结束日期');
@@ -145,21 +151,33 @@ function leaveDraft(view: View, actor: Person, body: Body, id: string | undefine
 function parallelDraft(view: View, actor: Person, body: Body, id: string | undefined, method: string): Draft | undefined {
   const record = id ? view.state.parallel.get(id)?.value : undefined;
   if (id && !record) return missing('并行占用记录不存在');
-  const fields = method === 'DELETE' ? {} : draftFields(body, ['type', 'name', 'pool', 'from', 'to', 'personDays', 'note']);
+  const fields = method === 'DELETE' ? {} : draftFields(body, ['type', 'name', 'pool', 'poolId', 'personId', 'pct', 'from', 'to', 'personDays', 'note']);
   const target = { type: 'parallel', id: id ?? `PA-${view.state.version + 1}` };
   const next = { ...record, ...fields, id: target.id } as Parallel;
-  poolValue(next.pool, false);
-  requirePermission(actor, next.type === '缓冲' ? 'bufferLine' : 'parallel', '维护并行占用', { pool: next.pool });
-  if (record && (record.pool !== next.pool || record.type !== next.type)) {
-    requirePermission(actor, record.type === '缓冲' ? 'bufferLine' : 'parallel', '修改原来的并行占用', { pool: record.pool });
-  }
+  requirePermission(actor, next.type === '缓冲' || record?.type === '缓冲' ? 'bufferLine' : 'parallel', '维护并行任务');
   if (method === 'DELETE') {
     if (record!.from <= view.today) invalid('已经开始的并行占用不能删除，请改结束日期');
     return { kind: 'parallel.delete', target, payload: {}, reason: reasonText(body, true) };
   }
   if (!['问题处理', '公共事务', '缓冲', '专项', '穿刺'].includes(next.type)) invalid('并行占用类型无效');
   if (['专项', '穿刺'].includes(next.type) && !next.name) invalid('专项、穿刺必须填写名称');
-  if (!Number.isFinite(next.personDays) || next.personDays <= 0) invalid('总人天必须大于 0');
+  if (view.pooled) {
+    if (next.personId) {
+      if (next.poolId || next.type === '缓冲') invalid('挂人的并行任务不能同时挂池，缓冲只能挂池');
+      if (!view.state.people.get(next.personId)?.value.poolId) invalid('请选择池里的人员');
+      percentValue(next.pct);
+    } else {
+      const pool = next.poolId && view.state.pools.get(next.poolId)?.value;
+      if (!pool) return invalid('请选择所在池');
+      const amount = Object.hasOwn(fields, 'personDays') ? personDaysValue(fields.personDays, '总人天') : record?.personDays ?? 0;
+      if (amount <= 0) invalid('总人天必须大于 0');
+      fields.personDays = amount;
+      fields.pool = pool.category;
+    }
+  } else {
+    poolValue(next.pool, false);
+    if (!Number.isFinite(next.personDays) || next.personDays <= 0) invalid('总人天必须大于 0');
+  }
   const payload = fieldChanges((record ?? {}) as Body, fields);
   editableDates(record, next, payload, view.today);
   if (!view.calendar.workdays.between(next.from, next.to).length) invalid('开始日期到结束日期之间没有工作日');

@@ -11,6 +11,7 @@ CREATE TABLE entries (
   by_id        TEXT    NOT NULL,      -- 写入人的人员 id；空库第一次导入是“系统:初始导入”
   by_name      TEXT    NOT NULL,
   roles        TEXT    NOT NULL,      -- JSON 数组：写入时的工具角色
+  level        INTEGER,               -- 写入时的权限等级；迁移记录为空
   client       TEXT    NOT NULL,      -- web、cli、dsh、multica
   kind         TEXT    NOT NULL,      -- 记录类型（6.4 节）
   target_type  TEXT    NOT NULL,      -- item、person、leave、parallel、train 等

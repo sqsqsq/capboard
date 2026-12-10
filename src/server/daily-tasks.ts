@@ -2,6 +2,7 @@ import type { Clock } from './clock.ts';
 import { recipients } from './notifications.ts';
 import type { Notifier } from './providers.ts';
 import type { ViewReader } from './views.ts';
+import { ownerOf } from './routes/assignments.ts';
 
 type Log = (event: string, details: Record<string, unknown>) => void;
 
@@ -15,6 +16,28 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
     log('daily-recalculate', { date: today, startup, version: view.state.version });
     const to = recipients(view);
     let sent = 0;
+    if (view.pooled && view.calendar.workdays.idx(today) >= 0) {
+      for (const { value: item } of view.state.items.values()) {
+        const forecasts = view.pooled.forecasts.get(item.id);
+        for (const row of item.assignments ?? []) {
+          const next = forecasts?.get(row.id);
+          if (!next || next.finished || row.cancelledOn || item.cancelledOn || row.phase === '配合测试') continue;
+          if (!next.overdue && (row.actualStart || (!next.late && next.from !== today))) continue;
+          const person = to.people.find(({ id }) => id === ownerOf(view, row));
+          if (!person) continue;
+          const overdue = next.overdue;
+          const status = overdue ? '超期' : next.late ? '晚开工' : '到了计划开始日';
+          const title = `${item.name}的${row.phase}承接${status}`;
+          const body = overdue ? item.committedTrain === '双月版本' ? '尚未完成，请改剩余天数或点完成。' : '尚未完成，后续投入待重估。'
+            : '请确认实际开始日。';
+          try {
+            await notifier.send({ to: [person], kind: overdue ? 'overdue' : 'late-start', title, body,
+              link: `/#items/${encodeURIComponent(item.id)}` });
+            sent++;
+          } catch (error) { log('notification-error', { message: String(error), date: today, assignment: row.id }); }
+        }
+      }
+    }
     for (const [id, forecast] of view.capacity.forecasts) {
       if (!forecast.overdue) continue;
       const item = view.state.items.get(id)!.value;

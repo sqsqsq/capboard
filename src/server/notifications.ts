@@ -1,4 +1,6 @@
 import type { Impact } from '../core/impact.ts';
+import type { PoolImpact } from '../core/pool-impact.ts';
+import { roleLevel } from '../core/role-levels.ts';
 import { freeSoon } from '../core/capacity.ts';
 import type { Item, Person, Role } from '../core/model.ts';
 import { requestFields } from '../core/request-fields.ts';
@@ -7,6 +9,7 @@ import { isProposer } from './permissions.ts';
 import { estimated } from './routes/items.ts';
 import type { NoticeKind, Notifier } from './providers.ts';
 import type { View } from './views.ts';
+import { ownerOf } from './routes/assignments.ts';
 
 const itemLink = (id: string) => `/#items/${encodeURIComponent(id)}`;
 
@@ -14,12 +17,12 @@ export function recipients(view: View) {
   const people = [...view.state.people.values()].map(({ value }) => value)
     .filter((person) => !person.leaveDate || person.leaveDate >= view.today);
   const withRole = (role: Role) => people.filter((person) => person.roles.includes(role));
-  return { people, withRole, versions: withRole('版本经理'), testers: withRole('测试经理'),
+  return { people, withRole, versions: view.pooled ? people.filter((person) => roleLevel(person.roles, view.state.roleLevels) >= 4) : withRole('版本经理'), testers: withRole('测试经理'),
     lead: (group?: string) => group ? withRole('开发组长').filter((person) => person.group === group) : [],
     proposer: (item: Item) => people.filter((person) => isProposer(person, item)) };
 }
 
-export async function notifyWrite(notifier: Notifier, before: View, after: View, entries: Entry[], impact: Impact,
+export async function notifyWrite(notifier: Notifier, before: View, after: View, entries: Entry[], impact: Impact | PoolImpact,
   actor: Person, batch?: NewImport, freeSoonWorkdays?: number) {
   const to = recipients(after);
   type Note = { kind: NoticeKind; title: string; link: string };
@@ -39,19 +42,28 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     const old = before.state.items.get(entry.target.id)?.value;
     const item = after.state.items.get(entry.target.id)?.value;
     const link = item ? itemLink(item.id) : '/#items';
-    if (entry.kind === 'entry.revoke' && actor.roles.includes('版本经理')) {
+    if (entry.kind === 'entry.revoke' && roleLevel(actor.roles, after.state.roleLevels) >= 4) {
       const saved = before.state.savedTrials.get(entry.target.id);
       if (saved && saved.by !== actor.id) add(to.people.filter((person) => person.id === saved.by), 'trial-revoked',
         `${actor.name}撤销了你保存的试算${context}`, '/#items/trial');
     }
     if (!item || entry.importId !== null) continue;
     const proposer = to.proposer(item);
-    if (entry.kind === 'item.create' && item.status === '排队') add(to.versions, 'item-new', `${actor.name}提出了${item.name}`, link);
-    if (entry.kind === 'item.status' && item.status === '退回' && old?.status !== '退回') {
+    if (entry.kind === 'item.create' && (item.decision ?? item.status) !== '已接纳') add(to.versions, 'item-new', `${actor.name}提出了${item.name}`, link);
+    if (entry.kind === 'item.reject' || entry.kind === 'item.status' && item.status === '退回' && old?.status !== '退回') {
       add(proposer, 'returned', `${item.name}已退回${context}`, link);
     }
     if (entry.kind === 'item.accept') add(proposer, 'item-accepted', `${item.name}已接纳，承诺 ${item.committedTrain ?? '空'}`, link);
-    if (entry.kind === 'item.update' && old) {
+    if (entry.kind === 'item.track') add(proposer, 'item-accepted', `${item.name}仅跟踪`, link);
+    if (entry.kind === 'item.accept' || entry.kind === 'assign.save' || entry.kind === 'assign.force') {
+      const changed = new Set(Array.isArray(entry.payload.assignments) ? entry.payload.assignments.map((row) => row.id) : []);
+      for (const row of item.assignments ?? []) if (row.confirmed && changed.has(row.id)) {
+        const owners = to.people.filter(({ id }) => id === ownerOf(after, row));
+        const forced = entry.kind === 'assign.force';
+        add(owners, forced ? 'forced' : 'assign-changed', `${item.name}的${row.phase}承接${forced ? '已硬派' : '已安排'}${context}`, link);
+      }
+    }
+    if ((entry.kind === 'item.update' || entry.kind === 'item.recommit') && old) {
       if (item.group && item.group !== old.group) add([...to.lead(item.group), ...to.testers], 'assigned',
         `${item.name}已分到${item.group}`, link);
       if (item.committedTrain !== old.committedTrain) add(proposer, 'train-changed',
@@ -70,12 +82,30 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     if (item && change.from !== change.to) add([...to.proposer(item), ...to.versions], 'train-changed',
       `${item.name}预计改上 ${change.to ?? '超出日历范围'}${context}`, itemLink(item.id));
   }
-  for (const id of impact.newRisks) {
+  for (const id of 'newRisks' in impact ? impact.newRisks : impact.newDelays) {
     const item = after.state.items.get(id)?.value;
-    if (item) add([...to.proposer(item), ...to.versions], 'miss-risk', `${item.name}新增误车风险${context}`, itemLink(id));
+    if (item) add([...to.proposer(item), ...to.versions], 'newDelays' in impact ? 'delay' : 'miss-risk',
+      `${item.name}${'newDelays' in impact ? '预计延期' : '新增误车风险'}${context}`, itemLink(id));
   }
-  for (const issue of impact.newOverloads) add([...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')],
-    'overload', `${issue.person ?? `${issue.pool}池`} ${issue.from}～${issue.to} ${issue.type}${context}`, '/#people/availability');
+  for (const issue of impact.newOverloads) {
+    const pool = after.state.pools.get(issue.pool)?.value;
+    const owner = pool?.leader && after.state.people.get(pool.leader)?.value;
+    const recipients = pool ? owner && to.people.some(({ id }) => id === owner.id) ? [owner] : to.versions
+      : [...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')];
+    const when = 'date' in issue ? `${issue.date} ${issue.cause}` : `${issue.from}～${issue.to} ${issue.type}`;
+    add(recipients, 'overload', `${issue.person ?? pool?.name ?? `${issue.pool}池`} ${when}${context}`, '/#people/availability');
+  }
+  if (after.pooled) for (const { value: item } of after.state.items.values()) {
+    if (after.pooled.items.get(item.id)?.status === '待上车' && before.pooled?.items.get(item.id)?.status !== '待上车') {
+      add([...to.proposer(item), ...to.versions], 'to-board', `${item.name}待上车`, itemLink(item.id));
+    }
+    for (const row of item.assignments ?? []) {
+      if (row.phase !== '配合测试' || !row.confirmed || row.actualPersonDays != null || row.finished) continue;
+      if (after.pooled.forecasts.get(item.id)?.get(row.id)?.finished && !before.pooled?.forecasts.get(item.id)?.get(row.id)?.finished) {
+        add(to.people.filter(({ id }) => id === ownerOf(after, row)), 'cotest-actual', `${item.name}的配合测试已结束，实际人天待确认`, itemLink(item.id));
+      }
+    }
+  }
   if (entries.length && entries.some((entry) => entry.kind !== 'queue.reorder' && entry.kind !== 'trial.save' && entry.kind !== 'entry.revoke')
     && [...after.state.items.values()].some(({ value }) => value.status === '排队' && estimated(value))) {
     const earlier = new Set(freeSoon(before.capacity.occupations, before.calendar.workdays, before.today, freeSoonWorkdays)
@@ -84,12 +114,12 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
       if (!earlier.has(`${person}/${freeFrom}`)) add(to.versions, 'free-soon', `${person} 从 ${freeFrom} 起空出`, '/#queue');
     }
   }
-  if (batch?.issues.some((issue) => typeof issue === 'object' && issue !== null && (
+  if (Number(batch?.summary.unclaimedCount ?? 0) > 0 || batch?.issues.some((issue) => typeof issue === 'object' && issue !== null && (
     ('level' in issue && issue.level === '错误')
-    || ('message' in issue && typeof issue.message === 'string' && issue.message.includes('不采用'))
+    || ('message' in issue && typeof issue.message === 'string' && /不采用|要 5 级|待认领/.test(issue.message))
   ))) {
-    add([...to.versions, ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
-      '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
+    add([...(after.pooled ? [] : to.versions), ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
+      Number(batch?.summary.unclaimedCount ?? 0) > 0 ? '导入有待认领的承接，请查看转换结果' : '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
   }
   const results = await Promise.allSettled([...notes.values()].map(({ person, notes: [first, ...rest] }) => Promise.resolve().then(() => notifier.send({
     to: [person], ...first, body: [first, ...rest].map((note) => note.title).join('\n'),

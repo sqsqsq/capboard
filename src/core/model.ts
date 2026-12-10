@@ -1,7 +1,64 @@
 export type DateString = string;
 export type Pool = '开发' | '测试';
-export type Role = '产品' | '开发' | '测试' | '开发组长' | '开发经理' | '测试经理' | '版本经理' | '管理员';
+export type ToolRole = '产品' | '开发' | 'SE' | '测试' | 'SE 组长' | '测试经理' | '测试组长' | '开发经理' | '开发组长' | '管理员';
+export type Role = ToolRole | '版本经理'; // 第一版模板和库仍用旧角色名
+export type Level = 0 | 1 | 2 | 3 | 4 | 5;
+export type RoleLevels = Record<ToolRole, Level>;
 export type Phase = '开发' | '测试' | '等测试' | '没有占用';
+export type PoolCategory = 'SE' | Pool;
+export type AssignmentPhase = '设计' | '开发' | '测试' | '配合测试';
+export type Side = '端侧' | '云侧';
+export type Decision = '待接纳' | '退回' | '已接纳' | '跟踪中' | '已取消';
+
+export interface WorkPool {
+  id: string;
+  name: string;
+  category: PoolCategory;
+  side: Side;
+  leader?: string;
+  source: '按人数' | '按成员';
+  tiers?: { people: number; pct: number }[];
+  pending?: boolean;
+}
+
+export interface Assignment {
+  id: string;
+  itemId: string;
+  phase: AssignmentPhase;
+  poolId?: string;
+  people?: number;
+  pct: number;
+  personDays?: number;
+  named?: string[];
+  owner?: string;
+  side: Side | '不限';
+  confirmed: boolean;
+  predecessors?: string[];
+  follows?: string[];
+  supportFor?: string;
+  span?: '全程' | number;
+  manualStart?: DateString;
+  trialStart?: DateString;
+  planned?: { from: DateString; to: DateString };
+  forced?: boolean;
+  forceReason?: string;
+  forcedBy?: string;
+  actualStart?: DateString;
+  finished?: boolean;
+  actualFinish?: DateString;
+  actualPersonDays?: number;
+  reportNo?: string;
+  remaining?: number;
+  remainingAsOf?: DateString;
+  cancelledOn?: DateString;
+}
+
+export interface FirstCommit {
+  train: string;
+  at: string;
+  by: string;
+  importId: number | null;
+}
 
 export interface SourceRef {
   seq: number;
@@ -13,11 +70,18 @@ export interface Person {
   id: string;
   name: string;
   empNo?: string;
-  pool: Pool | '不占池';
+  pool: PoolCategory | '不占池';
   group?: string;
   joinDate?: DateString;
   leaveDate?: DateString;
   roles: Role[];
+  poolId?: string;
+  pct?: number;
+}
+
+export interface Identity extends Person {
+  level: Level;
+  roleLevels: RoleLevels;
 }
 
 export interface Item {
@@ -53,6 +117,13 @@ export interface Item {
   boardedTrain?: string;
   todayPhase?: Phase;
   todayPhaseDate?: DateString;
+  decision?: Decision;
+  withTrain?: boolean;
+  totalPersonDays?: number;
+  closed?: boolean;
+  cancelledOn?: DateString;
+  assignments?: Assignment[];
+  assignmentSeq?: number;
 }
 
 export interface Leave {
@@ -72,6 +143,9 @@ export interface Parallel {
   to: DateString;
   personDays: number;
   note?: string;
+  poolId?: string;
+  personId?: string;
+  pct?: number;
 }
 
 export interface TrainParam {
@@ -84,6 +158,8 @@ export interface TrainParam {
   devFixPersonDays?: number;
   note?: string;
   depart?: '是' | '否';
+  fullTestShares?: Record<string, number>;
+  devFixShares?: Record<string, number>;
 }
 
 export interface BufferUse {
@@ -91,6 +167,7 @@ export interface BufferUse {
   to: DateString;
   people: number;
   pool?: Pool;
+  poolId?: string;
 }
 
 export interface Sourced<T> {

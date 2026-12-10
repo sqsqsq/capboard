@@ -1,3 +1,5 @@
+import type { Level } from '../core/model.ts';
+
 export type Client = 'web' | 'cli';
 
 export type EntryKind =
@@ -5,7 +7,9 @@ export type EntryKind =
   | 'queue.reorder' | 'trial.save' | 'remaining.update' | 'acceptance.pass'
   | 'train.boarding' | 'report.fill' | 'train.param'
   | 'person.upsert' | 'leave.upsert' | 'parallel.upsert'
-  | 'leave.delete' | 'parallel.delete' | 'buffer.use' | 'correction' | 'entry.revoke';
+  | 'leave.delete' | 'parallel.delete' | 'buffer.use' | 'correction' | 'entry.revoke'
+  | 'rolelevel.set' | 'pool.upsert' | 'item.reject' | 'item.track' | 'item.close' | 'item.cancel' | 'item.resubmit'
+  | 'item.recommit' | 'assign.save' | 'assign.force' | 'assign.start' | 'assign.finish' | 'assign.remaining' | 'assign.actual';
 
 export interface Target {
   type: string;
@@ -22,6 +26,7 @@ interface Attribution {
 
 export interface NewEntry extends Attribution {
   roles: string[];
+  level?: Level | null;
   kind: EntryKind;
   target: Target;
   payload: Record<string, unknown>;

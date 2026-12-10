@@ -179,7 +179,7 @@ export function generateOccupations(state: OccupancyInput, calendar: CalendarRes
   const people = new Map([...state.people.values()].map(({ value }) => [value.name, value]));
   for (const { value, sourceRef } of state.leaves.values()) {
     const person = people.get(value.person);
-    if (!person || person.pool === '不占池') continue;
+    if (!person || (person.pool !== '开发' && person.pool !== '测试')) continue;
     const days = wd.between(value.from, value.to).filter((date) => date >= today);
     if (days.length) occupations.push({
       sourceId: value.id, name: '请假和借调', pool: person.pool, mode: '独占',
@@ -194,6 +194,7 @@ export function generateOccupations(state: OccupancyInput, calendar: CalendarRes
     }
   }
   for (const { value, sourceRef } of state.parallel.values()) {
+    if (value.poolId || value.personId) continue;
     const days = wd.between(value.from, value.to);
     if (!days.length) continue;
     const count = Math.ceil(value.personDays / days.length);

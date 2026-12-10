@@ -172,7 +172,7 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
         };
       }
       if (reorder) {
-        requirePermission(actor, 'queue', '调整排队顺序');
+        requirePermission(actor, 'queue', '调排队顺序');
         const ids = body.ids;
         if (!Array.isArray(ids) || ids.some((key) => typeof key !== 'string')) return badRequest('ids 必须是编号列表');
         const current = ordered(view);
@@ -225,7 +225,8 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
       if (revoke) {
         const saved = trialId ? view.state.savedTrials.get(trialId) : undefined;
         if (!saved) return missing('保存的试算不存在');
-        requirePermission(actor, 'revokeTrial', '撤销保存的试算', { own: actor.id === saved.by });
+        const own = actor.id === saved.by;
+        requirePermission(actor, 'revokeTrial', own ? '撤销自己的试算' : '撤销别人的试算', { own });
         return { result: { trialId, name: savedTrialName(view, saved) }, drafts: [{
           kind: 'entry.revoke', target: { type: 'trial', id: trialId! }, payload: { seq: saved.seq }, reason: reasonText(body, true),
         }] };

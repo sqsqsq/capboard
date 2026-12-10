@@ -10,7 +10,8 @@ import type { Clock } from './clock.ts';
 import type { Config } from './config.ts';
 
 export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' | 'train-changed' | 'miss-risk'
-  | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked';
+  | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
+  | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board';
 
 export interface Notifier {
   send(notice: {
@@ -84,12 +85,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function openStore(path: string, clock: Clock, requireWritable = false) {
+export async function openStore(path: string, clock: Clock, requireWritable = false,
+  roleLevels?: Parameters<typeof SQLiteStore.open>[2],
+) {
   if (requireWritable && existsSync(path)) {
     try { accessSync(path, constants.W_OK); }
     catch { throw new Error(`数据库不能写：${path} 只读。请检查数据目录的权限`); }
   }
-  return SQLiteStore.open(path, clock);
+  return SQLiteStore.open(path, clock, roleLevels);
 }
 
 export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Notifier, log?: Log): Notifier {

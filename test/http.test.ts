@@ -10,7 +10,8 @@ import { createApplication } from '../src/server/http.ts';
 import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
-import { can, type Action } from '../src/server/permissions.ts';
+import { requirePermission, type Action } from '../src/server/permissions.ts';
+import { defaultRoleLevels, identify } from '../src/core/role-levels.ts';
 import { accepted, config, d1Entries } from './support/d1.ts';
 import { checkedExpectations, personDayChange } from './support/acceptance.ts';
 
@@ -226,7 +227,7 @@ test('E-25 老需求到期未验收发专用提醒，负责组为空时只发版
   }
 });
 
-test('F-02 填云侧完成日和发车报告补填的 14 个拒绝格子', async (t) => {
+test('F-02 未达 4 级不能补填发车报告', async (t) => {
   const { call, store } = await start(t);
   const roles: Role[] = ['产品', '版本经理', '开发经理', '开发组长', '开发', '测试经理', '测试', '管理员'];
   await store.appendEntries(roles.map((role) => ({ ...accepted, kind: 'person.upsert',
@@ -234,15 +235,10 @@ test('F-02 填云侧完成日和发车报告补填的 14 个拒绝格子', async
     payload: { name: [null, `验收:${role}`], pool: [null, '不占池'], roles: [null, [role]] },
   })));
   const baseVersion = await store.currentVersion();
-  for (const role of roles.filter((role) => role !== '开发组长')) {
-    const denial = await call('/items/SW-0001', 'PATCH', { baseVersion, cloudDoneDate: '2027-03-09' }, `验收:${role}`);
-    assert.equal(denial.status, 403, `${role}不能填云侧完成日`);
-    assert.deepEqual(denial.body.error.details.required, ['开发组长']);
-  }
-  for (const role of roles.filter((role) => role !== '版本经理')) {
+  for (const role of ['产品', '开发', '测试', '测试经理']) {
     const denial = await call('/trains/27.03/report', 'PUT', { baseVersion, onTime: true }, `验收:${role}`);
     assert.equal(denial.status, 403, `${role}不能补填发车报告`);
-    assert.deepEqual(denial.body.error.details.required, ['版本经理']);
+    assert.equal(denial.body.error.details.required, 4);
   }
   assert.equal(await store.currentVersion(), baseVersion);
 });
@@ -304,13 +300,13 @@ test('A-01 / A-03 / A-11 未认领身份，或缺少对应职责时拒绝写入'
   assert.equal((await call('/session', 'POST', { user: '陌生人' })).status, 404);
   const session = await call('/session', 'POST', { user: '产品甲' });
   assert.ok(session.headers.get('set-cookie')?.startsWith(`capboard_user_${new URL(baseUrl).port}=`));
-  const estimate = await call('/items/SW-0006', 'PATCH', { baseVersion: 34, testDaysEach: 4 }, '开发组长甲');
+  const estimate = await call('/items/SW-0006', 'PATCH', { baseVersion: 34, testDaysEach: 4 }, '测试 1');
   assert.equal(estimate.status, 403);
-  assert.deepEqual(estimate.body.error.details.required, ['测试经理']);
+  assert.equal(estimate.body.error.details.required, 3);
   const remaining = await call('/items/SW-0003/remaining', 'POST',
-    { baseVersion: 34, devDaysEach: 4, testDaysEach: 3, remainingAsOf: '2027-03-04' }, '开发 5');
+    { baseVersion: 34, devDaysEach: 4, testDaysEach: 3, remainingAsOf: '2027-03-04' }, '产品甲');
   assert.equal(remaining.status, 403);
-  assert.match(remaining.body.error.message, /告诉开发组长/);
+  assert.equal(remaining.body.error.details.required, 3);
   assert.equal(await store.currentVersion(), 34);
 });
 
@@ -445,10 +441,10 @@ test('A-08 / D-69 请假说明按权限遮盖；唯一管理员角色不得去�
   assert.equal((await call('/pool')).body.leaves[0].note, '不在');
   assert.equal((await call('/pool', 'GET', undefined, '版本经理甲')).body.leaves[0].note, '年假');
   const roleUpdate = await call('/pool/people', 'PATCH', {
-    baseVersion: 35, id: '姓名:版本经理甲', roles: ['版本经理'],
+    baseVersion: 35, id: '姓名:版本经理甲', roles: ['开发经理'],
   }, '版本经理甲');
   assert.equal(roleUpdate.status, 422);
-  assert.deepEqual(roleUpdate.body.error.details.missing, ['管理员']);
+  assert.deepEqual(roleUpdate.body.error.details.missing, [5]);
 });
 
 test('A-01 / A-02 / K-01 / K-07 / K-08 接纳前后的总览、来源和预计上车筛选', async (t) => {
@@ -474,7 +470,7 @@ test('A-01 / A-02 / K-01 / K-07 / K-08 接纳前后的总览、来源和预计�
   assert.equal((await call(path, 'POST', body)).status, 401);
   const forbidden = await call(path, 'POST', body, '产品甲');
   assert.equal(forbidden.status, 403);
-  assert.deepEqual(forbidden.body.error.details.required, ['版本经理']);
+  assert.equal(forbidden.body.error.details.required, 3);
   assert.equal((await call(path, 'POST', { ...body, committedTrain: '27.01' }, '版本经理甲')).status, 422);
   const result = await call(path, 'POST', body, '版本经理甲');
   assert.equal(result.status, 200);
@@ -573,7 +569,7 @@ test('K-14 让路预览不写，确认顺序一次写两条并更新工作日起
   assert.match(started.body.error.message, /已开工.*Q-27/);
 });
 
-test('9.2 保存试算不改变占用，其他人不能撤销，版本经理可撤销', async (t) => {
+test('9.2 保存试算不改变占用，4 级可以撤销别人的试算', async (t) => {
   const { call } = await start(t);
   const saved = await call('/trials/saved', 'POST', {
     baseVersion: 34, itemId: 'SW-0006', dev: { people: 3, daysEach: 5 }, test: { people: 1, daysEach: 3 },
@@ -584,7 +580,7 @@ test('9.2 保存试算不改变占用，其他人不能撤销，版本经理可�
   const overlaid = await call('/overview?overlay=true');
   assert.equal(overlaid.body.trains.find((train: { train: string }) => train.train === '27.03').hypothetical.开发.free, 3);
   const revoke = { baseVersion: 35, trialId: saved.body.trialId, reason: '重新试算' };
-  assert.equal((await call('/trials/saved', 'DELETE', revoke, '开发经理甲')).status, 403);
+  assert.equal((await call('/trials/saved', 'DELETE', revoke, '测试经理甲')).status, 403);
   assert.equal((await call('/trials/saved', 'DELETE', revoke, '版本经理甲')).status, 200);
   assert.deepEqual((await call('/trials/saved')).body.trials, []);
 });
@@ -592,7 +588,7 @@ test('9.2 保存试算不改变占用，其他人不能撤销，版本经理可�
 test('P-02 / E-24 更新和删除按内部编号，开始之后只能改结束日期', async (t) => {
   const { call } = await start(t);
   const payload = { baseVersion: 34, person: '开发 6', from: '2027-03-22', to: '2027-03-26' };
-  assert.equal((await call('/pool/leaves', 'POST', payload, '测试经理甲')).status, 403);
+  assert.equal((await call('/pool/leaves', 'POST', payload, '开发 5')).status, 403);
   const result = await call('/pool/leaves', 'POST', payload, '开发经理甲');
   assert.equal(result.status, 200);
   const march = await call('/trains/27.04');
@@ -655,24 +651,23 @@ test('U-04 / 9.6 动用缓冲只少扣选择日期的对应人数', async (t) =>
   assert.deepEqual((await call('/queue')).body.conclusions, ['动用缓冲：开发 3 月 4 日 2 人，优先事项']);
 });
 
-const matrix: Record<Action, string> = {
-  create: '产品、版本经理', legacy: '版本经理', request: '产品、版本经理',
-  saveTrial: '产品、版本经理、开发经理、开发组长、测试经理', devEstimate: '开发组长', testEstimate: '测试经理',
-  devNames: '开发组长', testNames: '测试经理', remainingDevelopment: '开发组长', remainingTesting: '测试经理',
-  acceptance: '测试经理、测试', manageItem: '版本经理', accept: '版本经理', queue: '版本经理', buffer: '版本经理',
-  boarding: '版本经理', train: '版本经理', trainTesting: '测试经理', trainDevelopment: '开发经理',
-  person: '开发经理、测试经理、管理员', roles: '管理员', leave: '开发经理、测试经理',
-  parallel: '开发经理、测试经理', bufferLine: '版本经理', import: '版本经理、管理员',
-  revokeTrial: '产品、版本经理、开发经理、开发组长、测试经理', correction: '管理员',
+const matrix: Record<Action, number | [number, number]> = {
+  create: 1, legacy: 4, request: [1, 4], saveTrial: 1, devEstimate: 3, testEstimate: 3, devNames: 3, testNames: 3,
+  remainingDevelopment: [2, 3], remainingTesting: [2, 3], acceptance: [2, 3], execute: [2, 3], manageItem: 3,
+  accept: 3, queue: 4, buffer: 4, boarding: 4, train: 4, trainTesting: 3, trainDevelopment: 3,
+  person: 3, roles: 5, leave: 3, parallel: 3, bufferLine: 4, import: 4, revokeTrial: [1, 4], correction: 5,
 };
-const allRoles: Role[] = ['产品', '开发', '测试', '开发组长', '开发经理', '测试经理', '版本经理', '管理员'];
-for (const [action, allowed] of Object.entries(matrix) as [Action, string][]) {
-  for (const role of allRoles) {
-    if (allowed.split('、').includes(role)) continue;
-    test(`A-02 权限矩阵拒绝 ${role} 执行 ${action}`, () => {
-      const person: Person = { id: 'actor', name: '例', pool: '不占池', roles: [role] };
-      const pool = role === '开发经理' ? '开发' : role === '测试经理' ? '测试' : '不占池';
-      assert.equal(can(person, action, { own: true, pool }), false);
+const examples: Role[] = ['产品', '产品', '开发', '测试组长', '开发组长', '管理员'];
+for (const [action, thresholds] of Object.entries(matrix) as [Action, number | [number, number]][]) {
+  for (const [index, required] of (Array.isArray(thresholds) ? thresholds : [thresholds]).entries()) {
+    test(`F-02 ${action} 拒绝 ${required - 1} 级`, () => {
+      const own = index === 0;
+      const levels = { ...defaultRoleLevels, 产品: required === 1 ? 0 as const : 1 as const };
+      const person: Person = { id: 'actor', name: '例', pool: '不占池', roles: [examples[required - 1]] };
+      assert.throws(() => requirePermission(identify(person, levels), action, action, { own }), {
+        status: 403, details: { required, have: required - 1, roles: person.roles },
+      });
+      assert.doesNotThrow(() => requirePermission(identify({ ...person, roles: [examples[required]] }, defaultRoleLevels), action, action, { own }));
     });
   }
 }

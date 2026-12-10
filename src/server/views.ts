@@ -1,13 +1,16 @@
 import { calculateCalendar, type CalendarConfig } from '../core/calendar.ts';
 import { calculateCapacity, pools } from '../core/capacity.ts';
+import { poolCapacity } from '../core/pool-capacity.ts';
 import { replay, type Snapshot } from '../data/replay.ts';
 import type { StoreProvider } from '../data/store.ts';
 import type { Clock } from './clock.ts';
 import { createFreezer } from './frozen.ts';
 
 export function buildView(state: Snapshot, config: CalendarConfig, today: string) {
-  const calendar = calculateCalendar(config, state.trainParams);
-  return { state, calendar, capacity: calculateCapacity(state, calendar, today), today };
+  const calendar = calculateCalendar(config, state.trainParams, state.pooled ? 100 : 1);
+  const pooled = state.pooled
+    ? poolCapacity(state, calendar, today) : undefined;
+  return { state, calendar, capacity: calculateCapacity(state, calendar, today), pooled, today };
 }
 
 export type View = ReturnType<typeof buildView>;
@@ -22,7 +25,8 @@ export function createViewReader(store: StoreProvider, config: CalendarConfig, c
 
   function includeFrozen(view: View, days: Awaited<ReturnType<typeof freezer>>): View {
     const currentMonth = view.today.slice(0, 7);
-    const history = new Map([...days].filter(([date]) => date < view.today));
+    const history = new Map([...days].flatMap(([date, row]) => date < view.today && !('persons' in row) ? [[date, row] as const] : []));
+    const pooledHistory = new Map([...days].flatMap(([date, row]) => date < view.today && 'persons' in row ? [[date, row] as const] : []));
     const months = new Map(view.capacity.months);
     for (const [date, row] of history) {
       const month = date.slice(0, 7);
@@ -35,7 +39,8 @@ export function createViewReader(store: StoreProvider, config: CalendarConfig, c
       }
       months.set(month, old);
     }
-    return { ...view, capacity: { ...view.capacity, months, daily: new Map([...history, ...view.capacity.daily]) } };
+    const pooled = view.pooled && { ...view.pooled, daily: new Map([...pooledHistory, ...view.pooled.daily]) };
+    return { ...view, capacity: { ...view.capacity, months, daily: new Map([...history, ...view.capacity.daily]) }, pooled };
   }
 
   async function read(asOf?: string): Promise<View> {

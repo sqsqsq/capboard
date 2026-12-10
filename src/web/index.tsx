@@ -1,7 +1,7 @@
 import { receiptMetric } from './receipt-metric.ts';
 import { calendarCaption, trialCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
-import type { Train } from '../core/calendar.ts';
+import { previousCivilDay, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
@@ -22,6 +22,7 @@ interface Env {
   drawer: (value: ComponentChildren) => void;
   choose: () => void;
   runWrite: (roles: readonly string[], action: (env: Env) => void) => void;
+  runLevel: (level: number, action: (env: Env) => void) => void;
 }
 
 const nav = [['home', '首页'], ['overview', '班次'], ['items', '需求'], ['people', '人力'],
@@ -168,17 +169,23 @@ function Status({ value }: { value: string }) {
 
 function Impact({ value, env }: { value: Data; env: Env }) {
   const trains = value.trains ?? [];
+  const pooled = 'newDelays' in value;
   const needNames = value.itemTrains?.length || value.newRisks?.length;
-  const items = useResource(needNames ? '/items' : undefined, env, true);
+  const items = useResource(needNames ? pooled ? '/board?types=需求,专项,穿刺' : '/items' : undefined, env, true);
   const names = new Map<string, string>((items.value?.items ?? []).map((item: Data) => [item.id, item.name]));
   const nameFor = (id: string) => names.get(id) ?? (items.error || items.value ? id : '正在读取事务名称…');
-  if (!trains.length && !value.itemTrains?.length && !value.newOverloads?.length && !value.newRisks?.length) return <p>没有影响</p>;
+  if (!trains.length && !value.itemTrains?.length && !value.newOverloads?.length && !value.newRisks?.length && !value.newDelays?.length) return <p>没有影响</p>;
   return <div>
-    {!!trains.length && <Table headings={['班次', '开发空余', '测试空余']} rows={trains.map((train: Data) =>
-      [train.train, train.devFree.join(' → '), train.testFree.join(' → ')])}/>}
+    {!!trains.length && (pooled ? <Table headings={['班次', 'SE 余量', '开发余量', '测试余量', '池的变化']} rows={trains.map((row: Data) =>
+      [row.train, peopleAmount(row.se.remaining), peopleAmount(row.dev.remaining), peopleAmount(row.test.remaining),
+        row.pools.filter((pool: Data) => pool.remaining[0] !== pool.remaining[1] || pool.people[0] !== pool.people[1])
+          .map((pool: Data) => `${pool.name ?? pool.pool} ${peopleAmount(pool.remaining)}`).join('；')])}/>
+      : <Table headings={['班次', '开发空余', '测试空余']} rows={trains.map((train: Data) =>
+        [train.train, train.devFree.join(' → '), train.testFree.join(' → ')])}/>)}
     {value.itemTrains?.map((item: Data) => <p key={item.item}>{nameFor(item.item)}：{display(item.from)} → {display(item.to)}</p>)}
     {value.newRisks?.map((item: string) => <p class="negative" key={item}>{nameFor(item)}：新增误车风险</p>)}
-    {value.newOverloads?.map((issue: Data, i: number) => <p class="negative" key={i}>{issue.person ?? `${issue.pool}池`} {range(issue.from, issue.to)} {issue.shortage ? `−${issue.shortage}` : issue.type}</p>)}
+    {value.newDelays?.map((item: string) => <p class="negative" key={item}>{nameFor(item)}预计延期</p>)}
+    {value.newOverloads?.map((issue: Data, i: number) => <p class="negative" key={i}>{issue.personName ?? issue.person ?? issue.poolName ?? issue.pool} {issue.date ? date(issue.date) : range(issue.from, issue.to)} {issue.shortage ? `超载 ${humanNumber(issue.shortage)} 人` : issue.type}{issue.cause && ` · ${issue.cause}`}</p>)}
   </div>;
 }
 
@@ -871,16 +878,20 @@ function Imports({ env, hasPeople }: { env: Env; hasPeople: boolean }) {
       e.preventDefault();
       if (busy || !result.canConfirm) return;
       const reason = str(record(e.currentTarget), 'reason');
-      if (hasPeople) env.runWrite(['版本经理', '管理员'], () => { void upload(file, 'confirm', reason); });
+      if (hasPeople) env.runLevel(4, () => { void upload(file, 'confirm', reason); });
       else void upload(file, 'confirm', reason);
     }}>
-      <div class="toolbar">{result.canConfirm && (!hasPeople || canWrite(env, ['版本经理', '管理员'])) && <>
+      <div class="toolbar">{result.canConfirm && (!hasPeople || canLevel(env, 4)) && <>
         <label>导入原因<input name="reason" required/></label><button class="primary" aria-busy={busy}>确认导入</button>
         </>}
         <button type="button" aria-busy={busy} onClick={() => { if (!busy) void upload(file, 'issues'); }}>下载问题清单</button>
       </div>
     </form>}
-  </Panel><Panel title="问题清单">
+  </Panel>{result.converted && <Panel title="转换结果"><p>新增 {result.converted.pools} 个池，转换 {result.converted.assignments} 条承接。</p>
+    {!!result.unclaimed?.length && <Table headings={['需求', '待认领承接', '人数']} rows={result.unclaimed.map((row: Data) => [row.item, row.assignment, row.people])}/>}
+    {!!result.overdue?.length && <><h3>超期清单</h3><Table headings={['需求', '超期承接', '当天仍占（人）']}
+      rows={result.overdue.map((row: Data) => [row.name, row.assignment, humanNumber(row.people)])}/></>}
+  </Panel>}<Panel title="问题清单">
     <Table headings={['级别', '表', '行', '列', '问题和改法']} rows={result.issues.map((problem: Data) =>
       [<span class={problem.level === '错误' ? 'negative' : ''}>{problem.level}</span>, problem.sheet, problem.row, problem.field, problem.message])}/>
   </Panel><Panel title="变化明细">
@@ -2021,12 +2032,17 @@ function Pool({ env, today, leave, initialMonth }: { env: Env; today?: string; l
 
 function Calendar({ env }: { env: Env }) {
   const data = useResource('/calendar', env);
+  const pools = useResource('/pools', env, true);
   if (!data.value) return <Loading error={data.error}/>;
   const value = data.value;
   const defaults = value.config.defaults;
-  const editable = ['版本经理', '开发经理', '测试经理'];
   const calendarDate = (day: string) => `${day.slice(0, 4)} 年 ${date(day)}`;
   const trainEdit = (active: Env, train: Train) => {
+    const shareFields = [['fullTestShares', '测试'], ['devFixShares', '开发']] as const;
+    const candidates = (category: string): Data[] => {
+      const eligible = value.shared?.find((row: Data) => row.train === train.train && row.category === category)?.totals;
+      return (pools.value?.pools ?? []).filter((pool: Data) => eligible && Object.hasOwn(eligible, pool.id));
+    };
     const initial = {
       releaseDate: 'release' in train ? train.release : undefined,
       crowdDays: train.params.crowdDays,
@@ -2046,26 +2062,43 @@ function Calendar({ env }: { env: Env }) {
         {!!value.blockers.length && <p class="alert error">{value.blockers.map((item: Data) => item.name).join('、')}
           承诺的是 {train.train}，请先改承诺。</p>}</>;
     }} fields={(form) => {
-      const changes = Object.entries(initial).flatMap(([key, previous]) => {
+      const changes: [string, unknown][] = Object.entries(initial).flatMap(([key, previous]): [string, unknown][] => {
         if (!form.has(key)) return [];
         const input = str(form, key);
         if (input === String(previous ?? '').trim()) return [];
         const next = input === '' ? null : ['releaseDate', 'depart', 'note'].includes(key) ? input : Number(input);
         return next === previous ? [] : [[key, next]];
       });
+      for (const [key, category] of shareFields) {
+        const current = value.shares?.[train.train]?.[key] ?? {};
+        const updated: Record<string, number> = {};
+        const available = candidates(category);
+        if (!available.length) continue;
+        for (const pool of available) {
+          const input = str(form, `${key}-${pool.id}`);
+          if (input !== '') updated[pool.id] = Number(input);
+        }
+        const previous = Object.fromEntries(available.flatMap((pool) => current[pool.id] == null ? [] : [[pool.id, current[pool.id] / 100]]));
+        if (JSON.stringify(updated) !== JSON.stringify(previous)) changes.push([key, updated]);
+      }
       if (!changes.length) throw new Error('没有改动');
       return { ...Object.fromEntries(changes), reason: str(form, 'reason') };
     }}>
-      {role(active, '版本经理') && <>
+      {active.actor?.level >= 4 && <>
         <label>发布日<input name="releaseDate" type="date" defaultValue={initial.releaseDate}/><small>这班计划上线的日期。</small></label>
         <label>众测天数<input name="crowdDays" type="number" min="1" defaultValue={initial.crowdDays}/><small>众测占用的工作日数。</small></label>
         <label>云侧提前天数<input name="cloudAheadDays" type="number" min="1" defaultValue={initial.cloudAheadDays}/><small>云侧相对端侧提前的工作日数。</small></label>
         <label>是否发车<select name="depart" defaultValue={initial.depart}><option>是</option><option>否</option></select></label>
         <label>备注<input name="note" defaultValue={initial.note}/><small>补充这班的发布安排。</small></label>
       </>}
-      {role(active, '测试经理') && <><label>全量测试天数<input name="fullTestDays" type="number" min="1" defaultValue={initial.fullTestDays}/><small>全量测试持续的工作日数。</small></label>
-        <label>全量测试总人天<input name="fullTestPersonDays" type="number" step="any" min="0" defaultValue={initial.fullTestPersonDays}/><small>本班全量测试用人的总量。</small></label></>}
-      {role(active, '开发经理') && <label>开发修问题总人天<input name="devFixPersonDays" type="number" step="any" min="0" defaultValue={initial.devFixPersonDays}/><small>本班留给开发修问题的总人天。</small></label>}
+      {active.actor?.level >= 3 && <><label>全量测试天数<input name="fullTestDays" type="number" min="1" defaultValue={initial.fullTestDays}/><small>全量测试持续的工作日数。</small></label>
+        <label>全量测试总人天<input name="fullTestPersonDays" type="number" step="0.01" min="0" defaultValue={initial.fullTestPersonDays}/><small>本班全量测试用人的总量。</small></label></>}
+      {active.actor?.level >= 3 && <label>开发修问题总人天<input name="devFixPersonDays" type="number" step="0.01" min="0" defaultValue={initial.devFixPersonDays}/><small>本班留给开发修问题的总人天。</small></label>}
+      {active.actor?.level >= 3 && shareFields.map(([key, category]) => candidates(category).map((pool) => {
+        const stored = value.shares?.[train.train]?.[key]?.[pool.id];
+        return <label key={`${key}-${pool.id}`}>{pool.name}分摊（人天）<input name={`${key}-${pool.id}`} type="number" min="0" step="0.01"
+          placeholder="自动分摊" defaultValue={stored == null ? '' : stored / 100}/></label>;
+      }))}
       <label>原因<input name="reason" required/></label>
     </EditForm></>);
   };
@@ -2076,10 +2109,17 @@ function Calendar({ env }: { env: Env }) {
         date(train.crowd), date(train.release), train.fullTestSeats, train.depart ? '发车' : '不发车'])}
       openRow={(index) => {
         const train = value.trains[index];
-        if (canWrite(env, editable)) env.runWrite(editable, (active) => trainEdit(active, train));
+        if (canLevel(env, 3)) env.runLevel(3, (active) => trainEdit(active, train));
         else env.drawer(<><h2>{train.train} 班</h2><p>{date(train.seal)}封版 · {date(train.release)}发布</p><p>{train.depart ? '发车' : '不发车'}</p></>);
       }}
-      muted={value.trains.map((train: Data) => !train.depart)}/></Panel></>;
+      muted={value.trains.map((train: Data) => !train.depart)}/></Panel>
+    {!!value.shared?.length && <Panel title="公共工作分摊"><Table headings={['班次', '类别', '填报总人天', '各池分摊', '实际扣减']} rows={value.shared
+      .filter((row: Data) => row.budget || row.charged).map((row: Data) => [row.train, row.category, humanNumber(row.budget / 100),
+        Object.entries(row.totals as Record<string, number>).filter(([, amount]) => amount).map(([id, amount]) =>
+          `${pools.value?.pools.find((pool: Data) => pool.id === id)?.name ?? id} ${humanNumber(amount / 100)}`).join('、'),
+        row.unallocated ? `${humanNumber(row.unallocated / 100)} 人天待分摊` : row.budget === row.charged ? humanNumber(row.charged / 100)
+          : `${humanNumber(row.charged / 100)} · 比填的总数${row.charged > row.budget ? '多' : '少'} ${humanNumber(Math.abs(row.charged - row.budget) / 100)} 人天`])}/></Panel>}
+  </>;
 }
 
 function Identity({ env, people: available, onSelected }: { env: Env; people?: Data[]; onSelected: (person: Data) => void }) {
@@ -2094,14 +2134,14 @@ function Identity({ env, people: available, onSelected }: { env: Env; people?: D
   const matches = people.filter((person) => [person.name, person.empNo]
     .some((value) => value?.toLowerCase().includes(query)));
   const selected = matches.find((person) => person.id === chosen) ?? matches[0];
-  return <><h2>选身份</h2><p>第一版不设密码，身份用于留痕；请选你自己。</p><form onSubmit={async (event) => {
+  return <><h2>选身份</h2><p>不设密码。身份用于留痕，请选你自己。</p><form onSubmit={async (event) => {
     event.preventDefault(); setError('');
     if (!selected) return;
     try { const value = await send('/session', { user: selected.id }); onSelected(value.user); }
     catch (error) { setError(errorString(error)); }
   }}><div class="toolbar"><label>搜索姓名或工号<input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)}/></label>
     {selected && <><label>人员<select value={selected.id} onChange={(event) => setChosen(event.currentTarget.value)}>{matches.map((person) =>
-      <option value={person.id} key={person.id}>{[person.name, person.empNo, person.pool, person.group, person.roles.join('、')].filter(Boolean).join(' · ')}</option>)}</select></label>
+      <option value={person.id} key={person.id}>{[person.name, person.empNo, person.poolName, person.roles.join('、'), `${person.level} 级`].filter(Boolean).join(' · ')}</option>)}</select></label>
       <button class="primary">确认身份</button></>}
     {!selected && <p>未找到人员</p>}</div></form>{error && <p class="alert error">{error}</p>}</>;
 }
@@ -2109,6 +2149,594 @@ function Identity({ env, people: available, onSelected }: { env: Env; people?: D
 function PageTabs({ current, tabs }: { current: string; tabs: [string, string, string][] }) {
   return <div class="page-tabs" aria-label="页面切换">{tabs.map(([id, label, href]) =>
     <a key={id} href={href} aria-current={id === current ? 'page' : undefined}>{label}</a>)}</div>;
+}
+
+function RoleLevelsPage({ env }: { env: Env }) {
+  const { value, error } = useResource('/role-levels', env);
+  const [failure, setFailure] = useState('');
+  const [saving, setSaving] = useState(false);
+  if (!value) return <Loading error={error}/>;
+  const editable = !env.asOf && env.actor?.level === 5;
+  const rows = Object.entries(value.roleLevels) as [string, number][];
+  return <Panel title="角色和等级"><form key={value.dataVersion} onSubmit={async (event) => {
+    event.preventDefault();
+    const data = record(event.currentTarget);
+    const roleLevels = Object.fromEntries(rows.map(([role]) => [role, number(data, role)]));
+    setSaving(true);
+    setFailure('');
+    try {
+      await send('/role-levels', { roleLevels, baseVersion: value.dataVersion, reason: str(data, 'reason') }, 'PUT');
+      env.refresh('已更新角色和等级');
+    } catch (error) { setFailure(errorString(error)); }
+    finally { setSaving(false); }
+  }}><table><thead><tr><th scope="col">工具角色</th><th scope="col">等级</th></tr></thead><tbody>
+    {rows.map(([role, level]) => <tr key={role}><th scope="row">{role}</th><td>{editable
+      ? <select name={role} aria-label={`${role}的等级`} defaultValue={level}>
+        {[0, 1, 2, 3, 4, 5].map((option) => <option key={option} value={option}>{option} 级</option>)}
+      </select> : `${level} 级`}</td></tr>)}
+  </tbody></table>{editable && <div class="toolbar"><label>原因<input name="reason" required/></label>
+    <button class="primary" disabled={saving}>保存</button></div>}
+  {failure && <p class="alert error" role="alert">{failure}</p>}</form></Panel>;
+}
+
+const humanNumber = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value);
+const peopleAmount = (values: (number | null)[]) => values.map(humanNumber).join(' → ');
+const canLevel = (env: Env, level: number) => !env.asOf && (!env.actor || env.actor.level >= level);
+const itemLinkV2 = (id: string) => `#items/${encodeURIComponent(id)}`;
+
+function LevelButton({ env, level, action, children, primary = false }: {
+  env: Env; level: number; action: (env: Env) => void; children: ComponentChildren; primary?: boolean;
+}) {
+  return canLevel(env, level) ? <button type="button" class={primary ? 'primary' : undefined} onClick={() => env.runLevel(level, action)}>{children}</button> : null;
+}
+
+function V2Promise({ item }: { item: Data }) {
+  if (!item.withTrain || item.committedTrain === '双月版本') return <span>{item.committedTrain ?? '不随火车发布'}</span>;
+  return <span class={item.delayed ? 'negative' : ''}>{[
+    item.delayed && '预计延期', item.committedTrain && `承诺 ${item.committedTrain}`, item.train && `预计${item.incomplete ? '至少' : ''} ${item.train}`,
+    item.incomplete && `依据不完整：还有 ${item.assigned[1] - item.assigned[0]} 条承接没分配`,
+  ].filter(Boolean).join(' · ')}</span>;
+}
+
+function V2CardForm({ env, item }: { env: Env; item?: Data }) {
+  return <><h2>{item ? '改需求卡' : '提需求'}</h2><EditForm env={env} path={item ? `/items/${item.id}` : '/items'} method={item ? 'PATCH' : 'POST'}
+    fields={(form) => ({ name: str(form, 'name'), type: str(form, 'type'), urgency: str(form, 'urgency'),
+      totalPersonDays: number(form, 'totalPersonDays'), urgencyReason: str(form, 'urgencyReason'), expectedRelease: str(form, 'expectedRelease'),
+      earliestStart: str(form, 'earliestStart'), dependencyReady: str(form, 'dependencyReady'), dependency: str(form, 'dependency'), note: str(form, 'note') })}
+    receipt={() => ({ text: item ? '已更新需求卡。' : '已提出需求。', href: '#items', destination: '查看需求看板' })} cancel>
+    <label>名称<input name="name" defaultValue={item?.name} required/></label>
+    <label>类型<select name="type" defaultValue={item?.type ?? '需求'}>{['需求', '专项', '穿刺'].map((type) => <option key={type}>{type}</option>)}</select></label>
+    <label>总工作量（人天）<input name="totalPersonDays" type="number" min="0.01" step="0.01" defaultValue={item?.totalPersonDays} required/></label>
+    <label>紧急程度<select name="urgency" defaultValue={item?.urgency ?? '普通'}>{['普通', '紧急', '固定日期', '技术改进'].map((type) => <option key={type}>{type}</option>)}</select></label>
+    <label>紧急或固定日期的理由<input name="urgencyReason" defaultValue={item?.urgencyReason}/></label>
+    <label>期望上线日<input name="expectedRelease" type="date" defaultValue={item?.expectedRelease}/></label>
+    <label>最早可开工<input name="earliestStart" type="date" defaultValue={item?.earliestStart}/></label>
+    <label>依赖就绪日期<input name="dependencyReady" type="date" defaultValue={item?.dependencyReady}/></label>
+    <label>依赖<input name="dependency" defaultValue={item?.dependency}/></label><label>备注<input name="note" defaultValue={item?.note}/></label>
+  </EditForm></>;
+}
+
+function V2Recommit({ env, item }: { env: Env; item: Data }) {
+  const calendar = useResource('/calendar', env, true);
+  const [withTrain, setWithTrain] = useState(!!item.withTrain);
+  return <><h2>改承诺</h2><p><V2Promise item={item}/></p><EditForm env={env} path={`/items/${item.id}/recommit`} preview cancel
+    fields={(form) => ({ withTrain, committedTrain: withTrain ? str(form, 'train') : null, reason: str(form, 'reason') })}
+    receipt={() => ({ text: '已改承诺。', href: itemLinkV2(item.id), destination: '查看需求' })}>
+    <label><input type="checkbox" checked={withTrain} onChange={(event) => setWithTrain(event.currentTarget.checked)}/>随火车发布</label>
+    {withTrain && <label>承诺班次<select name="train" defaultValue={item.committedTrain} required><option value="">选择班次</option>
+      {calendar.value?.trains.filter((train: Data) => train.depart && !train.problem).map((train: Data) => <option key={train.train}>{train.train}</option>)}
+    </select></label>}<label>原因<input name="reason"/></label>
+  </EditForm></>;
+}
+
+function V2Disposition({ env, item, action, label }: { env: Env; item: Data; action: string; label: string }) {
+  return <><h2>{label}</h2><p>{item.name}</p><EditForm env={env} path={`/items/${item.id}/${action}`} title={label} cancel
+    fields={(form) => ({ reason: str(form, 'reason') })} receipt={() => ({ text: `已${label}。`, href: itemLinkV2(item.id), destination: '查看需求' })}>
+    {(action === 'reject' || action === 'cancel') && <label>原因<input name="reason" required/></label>}
+  </EditForm></>;
+}
+
+const rowKey = (row: Data) => row.id ?? row.key;
+const phasePool = (phase: string) => phase === '设计' ? 'SE' : phase === '测试' ? '测试' : '开发';
+
+function V2AssignDrawer({ env, item, accept = false, legacy = false }: { env: Env; item: Data; accept?: boolean; legacy?: boolean }) {
+  const [rows, setRows] = useState<Data[]>(() => (item.assignments ?? []).map((row: Data) => ({ ...row, pool: row.poolId })));
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [dirty, setDirty] = useState<string[]>([]);
+  const [index, setIndex] = useState(1);
+  const [withTrain, setWithTrain] = useState(item.withTrain ?? true);
+  const [committedTrain, setCommittedTrain] = useState(legacy ? '双月版本' : item.committedTrain ?? '');
+  const [reason, setReason] = useState('');
+  const [preconditions, setConditions] = useState(item.preconditions ?? '');
+  const [result, setResult] = useState<Data>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pools = useResource('/pools', env, true);
+  const people = useResource('/people', env, true);
+  const calendar = useResource('/calendar', env, true);
+  const saved = useResource(env.actor ? '/trials/saved' : undefined, env, true);
+  const update = (key: string, fields: Data) => {
+    setRows((rows) => rows.map((row) => rowKey(row) === key ? { ...row, ...fields } : row));
+    setDirty((keys) => keys.includes(key) ? keys : [...keys, key]);
+    setResult(undefined);
+  };
+  const add = (phase: string) => {
+    const key = `new-${index}`;
+    setRows((rows) => [...rows, { key, phase, pct: 100, confirmed: false, span: '全程' }]);
+    setDirty((keys) => [...keys, key]);
+    setIndex(index + 1);
+  };
+  const remove = (row: Data) => {
+    setRows((values) => values.filter((value) => rowKey(value) !== rowKey(row)));
+    if (row.id) setRemoved((values) => [...values, row.id]);
+    setResult(undefined);
+  };
+  function payload(mode: string) {
+    const submitted = rows.filter((row) => !row.forecast?.finished && (!row.actualStart || !accept) && (accept || legacy || dirty.includes(rowKey(row))));
+    const chosen = mode === 'force' ? submitted.map((row) => ({ ...row, confirmed: true })) : submitted;
+    return { itemId: item.id, withTrain, committedTrain, preconditions, reason, remove: removed,
+      assignments: chosen.map(({ id, key, phase, pool, people, pct, personDays, side, confirmed, named, owner, predecessors,
+        follows, span, manualStart, remaining }: Data) => ({ id, key, phase, pool: pool ?? null, people: people ?? null, pct, personDays: personDays ?? null,
+        side, confirmed: mode === 'trial' || mode === 'saved' ? !!pool && !!people && (personDays > 0 || phase === '配合测试' && follows?.length > 0) : confirmed,
+        named: named ?? [], owner: owner ?? null, predecessors, follows, span, manualStart: manualStart ?? null, remaining })) };
+  }
+  async function execute(mode: 'trial' | 'saved' | 'write' | 'force' | 'preview', active = env, form?: FormData) {
+    setBusy(true); setError('');
+    try {
+      const body = payload(mode);
+      if (mode === 'trial' || mode === 'saved') {
+        setResult(await send(mode === 'trial' ? '/trials' : '/trials/saved', { ...body, baseVersion: active.version, variants: true }));
+        if (mode === 'saved') active.refresh('已保存试算');
+      } else {
+        const core = legacy ? '/items' : `/items/${item.id}/${accept ? 'accept' : 'assignments'}`;
+        const path = `${core}${mode === 'force' ? '/force' : mode === 'preview' ? '?preview=true' : ''}`;
+        const fields = legacy && form ? { legacy: true, name: str(form, 'name'), type: str(form, 'type'),
+          totalPersonDays: number(form, 'totalPersonDays'), earliestStart: str(form, 'earliestStart') } : {};
+        const response = await send(path, { ...body, ...fields, baseVersion: active.version });
+        if (mode === 'preview') setResult(response);
+        else active.refresh({ text: legacy ? '已录入老工作。' : accept ? '已接纳。' : mode === 'force' ? '已硬派。' : '已更新分配。',
+          href: itemLinkV2(response.item.id), destination: '查看需求' }, response.impact);
+      }
+    } catch (error) { setError(errorString(error)); }
+    finally { setBusy(false); }
+  }
+  const trial = result?.result ?? result?.trial;
+  const selected = item.id && !legacy;
+  return <><h2>{legacy ? '录老工作' : accept ? '接纳' : '分配'}{selected && ` · ${item.name}`}</h2>
+    {selected && <p><V2Promise item={item}/></p>}
+    <form onSubmit={(event) => { event.preventDefault(); const data = record(event.currentTarget); env.runLevel(legacy ? 4 : 3, (active) => void execute('write', active, data)); }}>
+      {legacy && <div class="form-grid"><label>名称<input name="name" required/></label><label>类型<select name="type"><option>需求</option><option>专项</option><option>穿刺</option></select></label>
+        <label>总工作量（人天）<input type="number" min="0.01" step="0.01" name="totalPersonDays" required/></label><label>最早可开工<input type="date" name="earliestStart"/></label></div>}
+      <div class="toolbar">{['设计', '开发', '测试', '配合测试'].map((phase) => <button key={phase} type="button" onClick={() => add(phase)}>加{phase}</button>)}</div>
+      {rows.map((row) => {
+        const key = rowKey(row);
+        const locked = row.forecast?.finished || row.actualStart;
+        const options = (pools.value?.pools ?? []).filter((pool: Data) => pool.category === phasePool(row.phase));
+        const selectedPool = options.find((pool: Data) => pool.id === row.pool);
+        const members = (people.value?.people ?? []).filter((person: Data) => person.poolId === row.pool);
+        const linked = rows.filter((line) => rowKey(line) !== key && (row.phase === '配合测试' ? line.phase === '测试' : line.phase !== '配合测试'));
+        if (row.actualStart && !row.forecast?.finished && !accept) return <fieldset class="v2-assignment-form" key={key}><legend>{row.phase} · {row.id} · 已开始</legend>
+          <div class="form-grid"><label>人数<input type="number" min="1" value={row.people} onInput={(event) => update(key, { people: event.currentTarget.valueAsNumber })}/></label>
+            <label>占用比例（%）<input type="number" min="10" max="100" step="10" value={row.pct} onInput={(event) => update(key, { pct: event.currentTarget.valueAsNumber })}/></label>
+            <label>剩余天数<input type="number" min="0" step="1" value={row.remaining ?? ''} onInput={(event) => update(key, { remaining: event.currentTarget.valueAsNumber })}/></label>
+            <label>负责人<select value={row.owner ?? ''} onChange={(event) => update(key, { owner: event.currentTarget.value || null })}>
+              <option value="">池的组长</option>{(row.named?.length ? members.filter((person: Data) => row.named.includes(person.id)) : members)
+                .map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label></div>
+        </fieldset>;
+        return <fieldset class="v2-assignment-form" key={key} disabled={locked}><legend>{row.phase}{row.id ? ` · ${row.id}` : ''}{locked && ' · 已开始或完成'}</legend>
+          <div class="form-grid"><label>所在池<select value={row.pool ?? ''} onChange={(event) => {
+            const pool = options.find((entry: Data) => entry.id === event.currentTarget.value);
+            update(key, { pool: pool?.id, side: pool?.side, named: [], owner: null });
+          }}><option value="">待定</option>{options.map((pool: Data) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+          {selectedPool?.pending && <p>待选池：{selectedPool.name}</p>}
+          <label>人数<input type="number" min="1" value={row.people ?? ''} onInput={(event) => update(key, { people: event.currentTarget.valueAsNumber || null })}/></label>
+          <label>占用比例<select value={row.pct} onChange={(event) => update(key, { pct: Number(event.currentTarget.value) })}>
+            {Array.from({ length: 10 }, (_, i) => (i + 1) * 10).map((pct) => <option key={pct} value={pct}>{pct}%</option>)}
+          </select></label>
+          {row.phase !== '配合测试' && <label>人天<input type="number" min="0.01" step="0.01" value={row.personDays ?? ''} onInput={(event) => update(key, { personDays: event.currentTarget.valueAsNumber || null })}/></label>}
+          {row.phase !== '配合测试' && <label>截止侧<select value={row.side ?? selectedPool?.side ?? '端侧'} onChange={(event) => update(key, { side: event.currentTarget.value })}>
+            <option>端侧</option><option>云侧</option><option>不限</option></select></label>}
+          {selectedPool?.source === '按成员' && <label>指定的人<select multiple value={row.named ?? []} onChange={(event) =>
+            update(key, { named: Array.from(event.currentTarget.selectedOptions, ({ value }) => value) })}>
+            {members.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
+          <label>负责人<select value={row.owner ?? ''} onChange={(event) => update(key, { owner: event.currentTarget.value || null })}>
+            <option value="">池的组长</option>{(row.named?.length ? members.filter((person: Data) => row.named.includes(person.id)) : members)
+              .map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+          {row.phase !== '配合测试' && <label>手工计划开始日<input type="date" value={row.manualStart ?? ''} onInput={(event) => update(key, { manualStart: event.currentTarget.value || null })}/></label>}
+          <label>{row.phase === '配合测试' ? '跟的测试' : '前置承接'}<select multiple value={(row.phase === '配合测试' ? row.follows : row.predecessors) ?? []}
+            onChange={(event) => update(key, { [row.phase === '配合测试' ? 'follows' : 'predecessors']: Array.from(event.currentTarget.selectedOptions, ({ value }) => value) })}>
+            {linked.map((line) => <option key={rowKey(line)} value={rowKey(line)}>{line.phase} · {line.id ?? line.key}</option>)}</select></label>
+          {row.phase === '配合测试' && <label>前几个工作日（空着为全程）<input type="number" min="1" value={row.span === '全程' ? '' : row.span} onInput={(event) => update(key, { span: event.currentTarget.valueAsNumber || '全程' })}/></label>}
+          <label><input type="checkbox" checked={row.confirmed} onChange={(event) => update(key, { confirmed: event.currentTarget.checked })}/>确认承接</label></div>
+          {!locked && <button type="button" onClick={() => remove(row)}>删这行</button>}</fieldset>;
+      })}
+      {(accept || legacy) && <div class="form-grid"><label><input type="checkbox" checked={withTrain} onChange={(event) => setWithTrain(event.currentTarget.checked)}/>随火车发布</label>
+        {withTrain && <label>承诺班次<select value={committedTrain} onChange={(event) => setCommittedTrain(event.currentTarget.value)}>
+          <option value="">选择班次</option>{legacy && <option>双月版本</option>}
+          {calendar.value?.trains.filter((train: Data) => train.depart && !train.problem).map((train: Data) => <option key={train.train}>{train.train}</option>)}
+        </select></label>}{accept && <label>前提条件<input value={preconditions} onInput={(event) => setConditions(event.currentTarget.value)}/></label>}</div>}
+      <label>原因<input value={reason} onInput={(event) => setReason(event.currentTarget.value)}/></label>
+      <div class="toolbar drawer-footer"><button type="button" disabled={busy || legacy} onClick={() => void execute('trial')}>试算</button>
+        {!legacy && <LevelButton env={env} level={1} action={(active) => void execute('saved', active)}>保存试算</LevelButton>}
+        {!accept && !legacy && item.decision === '已接纳' && <LevelButton env={env} level={3} action={(active) => void execute('preview', active)}>预览分配</LevelButton>}
+        {canLevel(env, legacy ? 4 : 3) && <button class="primary" disabled={busy}>{legacy ? '录入' : accept ? '接纳并承诺' : '确认'}</button>}
+        {!accept && !legacy && item.decision === '已接纳' && <LevelButton env={env} level={3} action={(active) => void execute('force', active)}>仍然安排（会超载）</LevelButton>}
+      </div>
+    </form>
+    {error && <p class="alert error" role="alert">{error}</p>}
+    {trial && <Panel title="试算结果"><p class={trial.feasible ? '' : 'negative'}>{trial.feasible ? trial.finish ? `${date(trial.finish)}完成${trial.train ? ` · 预计 ${trial.train}` : ''}` : trial.waitingPool?.length ? '待选池' : '没填承接'
+      : (trial.problems ?? []).map((entry: Data) => entry.message).join('；')}{trial.train > item.committedTrain && ' · 预计延期'}</p>
+      {trial.latestStart && <p>最晚开工 {date(trial.latestStart)} · 离封版 {trial.margin} 个工作日</p>}
+      {trial.waitingPool?.map((row: Data) => <p key={row.key}>{row.key} · 待选池：{row.name}</p>)}
+      <Table headings={['承接', '计划日期', '候选人']} rows={trial.assignments.map((row: Data) => [row.key ?? row.id, range(row.from, row.to), row.candidates.join('、')])}/>
+      {!!result?.variants?.length && <Table headings={['如果', '完成', '预计班次']} rows={result.variants.map((row: Data) => [row.label, date(row.finish), display(row.train)])}/>}
+      {trial.reasons?.map((line: string) => <p key={line}>{line}</p>)}</Panel>}
+    {(result?.ifAccepted || result?.impact) && <Impact env={env} value={result.ifAccepted ?? result.impact}/>}
+    {saved.value?.trials.filter((trial: Data) => trial.owner === env.actor?.id && trial.input?.itemId === item.id).map((trial: Data) =>
+      <LevelButton key={trial.trialId} env={env} level={1} action={async (active) => {
+        try { await send(`/trials/saved/${trial.trialId}`, { baseVersion: active.version, reason: reason || '撤销本次试算' }, 'DELETE'); active.refresh('已撤销试算'); }
+        catch (error) { setError(errorString(error)); }
+      }}>撤销试算 {trial.trialId}</LevelButton>)}
+  </>;
+}
+
+function V2AssignmentActions({ env, row, item }: { env: Env; row: Data; item: Data }) {
+  if (!row.confirmed || row.cancelledOn || item.status === '已取消') return null;
+  const level = env.actor?.id === row.owner || !env.actor ? 2 : 3;
+  function open(active: Env, action: string, label: string) {
+    active.drawer(<><h2>{label}</h2><p>{item.name ?? row.itemName} · {row.phase}</p><EditForm env={active}
+      path={`/assignments/${row.id}/${action}`} cancel preview title={label} fields={(form) => {
+        const formData: Data = Object.fromEntries(form);
+        for (const field of ['actualPersonDays', 'remaining']) if (formData[field] !== undefined) {
+          if (formData[field] === '') delete formData[field]; else formData[field] = number(form, field);
+        }
+        return formData;
+      }} receipt={() => ({ text: `已${label}。`, href: itemLinkV2(row.itemId), destination: '查看需求' })}>
+      {(action === 'start' || action === 'finish' && !row.actualStart) && <label>实际开始日<input name="actualStart" type="date" defaultValue={active.today} max={active.today} required/></label>}
+      {action === 'finish' && <label>实际完成日<input name="actualFinish" type="date" defaultValue={active.today} max={active.today} required/></label>}
+      {(action === 'finish' || action === 'actual') && <label>实际人天<input name="actualPersonDays" type="number" min="0" step="0.01" required={action === 'actual'} placeholder={row.personDays == null ? '' : String(row.personDays)}/></label>}
+      {action === 'finish' && row.phase === '测试' && <label>验收报告编号<input name="reportNo" required/></label>}
+      {action === 'remaining' && <><label>剩余天数<input name="remaining" type="number" min="0" step="1" defaultValue={row.remaining} required/></label>
+        <label>更新日期<input name="remainingAsOf" type="date" defaultValue={active.today} max={active.today} required/></label><label>原因<input name="reason"/></label></>}
+    </EditForm></>);
+  }
+  const click = (action: string, label: string) => <LevelButton env={env} level={level} action={(active) => open(active, action, label)}>{label}</LevelButton>;
+  if (row.forecast?.finished) return row.phase === '配合测试' && row.actualPersonDays == null ? click('actual', '补确认实际人天') : null;
+  return <div class="toolbar">{!row.actualStart && row.phase !== '配合测试' && click('start', '开始')}
+    {click('finish', '完成')}{row.actualStart && row.phase !== '配合测试' && click('remaining', '改剩余天数')}</div>;
+}
+
+function V2ItemActions({ env, item }: { env: Env; item: Data }) {
+  if (env.asOf) return null;
+  const isOwn = env.actor?.name === item.proposer || env.actor?.id === item.proposer || !env.actor;
+  const readOnly = ['已完成', '已取消', '已发布', '待发布'].includes(item.status);
+  const action = (type: string, text: string, level = 3) => <LevelButton env={env} level={level}
+    action={(active) => active.drawer(<V2Disposition env={active} item={item} action={type} label={text}/>)}>{text}</LevelButton>;
+  return <div class="toolbar">{!readOnly && <LevelButton env={env} level={isOwn ? 1 : 4} action={(active) => active.drawer(<V2CardForm env={active} item={item}/>)}>改需求卡</LevelButton>}
+    {item.decision === '待接纳' && <><button type="button" onClick={() => env.drawer(<V2AssignDrawer env={env} item={item} accept/>)}>接纳</button>
+      {action('reject', '退回')}{action('track', '仅跟踪')}</>}
+    {item.decision === '退回' && action('resubmit', '重新提', isOwn ? 1 : 4)}
+    {item.status === '跟踪中' && action('close', '关闭跟踪')}
+    {!readOnly && ['待接纳', '已接纳'].includes(item.decision) && <button type="button" onClick={() => env.drawer(<V2AssignDrawer env={env} item={item}/>)}>分配</button>}
+    {item.decision === '已接纳' && !readOnly && <LevelButton env={env} level={3} action={(active) => active.drawer(<V2Recommit env={active} item={item}/>)}>改承诺</LevelButton>}
+    {!readOnly && action('cancel', '取消需求')}</div>;
+}
+
+function V2Board({ env, initial }: { env: Env; initial: string }) {
+  const [types, setTypes] = useState('需求');
+  const [pool, setPool] = useState('');
+  const [owner, setOwner] = useState('');
+  const [train, setTrain] = useState(new URLSearchParams(initial).get('train') ?? '');
+  const [marked, setMarked] = useState('');
+  const [ended, setEnded] = useState(false);
+  const data = useResource(`/board?${new URLSearchParams({ types, pool, owner, train, marked })}`, env);
+  const pools = useResource('/pools', env);
+  const people = useResource('/people', env);
+  function card(item: Data) {
+    return <article class="v2-card" key={item.id}><a href={itemLinkV2(item.id)}><strong>{item.name}</strong></a>
+      <p>{[item.status, ...(item.marks ?? [])].join(' · ')}</p>
+      {!!item.assigned?.[1] && <small>已分配 {item.assigned.join('/')} 组</small>}<p><V2Promise item={item}/></p>
+      {!env.asOf && item.decision === '已接纳' && !['已完成', '已取消', '已发布', '待发布'].includes(item.status)
+        && <button type="button" onClick={() => env.drawer(<V2AssignDrawer env={env} item={item}/>)}>分配</button>}
+      {!env.asOf && item.decision === '待接纳' && <button type="button" onClick={() => env.drawer(<V2AssignDrawer env={env} item={item} accept/>)}>接纳</button>}</article>;
+  }
+  return <><h1>需求看板</h1><div class="toolbar"><LevelButton env={env} level={1} primary action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton>
+    <LevelButton env={env} level={4} action={(active) => active.drawer(<V2AssignDrawer env={active} item={{}} legacy/>)}>录老工作</LevelButton>
+    <label>类型<select value={types} onChange={(event) => setTypes(event.currentTarget.value)}>
+      <option>需求</option><option>专项</option><option>穿刺</option><option value="需求,专项,穿刺">全部</option></select></label>
+    <label>所在池<select value={pool} onChange={(event) => setPool(event.currentTarget.value)}><option value="">全部</option>
+      {pools.value?.pools.map((row: Data) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+    <label>负责人<select value={owner} onChange={(event) => setOwner(event.currentTarget.value)}><option value="">全部</option>
+      {people.value?.people.map((row: Data) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+    <label>班次<input value={train} onInput={(event) => setTrain(event.currentTarget.value)}/></label>
+    <label>标记<select value={marked} onChange={(event) => setMarked(event.currentTarget.value)}><option value="">全部</option><option>预计延期</option><option>超期</option><option>待分配</option></select></label>
+    <label><input type="checkbox" checked={ended} onChange={(event) => setEnded(event.currentTarget.checked)}/>看已结束的</label></div>
+    {!data.value ? <Loading error={data.error}/> : <>
+      <div class="v2-board">{data.value.columns.map((col: Data) => <section key={col.name} class="v2-column"><h2>{col.name}</h2>{col.items.map(card)}</section>)}</div>
+      {!!data.value.tracking.length && <Panel title="跟踪中"><div class="v2-cards">{data.value.tracking.map(card)}</div></Panel>}
+      {ended && <Panel title="已结束"><div class="v2-cards">{data.value.ended.map(card)}</div></Panel>}
+    </>}</>;
+}
+
+function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: boolean }) {
+  const data = useResource(`/items/${encodeURIComponent(id)}`, env);
+  const [opened, setOpened] = useState(false);
+  const item = data.value?.item;
+  useEffect(() => {
+    if (openTrial && item && !opened && !env.asOf) { env.drawer(<V2AssignDrawer env={env} item={item}/>); setOpened(true); }
+  }, [item, openTrial, opened]);
+  if (!item) return <Loading error={data.error}/>;
+  return <><a href="#items">返回需求看板</a><h1>{item.name}</h1><p>{[item.id, item.status, ...item.marks].join(' · ')}</p><p><V2Promise item={item}/></p>
+    <p>提出人 {item.proposer} · 总工作量 {humanNumber(item.totalPersonDays)} 人天{item.firstCommit && ` · 首次承诺 ${item.firstCommit.train}${item.fromImport ? '（从导入起算）' : ''}`}</p>
+    {item.dependency && <p>依赖 {item.dependency} {date(item.dependencyReady)}</p>}{item.preconditions && <p>承诺的前提 {item.preconditions}</p>}
+    <V2ItemActions env={env} item={item}/><Panel title="承接"><Table headings={['阶段', '所在池', '负责人', '安排', '首次计划', '当前预计', '实际', '操作']}
+      rows={item.assignments.map((row: Data) => [row.phase, row.poolName ?? '待定', row.ownerName ?? '—',
+        `${row.confirmed ? `${row.people} 人 × ${row.pct}%` : '意向'}${row.forced ? ' · 硬派' : ''}`,
+        range(row.planned?.from, row.planned?.to), <>{range(row.forecast?.from, row.forecast?.to)}{row.forecast?.late && ' · 晚开工'}{row.forecast?.overdue && ' · 超期'}
+          {row.forecast?.pendingPredecessors?.length > 0 && <small>前置还是意向，日期没算它</small>}</>,
+        <>{range(row.actualStart, row.actualFinish ?? row.forecast?.finishedOn)}{row.actualPersonDays == null ? '' : ` · ${humanNumber(row.actualPersonDays)} 人天`}
+          {row.reportNo && ` · ${row.reportNo}`}</>, <V2AssignmentActions env={env} row={row} item={item}/>])}/></Panel>
+    <Panel title="历史"><Table headings={['日期', '经手人', '记录', '原因']} rows={data.value?.history.slice().reverse().map((entry: Data) =>
+      [time(entry.at), entry.byName, entry.kind === 'item.recommit' ? `改承诺 ${entry.payload.committedTrain?.join(' → ') ?? ''}`
+        : ({ 'item.create': '提出或导入', 'item.accept': '接纳', 'assign.save': '分配', 'assign.force': '硬派', 'assign.start': '开始',
+          'assign.finish': '完成', 'assign.remaining': '更新剩余天数' } as Data)[entry.kind] ?? entry.kind,
+        display(entry.reason)]) ?? []}/></Panel></>;
+}
+
+function V2Mine({ env }: { env: Env }) {
+  const data = useResource(env.actor ? '/me/assignments' : undefined, env);
+  if (!env.actor) return <Panel title="我的承接"><button type="button" onClick={env.choose}>选身份</button></Panel>;
+  return <Panel title="我的承接">{!data.value ? <Loading error={data.error}/> : <Table headings={['需求', '承接', '预计', '标记', '操作']}
+    rows={data.value.assignments.map((row: Data) => [<a href={itemLinkV2(row.itemId)}>{row.itemName}</a>, `${row.phase} · ${row.poolName ?? '待定'}`,
+      range(row.forecast?.from, row.forecast?.to), row.forecast?.finished ? '已完成' : row.forecast?.overdue ? '超期' : row.forecast?.late ? '晚开工' : row.actualStart ? '进行中' : '未开始',
+      <V2AssignmentActions env={env} row={row} item={{ name: row.itemName }}/>])}/>}</Panel>;
+}
+
+function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
+  const people = useResource('/people', env, true);
+  const [source, setSource] = useState(pool?.source ?? '按成员');
+  return <><h2>{pool ? '改池' : '建池'}</h2><EditForm env={env} path={pool ? `/pools/${pool.id}` : '/pools'} method={pool ? 'PATCH' : 'POST'} preview cancel
+    fields={(form) => ({ name: str(form, 'name'), category: str(form, 'category'), side: str(form, 'side'), source,
+      leader: str(form, 'leader') || null, reason: str(form, 'reason'), tiers: source === '按人数' ? str(form, 'tiers').split(/[,，]/).map((entry) => {
+        const [people, pct] = entry.split(/[×x*]/).map((part) => Number(part.trim().replace('%', '')));
+        return { people, pct };
+      }) : undefined })} previewDetails={(result) => <p>每天产能 {peopleAmount(result.capacityChange)} 人</p>}
+    receipt={() => ({ text: '已保存人力池。', href: '#settings/pools', destination: '查看池管理' })}>
+    <label>名称<input name="name" defaultValue={pool?.name} required/></label>
+    <label>类别<select name="category" defaultValue={pool?.category ?? '开发'}><option>SE</option><option>开发</option><option>测试</option></select></label>
+    <label>端侧或云侧<select name="side" defaultValue={pool?.side}><option>端侧</option><option>云侧</option></select></label>
+    <label>组长<select name="leader" defaultValue={pool?.leader ?? ''}><option value="">未设</option>
+      {people.value?.people.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+    <label>产能来源<select value={source} onChange={(event) => setSource(event.currentTarget.value)}><option>按成员</option><option>按人数</option></select></label>
+    {source === '按人数' && <label>人数档（如 2×50%，1×100%）<input name="tiers" required
+      defaultValue={pool?.tiers?.map((tier: Data) => `${tier.people}×${tier.pct}%`).join('，')}/></label>}
+    <label>原因<input name="reason"/></label></EditForm></>;
+}
+
+function V2PoolSettings({ env }: { env: Env }) {
+  const info = useResource('/pools', env);
+  if (!info.value) return <Loading error={info.error}/>;
+  return <Panel title="池管理"><LevelButton env={env} level={3} primary action={(active) => active.drawer(<V2PoolEditor env={active}/>)}>建池</LevelButton>
+    <Table headings={['人力池', '类别', '端侧或云侧', '组长', '产能来源', '每天产能', '在池人数', '操作']}
+      rows={info.value.pools.map((pool: Data) => [<a href={`#people/roster?pool=${pool.id}`}>{pool.name}</a>, pool.category, pool.side,
+        pool.leaderName ?? '—', pool.pending ? '待确认 · 产能 0' : pool.source,
+        pool.source === '按人数' ? `${pool.tiers.map((tier: Data) => `${tier.people} 人 × ${tier.pct}%`).join('、')}，合计 ${humanNumber(pool.capacity)} 人`
+          : `${pool.memberCount} 人，合计 ${humanNumber(pool.capacity)} 人`, pool.memberCount,
+        <div class="toolbar">{pool.pending && <button type="button" onClick={() => env.drawer(<><h2>待认领承接</h2>{pool.unclaimed.map((row: Data) =>
+          <p key={row.id}><a href={itemLinkV2(row.itemId)}>{row.id}</a> · {row.people} 人</p>)}</>)}>{pool.unclaimedCount} 条待认领</button>}
+          {!pool.pending && <LevelButton env={env} level={3} action={(active) => active.drawer(<V2PoolEditor env={active} pool={pool}/>)}>改池</LevelButton>}</div>])}/></Panel>;
+}
+
+function V2RosterEditor({ env, target, row, pools, people }: { env: Env; target: 'people' | 'leaves' | 'parallel'; row?: Data; pools: Data[]; people: Data[] }) {
+  const [personMode, setPersonMode] = useState(!!row?.personId);
+  const [deleting, setDeleting] = useState(false);
+  const title = target === 'people' ? '人员' : target === 'leaves' ? '请假和借调' : '并行任务';
+  const path = `/pool/${target}${row ? `/${encodeURIComponent(row.id)}` : ''}`;
+  const editRoles = env.actor?.level === 5;
+  const field = (form: FormData) => {
+    const reason = str(form, 'reason');
+    if (deleting) return { reason };
+    if (target === 'people') return { name: str(form, 'name'), empNo: str(form, 'empNo'), poolId: str(form, 'poolId') || null,
+      pct: number(form, 'pct'), joinDate: str(form, 'joinDate') || null, leaveDate: str(form, 'leaveDate') || null,
+      ...(editRoles && str(form, 'roles') ? { roles: str(form, 'roles').split('、').map((role) => role.trim()).filter(Boolean) } : {}), reason };
+    const base = { from: str(form, 'from'), to: str(form, 'to'), note: str(form, 'note'), reason };
+    if (target === 'leaves') return { ...base, person: str(form, 'person') };
+    return { ...base, type: str(form, 'type'), name: str(form, 'name'), ...(personMode
+      ? { personId: str(form, 'personId'), poolId: null, pct: number(form, 'pct') }
+      : { poolId: str(form, 'poolId'), personId: null, personDays: number(form, 'personDays') }) };
+  };
+  return <><h2>{deleting ? '删除' : row ? '修改' : '新增'}{title}</h2>
+    {row && target !== 'people' && row.from > (env.today ?? '') && !deleting && <button type="button" onClick={() => setDeleting(true)}>删除</button>}
+    <EditForm env={env} path={path} method={deleting ? 'DELETE' : row ? 'PATCH' : 'POST'} preview cancel fields={field}
+      receipt={() => ({ text: `已${deleting ? '删除' : '保存'}${title}。`, href: '#people/roster', destination: '查看名单和请假' })}>
+      {!deleting && (target === 'people' ? <>
+        <label>姓名<input name="name" defaultValue={row?.name} required/></label><label>工号<input name="empNo" defaultValue={row?.empNo}/></label>
+        <label>所在池<select name="poolId" defaultValue={row?.poolId ?? ''}><option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+        <label>可投入比例（%）<input type="number" name="pct" min="10" max="100" step="10" defaultValue={row?.pct ?? 100} required/></label>
+        <label>入池日<input name="joinDate" type="date" defaultValue={row?.joinDate}/></label><label>离池日<input name="leaveDate" type="date" defaultValue={row?.leaveDate}/></label>
+        {editRoles && <label>工具角色（多项用、隔开）<input name="roles" defaultValue={row?.roles.join('、')}/></label>}
+      </> : <>
+        {target === 'leaves' ? <label>人员<select name="person" defaultValue={row?.person} required><option value="">选择人员</option>
+          {people.filter((person) => person.poolId).map((person) => <option key={person.id}>{person.name}</option>)}</select></label> : <>
+          <label>类型<select name="type" defaultValue={row?.type}>{['问题处理', '公共事务', '专项', '穿刺', '缓冲'].filter((type) => type !== '缓冲' || env.actor?.level >= 4).map((type) => <option key={type}>{type}</option>)}</select></label>
+          <label>名称<input name="name" defaultValue={row?.name}/></label><label>挂到<select value={personMode ? 'person' : 'pool'} onChange={(event) => setPersonMode(event.currentTarget.value === 'person')}><option value="pool">池</option><option value="person">人</option></select></label>
+          {personMode ? <><label>人员<select name="personId" defaultValue={row?.personId} required><option value="">选择人员</option>{people.filter((person) => person.poolId).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+            <label>比例（%）<input name="pct" type="number" min="10" max="100" step="10" defaultValue={row?.pct ?? 100}/></label></>
+            : <><label>池<select name="poolId" defaultValue={row?.poolId} required><option value="">选择池</option>{pools.map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+              <label>总人天<input name="personDays" type="number" min="0.01" step="0.01" defaultValue={row?.personDays} required/></label></>}
+        </>}
+        <label>开始<input name="from" type="date" defaultValue={row?.from ?? env.today} required/></label><label>结束<input name="to" type="date" defaultValue={row?.to ?? env.today} required/></label>
+        <label>说明<input name="note" defaultValue={row?.note}/></label>
+      </>)}<label>原因<input name="reason" required={deleting}/></label>
+    </EditForm></>;
+}
+
+function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null }) {
+  const [month, setMonth] = useState(env.today?.slice(0, 7) ?? '');
+  const data = useResource(`/pool${month ? `?month=${month}` : ''}`, env);
+  const pools = useResource('/pools', env);
+  const start = month === env.today?.slice(0, 7) ? env.today : `${month}-01`;
+  const after = month.endsWith('-12') ? `${Number(month.slice(0, 4)) + 1}-01-01`
+    : `${month.slice(0, 4)}-${String(Number(month.slice(5, 7)) + 1).padStart(2, '0')}-01`;
+  const days = useResource(month ? `/capacity?from=${start}&to=${previousCivilDay(after)}` : undefined, env);
+  if (!data.value || !pools.value) return <Loading error={data.error || pools.error}/>;
+  const allPools: Data[] = pools.value.pools;
+  const people: Data[] = data.value.people;
+  const poolName = (id: string) => allPools.find((pool) => pool.id === id)?.name ?? '';
+  const open = (active: Env, target: 'people' | 'leaves' | 'parallel', row?: Data) => active.drawer(
+    <V2RosterEditor env={active} target={target} row={row} pools={allPools} people={people}/>);
+  const rowLink = (text: string, target: 'people' | 'leaves' | 'parallel', row: Data, level = 3) => canLevel(env, level)
+    ? <button class="link" type="button" onClick={() => env.runLevel(level, (active) => open(active, target, row))}>{text}</button> : text;
+  const totals = (poolId: string) => (days.value?.days ?? []).reduce((sum: number[], day: Data) => {
+    const row = day.pools[poolId];
+    return row ? [sum[0] + Math.round(row.capacity * 100), sum[1] + Math.round(row.occupied * 100)] : sum;
+  }, [0, 0]);
+  return <><Panel title="名单"><LevelButton env={env} level={3} action={(active) => open(active, 'people')}>加人</LevelButton>
+    <Table headings={['姓名', '工号', '所在池', '可投入比例', '入池日', '离池日', '工具角色']}
+      rows={people.filter((person) => !initialPool || person.poolId === initialPool).map((row) => [rowLink(row.name, 'people', row),
+        display(row.empNo), poolName(row.poolId), `${row.pct ?? 100}%`, date(row.joinDate), date(row.leaveDate), row.roles.join('、')])}/></Panel>
+    <Panel title="请假和借调"><LevelButton env={env} level={3} action={(active) => open(active, 'leaves')}>加请假借调</LevelButton>
+      <Table headings={['人员', '起止', '说明', '标记']} rows={data.value.leaves.map((row: Data) => [rowLink(row.person, 'leaves', row), range(row.from, row.to),
+        display(row.note), row.overloaded ? '超载' : ''])}/></Panel>
+    <Panel title="并行任务"><LevelButton env={env} level={3} action={(active) => open(active, 'parallel')}>加并行任务</LevelButton>
+      <Table headings={['任务', '人或池', '起止', '占用']} rows={data.value.parallel.map((row: Data) => [rowLink(row.name ?? row.type, 'parallel', row, row.type === '缓冲' ? 4 : 3),
+        row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId), range(row.from, row.to),
+        row.personId ? `${row.pct}%` : `${humanNumber(row.personDays)} 人天 · ${row.workdays} 个工作日`])}/></Panel>
+    <Panel title="月度数字"><label>月份<input type="month" value={month} onInput={(event) => setMonth(event.currentTarget.value)}/></label>
+      <Table headings={['池', '工作日', '总量（人天）', '已占（人天）', '余量（人天）']} rows={allPools.map((pool) => {
+        const [total, occupied] = totals(pool.id);
+        return [pool.name, days.value?.days.length ?? 0, humanNumber(total / 100), humanNumber(occupied / 100), humanNumber((total - occupied) / 100)];
+      })}/></Panel></>;
+}
+
+function V2Capacity({ env, trainId }: { env: Env; trainId?: string }) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [pool, setPool] = useState('');
+  const [person, setPerson] = useState(false);
+  const [overlay, setOverlay] = useState(false);
+  const data = useResource(`/capacity?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}),
+    ...(trainId ? { train: trainId } : {}), level: person ? 'person' : pool ? 'pool' : 'team', overlay: String(overlay) })}`, env);
+  const load = useResource('/capacity/load?days=10', env);
+  const value = data.value;
+  if (!value) return <Loading error={data.error}/>;
+  const describePool = (id: string) => value.pools.find((row: Data) => row.id === id)?.name ?? id;
+  const name = (id: string) => value.people.find((row: Data) => row.id === id)?.name ?? id;
+  const headline = value.windows.find((row: Data) => row.train === trainId) ?? value.windows[0];
+  const constrained = headline && value.pools.filter((entry: Data) => !entry.pending)
+    .map((entry: Data) => ({ ...entry, people: headline.pools[entry.id]?.people })).filter((entry: Data) => entry.people != null)
+    .sort((a: Data, b: Data) => a.people - b.people)[0];
+  return <><div class="toolbar"><label>从<input type="date" value={from || value.from} onInput={(event) => setFrom(event.currentTarget.value)}/></label>
+    <label>到<input type="date" value={to || value.to} onInput={(event) => setTo(event.currentTarget.value)}/></label>
+    <label>人力池<select value={pool} onChange={(event) => { setPool(event.currentTarget.value); setPerson(false); }}><option value="">全团队</option>
+      {value.pools.map((entry: Data) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
+    {pool && value.pools.some((row: Data) => row.id === pool && row.source === '按成员') &&
+      <label><input type="checkbox" checked={person} onChange={(event) => setPerson(event.currentTarget.checked)}/>看人员</label>}
+    {!env.asOf && <label><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>叠加已保存试算</label>}</div>
+    {headline && <Panel title={`${headline.train} 班次余量`}><p>还剩 {['SE', '开发', '测试'].map((category) => `${category} ${humanNumber(headline.categories[category]?.people)} 人`).join(' · ')}</p>
+      {constrained && <p class={constrained.people < 0 ? 'negative' : undefined}>瓶颈池 {constrained.name} · {constrained.people < 0 ? '超载' : '还剩'} {humanNumber(Math.abs(constrained.people))} 人</p>}
+      <Table headings={['池', '余量（人天）', '还剩几人', '全程能接的人']} rows={value.pools.map((entry: Data) => [entry.name,
+        humanNumber(headline.pools[entry.id]?.remaining), humanNumber(headline.pools[entry.id]?.people),
+        headline.pools[entry.id]?.alwaysFree?.join('、') || '—'])}/></Panel>}
+    <Panel title={person ? `${describePool(pool)}人员` : pool ? describePool(pool) : '全团队每日人力'}>
+      {person ? <Table headings={['日期', '人员', '可投入', '已占', '剩余']} rows={value.days.flatMap((day: Data) => value.people.filter((p: Data) => p.poolId === pool && day.persons?.[p.id])
+        .map((p: Data) => { const line = day.persons[p.id]; return [date(day.date), p.name, `${line.cap}%`, `${line.occupied}%`,
+          <span class={line.occupied > line.cap ? 'negative' : ''}>{line.cap - line.occupied}%</span>]; }))}/>
+        : <Table headings={['日期', '产能', '已占', '剩余']} rows={value.days.map((day: Data) => { const line = pool ? day.pools[pool] : day; return [date(day.date),
+          humanNumber(line?.capacity), humanNumber(line?.occupied), <span class={(line?.remaining ?? 0) < 0 ? 'negative' : ''}>{humanNumber(line?.remaining)}
+            {!!line?.overdue && ` · 含 ${line.overdue} 条超期未完成，余量可能偏多`}</span>]; })}/>}
+    </Panel>
+    <Panel title="超载和负载"><Table headings={['日期', '池和人员', '超载（人）', '成因']} rows={value.overloads.filter((row: Data) => !pool || row.pool === pool).map((row: Data) =>
+      [date(row.date), `${describePool(row.pool)}${row.person ? ` · ${name(row.person)}` : ''}`, humanNumber(row.shortage),
+        [row.cause, ...row.reasons, ...row.forcedBy].join(' · ')])}/>
+      {load.value && <Table headings={['池或人员', '负载率', '未来 10 个工作日']} rows={(person ? load.value.people.filter((row: Data) => row.pool === pool)
+        : load.value.pools).map((row: Data) => [row.name,
+        row.load === null ? '—' : `${humanNumber(row.load * 100)}%`, row.soon ? '会超载' : '无超载'])}/>}</Panel></>;
+}
+
+function V2Overview({ env, id }: { env: Env; id?: string }) {
+  const data = useResource('/capacity', env);
+  const calendar = useResource('/calendar', env);
+  if (id) return <><a href="#overview">返回班次</a><h1>{id} 班次详情</h1><V2Capacity env={env} trainId={id}/>
+    <div class="toolbar"><a href={`#items?train=${id}`}>看这个班次的需求</a><a href={`#overview/${id}?release=true`}>封版和发车</a></div></>;
+  if (!data.value || !calendar.value) return <Loading error={data.error || calendar.error}/>;
+  return <><h1>班次</h1><Table headings={['班次', '云侧封版', '端侧封版', '发布', 'SE 还剩', '开发还剩', '测试还剩']} rows={calendar.value.trains.map((train: Data) => {
+    const window = data.value?.windows.find((row: Data) => row.train === train.train);
+    const remain = (category: string) => window?.categories[category] ? `${humanNumber(window.categories[category].people)} 人` : '—';
+    return [<a href={`#overview/${train.train}`}>{train.train}</a>, date(train.cloudSeal), date(train.seal), train.depart ? date(train.release) : '不发车',
+      remain('SE'), remain('开发'), remain('测试')];
+  })}/></>;
+}
+
+function V2Queue({ env }: { env: Env }) {
+  const data = useResource('/queue', env);
+  const items = useResource('/board?types=需求,专项,穿刺', env);
+  const pools = useResource('/pools', env);
+  const [failure, setFailure] = useState('');
+  if (!data.value || !items.value) return <Loading error={data.error || items.error}/>;
+  const { waiting = [], unassigned = [], capacity, candidates = [], bottlenecks, seal } = data.value;
+  const record = (id: string) => items.value?.items.find((row: Data) => row.id === id);
+  const open = (id: string, accept = false) => env.drawer(<V2AssignDrawer env={env} item={record(id)} accept={accept}/>);
+  async function shift(row: Data, direction: number, active: Env) {
+    const ids = waiting.map(({ id }: Data) => id);
+    const source = ids.indexOf(row.id);
+    const dest = source + direction;
+    [ids[source], ids[dest]] = [ids[dest], ids[source]];
+    try { await send('/queue/order', { ids, baseVersion: active.version }); active.refresh('已调整排队顺序'); }
+    catch (error) { setFailure(errorString(error)); }
+  }
+  function yieldDrawer(row: Data, active: Env) {
+    active.drawer(<><h2>让路 · {row.name}</h2><EditForm env={active} path="/queue/yield" preview cancel
+      fields={(form) => ({ insertItemId: row.id, yieldItemId: str(form, 'id'), reason: str(form, 'reason') })}
+      previewDetails={(result) => <Table headings={['需求', '承接', '计划日期', '预计班次']} rows={result.trials.flatMap((trial: Data, i: number) =>
+        trial.assignments.map((assignment: Data) => [i === 0 ? row.name : '让路需求', assignment.id, range(assignment.from, assignment.to), trial.train]))}/>}
+      receipt={() => ({ text: '已更新排序安排。', href: '#queue', destination: '查看排序会' })}>
+      <label>让路需求<select name="id" required><option value="">选择需求</option>{candidates.map((item: Data) => <option value={item.id} key={item.id} disabled={!item.canYield}>
+        {item.name}{item.canYield ? '' : ' · 承接都已开始，不能让路'}</option>)}</select></label><label>原因<input name="reason"/></label></EditForm></>);
+  }
+  return <><h1>排序会</h1>{capacity && <p>{capacity.train} 班 · {date(seal)}封版 · 还剩 {['SE', '开发', '测试'].map((key) => `${key} ${humanNumber(capacity.categories[key]?.people == null ? null : capacity.categories[key].people / 100)} 人`).join(' · ')}</p>}
+    {!!bottlenecks?.length && <p class="negative">{bottlenecks.map((row: Data) => `${row.name} ${date(row.date)} 超 ${humanNumber(row.shortage)} 人`).join('；')}</p>}
+    <LevelButton env={env} level={4} action={(active) => active.drawer(<><h2>动用缓冲</h2><EditForm env={active} path="/buffer/use" preview cancel
+      fields={(form) => ({ poolId: str(form, 'poolId'), from: str(form, 'from'), to: str(form, 'to'), people: number(form, 'people'), reason: str(form, 'reason') })}
+      receipt={() => ({ text: '已动用缓冲。', href: '#queue', destination: '查看排序会' })}>
+      <label>人力池<select name="poolId" required><option value="">选择池</option>{pools.value?.pools.filter((pool: Data) => !pool.pending)
+        .map((pool: Data) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+      <label>从<input name="from" type="date" min={active.today} defaultValue={active.today} required/></label>
+      <label>到<input name="to" type="date" min={active.today} defaultValue={active.today} required/></label>
+      <label>每天动用人数<input name="people" type="number" min="0.01" step="0.01" required/></label><label>原因<input name="reason" required/></label>
+    </EditForm></>)}>动用缓冲</LevelButton>
+    {failure && <p class="alert error" role="alert">{failure}</p>}
+    <Panel title="待接纳"><Table headings={['顺序', '需求', '依次试算', '操作']} rows={waiting.map((row: Data, index: number) =>
+      [index + 1, <a href={itemLinkV2(row.id)}>{row.name}</a>, [row.trial?.feasible ? `${date(row.trial.finish)}完成 · ${row.trial.train ?? '不随火车'}`
+        : row.trial ? '排不下' : '', row.waitingPool?.length ? '待选池' : ''].filter(Boolean).join(' · ') || '没填承接', !env.asOf && <div class="toolbar"><button type="button" onClick={() => open(row.id, true)}>接纳</button>
+          {index > 0 && <LevelButton env={env} level={4} action={(active) => void shift(row, -1, active)}>上移</LevelButton>}
+          {index < waiting.length - 1 && <LevelButton env={env} level={4} action={(active) => void shift(row, 1, active)}>下移</LevelButton>}
+          <LevelButton env={env} level={4} action={(active) => yieldDrawer(row, active)}>让已接纳的需求让路</LevelButton></div>])}/></Panel>
+    <Panel title="待分配"><Table headings={['需求', '待分配的阶段', '操作']} rows={unassigned.map((row: Data) => [<a href={itemLinkV2(row.id)}>{row.name}</a>,
+      row.marks.join(' · '), !env.asOf && <button type="button" onClick={() => open(row.id)}>分配</button>])}/></Panel></>;
+}
+
+function V2Home({ env, people }: { env: Env; people?: Data[] }) {
+  const board = useResource(env.actor ? '/board' : undefined, env);
+  const queue = useResource(env.actor?.level >= 4 ? '/queue' : undefined, env);
+  const capacity = useResource('/capacity', env);
+  if (!people) return <Loading/>;
+  if (!people.length) return <Panel title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Panel>;
+  const window = capacity.value?.windows[0];
+  const inPool = env.actor?.poolId && window?.pools[env.actor.poolId];
+  const titles = (items: Data[]) => items.map((item) => <p key={item.id}><a href={itemLinkV2(item.id)}>{item.name}</a> · <V2Promise item={item}/></p>);
+  return <><h1>首页</h1>{!env.actor && <Panel title="选身份"><p>选身份后可看自己的承接和需求。</p><button type="button" class="primary" onClick={env.choose}>选身份</button></Panel>}
+    {env.actor?.roles.some((name: string) => ['开发', 'SE', '测试', 'SE 组长', '开发组长', '测试组长', '开发经理', '测试经理'].includes(name)) && <V2Mine env={env}/>}
+    {inPool && <Panel title="本池"><p>{capacity.value?.pools.find((pool: Data) => pool.id === env.actor?.poolId)?.name} · {window.train} 还剩 {humanNumber(inPool.people)} 人</p><a href="#people">看人力</a></Panel>}
+    {env.actor?.roles.includes('产品') && <Panel title="我提的需求">{titles((board.value?.items ?? []).filter((item: Data) => item.proposer === env.actor?.name || item.proposer === env.actor?.id))}
+      <LevelButton env={env} level={1} action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton></Panel>}
+    {env.actor?.level >= 4 && <Panel title="排序会"><a href="#queue">待接纳 {queue.value?.waiting.length ?? 0} 条</a>
+      {queue.value?.waiting.slice(0, 5).map((row: Data) => <p key={row.id}><a href={itemLinkV2(row.id)}>{row.name}</a>
+        {row.trial?.train && ` · ${row.trial.train}`}{row.waitingPool?.length > 0 && ' · 待选池'}</p>)}
+      {titles((board.value?.items ?? []).filter((item: Data) => item.delayed))}</Panel>}
+    {env.actor?.level === 5 && <Panel title="设置"><a href="#settings/levels">角色和等级</a></Panel>}
+    {window && <Panel title={`${window.train} 当前班次`}><p>{['SE', '开发', '测试'].map((key) => `${key}还剩 ${humanNumber(window.categories[key]?.people)} 人`).join(' · ')}</p><a href={`#overview/${window.train}`}>查看班次</a></Panel>}
+  </>;
 }
 
 function Notices({ env, onRead }: { env: Env; onRead: (close: boolean) => void }) {
@@ -2230,7 +2858,7 @@ function App() {
     clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlash(undefined), 1600);
   };
-  function choose(intent?: { roles: readonly string[]; action: (env: Env) => void }) {
+  function choose(intent?: { roles?: readonly string[]; level?: number; action: (env: Env) => void }) {
     const mode = identity.value?.loginMode;
     if (mode?.kind === 'redirect') { location.assign(mode.url); return; }
     setIdentityMenu(false);
@@ -2243,8 +2871,8 @@ function App() {
       refresh();
       const selected = { ...env, actor: person };
       if (!intent) return;
-      if (canWrite(selected, intent.roles)) intent.action(selected);
-      else setNotice({ text: `你选的身份（${person.name}）不能做这件事，需要${intent.roles.join('或')}` });
+      if (intent.level !== undefined ? canLevel(selected, intent.level) : canWrite(selected, intent.roles ?? [])) intent.action(selected);
+      else setNotice({ text: `你选的身份（${person.name}）不能做这件事，需要${intent.level === undefined ? (intent.roles ?? []).join('或') : ` ${intent.level} 级`}` });
     }}/>);
   }
   const liveEnv = useRef<Env>();
@@ -2255,6 +2883,12 @@ function App() {
       if (!canWrite(live, roles)) return;
       if (live.actor) action(live);
       else choose({ roles, action });
+    },
+    runLevel: (level, action) => {
+      const live = liveEnv.current ?? env;
+      if (!canLevel(live, level)) return;
+      if (live.actor) action(live);
+      else choose({ level, action });
     },
     actor, version: version.value?.dataVersion ?? 0,
   };
@@ -2267,24 +2901,32 @@ function App() {
   const title = nav.find(([key]) => key === resource)?.[1] ?? '首页';
   const info = version.value?.asOf;
   const today = current.value?.asOf.today;
+  const pooled = current.value?.schemaVersion === 2;
   const last = [info?.lastWriteAt, info?.lastImportAt].filter(Boolean).sort().at(-1);
   let content: ComponentChildren;
   switch (resource) {
-    case 'people': content = <><div class="busy-page-heading"><div><h1>人力</h1><p class="kicker">谁在忙什么，哪天空出来。</p></div><PageTabs current={peopleTab} tabs={[[ 'availability', '忙闲', '#people/availability'], ['roster', '名单和请假', '#people/roster']]}/></div>
-      {peopleTab === 'roster' ? <Pool key={search} env={env} today={asOf || today} leave={new URLSearchParams(search).get('leave')} initialMonth={new URLSearchParams(search).get('month')}/> : <PeopleView env={env} today={asOf || today}/>}</>; break;
+    case 'people': content = <><div class="busy-page-heading"><h1>人力</h1><PageTabs current={peopleTab} tabs={[[ 'availability', '忙闲', '#people/availability'], ['roster', '名单和请假', '#people/roster']]}/></div>
+      {pooled ? peopleTab === 'roster' ? <V2Roster key={search} env={env} initialPool={new URLSearchParams(search).get('pool')}/> : <V2Capacity env={env}/>
+        : peopleTab === 'roster' ? <Pool key={search} env={env} today={asOf || today} leave={new URLSearchParams(search).get('leave')} initialMonth={new URLSearchParams(search).get('month')}/>
+          : <PeopleView env={env} today={asOf || today}/>}</>; break;
     case 'items': {
       const query = new URLSearchParams(search);
       const trial = legacyRoute === 'trials' || id === 'trial' || query.get('trial') === 'true';
       query.delete('trial');
-      content = id && id !== 'trial' ? <ItemDetail key={route} env={env} id={decodeURIComponent(id)} action={query.get('action')} trial={trial}/>
+      content = pooled ? id && id !== 'trial' ? <V2Item key={route} env={env} id={decodeURIComponent(id)} openTrial={trial}/>
+        : <V2Board env={env} initial={query.toString()}/>
+        : id && id !== 'trial' ? <ItemDetail key={route} env={env} id={decodeURIComponent(id)} action={query.get('action')} trial={trial}/>
         : <Items key={query.toString()} env={env} search={query.toString()} trial={trial}/>;
       break;
     }
-    case 'queue': content = <Queue env={env}/>; break;
-    case 'settings': content = <><PageTabs current={settingsTab} tabs={[[ 'transfer', '导入和导出', '#settings/transfer'], ['calendar', '日历参数', '#settings/calendar']]}/>
-      {settingsTab === 'calendar' ? <Calendar env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0}/>}</>; break;
-    case 'overview': content = id ? <TrainDetails key={id} env={env} id={decodeURIComponent(id)} overlay={new URLSearchParams(search).get('overlay') === 'true'}/> : <Overview env={env}/>; break;
-    default: content = <Home env={env} people={people.value?.people} error={people.error}/>; break;
+    case 'queue': content = pooled ? <V2Queue env={env}/> : <Queue env={env}/>; break;
+    case 'settings': content = <><PageTabs current={settingsTab} tabs={[[ 'transfer', '导入和导出', '#settings/transfer'],
+      ['calendar', '日历参数', '#settings/calendar'], ['pools', '池管理', '#settings/pools'], ['levels', '角色和等级', '#settings/levels']]}/>
+      {settingsTab === 'calendar' ? <Calendar env={env}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env}/>
+        : settingsTab === 'pools' ? <V2PoolSettings env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0}/>}</>; break;
+    case 'overview': content = pooled && !new URLSearchParams(search).has('release') ? <V2Overview key={id} env={env} id={id}/>
+      : id ? <TrainDetails key={id} env={env} id={decodeURIComponent(id)} overlay={new URLSearchParams(search).get('overlay') === 'true'}/> : <Overview env={env}/>; break;
+    default: content = pooled ? <V2Home env={env} people={people.value?.people}/> : <Home env={env} people={people.value?.people} error={people.error}/>; break;
   }
   return <><header class="top">
     <div class="brand">产能看板 {current.value?.instance === '体验' && <span class="tag">体验实例</span>}</div>
@@ -2305,7 +2947,8 @@ function App() {
           setNoticeMenu(false);
           if (env.actor) setIdentityMenu((open) => !open); else choose();
         }}>{env.actor?.name ?? '未选身份'}</button>
-        {identityMenu && env.actor && <div class="account-menu"><p>{env.actor.roles.join('、')}</p>
+        {identityMenu && env.actor && <div class="account-menu"><p>{env.actor.name} · {env.actor.roles.join('、')} · {env.actor.level} 级</p>
+          {pooled && <button type="button" onClick={() => { setIdentityMenu(false); env.drawer(<V2Mine env={env}/>); }}>我的承接</button>}
           {current.value?.instance === '体验' && identity.value?.loginMode?.kind === 'pick-person' &&
             <button type="button" onClick={() => choose()}>换身份</button>}
         </div>}

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { readAsset } from '../assets.ts';
 import { validDate, Workdays, type CalendarConfig } from '../core/calendar.ts';
+import { defaultRoleLevels, updateRoleLevels } from '../core/role-levels.ts';
 
 interface FileConfig {
   instance?: '正式' | '体验';
@@ -13,6 +14,8 @@ interface FileConfig {
   plugin?: { file: string; options?: unknown };
   alerts?: { freeSoonWorkdays?: number };
   log?: { retentionDays?: number };
+  roleLevels?: unknown;
+  overload?: { windowDays?: number; minDays?: number };
 }
 
 export function readConfig(entry: string, explicit?: string) {
@@ -44,10 +47,15 @@ export function readConfig(entry: string, explicit?: string) {
   const port = input.server?.port ?? (instance === '体验' ? 8361 : 8360);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('server.port 必须介于 0 和 65535');
   const dataDir = resolve(root, input.data?.dir ?? './data');
+  const overload = { windowDays: input.overload?.windowDays ?? 60, minDays: input.overload?.minDays ?? 12 };
+  if (!Number.isSafeInteger(overload.windowDays) || !Number.isSafeInteger(overload.minDays)
+    || overload.minDays < 1 || overload.windowDays < overload.minDays) throw new Error('overload.minDays 和 overload.windowDays 须为正整数，且 minDays 不超过 windowDays');
   return {
     file, instance, host: input.server?.host ?? '127.0.0.1', port, dataDir, db: resolve(dataDir, 'capboard.db'),
     calendar, fixedToday, demo: input.demo === true, freeSoonWorkdays: input.alerts?.freeSoonWorkdays ?? 10,
     retentionDays: input.log?.retentionDays ?? 90,
+    roleLevels: input.roleLevels === undefined ? defaultRoleLevels : updateRoleLevels(input.roleLevels),
+    overload,
     plugin,
   };
 }

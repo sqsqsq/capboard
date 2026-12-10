@@ -1,0 +1,164 @@
+import { boardingRows, forecastsFor, itemSummary, missedCandidate } from './assignment-forecast.ts';
+import { departingTrains, previousCivilDay, trainWindows, type CalendarResult } from './calendar.ts';
+import { categories, memberCap, poolCap } from './pools.ts';
+import { largestRemainder, splitDays, toHundredths } from './quantities.ts';
+import type { DateString, PoolCategory } from './model.ts';
+import type { Snapshot } from '../data/replay.ts';
+
+export interface FrozenCapacity {
+  persons: Record<string, { cap: number; poolId?: string; occ: { src: string; pct: number; poolId: string }[] }>;
+  pools: Record<string, { cap: number; occ: number; rem: number; overdue: number }>;
+}
+
+export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: DateString,
+  through = calendar.workdays.range.to, omit: ReadonlySet<string> = new Set(),
+) {
+  const wd = calendar.workdays;
+  const pools = [...state.pools.values()].map(({ value }) => value);
+  const people = [...state.people.values()].map(({ value }) => value);
+  const leaves = [...state.leaves.values()].map(({ value }) => value);
+  const daily = new Map<DateString, FrozenCapacity>();
+  const forecasts = new Map([...state.items.values()].map(({ value }) => [value.id, forecastsFor(value, calendar, today)]));
+  const items = new Map([...state.items.values()].map(({ value }) => [value.id,
+    itemSummary(value, forecasts.get(value.id)!, value.boardedTrain
+      ? state.reports.get(value.boardedTrain)?.payload.releasedOn as string | undefined : undefined, missedCandidate(calendar, state.boarding.get(value.id)))]));
+  const attendance = new Map<string, Map<DateString, number>>();
+  for (const pool of pools) attendance.set(pool.id, new Map(wd.days.map((date) => [date, poolCap(pool, date, people, leaves)])));
+  const capacityAt = (poolId: string, date: DateString) => attendance.get(poolId)?.get(date) ?? 0;
+  for (const date of wd.between(today, through)) {
+    const row: FrozenCapacity = { persons: Object.create(null), pools: Object.create(null) };
+    for (const person of people) {
+      row.persons[person.id] = { cap: memberCap(person, date, leaves), poolId: person.poolId, occ: [] };
+    }
+    for (const pool of pools) {
+      const cap = capacityAt(pool.id, date);
+      row.pools[pool.id] = { cap, occ: 0, rem: cap, overdue: 0 };
+    }
+    daily.set(date, row);
+  }
+  function occupy(date: DateString, poolId: string, amount: number, overdue = false) {
+    const pool = daily.get(date)?.pools[poolId];
+    if (!pool) return;
+    pool.occ += amount;
+    pool.rem -= amount;
+    if (overdue) pool.overdue += 1;
+  }
+  for (const [itemId, { value: item }] of state.items) {
+    const itemForecasts = forecasts.get(itemId)!;
+    for (const row of item.assignments ?? []) {
+      if (omit.has(row.id)) continue;
+      const forecast = itemForecasts.get(row.id);
+      if (!forecast || !row.poolId) continue;
+      for (const date of forecast.days) {
+        occupy(date, row.poolId, (row.people ?? 0) * row.pct, forecast.overdue);
+        for (const person of row.named ?? []) daily.get(date)?.persons[person]?.occ.push({ src: row.id, pct: row.pct, poolId: row.poolId });
+      }
+    }
+  }
+
+  const buffer = new Map<string, number>();
+  for (const { value } of state.bufferUses) {
+    if (!value.poolId) continue;
+    for (const date of wd.between(value.from, value.to)) {
+      const key = `${value.poolId}:${date}`;
+      buffer.set(key, (buffer.get(key) ?? 0) + (toHundredths(value.people) ?? 0));
+    }
+  }
+  for (const { value } of state.parallel.values()) {
+    const dates = wd.between(value.from, value.to);
+    if (value.personId) {
+      const person = state.people.get(value.personId)?.value;
+      const pct = value.pct ?? 0;
+      if (!person?.poolId) continue;
+      for (const date of dates) {
+        occupy(date, person.poolId, pct);
+        daily.get(date)?.persons[person.id]?.occ.push({ src: value.id, pct, poolId: person.poolId });
+      }
+    } else if (value.poolId) {
+      const portions = splitDays(value.personDays, dates.length);
+      dates.forEach((date, index) => {
+        const key = `${value.poolId}:${date}`;
+        const used = value.type === '缓冲' ? Math.min(portions[index], buffer.get(key) ?? 0) : 0;
+        if (used) buffer.set(key, buffer.get(key)! - used);
+        occupy(date, value.poolId!, portions[index] - used);
+      });
+    }
+  }
+
+  const shared: { train: string; category: PoolCategory; budget: number; totals: Record<string, number>; unallocated: number; charged: number }[] = [];
+  for (const train of departingTrains(calendar)) {
+    const params = state.trainParams.get(train.train)?.value;
+    const allocation = (category: PoolCategory, budget: number, days: DateString[], manual: Record<string, number> = {}) => {
+      if (!days.length) return;
+      const candidates = pools.filter((pool) => pool.category === category)
+        .map((pool) => ({ id: pool.id, weight: days.reduce((sum, date) => sum + capacityAt(pool.id, date), 0) }))
+        .filter(({ weight }) => weight > 0);
+      const weights = new Map<string, number>();
+      for (const { value: item } of state.items.values()) {
+        if (!item.withTrain || item.decision !== '已接纳' || item.committedTrain !== train.train) continue;
+        for (const row of boardingRows(item)) {
+          if (row.confirmed && row.phase === category && row.poolId) {
+            weights.set(row.poolId, (weights.get(row.poolId) ?? 0) + (row.personDays ?? 0));
+          }
+        }
+      }
+      const totals: Record<string, number> = {};
+      const automatic = candidates.filter(({ id }) => {
+        if (!budget || !Object.hasOwn(manual, id)) return true;
+        totals[id] = manual[id];
+        return false;
+      });
+      const explicit = Object.values(totals).reduce((a, b) => a + b, 0);
+      const parts = automatic.map(({ id }) => weights.get(id) ?? 0);
+      const apportioned = largestRemainder(Math.max(0, budget - explicit), parts.some(Boolean) ? parts : automatic.map(({ weight }) => weight));
+      automatic.forEach(({ id }, i) => { totals[id] = apportioned[i]; });
+      for (const [id, amount] of Object.entries(totals)) {
+        const portions = splitDays(amount, days.length);
+        days.forEach((date, i) => occupy(date, id, portions[i]));
+      }
+      shared.push({ train: train.train, category, budget, totals, unallocated: candidates.length ? 0 : budget,
+        charged: Object.values(totals).reduce((a, b) => a + b, 0) });
+    };
+    allocation('测试', params?.fullTestPersonDays ?? toHundredths(train.params.fullTestPersonDays) ?? 0, train.fullTestDays, params?.fullTestShares);
+    if (train.fullTestDays.length) allocation('开发', params?.devFixPersonDays ?? 0,
+      wd.between(train.fullTestDays[0], previousCivilDay(train.release)), params?.devFixShares);
+  }
+
+  const windows = through < wd.range.to ? [] : trainWindows(calendar, today).map(({ train, days }) => {
+    const testSkip = new Set(departingTrains(calendar).findLast((previous) => previous.seal < train.seal)?.fullTestDays ?? []);
+    function totals(poolIds: string[], skip: ReadonlySet<string>) {
+      const remaining = (day: string) => poolIds.reduce((sum, id) => sum + (daily.get(day)?.pools[id]?.rem ?? 0), 0);
+      const total = days.reduce((sum, day) => sum + poolIds.reduce((cap, id) => cap + capacityAt(id, day), 0), 0);
+      const some = days.filter((day) => !skip.has(day));
+      return { capacity: total, remaining: days.reduce((sum, day) => sum + remaining(day), 0),
+        people: some.length ? Math.min(...some.map(remaining)) : null };
+    }
+    const summary = Object.fromEntries(categories.map((category) => [category,
+      totals(pools.filter((pool) => pool.category === category).map(({ id }) => id), category === '测试' ? testSkip : new Set())]));
+    return { train: train.train, days, categories: summary, pools: Object.fromEntries(pools.map((pool) => {
+      const skip = pool.category === '测试' ? testSkip : new Set<string>();
+      const availability = days.filter((day) => !skip.has(day));
+      const alwaysFree = pool.source === '按成员' && availability.length ? people.filter((person) => person.poolId === pool.id
+        && availability.every((date) => {
+          const record = daily.get(date)?.persons[person.id];
+          return record && record.cap - record.occ.reduce((sum, source) => sum + source.pct, 0) >= 100;
+        })).map((person) => person.name) : [];
+      return [pool.id, { ...totals([pool.id], skip), alwaysFree,
+        shortageDays: days.filter((date) => (daily.get(date)?.pools[pool.id]?.rem ?? 0) < 0).length }];
+    })) };
+  });
+  const freeSoon = people.flatMap((person) => {
+    if (!person.poolId || state.pools.get(person.poolId)?.value.source !== '按成员') return [];
+    const recent = [...forecasts].flatMap(([itemId, rows]) => (state.items.get(itemId)?.value.assignments ?? [])
+      .filter((assignment) => assignment.named?.includes(person.id)).map((assignment) => ({ itemId, day: rows.get(assignment.id)?.days.at(-1) })))
+      .filter((row) => row.day).sort((a, b) => b.day!.localeCompare(a.day!))[0];
+    const from = recent?.day && wd.next(recent.day);
+    const limit = wd.between(today, wd.range.to).slice(0, 10).at(-1);
+    if (!from || !limit || from > limit || memberCap(person, from, leaves) < (person.pct ?? 100)) return [];
+    const record = daily.get(from)?.persons[person.id];
+    return record && record.occ.length === 0 ? [{ id: person.id, name: person.name, from, item: state.items.get(recent.itemId)?.value.name }] : [];
+  });
+  return { daily, forecasts, items, windows, shared, freeSoon };
+}
+
+export type PoolCapacity = ReturnType<typeof poolCapacity>;

@@ -34,7 +34,7 @@ export const selfDeclared: IdentityProvider = {
   },
 };
 
-export function requireIdentity(person: Person | undefined): Person {
+export function requireIdentity<T extends Person>(person: T | undefined): T {
   if (!person) throw new ApiError(401, 'UNAUTHORIZED', '请先选身份');
   return person;
 }

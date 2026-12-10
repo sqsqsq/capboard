@@ -1,9 +1,11 @@
-import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { backup, DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { readAsset } from '../assets.ts';
 import { createClock, type Clock } from '../server/clock.ts';
 import { SCHEMA_VERSION, VERSION } from '../version.ts';
+import type { Level, RoleLevels } from '../core/model.ts';
+import { defaultRoleLevels, toolRoles } from '../core/role-levels.ts';
 import type {
   Client, Entry, EntryKind, EntryQuery, FrozenDay, ImportRecord, NewEntry,
   NewImport, NewNotification, Notification, StorageHealth, StoreProvider,
@@ -19,7 +21,7 @@ const nullableJson = (value: unknown): string | null => value == null ? null : J
 function toEntry(row: Row): Entry {
   return {
     seq: Number(row.seq), at: row.at as string, by: row.by_id as string,
-    byName: row.by_name as string, roles: parse(row.roles), client: row.client as Client,
+    byName: row.by_name as string, roles: parse(row.roles), level: (row.level ?? null) as Level | null, client: row.client as Client,
     kind: row.kind as EntryKind, target: { type: row.target_type as string, id: row.target_id as string },
     baseVersion: Number(row.base_version), payload: parse(row.payload), reason: row.reason as string | null,
     effect: row.effect === null ? null : parse(row.effect),
@@ -47,7 +49,30 @@ export class SQLiteStore implements StoreProvider {
     this.clock = clock;
   }
 
-  static async open(path: string, clock: Clock = createClock()): Promise<SQLiteStore> {
+  static rejectLegacy(path: string): void {
+    if (!existsSync(path)) return;
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const version = db.prepare("SELECT name FROM sqlite_schema WHERE name = 'schema_version'").get()
+        && db.prepare('SELECT max(version) AS version FROM schema_version').get()?.version;
+      if (version === 1) throw new Error('这是第一版的库，请先跑 migrate-v1');
+    } finally { db.close(); }
+  }
+
+  static readLegacyEntries(path: string, clock: Clock): Entry[] {
+    if (!existsSync(path)) throw new Error('数据目录里没有第一版的 capboard.db');
+    const store = new SQLiteStore(new DatabaseSync(path), clock);
+    try {
+      store.db.exec('PRAGMA busy_timeout = 5000');
+      store.checkIntegrity();
+      if (store.schemaVersion() !== 1) throw new Error('migrate-v1 只接受库结构版本 1');
+      const checkpoint = store.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      if (checkpoint?.busy) throw new Error('第一版的库仍在使用，请先停掉第一版服务');
+      return store.db.prepare('SELECT * FROM entries ORDER BY seq').all().map(toEntry);
+    } finally { store.close(); }
+  }
+
+  static async open(path: string, clock: Clock = createClock(), roleLevels = defaultRoleLevels): Promise<SQLiteStore> {
     const memory = path === ':memory:';
     if (!memory) mkdirSync(dirname(path), { recursive: true });
     const store = new SQLiteStore(new DatabaseSync(path), clock);
@@ -58,6 +83,7 @@ export class SQLiteStore implements StoreProvider {
       const initialized = tables.some((row) => row.name === 'schema_version');
       if (!initialized && tables.length) throw new Error('数据库缺少库结构版本，请从备份恢复');
       const version = initialized ? store.schemaVersion() : 0;
+      if (version === 1) throw new Error('这是第一版的库，请先跑 migrate-v1');
       if (version > SCHEMA_VERSION) {
         throw new Error('数据库是新版本建的，请用新版本，或用升级前的备份恢复');
       }
@@ -69,6 +95,7 @@ export class SQLiteStore implements StoreProvider {
           store.db.exec(initialSchema);
           store.db.prepare('INSERT INTO schema_version VALUES (?, ?, ?)')
             .run(SCHEMA_VERSION, clock.now(), VERSION);
+          store.initializeRoleLevels(roleLevels);
         });
       }
       return store;
@@ -76,6 +103,16 @@ export class SQLiteStore implements StoreProvider {
       store.close();
       throw error;
     }
+  }
+
+  private initializeRoleLevels(levels: RoleLevels): void {
+    const changes = Object.fromEntries(toolRoles.filter((role) => levels[role] !== defaultRoleLevels[role])
+      .map((role) => [role, [defaultRoleLevels[role], levels[role]]]));
+    if (Object.keys(changes).length) this.saveEntries([{
+      at: this.clock.now(), by: '系统:建库', byName: '系统:建库', roles: [], level: null,
+      client: 'cli', kind: 'rolelevel.set', target: { type: 'rolelevel', id: 'default' },
+      baseVersion: 0, payload: changes, reason: '新库采用配置的默认等级',
+    }]);
   }
 
   close(): void {
@@ -113,30 +150,40 @@ export class SQLiteStore implements StoreProvider {
     return this.transaction(() => this.saveEntries(entries, batch));
   }
 
-  async resetDemo(entries: NewEntry[], batch: NewImport): Promise<void> {
+  async resetDemo(entries: NewEntry[], batch: NewImport, supplement: NewEntry[] = []): Promise<void> {
     this.transaction(() => {
-      this.db.exec('DELETE FROM frozen; DELETE FROM notifications; DELETE FROM entries; DELETE FROM imports;');
+      this.db.exec(`DELETE FROM frozen; DELETE FROM notifications; DELETE FROM imports;
+        DELETE FROM entries WHERE by_id <> '系统:建库';`);
       this.saveEntries(entries, batch);
+      if (supplement.length) this.saveEntries(supplement.map((entry) => ({ ...entry, baseVersion: this.schemaBootstrapCount() + entry.baseVersion })));
     });
+  }
+
+  private schemaBootstrapCount(): number {
+    return this.db.prepare("SELECT seq FROM entries WHERE by_id = '系统:建库'").get()?.seq ? 1 : 0;
+  }
+
+  async isFresh(): Promise<boolean> {
+    return !this.db.prepare("SELECT 1 FROM entries WHERE by_id <> '系统:建库' LIMIT 1").get();
   }
 
   private saveEntries(entries: NewEntry[], batch?: NewImport): { entries: Entry[]; importId?: number } {
       const importId = batch ? this.insertImport(batch) : undefined;
       const insert = this.db.prepare(`
         INSERT INTO entries (
-          at, by_id, by_name, roles, client, kind, target_type, target_id, base_version,
+          at, by_id, by_name, roles, level, client, kind, target_type, target_id, base_version,
           payload, reason, effect, import_id, import_row
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const saved = entries.map((entry): Entry => {
         const effect = importId === undefined ? entry.effect ?? null : null;
         const importRow = importId === undefined ? null : entry.importRow ?? null;
         const result = insert.run(
-          entry.at, entry.by, entry.byName, JSON.stringify(entry.roles), entry.client, entry.kind,
+          entry.at, entry.by, entry.byName, JSON.stringify(entry.roles), entry.level ?? null, entry.client, entry.kind,
           entry.target.type, entry.target.id, entry.baseVersion, JSON.stringify(entry.payload),
           entry.reason ?? null, nullableJson(effect), importId ?? null, importRow,
         );
-        return { ...entry, seq: Number(result.lastInsertRowid), importId: importId ?? null, importRow, effect };
+        return { ...entry, level: entry.level ?? null, seq: Number(result.lastInsertRowid), importId: importId ?? null, importRow, effect };
       });
       if (importId !== undefined && saved.length) {
         this.db.prepare('UPDATE imports SET first_seq = ?, last_seq = ? WHERE id = ?')

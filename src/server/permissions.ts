@@ -1,68 +1,40 @@
-import type { Item, Person, Pool, Role } from '../core/model.ts';
+import type { Identity, Item, Level, Person, RoleLevels } from '../core/model.ts';
 import type { Entry } from '../data/store.ts';
+import { defaultRoleLevels, missingRequiredLevels, roleLevel, toolRole, toolRoles } from '../core/role-levels.ts';
 import { ApiError, invalid } from './errors.ts';
 
-type Scope = 'all' | 'own' | 'pool';
-type Rule = Partial<Record<Role, Scope>>;
-const own = 'own';
-const pool = 'pool';
-const all = 'all';
+const minimum = {
+  create: 1, saveTrial: 1,
+  accept: 3, manageItem: 3, person: 3, leave: 3, parallel: 3, trainTesting: 3, trainDevelopment: 3,
+  devEstimate: 3, testEstimate: 3, devNames: 3, testNames: 3,
+  legacy: 4, queue: 4, buffer: 4, boarding: 4, train: 4, bufferLine: 4, import: 4,
+  roles: 5, correction: 5,
+} as const;
 
-export const permissions = {
-  create: { 产品: all, 版本经理: all },
-  legacy: { 版本经理: all },
-  request: { 产品: own, 版本经理: all },
-  saveTrial: { 产品: all, 版本经理: all, 开发经理: all, 开发组长: all, 测试经理: all },
-  devEstimate: { 开发组长: all },
-  testEstimate: { 测试经理: all },
-  devNames: { 开发组长: all },
-  testNames: { 测试经理: all },
-  remainingDevelopment: { 开发组长: all },
-  remainingTesting: { 测试经理: all },
-  acceptance: { 测试经理: all, 测试: own },
-  manageItem: { 版本经理: all },
-  accept: { 版本经理: all },
-  queue: { 版本经理: all },
-  buffer: { 版本经理: all },
-  boarding: { 版本经理: all },
-  train: { 版本经理: all },
-  trainTesting: { 测试经理: all },
-  trainDevelopment: { 开发经理: all },
-  person: { 开发经理: pool, 测试经理: pool, 管理员: pool },
-  roles: { 管理员: all },
-  leave: { 开发经理: pool, 测试经理: pool },
-  parallel: { 开发经理: pool, 测试经理: pool },
-  bufferLine: { 版本经理: all },
-  import: { 版本经理: all, 管理员: all },
-  revokeTrial: { 产品: own, 版本经理: all, 开发经理: own, 开发组长: own, 测试经理: own },
-  correction: { 管理员: all },
-} satisfies Record<string, Rule>;
+const ownMinimum = {
+  request: [1, 4], revokeTrial: [1, 4], execute: [2, 3],
+  remainingDevelopment: [2, 3], remainingTesting: [2, 3], acceptance: [2, 3],
+} as const;
 
-export type Action = keyof typeof permissions;
-const manager: Record<Person['pool'], Role> = { 开发: '开发经理', 测试: '测试经理', 不占池: '管理员' };
+export type Action = keyof typeof minimum | keyof typeof ownMinimum;
+type Actor = Person & Partial<Identity>;
 
-interface Context {
-  own?: boolean;
-  pool?: Pool | '不占池';
+function requiredLevel(action: Action, own: boolean): Level {
+  if (action in ownMinimum) return ownMinimum[action as keyof typeof ownMinimum][own ? 0 : 1];
+  return minimum[action as keyof typeof minimum];
 }
 
-export function can(person: Person, action: Action, context: Context = {}): boolean {
-  const rule: Rule = permissions[action];
-  return person.roles.some((role) => {
-    const scope = rule[role];
-    return scope === all || (scope === own && context.own === true)
-      || (scope === pool && context.pool !== undefined && manager[context.pool] === role);
-  });
-}
-
-export function requirePermission(person: Person, action: Action, label: string, context: Context = {}): void {
-  if (can(person, action, context)) return;
-  const required = Object.keys(permissions[action]).filter((role) =>
-    !context.pool || (permissions[action] as Rule)[role as Role] !== pool || manager[context.pool] === role);
-  const suffix = action === 'accept' ? '可以保存试算，请版本经理在排序会上接纳。'
-    : action === 'import' ? '可以只校验，把文件交给版本经理导入。' : '';
-  throw new ApiError(403, 'FORBIDDEN', `${label}需要${required.map((role) => `“${role}”`).join('或')}角色。你当前的身份是${person.name}（${person.roles.join('、')}）。${suffix}`,
-    { required, have: person.roles });
+export function requirePermission(person: Actor, action: Action, label: string, context: { own?: boolean } = {}): void {
+  const levels = person.roleLevels ?? defaultRoleLevels;
+  const required = requiredLevel(action, context.own === true);
+  const have = roleLevel(person.roles, levels);
+  if (have >= required) return;
+  const allowed = toolRoles.filter((role) => levels[role] >= required);
+  const roles = [...new Set(person.roles.map(toolRole))];
+  const suffix = action === 'accept' ? '。可以在接纳框里试算、保存试算，请 3 级以上的人在排序会上接纳。'
+    : action === 'import' ? '。可以只校验，把文件交给 4 级的人导入' : '';
+  throw new ApiError(403, 'FORBIDDEN', `${label}需要 ${required} 级（${allowed.join('、')}），你现在是 ${have} 级（${roles.join('、') || '无工具角色'}）${suffix}`,
+    { required, have, roles });
 }
 
 export function isProposer(actor: Person, item: Item): boolean {
@@ -73,23 +45,21 @@ export function inTestNames(actor: Person, item: Item): boolean {
   return !!item.testNames?.some((name) => name === actor.name || name === actor.id);
 }
 
-export function missingRequiredRoles(people: Iterable<Person>): Role[] {
-  const roles = new Set([...people].flatMap((person) => person.leaveDate ? [] : person.roles));
-  return (['管理员', '版本经理'] as const).filter((role) => !roles.has(role));
+export function ensureRequiredLevels(people: Iterable<Person>, levels: RoleLevels): void {
+  const missing = missingRequiredLevels(people, levels);
+  if (missing.length) invalid(`改了以后库里没有 ${missing[0]} 级的人`, { missing });
 }
 
-export function ensureRequiredRoles(people: Iterable<Person>): void {
-  const missing = missingRequiredRoles(people);
-  if (missing.length) invalid(`人员表缺少${missing.join('、')}，请先保留相应角色`, { missing });
+export function leaveNote(person: Actor | undefined, note?: string): string | undefined {
+  return person && roleLevel(person.roles, person.roleLevels) >= 3 ? note : '不在';
 }
 
-export function leaveNote(person: Person | undefined, note?: string): string | undefined {
-  return person?.roles.some((role) => role === '开发经理' || role === '测试经理' || role === '版本经理' || role === '管理员')
-    ? note : '不在';
-}
-
-export function visibleEntry(entry: Entry, actor?: Person): Entry {
+export function visibleEntry(entry: Entry, actor?: Actor): Entry {
   if (entry.target.type !== 'leave' || leaveNote(actor, '') !== '不在') return entry;
   if (Object.hasOwn(entry.payload, 'note')) return { ...entry, payload: { ...entry.payload, note: ['不在', '不在'] } };
+  if (entry.kind === 'correction' && entry.payload.fields && typeof entry.payload.fields === 'object'
+    && Object.hasOwn(entry.payload.fields, 'note')) {
+    return { ...entry, payload: { ...entry.payload, fields: { ...entry.payload.fields, note: ['不在', '不在'] } } };
+  }
   return entry;
 }

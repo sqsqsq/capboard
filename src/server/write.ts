@@ -1,10 +1,12 @@
 import { compareCapacity, type Impact } from '../core/impact.ts';
+import { comparePools, type PoolImpact } from '../core/pool-impact.ts';
 import { replay } from '../data/replay.ts';
 import type { Entry, EntryKind, NewEntry, NewImport, StoreProvider, Target } from '../data/store.ts';
 import { ApiError, badRequest, invalid } from './errors.ts';
 import { buildView, type View, type ViewReader } from './views.ts';
 import type { CalendarConfig } from '../core/calendar.ts';
-import type { Person } from '../core/model.ts';
+import type { Assignment, Identity, Person } from '../core/model.ts';
+import { identify } from '../core/role-levels.ts';
 import type { Clock } from './clock.ts';
 
 export type Body = Record<string, unknown>;
@@ -38,9 +40,20 @@ export function fieldChanges(previous: Body, next: Body): Body {
   }));
 }
 
+export function assignmentChanges(previous: readonly Assignment[], next: readonly Assignment[]): Body[] {
+  return next.flatMap(({ id, planned, ...fields }) => {
+    const old = previous.find((row) => row.id === id);
+    const payload = fieldChanges({ ...old }, fields);
+    return Object.keys(payload).length || !old?.planned && planned
+      ? [{ id, ...payload, ...(planned ? { planned: [planned.from, planned.to] } : {}) }] : [];
+  });
+}
+
 function changedObject(entry: Entry, target: Target): boolean {
   if (entry.kind === 'trial.save') return target.type === 'trial' && entry.payload.trialId === target.id;
   if (entry.target.type === target.type && entry.target.id === target.id) return true;
+  if (target.type === 'item' && entry.target.type === 'assignment' && entry.target.id.startsWith(`${target.id}-`)) return true;
+  if (target.type === 'assignment' && entry.target.type === 'item' && target.id.startsWith(`${entry.target.id}-`)) return true;
   return target.type === 'item' && entry.kind === 'queue.reorder'
     && Array.isArray(entry.payload.ids) && entry.payload.ids.includes(target.id);
 }
@@ -48,12 +61,12 @@ function changedObject(entry: Entry, target: Target): boolean {
 export function createWriter(
   store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
   log?: (event: string, details: Record<string, unknown>) => void,
-  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact, actor: Person, batch?: NewImport) => Promise<void>,
+  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch?: NewImport) => Promise<void>,
 ) {
   let tail: Promise<unknown> = Promise.resolve();
   type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
   return function write<T>(options: {
-    actor: Person;
+    actor: Person & Partial<Identity>;
     client: NewEntry['client'];
     baseVersion: number;
     targets?: Target[];
@@ -63,9 +76,12 @@ export function createWriter(
     const attempt = tail.then(async () => {
       const view = await reader.read();
       const { baseVersion } = options;
-      const currentActor = view.state.people.get(options.actor.id)?.value;
-      if (currentActor && (currentActor.pool !== options.actor.pool || JSON.stringify(currentActor.roles) !== JSON.stringify(options.actor.roles))) {
-        throw new ApiError(403, 'FORBIDDEN', '身份权限已变更，请刷新后再试');
+      const currentPerson = view.state.people.get(options.actor.id)?.value;
+      const currentActor = currentPerson && identify(currentPerson, view.state.roleLevels);
+      if (options.actor.roleLevels && (!currentActor
+        || JSON.stringify(currentActor.roles) !== JSON.stringify(options.actor.roles)
+        || JSON.stringify(currentActor.roleLevels) !== JSON.stringify(options.actor.roleLevels))) {
+        throw new ApiError(409, 'VERSION_CONFLICT', '身份权限已变更，请刷新后再试');
       }
       const all = await store.listEntries();
       const collision = all.findLast((entry) => entry.seq > baseVersion
@@ -78,7 +94,8 @@ export function createWriter(
       const { drafts, batch, result } = await options.prepare(view);
       const at = clock.now();
       const common = {
-        at, by: options.actor.id, byName: options.actor.name, roles: options.actor.roles,
+        at, by: options.actor.id, byName: currentActor?.name ?? options.actor.name, roles: options.actor.roles,
+        level: currentActor?.level ?? 0,
         client: options.client, baseVersion,
       };
       const entries = drafts.map((draft) => ({ ...common, ...draft }));
@@ -87,7 +104,8 @@ export function createWriter(
         ...entry, seq: view.state.version + i + 1, importId: batchId,
       }));
       const after = drafts.length ? buildView(replay([...all, ...generated]), config, view.today) : view;
-      const impact = compareCapacity(view.capacity, after.capacity, view.calendar.trains, after.calendar.trains);
+      const impact = after.pooled ? comparePools(view.pooled, after.pooled, after.state, view.today)
+        : compareCapacity(view.capacity, after.capacity, view.calendar.trains, after.calendar.trains);
       const persisted = options.preview ? undefined : await store.appendEntries(
         entries.map((entry) => ({ ...entry, effect: { ...impact } })),
         batch ? { ...batch, at, effect: entries.length ? { ...impact } : null } : undefined,

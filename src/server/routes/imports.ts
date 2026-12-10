@@ -15,9 +15,12 @@ import { reasonText, type Body } from '../write.ts';
 const sheetType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const initialActor: Person = { id: '系统:初始导入', name: '初始导入', pool: '不占池', roles: [] };
 
-function summary(preview: Preview) {
+function summary(preview: Preview, level = 0) {
   return {
-    counts: preview.counts, changes: preview.changes, issues: preview.issues, canConfirm: preview.missingRoles.length === 0,
+    counts: preview.counts, changes: level >= 3 ? preview.changes : preview.changes.map((change) => change.sheet !== '请假和借调' ? change
+      : { ...change, fields: change.fields.map((field) => field.field === '说明' ? { ...field, from: '不在', to: '不在' } : field) }),
+    issues: preview.issues, canConfirm: preview.missingLevels.length === 0,
+    converted: preview.converted, unclaimed: preview.unclaimed, overdue: preview.overdue,
     errors: preview.issues.filter((issue) => issue.level === '错误').length,
     warnings: preview.issues.filter((issue) => issue.level === '提醒').length,
   };
@@ -71,11 +74,11 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
   try { sheets = await readXlsx(bytes); }
   catch { return invalid('无法读取 Excel 文件。请先用 Excel 或 WPS 打开并另存为 .xlsx'); }
   if (dryRun) {
-    const preview = previewImport(sheets, ctx.view, config);
+    const preview = previewImport(sheets, ctx.view, config, ctx.who?.level, true);
     if (ctx.url.searchParams.get('as') === 'xlsx') {
       return { data: await exportIssues(preview.issues), type: sheetType, fileName: 'import-issues.xlsx' };
     }
-    return summary(preview);
+    return summary(preview, ctx.who?.level);
   }
   const revision = form.get('baseVersion');
   if (typeof revision !== 'string' || !/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision))) {
@@ -89,31 +92,32 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
       if (view.state.people.size && actor.id === initialActor.id) {
         throw new ApiError(409, 'VERSION_CONFLICT', '库已完成首次导入，请先选身份再重新预览');
       }
-      const preview = previewImport(sheets, view, config);
+      const preview = previewImport(sheets, view, config, ctx.who?.level, true);
       if (baseVersion !== view.state.version) {
         const entries = await ctx.store.listEntries();
         const oldView = buildView(replay(entries.filter((entry) => entry.seq <= baseVersion)), config, view.today);
-        const previous = previewImport(sheets, oldView, config);
+        const previous = previewImport(sheets, oldView, config, ctx.who?.level, true);
         const affected = [...previous.drafts, ...preview.drafts];
         const conflict = entries.findLast((entry) => entry.seq > baseVersion && affected.some(({ target }) =>
-          entry.target.type === target.type && entry.target.id === target.id));
+          entry.target.type === target.type && entry.target.id === target.id
+          || target.type === 'item' && entry.target.type === 'assignment' && entry.target.id.startsWith(`${target.id}-`)));
         if (conflict) {
           const target = view.state.items.get(conflict.target.id)?.value.name ?? conflict.target.id;
           throw new ApiError(409, 'VERSION_CONFLICT', `${target}在你预览以后被${conflict.byName}改过，请重新预览`,
             { yourBase: baseVersion, changedAt: conflict.seq });
         }
       }
-      if (preview.missingRoles.length || (!view.state.people.size && !preview.hasPeopleSheet)) {
-        return invalid('导入后的人员表缺少管理员或版本经理，请处理问题清单', { issues: preview.issues });
+      if (preview.missingLevels.length || (!view.state.people.size && !preview.hasPeopleSheet)) {
+        return invalid('导入后的人员表须保留 5 级和 4 级权限，请处理问题清单', { issues: preview.issues });
       }
-      const publicResult = summary(preview);
+      const publicResult = summary(preview, ctx.who?.level);
       return {
         drafts: preview.drafts.map((draft) => ({ ...draft, reason })),
         batch: {
           at: initialActor.id === actor.id ? ctx.view.today + 'T00:00:00+08:00' : '',
           by: actor.id, byName: actor.name, client: ctx.client, reason, fileName: file.name,
           fileSize: file.size, fileSha256: createHash('sha256').update(bytes).digest('hex'),
-          baseVersion, summary: publicResult.counts, issues: preview.issues,
+          baseVersion, summary: { ...publicResult.counts, unclaimedCount: preview.unclaimed?.length ?? 0 }, issues: preview.issues,
         },
         result: publicResult,
       };
