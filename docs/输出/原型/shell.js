@@ -5,7 +5,14 @@
   const who = b.dataset.who || '版本经理甲';
   const bell = b.dataset.bell || '0';
   const asof = b.dataset.asof || '3 月 3 日 18:30';
-  const nav = [
+  // 第二版原型（v2- 开头的页）在 body 上写 data-nav="v2"，导航指到第二版的页
+  const nav = b.dataset.nav === 'v2' ? [
+    ['home', '首页', 'v2-index.html'],
+    ['trains', '班次', 'v2-train.html'],
+    ['items', '需求', 'v2-board.html'],
+    ['people', '人力', 'v2-people.html'],
+    ['queue', '排序会', 'v2-accept.html'],
+  ] : [
     ['home', '首页', 'index.html'],
     ['trains', '班次', 'trains.html'],
     ['items', '需求', 'items.html'],
@@ -33,11 +40,12 @@
   shell.appendChild(main);
 })();
 
-// 人 × 天格子：rows = [[名字, 'tttttfff'（t 占、f 空、n 本次新占、p 待定席位）, 在做什么], ...]
+// 人 × 天格子：rows = [[名字, 'tttttfff'（t 占、f 空、n 本次新占、p 待定席位；别的字母照写成 class，页面自己配样式）, 在做什么], ...]
+// opts：counts 最下面一行的数，countLabel 那一行叫什么（默认“空闲”），labelWidth 名字一列多宽（默认 72）
 function seats(el, days, rows, opts = {}) {
   const cols = days.length;
   const g = document.getElementById(el);
-  g.style.gridTemplateColumns = `72px repeat(${cols}, minmax(24px, 64px)) minmax(120px, 1fr)`;
+  g.style.gridTemplateColumns = `${opts.labelWidth || 72}px repeat(${cols}, minmax(24px, 64px)) minmax(120px, 1fr)`;
   let h = '<span></span>' + days.map((d, i) => `<span class="d${i === cols - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
   for (const [name, cells, what] of rows) {
     h += `<span class="lab">${name}</span>`;
@@ -45,7 +53,7 @@ function seats(el, days, rows, opts = {}) {
     h += `<span class="what">${what || ''}</span>`;
   }
   if (opts.counts) {
-    h += `<span class="lab faint" style="font-size:12px">空闲</span>` +
+    h += `<span class="lab faint" style="font-size:12px">${opts.countLabel || '空闲'}</span>` +
       opts.counts.map((n) => `<span class="cnt num${n < 0 ? ' neg' : n === 0 ? ' zero' : ''}">${n < 0 ? '−' + -n : n}</span>`).join('') + '<span></span>';
   }
   g.innerHTML = h;
@@ -61,7 +69,7 @@ const TERMS = {
   '还空': '到封版前每天都至少空着这么多人（当前这一班从今天算）。接一条新事务，最多能用这么多人。',
   '人天': '人数 × 工作日数，一个人干一天是 1 人天。',
   '试算': '按现在的人先算一下能上哪一班。不占人，也不算答应。',
-  '接纳': '版本经理在排序会上定下来：开始占人，并承诺上某一班。',
+  '接纳': '开发经理在排序会上定下来：开始占人，并承诺上某一班。',
   '预计': '按现在的人和进度算出来能上的班次。进度变了，它跟着变。',
   '承诺': '接纳时答应产品的班次，不会自己变。预计晚于承诺就是有风险。',
   '没有余量': '做完那天就是封版日，晚一天开工就赶不上这一班。',
@@ -70,7 +78,19 @@ const TERMS = {
   '云侧另核': '涉及云侧的事务，云侧封版比端侧早 4 个工作日，要单独核对。',
   '让路': '让一条已接纳、还没开工的事务往后挪，给插队的那条腾人。',
   '缓冲': '每天先扣下几个人不排活，留给急事。',
-  '排序会': '每周一次，版本经理按排队顺序决定接哪几条。',
+  '排序会': '每周一次，开发经理按排队顺序决定接哪几条。',
+  // 第二版新词
+  '还剩': '到封版前每天都至少还剩这么多人（当前这一班从今天算）。几个池加起来的数，别的池的人不能顶一个池的缺。',
+  '人力池': '按组分的一群人。每个池自己算还剩几人；一个池不够，别的池的人不能顶。',
+  '承接': '一个池接下一条需求里的一段：设计、开发、测试或配合测试。',
+  '意向': '只写了大概哪个池、几个人，还没排日子，不占人。组长分配以后变成确认。',
+  '依据不完整': '还有承接没分配、日子没排定。预计班次只按排定的算，所以写“至少”。',
+  '硬派': '池里人不够，组长仍然安排了，写了原因。那几天这个池会超载。',
+  '超载': '那天池里要干的活比人多，还剩的人是负数。',
+  '配合测试': '测试期间开发留人改问题。跟着测试的日子走，测试结束它就结束，不用单独点完成。',
+  '待确认池': '还没定哪个组接的承接先放在这里，产能是 0。接纳或分配时选定池。',
+  '晚开工': '计划开始那天过了，还没点开始。',
+  '超期': '计划完成那天过了，还没点完成。',
 };
 
 // 悬停提示：名词和 data-tip 共用一个浮层。停 150 毫秒才出现，划过去不闪

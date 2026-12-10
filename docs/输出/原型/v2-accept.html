@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>接纳 · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
+<style>
+.q { display: grid; grid-template-columns: 36px minmax(0, 1fr) 260px 190px; align-items: center; gap: 12px; padding: 18px 20px; border-top: 1px solid var(--line); }
+.q:first-child { border-top: none; }
+.q .no { font-size: 20px; font-weight: 600; color: var(--ink-3); }
+.q .acts { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* 接纳框放宽到 720；底部按钮固定 */
+.drawer { width: 720px; padding: 28px 32px 0; display: flex; flex-direction: column; overflow: hidden; }
+.drawer .body { flex: 1; overflow: auto; padding-bottom: 24px; }
+.drawer .foot { display: flex; justify-content: space-between; align-items: center; padding: 14px 0 18px; border-top: 1px solid var(--line); background: var(--surface); }
+.drawer .foot > span { display: flex; gap: 8px; }
+.lab2 { font-size: 13px; color: var(--ink-2); margin: 20px 0 8px; display: flex; justify-content: space-between; align-items: center; }
+
+/* 一条承接一行：阶段｜池｜人数 × 比例｜人天｜确认或意向｜试算 */
+.ar { display: grid; grid-template-columns: 76px 132px 104px 48px 104px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.ar.h { padding: 0 0 6px; border-top: none; font-size: 12px; color: var(--ink-3); }
+.ar select, .ar input { height: 30px; border: 1px solid var(--line-2); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 13px; background: var(--surface); width: 100%; }
+.ar .xp { display: flex; align-items: center; gap: 4px; color: var(--ink-3); }
+.ar .xp input { width: 40px; padding: 0 6px; }
+.ar .xp input.p { width: 52px; }
+.ar .choice span { padding: 4px 10px; }
+.ar .res { white-space: nowrap; }
+.more { grid-column: 1 / -1; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; align-items: center; margin: 2px 0 4px; padding: 12px 14px; border-radius: var(--r); background: #fafaf8; border: 1px solid var(--line); }
+.more .k { color: var(--ink-2); font-size: 13px; }
+.chip { display: inline-block; height: 26px; line-height: 24px; padding: 0 10px; margin-right: 6px; border-radius: 13px; border: 1px solid var(--line-2); font-size: 13px; color: var(--ink-2); }
+.chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.choice.multi span.on::before { content: '✓ '; }
+</style></head>
+<body data-page="queue" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 4 日 09:30">
+<main class="main">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <div>
+      <div class="kicker num">27.03 班 · 3 月 15 日封版</div>
+      <div class="h1 num" style="margin-top:4px">还剩：SE 1.5 人，开发 <span id="devfree">7.4</span> 人，测试 4 人</div>
+      <div class="bad num" style="font-size:13px;margin-top:6px">接入组 3 月 4～9 日每天超载 0.1 人</div>
+    </div>
+    <a class="btn text" href="#" data-tip="动用缓冲、复制本次结论">更多 ▾</a>
+  </div>
+
+  <section class="sec">
+    <div class="sec-h"><span>排队 1 条</span></div>
+    <div class="card">
+      <div class="q"><span class="no num">1</span><div><div class="title">15 人天的新事务</div><div class="sub num">产品甲 · 开发 3 人 × 5 天，测试 1 人 × 3 天</div></div><div><span class="warn">还没定哪个组接</span><div class="sub">接纳时选池</div></div><div class="acts"><a class="btn text" href="#" data-tip="上移、下移、退回、让路">更多</a><a class="btn primary" href="#">接纳</a></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>待分配</span></div>
+    <div class="faint" style="font-size:13px">没有。接纳了、还有组没排的需求，会出现在这里。</div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>本次结论 · 3</span><a class="link" href="#">复制</a></div>
+    <div class="list">
+      <div class="row"><span>需求 C：接纳，承诺 27.04</span></div>
+      <div class="row"><span>配置 E：接纳</span></div>
+      <div class="row"><span>需求 F：接纳，承诺 27.03</span></div>
+    </div>
+  </section>
+</main>
+
+<div class="dim"></div>
+<aside class="drawer" aria-label="接纳">
+  <div class="body">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="h1" style="margin:0">接纳 15 人天的新事务</div>
+      <a class="btn text" href="#" id="close" aria-label="关闭">关闭</a>
+    </div>
+    <div class="muted num" style="margin-top:6px">产品甲提 · 估 18 人天：开发 15、测试 3 · 3 月 4 日起可开工 · 随火车发布</div>
+
+    <div class="lab2"><span>要哪几段</span><span class="faint" style="font-size:12px">选了测试，配合测试跟着自动带上</span></div>
+    <div class="choice multi"><span>设计</span><span class="on">开发</span><span class="on">测试</span></div>
+
+    <div class="lab2"><span>谁来接（改了任何一格就重新算）</span></div>
+    <div class="ar h"><span data-tip="点阶段名展开这一行的更多条件：指定的人、负责人、截止侧、最早开始、前置">阶段 ▾</span><span>池</span><span>人数 × 比例</span><span>人天</span><span></span><span>试算</span></div>
+    <div class="ar">
+      <a class="link" href="#" style="font-size:13px;color:var(--ink)">开发 ▴</a>
+      <select><option>开发甲组</option><option>云组</option><option>接入组</option></select>
+      <span class="xp num"><input class="num" value="3">×<input class="num p" value="100%"></span>
+      <input class="num" value="15">
+      <span class="choice"><span class="on">确认</span><span>意向</span></span>
+      <span class="res num">3/4～3/10</span>
+      <div class="more">
+        <span class="k">指定的人</span><span><span class="chip on">开发 6</span><span class="chip on">开发 7</span><span class="chip on">开发 8</span><span class="faint" style="font-size:12px">只列这几天空着的；不选就由组长定</span></span>
+        <span class="k">负责人</span><span><select style="width:160px"><option>开发组长甲</option></select></span>
+        <span class="k">截止侧</span><span><span class="choice"><span class="on">端侧</span><span>云侧</span><span>不限</span></span></span>
+        <span class="k">最早开始</span><span class="muted num">3 月 4 日（需求卡上写的） <a class="link" href="#">改</a></span>
+      </div>
+    </div>
+    <div class="ar">
+      <a class="link" href="#" style="font-size:13px;color:var(--ink)">测试 ▾</a>
+      <select><option>测试</option><option>测试二组</option></select>
+      <span class="xp num"><input class="num" value="1">×<input class="num p" value="100%"></span>
+      <input class="num" value="3">
+      <span class="choice"><span class="on">确认</span><span>意向</span></span>
+      <span class="res num">3/11～3/15</span>
+    </div>
+    <div class="ar">
+      <a class="link" href="#" style="font-size:13px;color:var(--ink)">配合测试 ▾</a>
+      <select><option>开发甲组</option></select>
+      <span class="xp num"><input class="num" value="3">×<input class="num p" value="100%"></span>
+      <span></span>
+      <span class="choice"><span class="on">确认</span><span>意向</span></span>
+      <span class="res num">3/11～3/15 · 跟测试</span>
+    </div>
+    <div style="display:flex;gap:16px;padding-top:10px;border-top:1px solid var(--line)"><a class="link" href="#">＋ 再加一个池</a></div>
+
+    <div class="change num" style="margin-top:22px">
+      <div><div class="muted" style="font-size:13px">接纳以后 27.03 开发甲组<span class="term">还剩</span></div><div class="v"><s>3 →</s><span class="warn">0 人</span></div><div class="faint" style="font-size:12px">3 月 11 日起 1 人</div></div>
+      <div><div class="muted" style="font-size:13px">测试还剩</div><div class="v"><s>2 →</s>2 人</div><div class="faint" style="font-size:12px">3 月 11～15 日占 1 人</div></div>
+    </div>
+    <div class="num" style="margin-top:12px">3 月 15 日做完 · 预计 27.03 · 离封版 0 个工作日：<span class="warn">晚一天就赶不上</span></div>
+    <div style="margin-top:6px"><a class="link" href="#">如果晚开工、少一个人…… ▾</a></div>
+
+    <div class="field"><label>承诺班次</label><span class="choice"><span class="on">27.03</span><span>27.04</span><span>27.05</span></span><div class="hint">试算能上 27.03；想留余量就承诺 27.04</div></div>
+    <div class="field"><label for="reason">原因</label><input id="reason" value="3 月 4 日排序会接纳"></div>
+  </div>
+  <div class="foot">
+    <span><a class="btn text" href="#">退回</a><a class="btn text" href="#">仅跟踪</a></span>
+    <span><a class="btn" href="#">保存试算</a><a class="btn primary" href="#" id="ok">接纳并承诺</a></span>
+  </div>
+</aside>
+<script src="shell.js"></script>
+<script>
+// 演示写入以后的回执（D-99 句式）：抽屉收起，变了的数闪一下，影响放页面顶部，底部说结果
+document.getElementById('close').addEventListener('click', (e) => {
+  e.preventDefault();
+  document.querySelectorAll('.drawer, .dim').forEach((x) => x.remove());
+});
+document.getElementById('ok').addEventListener('click', (e) => {
+  e.preventDefault();
+  document.querySelectorAll('.drawer, .dim').forEach((x) => x.classList.add('out'));
+  setTimeout(() => {
+    document.querySelectorAll('.drawer, .dim').forEach((x) => x.remove());
+    const n = document.getElementById('devfree');
+    n.textContent = '4.4'; n.className = 'flash';
+    document.querySelector('.q .acts').innerHTML = '<span class="muted flash">已接纳 · 承诺 27.03</span>';
+    document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card" id="impact" style="padding:14px 20px;margin-bottom:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:13px;font-weight:600">这次写入的影响</span><a class="btn text" href="#" onclick="this.closest('#impact').remove();return false">收起</a></div>
+      <div class="num" style="margin-top:6px">27.03 开发甲组还剩 3 → 0 人（3 月 11 日起 1 人）；测试还剩 2 人不变，3 月 11～15 日 3 → 2 人。开发合计 7.4 → 4.4 人。</div></div>`);
+    toast('已接纳 15 人天的新事务，承诺上 27.03。开发甲组还剩 3 → 0 人。影响见页面顶部。<a href="v2-train.html">看 27.03 →</a>');
+  }, 160);
+});
+</script>
+</body>
+</html>

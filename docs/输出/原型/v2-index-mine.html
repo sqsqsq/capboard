@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>首页（开发 5） · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
+<style>
+.pair.three { grid-template-columns: repeat(3, 1fr); }
+.row .acts { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.row .st { font-size: 13px; color: var(--ink-2); margin-right: 8px; }
+</style></head>
+<body data-page="home" data-nav="v2" data-who="开发 5" data-bell="0" data-asof="3 月 4 日 09:30">
+<main class="main">
+  <div class="kicker num">27.03 班 · 3 月 15 日（周一）<span class="term">封版</span> · 还有 8 个工作日</div>
+
+  <div class="card pair three" style="margin-top:16px">
+    <div>
+      <div class="muted">SE 还剩</div>
+      <div class="big num" style="margin-top:6px">1.5<small>人</small></div>
+      <div class="muted" style="margin-top:6px">到封版前每天都有</div>
+    </div>
+    <div>
+      <div class="muted">开发还剩</div>
+      <div class="big num" style="margin-top:6px">7.4<small>人</small></div>
+      <div class="bad num" style="margin-top:6px" data-tip="7.4 是三个开发池加起来的。接入组自己不够，别的池的人不能顶。">接入组 3 月 4～9 日超载 0.1 人</div>
+    </div>
+    <div>
+      <div class="muted">测试还剩</div>
+      <div class="big num" style="margin-top:6px">4<small>人</small></div>
+      <div class="muted" style="margin-top:6px">到封版前每天都有</div>
+    </div>
+  </div>
+  <div style="margin-top:10px;text-align:right"><a class="link" href="v2-train.html">看 27.03 每个池哪天空 →</a></div>
+
+  <section class="sec">
+    <div class="sec-h"><span>我的<span class="term">承接</span> · 2</span></div>
+    <div class="list">
+      <div class="row" id="dev">
+        <div>
+          <div class="title">需求 B · 开发</div>
+          <div class="sub num">开发甲组 · 1 人 × 100% · 2 月 22 日开始 · 计划 3 月 5 日做完 · 还剩 2 人天</div>
+        </div>
+        <div class="acts"><span class="st"><span class="dot run"></span>进行中</span><a class="btn text" href="#" data-tip="改剩余天数、更正">更多 ▾</a><a class="btn primary" href="#" id="done">完成</a></div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="title">需求 B · <span class="term">配合测试</span></div>
+          <div class="sub num">跟测试 2 测需求 B · 3 月 8～10 日 · 测试结束它就结束，不用单独点</div>
+        </div>
+        <div class="acts"><span class="st"><span class="dot"></span>3 月 8 日开始</span></div>
+      </div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">只列你名下的。全组的安排看 <a class="link" href="v2-train.html">27.03 班 →</a></div>
+  </section>
+</main>
+<script src="shell.js"></script>
+<script>
+// 演示写入以后的回执（D-99 句式）：行里状态换掉、闪一下，底部说结果
+document.getElementById('done').addEventListener('click', (e) => {
+  e.preventDefault();
+  const acts = document.querySelector('#dev .acts');
+  acts.innerHTML = '<span class="st flash"><span class="dot ok"></span>3 月 4 日做完 · 实际 2 人天</span>';
+  toast('已点完成：需求 B 的开发 · 3 月 4 日 · 实际 2 人天。<a href="#">看需求 B →</a>');
+});
+</script>
+</body>
+</html>
