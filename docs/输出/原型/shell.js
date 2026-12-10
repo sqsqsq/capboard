@@ -8,7 +8,7 @@
   // 第二版原型（v2- 开头的页）在 body 上写 data-nav="v2"，导航指到第二版的页
   const nav = b.dataset.nav === 'v2' ? [
     ['home', '首页', 'v2-index.html'],
-    ['trains', '班次', 'v2-train.html'],
+    ['trains', '班次', 'v2-trains.html'],
     ['items', '需求', 'v2-board.html'],
     ['people', '人力', 'v2-people.html'],
     ['queue', '排序会', 'v2-accept.html'],

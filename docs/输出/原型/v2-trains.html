@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>班次 · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 照第一版 trains.html：一班一行。列：班次｜上车｜SE｜开发｜测试｜› */
+.gr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.7fr) 0.6fr minmax(0, 1fr) 0.6fr 24px; gap: 16px; align-items: start; }
+.gr .v { font-size: 22px; font-weight: 600; }
+.gr .neck { font-size: 12px; margin-top: 2px; }
+</style></head>
+<body data-page="trains" data-nav="v2" data-who="开发经理乙" data-bell="0" data-asof="3 月 4 日 09:30">
+<main class="main">
+  <div style="display:flex;justify-content:space-between;align-items:center"><div class="h1">接下来四班：谁上车，<span class="term">还剩</span>几人</div><label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox">显示试算</label></div>
+  <div class="kicker" style="margin-top:4px">上车是承诺或预计上这一班的随火车需求；人数是到<span class="term">封版</span>前每天都还剩的人。点一班看详情。</div>
+
+  <div class="card grid-rows" style="margin-top:24px">
+    <div class="gr gh"><span>班次</span><span>上车</span><span>SE</span><span>开发</span><span>测试</span><span></span></div>
+    <a class="gr cur" href="v2-train.html">
+      <div><div class="title num">27.03 <span class="tag" style="margin-left:6px">当前</span></div><div class="sub num" data-tip="3 月 25 日发布">3 月 15 日封版 · 还有 8 个工作日</div></div>
+      <div><div class="title num">3 条：能上 2 · <span class="warn">1 条<span class="term">依据不完整</span></span></div><div class="sub">需求 C、需求 B、需求 F</div></div>
+      <span class="v num">1.5 人</span>
+      <div><span class="v num">7.4 人</span><div class="neck bad num" data-tip="7.4 是各开发池加起来的；接入组自己不够，别的池的人不能顶">接入组 3 月 4～9 日超载 0.1 人</div></div>
+      <span class="v num">4 人</span>
+      <span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.04</div><div class="sub num" data-tip="4 月 23 日发布">4 月 13 日封版</div></div>
+      <div><div class="title num">2 条：能上 1 · <span class="warn">1 条依据不完整</span></div><div class="sub">需求 C、大需求 A</div></div>
+      <span class="v num">2.5 人</span>
+      <span class="v num">9.5 人</span>
+      <span class="v num">4 人</span>
+      <span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.05</div><div class="sub num">5 月 13 日封版</div></div>
+      <span class="faint">还没有</span>
+      <span class="v num">2.5 人</span>
+      <span class="v num">12.5 人</span>
+      <span class="v num">5 人</span>
+      <span class="faint">›</span>
+    </a>
+    <a class="gr" href="#">
+      <div><div class="title num">27.06</div><div class="sub num">6 月 15 日封版</div></div>
+      <span class="faint">还没有</span>
+      <span class="v num">2.5 人</span>
+      <span class="v num">12.5 人</span>
+      <span class="v num">5 人</span>
+      <span class="faint">›</span>
+    </a>
+  </div>
+  <div class="faint" style="font-size:13px;margin-top:10px">测试人数不算前一班<span class="term">全量测试</span>的 3 天，那 3 天测试全员在测。27.05 以后还没有需求排进去，人数只是上限。</div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>
