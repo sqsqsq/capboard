@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pastWindow, longTermBlock, pastPeopleLine, poolSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -840,4 +840,23 @@ test('F-08 / F-42 地址兜底的提示只在兜底那一下出（D-162）：自
     '没有 99.99 这一班；日历里已经没有当前班，显示最后一班 27.12。', undefined, undefined]);
   held = undefined;
   assert.deepEqual([step(undefined), step('27.12'), step('27.05'), step('27.12')], ['日历里已经没有当前班，显示最后一班 27.12。', '日历里已经没有当前班，显示最后一班 27.12。', undefined, undefined]);
+});
+
+test('F-08 人力页的时间条能点开看来源（D-162）：一段只列这个人、这条占用在窗口里的部分，写入同容量条', async (t) => {
+  const { get } = await live(t);
+  const [capacity, changes, calendar, board] = await Promise.all([get('/capacity?train=27.03&level=person'), get('/changes'), get('/calendar'), get('/board?types=需求,专项,穿刺')]);
+  const view = peopleView(capacity, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15');
+  const lines = view.detail('P-001').lines;
+  assert.deepEqual(lines.map((line) => `${line.name}：${line.segments.map((bar) => bar.tip).join('；')}`),
+    ['开发 1～3：开发 1～3 · 大需求 A · 100%', '开发 4：开发 4 · 年度专项 · 100%', '开发 5：开发 5 · 需求 B 开发；开发 5 · 需求 B 配合测试', '开发 6～8：']);
+  const look = (pick: any) => segmentSources(capacity, 'P-001', pick).map((row) => `${row.name} ${row.personDays} ${daySpan(row.days[0], row.days.at(-1))} ${sourceWrites(row, changes.entries, '2027-03-04', calendar.trains)}`);
+  // 合成一行的 3 个人，一人一行；开发 1 的大需求 A 在 27.03 窗口里 8 人天。
+  assert.deepEqual(look(lines[0].segments[0].pick), ['开发 1 · 大需求 A · 开发 8 3 月 4～15 日 第 33 条写入（第 1 次导入 · 事务!2）',
+    '开发 2 · 大需求 A · 开发 8 3 月 4～15 日 第 33 条写入（第 1 次导入 · 事务!2）', '开发 3 · 大需求 A · 开发 8 3 月 4～15 日 第 33 条写入（第 1 次导入 · 事务!2）']);
+  // 一个人的一段只列这条占用：开发 5 的配合测试段不带开发段。
+  assert.deepEqual(look(lines[2].segments[1].pick), ['需求 B · 配合测试 3 3 月 8～10 日 第 35 条写入（第 1 次导入 · 事务!4）']);
+  // 按人数的池（接入组）一条承接一行，列整池的人天。
+  const access = view.detail('P-007').lines;
+  assert.deepEqual(access.map((line) => look2(line.segments[0].pick)), [['配置 E · 开发 3 3 月 4～10 日'], ['需求 F · 开发 2 3 月 4～9 日']]);
+  function look2(pick: any) { return segmentSources(capacity, 'P-007', pick).map((row) => `${row.name} ${row.personDays} ${daySpan(row.days[0], row.days.at(-1))}`); }
 });

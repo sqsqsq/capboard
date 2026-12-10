@@ -849,7 +849,10 @@ export function mergeNames(names: string[]): string {
   return names.length > 1 && consecutive ? `${names[0]}～${parts.at(-1)![2]}` : names.join('、');
 }
 
-export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string }
+/** 时间条一段点开看来源时取哪些：persons 是这一段的人（合成一行的几个人），srcs 是这一段的占用；
+ *  loose 是不分到人的那几行（whole 整池按人数的承接，unassigned 承接里没指定人的部分）。请假那段没有占用，不给。 */
+export interface SegmentPick { persons?: string[]; srcs: string[]; loose?: 'whole' | 'unassigned' }
+export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string; pick?: SegmentPick }
 
 /** 人力页（5.17 节第二版，D-159、D-160、D-161）。capacity 是 /capacity?…&level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”），
  *  seal 是选中那一班的封版日（按日子看的不传），workdays 是窗口里的工作日（今天以前的日子取每天的快照，days 里没有的就是没有记录，D-160）。
@@ -1014,6 +1017,9 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const assignments = new Map<string, Data>(items.flatMap((item) => (item.assignments ?? []).map((row: Data) => [row.id, row] as [string, Data])));
   const share = (row?: Data) => row ? `${(row.people ?? 1) > 1 ? `${row.people} 人 × ` : ''}${row.pct}%${row.forced ? ' · 硬派' : ''}` : '';
   const sourcesOf = (poolId: string) => days.flatMap((row) => row.sources?.[poolId] ?? []) as Data[];
+  // 勾了“显示试算”，试算的占用在时间条上也标“试算”（D-162）。
+  const trialIds = new Set<string>((capacity.trialOccupations ?? []).map((row: Data) => row.id));
+  const trialMark = (poolId: string, src: string) => trialIds.has(sourcesOf(poolId).find((entry) => entry.id === src)?.itemId) ? '（试算）' : '';
   const looseLines = (poolId: string, whole: boolean) => {
     const ids = [...new Set(sourcesOf(poolId).filter((entry) => whole ? entry.amount : entry.unassigned > 0).map((entry) => entry.id as string))];
     const named = (id: string) => sourcesOf(poolId).find((entry) => entry.id === id)?.name ?? id;
@@ -1030,7 +1036,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const last = segments.at(-1);
         if (last && last.over === over && last.from + last.span === i) { last.span++; return; }
         const next = !!last && last.from + last.span === i;
-        segments.push({ from: i, span: 1, text: next ? '' : text, cut: false, over, tip: `${itemOf(source?.name ?? id)} · ${text}` });
+        segments.push({ from: i, span: 1, text: next ? '' : text, cut: false, over, tip: `${itemOf(source?.name ?? id)}${trialMark(poolId, id)} · ${text}`, pick: { srcs: [id], loose: whole ? 'whole' : 'unassigned' } });
       });
       const end = segments.at(-1);
       const to = past ? undefined : assignments.get(id)?.forecast?.to ?? (end ? dates[end.from + end.span - 1] : undefined);
@@ -1040,7 +1046,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   };
   const bars = (poolId: string) => {
     if (capacity.pools.find((pool: Data) => pool.id === poolId)?.source === '按人数') return looseLines(poolId, true);
-    const lines: { name: string; segments: PersonBar[]; tail: string; over: boolean; sign: string }[] = capacity.people.filter((row: Data) => row.poolId === poolId).map((member: Data) => {
+    const lines: { name: string; person: string; segments: PersonBar[]; tail: string; over: boolean; sign: string }[] = capacity.people.filter((row: Data) => row.poolId === poolId).map((member: Data) => {
       const sources = (src: string) => sourcesOf(poolId).find((entry) => entry.id === src)?.name ?? src;
       const keyOf = (row?: Data) => { const line = row?.persons?.[member.id]; return line?.unavailable ? 'away' : (line?.occ ?? []).map((entry: Data) => `${entry.src}:${entry.pct}`).join('|'); };
       const used = new Set(days.flatMap((row) => (row.persons?.[member.id]?.occ ?? []).map((entry: Data) => itemOf(sources(entry.src)))));
@@ -1053,10 +1059,12 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         const occ: Data[] = row!.persons[member.id]?.occ ?? [];
         const text = key === 'away' ? '请假' : occ.map((entry) => {
           const full = sources(entry.src); const phase = full.split(' · ')[1] ?? '';
-          return used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? `${itemOf(full)} · ${entry.pct}%` : `${itemOf(full)}${phase ? ` ${phase}` : ''}`;
+          const mark = trialMark(poolId, entry.src);
+          return used.size === occ.length && segments.length === 0 && days.every((d) => !keyOf(d) || keyOf(d) === key) ? `${itemOf(full)}${mark} · ${entry.pct}%` : `${itemOf(full)}${mark}${phase ? ` ${phase}` : ''}`;
         }).join('、');
         const pct = occ.reduce((n, entry) => n + entry.pct, 0);
-        segments.push(Object.assign({ from: i, span: 1, text, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}` }, { key }));
+        segments.push(Object.assign({ from: i, span: 1, text, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}`,
+          pick: key === 'away' ? undefined : { persons: [member.id as string], srcs: occ.map((entry) => entry.src as string) } }, { key }));
       });
       const end = segments.at(-1);
       const tail: string[] = [];
@@ -1066,8 +1074,9 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         if (to && to > dates.at(-1)!) { tail.push(`到 ${slash(to)}`); end.cut = true; }
       }
       if ((member.pct ?? 100) < 100) tail.push(`只投入 ${member.pct}%`);
-      const clean = segments.map(({ from, span, text, cut, over, tip }) => ({ from, span, text, cut, over, tip }));
-      return { name: member.name, segments: clean, tail: tail.join('，'), over: clean.some((bar) => bar.over), sign: JSON.stringify([clean.map(({ tip, ...rest }) => ({ ...rest, tip: tip.split(' · ').slice(1).join() })), tail]) };
+      const clean = segments.map(({ from, span, text, cut, over, tip, pick }) => ({ from, span, text, cut, over, tip, pick }));
+      return { name: member.name, person: member.id as string, segments: clean, tail: tail.join('，'), over: clean.some((bar) => bar.over),
+        sign: JSON.stringify([clean.map(({ tip, pick, ...rest }) => ({ ...rest, srcs: pick?.srcs, tip: tip.split(' · ').slice(1).join() })), tail]) };
     });
     type Line = (typeof lines)[number];
     const merged: Line[][] = [];
@@ -1075,7 +1084,12 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       const group = merged.find((entry) => entry[0].sign === line.sign && entry.at(-1) === lines[lines.indexOf(line) - 1]);
       if (group) group.push(line); else merged.push([line]);
     }
-    return [...merged.map((group) => ({ name: mergeNames(group.map((line: Line) => line.name)), segments: group[0].segments, tail: group[0].tail, over: group[0].over })),
+    // 合成一行的几个人，点开一段列每个人的那一份。
+    // 悬停那句写合成以后的名字（“开发 1～3 · 大需求 A · 100%”），不只写第一个人。
+    return [...merged.map((group) => { const name = mergeNames(group.map((line: Line) => line.name));
+      return { name, tail: group[0].tail, over: group[0].over, segments: group[0].segments.map((bar) => ({ ...bar,
+        tip: group.length > 1 ? `${name}${bar.tip.slice(group[0].name.length)}` : bar.tip,
+        pick: bar.pick && { ...bar.pick, persons: group.map((line: Line) => line.person) } })) }; }),
       ...looseLines(poolId, false)];
   };
 
@@ -1160,29 +1174,52 @@ export function pastPeopleLine(view: { none: boolean; brief: Part[]; use: { dev:
     : { parts: [{ text: '这一班的日子里：' }, ...view.brief, { text: ` · 开发用了 ${view.use.dev}、测试 ${view.use.test}` }], link: `看 ${train} 的人力 →` };
 }
 
-/** 一个池在窗口里那几天的占用，给“来源”抽屉（D-162）：一条需求一行（同容量条按事务合并，几个阶段写在括号里），人天按选的日子相加。
- *  only 是只看的承接编号（容量条的一段），date 是只看那一天。sources 是这一行的来源对象（承接、全量测试、并行占用……）和它在这几天里的最后一天，给“来自哪一条写入”。
- *  勾了“显示试算”传叠加后的 capacity，试算那几行 trial 为真。 */
-export function poolSources(capacity: Data, poolId: string, { only, date }: { only?: readonly string[]; date?: string } = {}) {
+type SourceHit = { date: string; id: string; name: string; itemId?: string; amount: number; key?: string; who?: string };
+/** 把每天的占用按事务合成来源抽屉的行：人天相加，几个阶段写在括号里；sources 是这一行的来源对象和它在这几天里的最后一天。 */
+function sourceRows(hits: SourceHit[], capacity: Data) {
   type Row = { name: string; itemId?: string; trial: boolean; personDays: number; days: string[]; phases: Map<string, number>; sources: Map<string, { id: string; phase: string; last: string }> };
   const trials = new Set<string>((capacity.trialOccupations ?? []).map((row: Data) => row.id));
   const rows = new Map<string, Row>();
-  for (const row of capacity.days as Data[]) {
-    if (date && row.date !== date) continue;
-    for (const source of row.sources?.[poolId] ?? []) {
-      if (only && !only.includes(source.id) || !source.amount) continue;
-      const key = source.itemId ?? source.id;
-      const entry = rows.get(key) ?? { name: itemOf(source.name), itemId: source.itemId, trial: trials.has(source.itemId), personDays: 0, days: [] as string[], phases: new Map(), sources: new Map() };
-      const phase = source.itemId ? String(source.name).split(' · ')[1] ?? '' : '';
-      entry.personDays = round(entry.personDays + source.amount / 100);
-      entry.phases.set(phase, round((entry.phases.get(phase) ?? 0) + source.amount / 100));
-      entry.sources.set(source.id, { id: source.id, phase, last: String(row.date) });
-      if (!entry.days.includes(row.date)) entry.days.push(String(row.date));
-      rows.set(key, entry);
-    }
+  for (const hit of hits) {
+    if (!hit.amount) continue;
+    const key = hit.key ?? hit.itemId ?? hit.id;
+    const entry = rows.get(key) ?? { name: `${hit.who ? `${hit.who} · ` : ''}${itemOf(hit.name)}`, itemId: hit.itemId, trial: !!hit.itemId && trials.has(hit.itemId), personDays: 0, days: [] as string[], phases: new Map(), sources: new Map() };
+    const phase = hit.itemId ? hit.name.split(' · ')[1] ?? '' : '';
+    entry.personDays = round(entry.personDays + hit.amount / 100);
+    entry.phases.set(phase, round((entry.phases.get(phase) ?? 0) + hit.amount / 100));
+    entry.sources.set(hit.id, { id: hit.id, phase, last: hit.date });
+    if (!entry.days.includes(hit.date)) entry.days.push(hit.date);
+    rows.set(key, entry);
   }
   return [...rows.values()].sort((a, b) => b.personDays - a.personDays).map(({ phases, sources, ...row }) => ({ ...row, sources: [...sources.values()],
     name: phases.size > 1 ? `${row.name}（${[...phases].map(([phase, n]) => `${phase} ${people(n)}`).join('、')}）` : `${row.name}${[...phases.keys()][0] ? ` · ${[...phases.keys()][0]}` : ''}` }));
+}
+
+/** 一个池在窗口里那几天的占用，给“来源”抽屉（D-162）：一条需求一行（同容量条按事务合并，几个阶段写在括号里），人天按选的日子相加。
+ *  only 是只看的承接编号（容量条的一段），date 是只看那一天。勾了“显示试算”传叠加后的 capacity，试算那几行 trial 为真。 */
+export function poolSources(capacity: Data, poolId: string, { only, date }: { only?: readonly string[]; date?: string } = {}) {
+  const hits = (capacity.days as Data[]).filter((row) => !date || row.date === date).flatMap((row) => (row.sources?.[poolId] ?? [] as Data[])
+    .filter((source: Data) => !only || only.includes(source.id))
+    .map((source: Data): SourceHit => ({ date: String(row.date), id: source.id, name: String(source.name), itemId: source.itemId, amount: source.amount })));
+  return sourceRows(hits, capacity);
+}
+
+/** 时间条一段的来源（D-162）：只列这一段的人、这几条占用在当前窗口里的部分，一人一条占用一行（名称前带人名）。
+ *  按人数的池、承接里没指定人的部分，列那条承接在窗口里的整池或没指定人的人天。 */
+export function segmentSources(capacity: Data, poolId: string, pick: SegmentPick) {
+  const named = (row: Data, src: string) => (row.sources?.[poolId] ?? []).find((source: Data) => source.id === src) as Data | undefined;
+  const names = new Map<string, string>((capacity.people ?? []).map((row: Data) => [row.id, row.name]));
+  const hits = (capacity.days as Data[]).flatMap((row): SourceHit[] => {
+    if (pick.loose) return pick.srcs.flatMap((src) => { const source = named(row, src);
+      return source ? [{ date: String(row.date), id: src, name: String(source.name), itemId: source.itemId, amount: pick.loose === 'whole' ? source.amount : source.unassigned }] : []; });
+    return (pick.persons ?? []).flatMap((person) => (row.persons?.[person]?.occ ?? [] as Data[])
+      .filter((occ: Data) => occ.poolId === poolId && pick.srcs.includes(occ.src))
+      .map((occ: Data) => { const source = named(row, occ.src);
+        const who = names.get(person) ?? person.replace(/^姓名:/, '');
+        return { date: String(row.date), id: occ.src, name: String(source?.name ?? occ.src), itemId: source?.itemId, amount: occ.pct, key: `${person}|${source?.itemId ?? occ.src}`,
+          who: pick.persons!.length > 1 ? who : undefined }; }));
+  });
+  return sourceRows(hits, capacity);
 }
 
 /** 班次参数里全量测试、开发修问题各用到哪几个字段（D-162，复检第 1 条）。 */

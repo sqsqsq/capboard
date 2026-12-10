@@ -8,7 +8,7 @@ import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
-  pickTrain, fallbackNote, pastWindow, longTermBlock, poolSources, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  pickTrain, fallbackNote, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
@@ -3029,7 +3029,7 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
   const poolAfter = (id: string) => after?.table.flatMap((group) => group.pools).find((row) => row.id === id);
   const later = train && train !== current && !view.past ? laterNote(train, current) : '';
   // 来源跟着页面显示的数走：勾了“显示试算”用叠加后的数据（D-162，复检第 2 条）。
-  const sources = (poolId: string, what: string, pick: { only?: string[]; date?: string } = {}) => env.drawer(<PoolSources env={env} capacity={after ? trial.value! : value}
+  const sources = (poolId: string, what: string, pick: SourcePick = {}) => env.drawer(<PoolSources env={env} capacity={after ? trial.value! : value}
     pool={view.table.flatMap((group) => group.pools).find((row) => row.id === poolId)?.name ?? poolId} poolId={poolId} what={what} pick={pick}/>);
   return <><div class="window-line"><span class="kicker num">{scope.head}</span>{days}</div>
     {later && <p class="later-note">{later}</p>}
@@ -3067,10 +3067,11 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
 }
 
 /** 来源抽屉（D-162）：一个池在这段日子里由哪些占用组成，每条来自哪一条写入。数取 GET /capacity 每天的 sources，写入取 GET /changes，不加接口。 */
-function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; capacity: Data; pool: string; poolId: string; what: string; pick: { only?: string[]; date?: string } }) {
+type SourcePick = { only?: string[]; date?: string; segment?: SegmentPick };
+function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; capacity: Data; pool: string; poolId: string; what: string; pick: SourcePick }) {
   const changes = useResource('/changes', env, true);
   const calendar = useResource('/calendar', env, true);
-  const rows = poolSources(capacity, poolId, pick);
+  const rows = pick.segment ? segmentSources(capacity, poolId, pick.segment) : poolSources(capacity, poolId, pick);
   const total = rows.reduce((n, row) => n + row.personDays, 0);
   return <><h2>{pool} · 来源</h2><p class="muted num">{what}：{rows.length ? `${rows.length} 条占用，共 ${amount(total)} 人天` : '没有占用'}</p>
     {!changes.value || !calendar.value ? <Loading error={changes.error || calendar.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
@@ -3079,7 +3080,7 @@ function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; ca
 
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
 function PoolDetail({ view, after, id, columns, seal, onSources }: { view: ReturnType<typeof peopleView>; after?: ReturnType<typeof peopleView>; id: string; columns: JSX.CSSProperties; seal?: string;
-  onSources: (what: string, pick?: { only?: string[]; date?: string }) => void }) {
+  onSources: (what: string, pick?: SourcePick) => void }) {
   const detail = (after ?? view).detail(id);
   const base = view.detail(id);
   const tip = after && base.bar.remaining !== detail.bar.remaining ? `${detail.bar.tip.split(' · 空')[0]} · 空 ${amount(base.bar.remaining)} → ${amount(detail.bar.remaining)} 人天 · 含试算` : detail.bar.tip;
@@ -3097,8 +3098,11 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
     <div class="days tlx num" style={columns}><span/>{view.dates.map((date) => <span key={date} class={`ax${date === seal ? ' seal' : ''}`}>{slash(date)}</span>)}<span/>
       {detail.lines.map((line) => <Fragment key={line.name}><span class={`lab${line.over ? ' bad' : ''}`}>{line.name}</span>
         {line.segments.length ? (() => { let at = 0; return line.segments.flatMap((bar, i) => { const gap = bar.from - at; at = bar.from + bar.span;
-          return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, <span key={i} class={`b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}`}
-            style={{ gridColumn: `span ${bar.span}` }} data-help={bar.tip}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
+          // 时间条每一段是一个按钮，点开这一段的人、这几条占用在窗口里的来源（D-162）；请假那段没有占用，只悬停。
+          const look = { class: `b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}`, style: { gridColumn: `span ${bar.span}` }, 'data-help': bar.tip };
+          return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, bar.pick
+            ? <button key={i} type="button" {...look} aria-label={`${bar.tip}，点开看来源`} onClick={() => onSources(bar.tip, { segment: bar.pick })}>{bar.text}</button>
+            : <span key={i} {...look}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
           : <span class="track" style={{ gridColumn: `span ${width}` }}>空着</span>}<span class="tail">{line.tail}</span></Fragment>)}
       <span class="lab">每天还剩</span>{detail.counts.map((n, i) => n === null ? <span key={i}/> : <button key={i} type="button" class={`rv link ${negative(n)}`}
         aria-label={`${day(view.dates[i])}还剩 ${amount(n)} 人，点开看来源`} onClick={() => onSources(`${day(view.dates[i])}还剩 ${amount(n)} 人`, { date: view.dates[i] })}>{amount(n)}</button>)}<span/></div>
