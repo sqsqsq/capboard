@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, trainDetail, trainRows, boardCard, overloadTip, itemDates, itemDetail, queueRow, peopleView, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow, type PoolView } from './v2-view.ts';
+import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, trainDetail, trainRows, boardCard, overloadTip, itemDates, itemDetail, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow, type PoolView } from './v2-view.ts';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
@@ -194,7 +194,7 @@ function Impact({ value, env }: { value: Data; env: Env }) {
     {value.itemTrains?.map((item: Data) => <p key={item.item}>{nameFor(item.item)}：{display(item.from)} → {display(item.to)}</p>)}
     {value.newRisks?.map((item: string) => <p class="negative" key={item}>{nameFor(item)}：新增误车风险</p>)}
     {value.newDelays?.map((item: string) => <p class="negative" key={item}>{nameFor(item)}预计延期</p>)}
-    {value.newOverloads?.map((issue: Data, i: number) => <p class="negative" key={i}>{issue.personName ?? issue.person ?? issue.poolName ?? issue.pool} {issue.date ? date(issue.date) : range(issue.from, issue.to)} {issue.shortage ? `超载 ${humanNumber(issue.shortage)} 人` : issue.type}{issue.cause && ` · ${issue.cause}`}</p>)}
+    {value.newOverloads?.map((issue: Data, i: number) => <p class="negative" key={i}>{issue.personName ?? issue.person ?? issue.poolName ?? issue.pool} {issue.date ? day(issue.date) : daySpan(issue.from, issue.to)} {issue.shortage ? `超载 ${amount(issue.shortage)} 人` : issue.type}{issue.cause && ` · ${issue.cause}`}</p>)}
   </div>;
 }
 
@@ -640,7 +640,7 @@ function HomeWork({ env, people }: { env: Env; people: Data[] }) {
       for (const item of owned.filter((item) => item.status === '退回' || item.forecast?.risk || item.forecast?.overdue)) {
         const returned = item.status === '退回';
         rows.push({  title: returned ? item.name + '：被退回' : item.forecast.risk ? item.name + '：要到 ' + (item.forecast.train ?? '后面的班次') + '，承诺的是 ' + item.committedTrain : item.name + '：到期未验收',
-          detail: returned ? '改好需求卡后，版本经理可以改回排队。' : item.forecast.finish ? date(item.forecast.finish) + '预计完成' : undefined,
+          detail: returned ? '改好需求卡后，开发经理可以改回排队。' : item.forecast.finish ? date(item.forecast.finish) + '预计完成' : undefined,
           action: (primary) => <a class={'button' + (primary ? ' primary' : '')} href={`#${rowRoute('items', item.id)}${returned && !env.asOf ? '?action=edit-card' : ''}`}>
             {returned && !env.asOf ? '改需求卡' : '看详情'}</a> });
       }
@@ -835,7 +835,7 @@ function Trials({ env, item }: { env: Env; item?: Data }) {
     </section>}</>;
 }
 
-function Imports({ env, hasPeople }: { env: Env; hasPeople: boolean }) {
+function Imports({ env, hasPeople, v2 = false }: { env: Env; hasPeople: boolean; v2?: boolean }) {
   const history = useResource('/imports', env);
   const [file, setFile] = useState<File>();
   const [result, setResult] = useState<Data>();
@@ -869,15 +869,23 @@ function Imports({ env, hasPeople }: { env: Env; hasPeople: boolean }) {
     } catch (error) { setError(errorString(error)); }
     finally { setBusy(false); }
   };
-  return <><Panel title="上传 Excel">
+  const pick = (chosen?: File) => { if (chosen) { setFile(chosen); setResult(undefined); void upload(chosen, 'preview'); } };
+  const links = <><a class="link" href={`${api}/downloads/template`}>下载模板</a>
+    <a class="link" href={`${api}/downloads/export${env.asOf ? `?asOf=${env.asOf}` : ''}`}>导出当前数据</a></>;
+  const status = <>{busy && <p class="muted">正在处理文件…</p>}{error && <p class="alert error" role="alert">{error}</p>}</>;
+  return <>{v2 ? <Block title="上传 Excel" right={links}>
+    {!hasPeople && <p class="alert">先导入人员表。导入后须有 5 级和 4 级权限，可由同一个人承担。</p>}
+    {!env.asOf && <label class={`drop${busy ? ' busy' : ''}`} onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => { event.preventDefault(); pick(event.dataTransfer?.files[0]); }}>
+      <span>把 Excel 拖到这里，或 <span class="link">选择文件</span></span>
+      <input type="file" accept=".xlsx" disabled={busy} onChange={(e) => pick(e.currentTarget.files?.[0])}/></label>}{status}</Block>
+  : <Panel title="上传 Excel">
     {!hasPeople && <p class="alert">先导入人员表。导入后须有 5 级和 4 级权限，可由同一个人承担。</p>}
     <div class="toolbar"><a class="button" href={`${api}/downloads/template`}>下载模板</a>
       <a class="button" href={`${api}/downloads/export${env.asOf ? `?asOf=${env.asOf}` : ''}`}>导出当前数据</a></div>
     {!env.asOf && <label>选择 .xlsx 文件<input type="file" accept=".xlsx" disabled={busy}
-      onChange={(e) => { const chosen = e.currentTarget.files?.[0]; if (chosen) { setFile(chosen); setResult(undefined); void upload(chosen, 'preview'); } }}/></label>}
-    {busy && <p class="muted">正在处理文件…</p>}
-    {error && <p class="alert error" role="alert">{error}</p>}
-  </Panel>
+      onChange={(e) => pick(e.currentTarget.files?.[0])}/></label>}{status}
+  </Panel>}
   {result && <><Panel title="预览">
     <Table headings={['工作表', '新增', '更新', '不变', '不采用']} rows={Object.entries(result.counts).map(([name, value]) => {
       const counts = value as Data; return [name, counts.added, counts.updated, counts.unchanged, counts.skipped];
@@ -1080,7 +1088,7 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
       + (changes.length > 2 ? '等 ' + changes.length + ' 项' : '') : '');
   } else {
     text = '已改 ' + title + ' 的需求卡';
-    if ((value.item?.status ?? subject?.status) === '退回' && actor?.roles.includes('产品')) tail = '版本经理会决定要不要改回排队。';
+    if ((value.item?.status ?? subject?.status) === '退回' && actor?.roles.includes('产品')) tail = '开发经理会决定要不要改回排队。';
   }
   const output = { text: text + '。', item, href, destination };
   const formatted = showMetric ? await withMetric(output, value.impact, { item, train: actionTrain, exclude: excluded, name: title }) : output;
@@ -1429,7 +1437,7 @@ const requestCardValues = (form: FormData) => ({
 });
 
 function openNewItem(env: Env) {
-  env.drawer(<><h2 class="drawer-title">提事务</h2><p class="sub">提了就进排队表。开发组长、测试经理估算以后，版本经理在<Term name="排序会"/>上决定接不接。</p>
+  env.drawer(<><h2 class="drawer-title">提事务</h2><p class="sub">提了就进排队表。开发组长、测试经理估算以后，开发经理在<Term name="排序会"/>上决定接不接。</p>
     <EditForm env={env} path="/items" title="提交" cancel
       receipt={async (value) => {
         const item = value.item;
@@ -1962,7 +1970,7 @@ function Pool({ env, today, leave, initialMonth }: { env: Env; today?: string; l
         personDays: number(form, 'personDays'), note: str(form, 'note') || null })}>
       <label>类型<select name="type" value={existing?.type}>{['问题处理', '公共事务', '缓冲', '专项', '穿刺']
         .filter((type) => canWrite(active, type === '缓冲' ? versionManager : maintainLeave))
-        .map((type) => <option key={type}>{type}</option>)}</select><small>缓冲由版本经理登记。</small></label>
+        .map((type) => <option key={type}>{type}</option>)}</select><small>缓冲由开发经理登记。</small></label>
       <label>名称<input name="name" value={existing?.name}/><small>用短名称说明占用的工作。</small></label>
       <label>所在池<select name="pool" value={existing?.pool}><option>开发</option><option>测试</option></select><small>从这个池扣减人力。</small></label>
       <label>开始日期<input name="from" type="date" required value={existing?.from}/><small>占用从这天开始。</small></label>
@@ -2146,24 +2154,22 @@ function Identity({ env, people: available, onSelected }: { env: Env; people?: D
   const roster = useResource(available ? undefined : '/people', { asOf: '', stamp: env.stamp });
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [chosen, setChosen] = useState(env.actor?.id ?? '');
   const people = (available ?? roster.value?.people) as Data[] | undefined;
   if (!people) return <><h2>选身份</h2><Loading error={roster.error}/></>;
   if (!people.length) return <><h2>选身份</h2><p>先导入人员表。</p><a class="button" href="#settings/transfer" onClick={() => env.drawer(null)}>打开导入页</a></>;
-  const query = search.trim().toLowerCase();
-  const matches = people.filter((person) => [person.name, person.empNo]
-    .some((value) => value?.toLowerCase().includes(query)));
-  const selected = matches.find((person) => person.id === chosen) ?? matches[0];
-  return <><h2>选身份</h2><p>不设密码。身份用于留痕，请选你自己。</p><form onSubmit={async (event) => {
-    event.preventDefault(); setError('');
-    if (!selected) return;
-    try { const value = await send('/session', { user: selected.id }); onSelected(value.user); }
+  const groups = identityGroups(people, search);
+  const pick = async (person: Data) => {
+    setError('');
+    try { const value = await send('/session', { user: person.id }); onSelected(value.user); }
     catch (error) { setError(errorString(error)); }
-  }}><div class="toolbar"><label>搜索姓名或工号<input type="search" value={search} onInput={(event) => setSearch(event.currentTarget.value)}/></label>
-    {selected && <><label>人员<select value={selected.id} onChange={(event) => setChosen(event.currentTarget.value)}>{matches.map((person) =>
-      <option value={person.id} key={person.id}>{[person.name, person.empNo, person.poolName, person.roles.join('、'), `${person.level} 级`].filter(Boolean).join(' · ')}</option>)}</select></label>
-      <button class="primary">确认身份</button></>}
-    {!selected && <p>未找到人员</p>}</div></form>{error && <p class="alert error">{error}</p>}</>;
+  };
+  return <><h2>选身份</h2><p class="muted">不设密码。身份用于留痕，请选你自己。</p>
+    <input class="identity-search" type="search" aria-label="搜索姓名或工号" placeholder="搜索姓名或工号" value={search} autoFocus onInput={(event) => setSearch(event.currentTarget.value)}/>
+    {groups.length ? groups.map((group) => <div key={group.name} class="identity-group"><div class="group-h">{group.name}</div>
+      {group.rows.map((person) => <button key={person.id} type="button" class={`identity-row${person.id === env.actor?.id ? ' on' : ''}`} onClick={() => void pick(person)}>
+        <span class="title">{person.name}</span><span class="sub">{[person.empNo, person.roles?.join('、'), person.level != null && `${person.level} 级`].filter(Boolean).join(' · ')}</span></button>)}</div>)
+      : <p class="sec-note">没有叫“{search.trim()}”的人。换个姓名或工号试试。</p>}
+    {error && <p class="alert error">{error}</p>}</>;
 }
 
 function PageTabs({ current, tabs }: { current: string; tabs: [string, string, string][] }) {
@@ -2203,9 +2209,11 @@ function RoleLevelsPage({ env }: { env: Env }) {
 }
 
 const humanNumber = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value);
-const peopleAmount = (values: (number | null)[]) => values.map(humanNumber).join(' → ');
+const peopleAmount = (values: (number | null)[]) => values.map((value) => amount(value)).join(' → ');
 const canLevel = (env: Env, level: number) => !env.asOf && (!env.actor || env.actor.level >= level);
 const itemLinkV2 = (id: string) => `#items/${encodeURIComponent(id)}`;
+/** 第二版的空格子留空，不写“—”（5.12 节）。 */
+const blank = (value: unknown) => value == null || value === '' ? '' : Array.isArray(value) ? value.join('、') : String(value);
 
 function LevelButton({ env, level, action, children, primary = false }: {
   env: Env; level: number; action: (env: Env) => void; children: ComponentChildren; primary?: boolean;
@@ -2255,7 +2263,7 @@ function V2Estimate({ env }: { env: Env }) {
     catch (error) { setError(errorString(error)); }
   }}><div class="form-grid"><label>总工作量（人天）<input name="totalPersonDays" type="number" min="0.01" step="0.01" required/></label>
     <label>最早可开工日<input name="earliestStart" type="date" defaultValue={env.today}/></label></div><button type="submit" class="primary">先算一下</button></form>
-    {estimate && <div role="status"><p>{estimate.finish ? `按开发池总余量粗算：约 ${date(estimate.finish)}做完，${estimate.train ? `约 ${estimate.train}` : '超出日历范围'}`
+    {estimate && <div role="status"><p>{estimate.finish ? `按开发池总余量粗算：约 ${day(estimate.finish)}做完，${estimate.train ? `约 ${estimate.train}` : '超出日历范围'}`
       : '按开发池总余量粗算：在日历范围内排不下'}</p><p>{estimate.advice}</p></div>}{error && <p class="alert error">{error}</p>}</>;
 }
 
@@ -2551,7 +2559,7 @@ function V2AssignmentExecution({ env, row, item, action, label }: { env: Env; ro
     {(action === 'finish' || correction && row.actualFinish) && <label>实际完成日<input name="actualFinish" type="date" value={finish}
       onInput={(event) => setFinish(event.currentTarget.value)} max={env.today} required/></label>}
     {(action === 'finish' || action === 'actual') && <label>实际人天<input name="actualPersonDays" type="number" min="0" step="0.01" required={action === 'actual'}
-      placeholder={calculated === undefined ? '' : String(calculated)}/>{calculated !== undefined && <small>按实际日期预填 {humanNumber(calculated)} 人天，可改</small>}</label>}
+      placeholder={calculated === undefined ? '' : String(calculated)}/>{calculated !== undefined && <small>按实际日期预填 {amount(calculated)} 人天，可改</small>}</label>}
     {action === 'finish' && row.phase === '测试' && <label>验收报告编号<input name="reportNo" required/></label>}
     {action === 'remaining' && <><label>剩余天数<input name="remaining" type="number" min="0" step="1" defaultValue={row.remaining} required/></label>
       <label>更新日期<input name="remainingAsOf" type="date" defaultValue={env.today} max={env.today} required/></label><label>原因<input name="reason"/></label></>}
@@ -2666,18 +2674,18 @@ function V2ItemReview({ env, id }: { env: Env; id: string }) {
   if (!review.value) return <Loading error={review.error}/>;
   const value = review.value.review;
   return <><h2>{value.name} · 交付复盘</h2><Table empty="还没有复盘的数。" headings={['口径', '结果']} rows={[
-    ['产品期望', date(value.expectedRelease)], ['首次承诺', `${display(value.firstCommit?.train)}${value.fromImport ? '（从导入起算）' : ''}`],
-    ['当前承诺', display(value.committedTrain)], ['预计班次', display(value.expectedTrain)],
-    ['实际上车和发布', `${display(value.boardedTrain)} · ${date(value.releasedOn)}`],
+    ['产品期望', day(value.expectedRelease)], ['首次承诺', `${blank(value.firstCommit?.train)}${value.fromImport ? '（从导入起算）' : ''}`],
+    ['当前承诺', blank(value.committedTrain)], ['预计班次', blank(value.expectedTrain)],
+    ['实际上车和发布', `${blank(value.boardedTrain)} · ${day(value.releasedOn)}`],
   ]}/><h3>改承诺记录</h3><Table empty="没改过承诺班次。" headings={['班次', '时间', '经手人', '原因']} rows={value.commitmentHistory.map((row: Data) =>
-    [display(row.train), time(row.at), row.by, display(row.reason)])}/>
+    [blank(row.train), stamp(row.at), row.by, blank(row.reason)])}/>
     <h3>承接</h3><Table empty="还没有承接。分配以后，这里一段一行。" headings={['阶段', '首次计划', '实际日期', '计划人天', '实际人天', '开工偏差（工作日）']} rows={value.assignments.map((row: Data) =>
-      [row.phase, range(row.planned?.from, row.planned?.to), range(row.actualStart, row.actualFinish), humanNumber(row.planPersonDays),
-        row.actualPending ? <span class="v2-zero">待确认</span> : humanNumber(row.actualPersonDays), display(row.startVariance)])}/>
-    <p>实际 {humanNumber(value.actualPersonDays)} 人天 · 实际人天待确认 {value.actualPending} 条</p>
-    <p>提出到发布 {display(value.cycle.proposedToRelease)} 个工作日 · 接纳到发布 {display(value.cycle.acceptedToRelease)} 个工作日</p>
-    <p>等分配 {display(value.waits.allocation)} · 等开发 {display(value.waits.development)} · 等测试 {display(value.waits.test)} · 等版本 {display(value.waits.release)}（工作日）</p>
-    {!!value.force.length && <><h3>硬派</h3><Table empty="没有硬派过。" headings={['时间', '经手人', '原因']} rows={value.force.map((row: Data) => [time(row.at), row.byName, row.reason])}/></>}
+      [row.phase, daySpan(row.planned?.from, row.planned?.to), daySpan(row.actualStart, row.actualFinish), amount(row.planPersonDays),
+        row.actualPending ? <span class="v2-zero">待确认</span> : amount(row.actualPersonDays), blank(row.startVariance)])}/>
+    <p>实际 {amount(value.actualPersonDays)} 人天 · 实际人天待确认 {value.actualPending} 条</p>
+    <p>提出到发布 {blank(value.cycle.proposedToRelease)} 个工作日 · 接纳到发布 {blank(value.cycle.acceptedToRelease)} 个工作日</p>
+    <p>等分配 {blank(value.waits.allocation)} · 等开发 {blank(value.waits.development)} · 等测试 {blank(value.waits.test)} · 等版本 {blank(value.waits.release)}（工作日）</p>
+    {!!value.force.length && <><h3>硬派</h3><Table empty="没有硬派过。" headings={['时间', '经手人', '原因']} rows={value.force.map((row: Data) => [stamp(row.at), row.byName, row.reason])}/></>}
   </>;
 }
 
@@ -2768,15 +2776,15 @@ function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
 function V2PoolSettings({ env }: { env: Env }) {
   const info = useResource('/pools', env);
   if (!info.value) return <Loading error={info.error}/>;
-  return <Panel title="池管理"><LevelButton env={env} level={3} primary action={(active) => active.drawer(<V2PoolEditor env={active}/>)}>建池</LevelButton>
-    <Table empty="还没有人力池。新建一个池以后，会列在这里。" headings={['人力池', '类别', '端侧或云侧', '组长', '产能来源', '每天产能', '在池人数', '操作']}
-      rows={info.value.pools.map((pool: Data) => [<a href={`#people/roster?pool=${pool.id}`}>{pool.name}</a>, pool.category, pool.side,
-        pool.leaderName ?? '—', pool.pending ? '待确认 · 产能 0' : pool.source,
-        pool.source === '按人数' ? `${pool.tiers.map((tier: Data) => `${tier.people} 人 × ${tier.pct}%`).join('、')}，合计 ${humanNumber(pool.capacity)} 人`
-          : `${pool.memberCount} 人，合计 ${humanNumber(pool.capacity)} 人`, pool.memberCount,
-        <div class="toolbar">{pool.pending && <button type="button" onClick={() => env.drawer(<><h2>待认领承接</h2>{pool.unclaimed.map((row: Data) =>
-          <p key={row.id}><a href={itemLinkV2(row.itemId)}>{row.id}</a> · {row.people} 人</p>)}</>)}>{pool.unclaimedCount} 条待认领</button>}
-          {!pool.pending && <LevelButton env={env} level={3} action={(active) => active.drawer(<V2PoolEditor env={active} pool={pool}/>)}>改池</LevelButton>}</div>])}/></Panel>;
+  const pools: Data[] = [...info.value.pools].sort((a: Data, b: Data) => Number(!!a.pending) - Number(!!b.pending));
+  const edit = (pool?: Data) => env.runLevel(3, (active) => active.drawer(<V2PoolEditor env={active} pool={pool}/>));
+  return <Block title="人力池" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => edit()}>建池</button>}>
+    {pools.length ? <div class="list">{pools.map((pool) => pool.pending
+      ? <a key={pool.id} class="row" href="#queue"><div><div class="title">{pool.name}</div><div class="sub">待确认 · 产能 0 · {pool.unclaimedCount ?? 0} 条意向等认领 →</div></div></a>
+      : <div key={pool.id} class={`row${canLevel(env, 3) ? ' clickable' : ''}`} onClick={canLevel(env, 3) ? () => edit(pool) : undefined}>
+        <div><div class="title">{pool.name}</div><div class="sub">{[pool.category, pool.side, poolSource(pool, pool.memberCount ?? 0), `组长 ${pool.leaderName ?? '未定'}`].join(' · ')}</div></div>
+        <div class="acts num">合计 {amount(pool.capacity)} 人</div></div>)}</div>
+      : <p class="sec-note">还没有人力池。点右上“建池”建一个。</p>}</Block>;
 }
 
 function V2RosterEditor({ env, target, row, pools, people }: { env: Env; target: 'people' | 'leaves' | 'parallel'; row?: Data; pools: Data[]; people: Data[] }) {
@@ -2854,21 +2862,28 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
     const row = day.pools[poolId];
     return row ? [sum[0] + Math.round(row.capacity * 100), sum[1] + Math.round(row.occupied * 100)] : sum;
   }, [0, 0]);
-  return <><Panel title="名单"><LevelButton env={env} level={3} action={(active) => open(active, 'people')}>加人</LevelButton>
-    <Table empty="这个池还没有人。导入名单或加人以后，会列在这里。" headings={['姓名', '工号', '所在池', '可投入比例', '入池日', '离池日', '工具角色']}
-      rows={people.filter((person) => !initialPool || person.poolId === initialPool).map((row) => [rowLink(row.name, 'people', row),
-        display(row.empNo), poolName(row.poolId), `${row.pct ?? 100}%`, date(row.joinDate), date(row.leaveDate), row.roles.join('、')])}/></Panel>
+  const order: Data[] = allPools.filter((pool) => !pool.pending);
+  const groups = [...order.map((pool) => ({ pool, rows: people.filter((person) => person.poolId === pool.id) })),
+    { pool: undefined as Data | undefined, rows: people.filter((person) => !order.some((pool) => pool.id === person.poolId)) }]
+    .filter((group) => group.rows.length && (!initialPool || group.pool?.id === initialPool));
+  return <><Block title="名单" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => env.runLevel(3, (active) => open(active, 'people'))}>加人</button>}>
+    {groups.length ? groups.map(({ pool, rows }) => <div key={pool?.id ?? 'none'} class="roster-group">
+      <div class="group-h num">{pool ? `${pool.name} · ${rows.length} 人 · 组长 ${pool.leaderName ?? '未定'}` : `不占池 · ${rows.length} 人`}</div>
+      <Table empty="这个池还没有人。" headings={['姓名', '工号', '可投入比例', '入池日', '离池日', '工具角色']}
+        rows={rows.map((row) => [rowLink(row.name, 'people', row), row.empNo ?? '', (row.pct ?? 100) === 100 ? '' : `${row.pct}%`,
+          row.joinDate ? day(row.joinDate) : '', row.leaveDate ? day(row.leaveDate) : '', row.roles.join('、')])}/></div>)
+      : <p class="sec-note">还没有人。导入人员表或点“加人”以后，会按池列在这里。</p>}</Block>
     <Panel title="请假和借调"><LevelButton env={env} level={3} action={(active) => open(active, 'leaves')}>加请假借调</LevelButton>
-      <Table empty="没有请假。登记请假以后，会列在这里。" headings={['人员', '起止', '说明', '标记']} rows={data.value.leaves.map((row: Data) => [rowLink(row.person, 'leaves', row), range(row.from, row.to),
-        display(row.note), row.overloaded ? '超载' : ''])}/></Panel>
+      <Table empty="没有登记请假借调。登记以后，人力和班次的余量会跟着扣。" headings={['人员', '起止', '说明', '标记']} rows={data.value.leaves.map((row: Data) => [rowLink(row.person, 'leaves', row), daySpan(row.from, row.to),
+        blank(row.note), row.overloaded ? '超载' : ''])}/></Panel>
     <Panel title="并行任务"><LevelButton env={env} level={3} action={(active) => open(active, 'parallel')}>加并行任务</LevelButton>
-      <Table empty="没有并行任务。" headings={['任务', '人或池', '起止', '占用']} rows={data.value.parallel.map((row: Data) => [rowLink(row.name ?? row.type, 'parallel', row, row.type === '缓冲' ? 4 : 3),
-        row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId), range(row.from, row.to),
-        row.personId ? `${row.pct}%` : `${humanNumber(row.personDays)} 人天 · ${row.workdays} 个工作日`])}/></Panel>
+      <Table empty="没有登记并行任务。登记以后，人力和班次的余量会跟着扣。" headings={['任务', '人或池', '起止', '占用']} rows={data.value.parallel.map((row: Data) => [rowLink(row.name ?? row.type, 'parallel', row, row.type === '缓冲' ? 4 : 3),
+        row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId), daySpan(row.from, row.to),
+        row.personId ? `${row.pct}%` : `${amount(row.personDays)} 人天 · ${row.workdays} 个工作日`])}/></Panel>
     <Panel title="月度数字"><label>月份<input type="month" value={month} onInput={(event) => setMonth(event.currentTarget.value)}/></label>
       <Table empty="没有池。" headings={['池', '工作日', '总量（人天）', '已占（人天）', '余量（人天）']} rows={allPools.map((pool) => {
         const [total, occupied] = totals(pool.id);
-        return [pool.name, days.value?.days.length ?? 0, humanNumber(total / 100), humanNumber(occupied / 100), humanNumber((total - occupied) / 100)];
+        return [pool.name, days.value?.days.length ?? 0, amount(total / 100), amount(occupied / 100), amount((total - occupied) / 100)];
       })}/></Panel></>;
 }
 
@@ -2938,7 +2953,7 @@ function V2Capacity({ env }: { env: Env }) {
 const outcomes = [['onTime', '按时'], ['early', '提前'], ['deferred', '顺延（承诺未兑现）'], ['withdrawn', '撤出']] as const;
 function V2Commitments({ value }: { value: Data }) {
   return <Table empty="没有。" headings={['结论', '需求', '现在的阶段', '原因']} rows={outcomes.flatMap(([key, label]) => (value[key] ?? []).length
-    ? value[key].map((row: Data) => [label, <a href={itemLinkV2(row.id)}>{row.name}</a>, display(row.stage), display(row.reason)])
+    ? value[key].map((row: Data) => [label, <a href={itemLinkV2(row.id)}>{row.name}</a>, blank(row.stage), blank(row.reason)])
     : [[`${label} 0 条`, '—', '—', '—']])}/>;
 }
 
@@ -2946,17 +2961,17 @@ function V2TrainReview({ env, train, codes }: { env: Env; train: string; codes: 
   const [from, setFrom] = useState(train);
   const [to, setTo] = useState(train);
   const data = useResource(`/trains/${train}/review?${new URLSearchParams({ from, to })}`, env);
-  const ratio = (n: number | null) => n === null ? '—' : `${humanNumber(n * 100)}%`;
+  const ratio = (n: number | null) => n === null ? '—' : `${amount(n * 100)}%`;
   return <><h2>{train} · 交付复盘</h2><div class="toolbar"><label>从<select value={from} onChange={(event) => setFrom(event.currentTarget.value)}>
     {codes.map((code) => <option key={code}>{code}</option>)}</select></label><label>到<select value={to} onChange={(event) => setTo(event.currentTarget.value)}>
       {codes.map((code) => <option key={code}>{code}</option>)}</select></label></div>
     {!data.value ? <Loading error={data.error}/> : <><V2Commitments value={data.value.outcomes}/>
       <h3>多个班次</h3><p>共 {data.value.count} 条需求 · 准时率 {ratio(data.value.onTimeRate)} · 顺延率 {ratio(data.value.deferredRate)}</p>
-      <Table empty="这段班次还没有发车。" headings={['班次', '实际发布', '按时', '提前', '顺延', '撤出']} rows={data.value.trends.map((row: Data) => [row.train, date(row.releasedOn),
+      <Table empty="这段班次还没有发车。" headings={['班次', '实际发布', '按时', '提前', '顺延', '撤出']} rows={data.value.trends.map((row: Data) => [row.train, day(row.releasedOn),
         ...outcomes.map(([key]) => row.outcomes[key]?.length ?? 0)])}/>
       <Table empty="这段班次还没有发布的需求。" headings={['需求', '首次承诺', '从提出到发布', '从接纳到发布', '等分配', '等开发', '等测试', '等版本']} rows={data.value.items.map((row: Data) =>
-        [<a href={itemLinkV2(row.id)}>{row.name}</a>, row.first, display(row.cycle.proposedToRelease), display(row.cycle.acceptedToRelease),
-          ...['allocation', 'development', 'test', 'release'].map((key) => display(row.waits[key]))])}/></>}
+        [<a href={itemLinkV2(row.id)}>{row.name}</a>, row.first, blank(row.cycle.proposedToRelease), blank(row.cycle.acceptedToRelease),
+          ...['allocation', 'development', 'test', 'release'].map((key) => blank(row.waits[key]))])}/></>}
   </>;
 }
 
@@ -2992,7 +3007,7 @@ function V2Release({ env, train, codes }: { env: Env; train: string; codes: stri
   </div>{value.awaitingRelease && <p class="v2-zero">待确认发车</p>}
     {section === 'boarding' && <Table empty="这一班没有预计上车的需求。" headings={['需求', '状态', '承接的截止和测试报告', '操作']} rows={(value.boarding ?? []).map((row: Data) => [
       <a href={itemLinkV2(row.id)}>{row.name}</a>, <>{row.status}{row.missed && ` · 本班未上车，下一候选 ${row.missed.nextTrain}`}</>,
-      <>{row.assignments.map((line: Data) => <p key={line.id}>{line.phase} · {line.side} {date(line.seal)}{line.reportNo ? ` · ${date(line.actualFinish)} ${line.reportNo}` : ''}</p>)}</>,
+      <>{row.assignments.map((line: Data) => <p key={line.id}>{line.phase} · {line.side} {day(line.seal)}{line.reportNo ? ` · ${day(line.actualFinish)} ${line.reportNo}` : ''}</p>)}</>,
       <div class="toolbar">{row.ready && <LevelButton env={env} level={4} action={(active) => open(active, row, true)}>上车</LevelButton>}
         <LevelButton env={env} level={4} action={(active) => open(active, row, false)}>本班未上车</LevelButton></div>,
     ])}/>}
@@ -3002,8 +3017,8 @@ function V2Release({ env, train, codes }: { env: Env; train: string; codes: stri
         const url = URL.createObjectURL(new Blob(['\uFEFF', manifest()], { type: 'text/plain;charset=UTF-8' }));
         const link = document.createElement('a'); link.href = url; link.download = `${train}-上车清单.txt`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
       }}>下载上车清单</button></div>}</>}
-    {section === 'report' && (report.value ? <><p>实际发布 {date(report.value.releasedOn)} · 最多同时进行 {report.value.maximumConcurrent} 条需求</p>
-      <p>按时发车 {report.value.fill.onTime == null ? '待确认' : report.value.fill.onTime ? '是' : '否'} · 全量测试实际 {humanNumber(report.value.fill.fullTestPersonDays)} 人天 · 发布后缺陷 {display(report.value.fill.defects)}</p>
+    {section === 'report' && (report.value ? <><p>实际发布 {day(report.value.releasedOn)} · 最多同时进行 {report.value.maximumConcurrent} 条需求</p>
+      <p>按时发车 {report.value.fill.onTime == null ? '待确认' : report.value.fill.onTime ? '是' : '否'} · 全量测试实际 {amount(report.value.fill.fullTestPersonDays)} 人天 · 发布后缺陷 {blank(report.value.fill.defects)}</p>
       <V2Commitments value={report.value}/><Table empty="这一班还没有发布的需求。" headings={['已发布需求', '提出到发布（工作日）']} rows={report.value.leadTimes.map((row: Data) => [row.name, row.workdays])}/>
       <LevelButton env={env} level={4} action={fill}>补填发车报告</LevelButton></> : <Loading error={report.error}/>)}
     {section === 'review' && <V2TrainReview env={env} train={train} codes={codes}/>}
@@ -3130,7 +3145,7 @@ function V2Queue({ env }: { env: Env }) {
     active.drawer(<><h2>让路 · {row.name}</h2><EditForm env={active} path="/queue/yield" preview cancel
       fields={(form) => ({ insertItemId: row.id, yieldItemId: str(form, 'id'), reason: str(form, 'reason') })}
       previewDetails={(result) => <Table empty="没有要挪的承接。" headings={['需求', '承接', '计划日期', '预计班次']} rows={result.trials.flatMap((trial: Data, i: number) =>
-        trial.assignments.map((assignment: Data) => [i === 0 ? row.name : '让路需求', assignment.id, range(assignment.from, assignment.to), trial.train]))}/>}
+        trial.assignments.map((assignment: Data) => [i === 0 ? row.name : '让路需求', assignment.id, daySpan(assignment.from, assignment.to), trial.train]))}/>}
       receipt={() => ({ text: '已更新排序安排。', href: '#queue', destination: '查看排序会' })}>
       <label>让路需求<select name="id" required><option value="">选择需求</option>{candidates.map((item: Data) => <option value={item.id} key={item.id} disabled={!item.canYield}>
         {item.name}{item.canYield ? '' : ' · 承接都已开始，不能让路'}</option>)}</select></label><label>原因<input name="reason"/></label></EditForm></>);
@@ -3140,7 +3155,7 @@ function V2Queue({ env }: { env: Env }) {
   const spans = shortageSpans((bottlenecks ?? []).map((row: Data) => ({ ...row, pool: row.poolId })), capacity?.days ?? []);
   const delayed = (items.value.items as Data[]).filter((row) => row.delayed);
   const overloaded = (items.value.items as Data[]).filter((row) => row.overloaded);
-  const work = [[changes.length, `预计班次变了 ${changes.length} 条`, changes.map((row: Data) => `${row.name} ${row.from} → ${display(row.to)}`).join('；')],
+  const work = [[changes.length, `预计班次变了 ${changes.length} 条`, changes.map((row: Data) => `${row.name} ${row.from} → ${blank(row.to)}`).join('；')],
     [delayed.length, `预计延期 ${delayed.length} 条`, delayed.map((row) => `${row.name} 承诺 ${row.committedTrain}，预计 ${row.train ?? '排不上'}`).join('；')],
     [overloaded.length, `超载 ${overloaded.length} 条`, overloaded.map((row) => row.name).join('、')]].filter(([count]) => count);
   const text = conclusions.join('\n');
@@ -3468,7 +3483,7 @@ function App() {
   const last = [info?.lastWriteAt, info?.lastImportAt].filter(Boolean).sort().at(-1);
   let content: ComponentChildren;
   switch (resource) {
-    case 'people': content = <><div class="busy-page-heading"><div><h1>人力</h1>{pooled && <p class="kicker">每个池哪天还剩几人，谁在忙什么。</p>}</div><PageTabs current={peopleTab} tabs={[[ 'availability', pooled ? '人力' : '忙闲', '#people/availability'], ['roster', '名单和请假', '#people/roster']]}/></div>
+    case 'people': content = <><div class="busy-page-heading"><div><h1>人力</h1>{pooled && <p class="kicker">{peopleTab === 'roster' ? '谁在哪个池、能投入多少；请假借调和并行任务。' : '每个池哪天还剩几人，谁在忙什么。'}</p>}</div><PageTabs current={peopleTab} tabs={[[ 'availability', pooled ? '人力' : '忙闲', '#people/availability'], ['roster', '名单和请假', '#people/roster']]}/></div>
       {pooled ? peopleTab === 'roster' ? <V2Roster key={search} env={env} initialPool={new URLSearchParams(search).get('pool')}/> : <V2Capacity env={env}/>
         : peopleTab === 'roster' ? <Pool key={search} env={env} today={asOf || today} leave={new URLSearchParams(search).get('leave')} initialMonth={new URLSearchParams(search).get('month')}/>
           : <PeopleView env={env} today={asOf || today}/>}</>; break;
@@ -3486,7 +3501,7 @@ function App() {
     case 'settings': content = <><PageTabs current={settingsTab} tabs={[[ 'transfer', '导入和导出', '#settings/transfer'],
       ['calendar', '日历参数', '#settings/calendar'], ['pools', '池管理', '#settings/pools'], ['levels', '角色和等级', '#settings/levels']]}/>
       {settingsTab === 'calendar' ? <Calendar env={env}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env}/>
-        : settingsTab === 'pools' ? <V2PoolSettings env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0}/>}</>; break;
+        : settingsTab === 'pools' ? <V2PoolSettings env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0} v2={pooled}/>}</>; break;
     case 'overview': content = pooled ? <V2Overview key={id} env={env} id={id} showRelease={new URLSearchParams(search).has('release')}/>
       : id ? <TrainDetails key={id} env={env} id={decodeURIComponent(id)} overlay={new URLSearchParams(search).get('overlay') === 'true'}/> : <Overview env={env}/>; break;
     default: content = pooled ? <V2Home env={env} people={people.value?.people}/> : <Home env={env} people={people.value?.people} error={people.error}/>; break;
@@ -3523,7 +3538,7 @@ function App() {
   </header><div class="shell">
     <nav class="nav" aria-label="功能导航">{nav.map(([key, label]) => <a key={key} class={key === 'settings' ? 'nav-settings' : undefined}
       href={`#${key}`} aria-current={key === resource ? 'page' : undefined}>{label}</a>)}</nav>
-    <main class={`main${resource === 'items' && !id ? ' wide' : ''}`}>{resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">导入导出 Excel，看每一班的日子。</p></>}
+    <main class={`main${resource === 'items' && !id ? ' wide' : ''}`}>{resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">{pooled ? '导入导出 Excel，每一班的日子，人力池，角色和等级。' : '导入导出 Excel，看每一班的日子。'}</p></>}
 
       {asOf && <p class="alert readonly-banner">正在看 {date(asOf)}的状态，只读 · <button class="link" onClick={() => setAsOf('')}>回到今天</button></p>}
       {notice && <div class={notice.text.startsWith('你选的身份') ? 'alert error' : 'alert good'} role="status"><div class="toolbar">{notice.text}<button class="link" onClick={() => setNotice(undefined)}>收起</button></div>

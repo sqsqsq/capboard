@@ -756,3 +756,15 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   };
   return { lead, bad, summary, head, chart, table, loads, bars, dates };
 }
+
+/** 选身份框的候选（5.10 节）：按姓名或工号就地筛，按池分组，不占池的放最后。 */
+export function identityGroups(list: Data[], query: string) {
+  const q = query.trim().toLowerCase();
+  const groups = new Map<string, Data[]>();
+  for (const person of list) {
+    if (q && ![person.name, person.empNo].some((value) => String(value ?? '').toLowerCase().includes(q))) continue;
+    const name = person.poolName || person.group || '不占池';
+    groups.set(name, [...groups.get(name) ?? [], person]);
+  }
+  return [...groups].map(([name, rows]) => ({ name, rows })).sort((a, b) => Number(a.name === '不占池') - Number(b.name === '不占池'));
+}

@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardCard, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, trainDetail, trainRows } from '../src/web/v2-view.ts';
+import { day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, trainDetail, trainRows } from '../src/web/v2-view.ts';
 import { writeMetric } from '../src/web/receipt-metric.ts';
 
 // 发布包里也跑这些测试，那里没有源码，源码检查跳过。
@@ -298,4 +298,41 @@ test('F-35 第二版的样式不用 rem、Canvas、半透明灰，页面上不�
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   const v2 = tsx.split(/\n(?=function )/).filter((part) => /^function V2/.test(part));
   for (const part of v2) assert.doesNotMatch(part, /<Table (?![^>]*empty=)/, part.slice(0, part.indexOf('(')));
+});
+
+const spec = join(process.cwd(), 'docs', '输出', '工具详细设计说明书.md');
+test('第二版新词的悬停原文和说明书 5.12 节的表一致', { skip: !existsSync(spec) && '没有说明书' }, async () => {
+  const { terms } = await import('../src/web/terms.ts');
+  const text = readFileSync(spec, 'utf8');
+  const table = text.slice(text.indexOf('第二版新词（2026-12-10'), text.indexOf('**视觉规范**'));
+  const rows = [...table.matchAll(/^\| (\S+) \| (.+) \|$/gm)].filter(([, name]) => name !== '名词' && !name.startsWith('-'));
+  assert.equal(rows.length, 11);
+  for (const [, name, tip] of rows) assert.equal((terms as Record<string, string>)[name], tip, name);
+  assert.doesNotMatch(Object.values(terms).join(''), /版本经理/);
+});
+
+test('F-01 / H-08 选身份框：按姓名或工号就地筛，按池分组，不占池放最后', async (t) => {
+  const get = await d1(t);
+  const { people } = await get('/people');
+  assert.deepEqual(identityGroups(people, '开发 5').map((group) => [group.name, group.rows.map((row) => row.name)]), [['开发甲组', ['开发 5']]]);
+  const all = identityGroups(people, '');
+  assert.equal(all.at(-1)!.name, '不占池');
+  assert.equal(all.reduce((sum, group) => sum + group.rows.length, 0), people.length);
+  const empNo = people.find((row: { empNo?: string }) => row.empNo)?.empNo;
+  if (empNo) assert.ok(identityGroups(people, empNo).some((group) => group.rows.some((row) => row.empNo === empNo)));
+});
+
+test('F-35 / F-40 / F-42 日期、负号、状态圆点全站一个写法', () => {
+  assert.equal(day('2027-03-04'), '3 月 4 日');
+  assert.equal(daySpan('2027-03-04', '2027-03-08'), '3 月 4～8 日');
+  assert.equal(daySpan('2027-03-30', '2027-04-02'), '3 月 30 日～4 月 2 日');
+  assert.equal(daySpan('2027-03-04', '2027-03-04'), '3 月 4 日');
+  assert.equal(slash('2027-03-04'), '3/4');
+  assert.equal(slashSpan('2027-03-04', '2027-03-08'), '3/4～3/8');
+  assert.equal(slashSpan('2027-03-30', '2027-04-02'), '3/30～4/2');
+  assert.equal(stamp('2027-03-04T09:23:00+08:00'), '3 月 4 日 09:23');
+  assert.equal(people(-0.1), '−0.1');
+  assert.equal(people(-0.04), '0');
+  assert.equal(people(null), '');
+  assert.deepEqual(['设计中', '开发中', '测试中', '进行中', '晚开工', '超期', '已完成'].map(statusTone), ['run', 'run', 'run', 'run', 'warn', 'bad', '']);
 });
