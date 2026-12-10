@@ -1149,32 +1149,52 @@ export function pastPeopleLine(view: { none: boolean; brief: Part[]; use: { dev:
 }
 
 /** 一个池在窗口里那几天的占用，给“来源”抽屉（D-162）：一条需求一行（同容量条按事务合并，几个阶段写在括号里），人天按选的日子相加。
- *  only 是只看的承接编号（容量条的一段），date 是只看那一天。 */
+ *  only 是只看的承接编号（容量条的一段），date 是只看那一天。assignments 是这一行的承接和它在这几天里的最后一天，给“来自哪一条写入”。 */
 export function poolSources(capacity: Data, poolId: string, { only, date }: { only?: readonly string[]; date?: string } = {}) {
-  const rows = new Map<string, { name: string; itemId?: string; personDays: number; days: string[]; phases: Map<string, number> }>();
+  type Row = { name: string; itemId?: string; personDays: number; days: string[]; phases: Map<string, number>; assignments: Map<string, { id: string; phase: string; last: string }> };
+  const rows = new Map<string, Row>();
   for (const row of capacity.days as Data[]) {
     if (date && row.date !== date) continue;
     for (const source of row.sources?.[poolId] ?? []) {
       if (only && !only.includes(source.id) || !source.amount) continue;
       const key = source.itemId ?? source.id;
-      const entry = rows.get(key) ?? { name: itemOf(source.name), itemId: source.itemId, personDays: 0, days: [] as string[], phases: new Map<string, number>() };
+      const entry = rows.get(key) ?? { name: itemOf(source.name), itemId: source.itemId, personDays: 0, days: [] as string[], phases: new Map(), assignments: new Map() };
       const phase = String(source.name).split(' · ')[1] ?? '';
       entry.personDays = round(entry.personDays + source.amount / 100);
       entry.phases.set(phase, round((entry.phases.get(phase) ?? 0) + source.amount / 100));
+      entry.assignments.set(source.id, { id: source.id, phase, last: String(row.date) });
       if (!entry.days.includes(row.date)) entry.days.push(String(row.date));
       rows.set(key, entry);
     }
   }
-  return [...rows.values()].sort((a, b) => b.personDays - a.personDays).map(({ phases, ...row }) => ({ ...row,
+  return [...rows.values()].sort((a, b) => b.personDays - a.personDays).map(({ phases, assignments, ...row }) => ({ ...row, assignments: [...assignments.values()],
     name: phases.size > 1 ? `${row.name}（${[...phases].map(([phase, n]) => `${phase} ${people(n)}`).join('、')}）` : `${row.name}${[...phases.keys()][0] ? ` · ${[...phases.keys()][0]}` : ''}` }));
 }
 
-/** 来源一行写“来自哪一条写入”：这条需求最近一条动过承接的写入；导入写的带批次号和 Excel 行号。changes 是 GET /changes 的 entries。 */
-export function sourceWrite(itemId: string | undefined, changes: Data[] = []): string {
-  const kinds = ['item.create', 'item.accept', 'item.update'];
-  const entry = [...changes].reverse().find((row) => row.target?.id === itemId && (kinds.includes(row.kind) || String(row.kind).startsWith('assign.')));
+/** 这条写入动没动过这条承接：目标是这条承接，或写入内容的承接里带它的编号（接纳、分配、硬派、导入新建）；
+ *  新建承接的 item.create、item.accept 按需求对（D-162）。不带承接编号的写入（改剩余天数等）不算。 */
+function touches(entry: Data, assignment: string, itemId?: string): boolean {
+  if (entry.target?.type === 'assignment') return entry.target.id === assignment;
+  if (['item.create', 'item.accept'].includes(entry.kind) && itemId && entry.target?.id === itemId) return true;
+  const listed = (value: unknown): boolean => Array.isArray(value) ? value.some(listed) : !!value && typeof value === 'object' && (value as Data).id === assignment;
+  return listed(entry.payload?.assignments);
+}
+
+/** 一条承接“来自哪一条写入”：until 给了（今天以前的日子）取那天结束以前最后一条动过它的写入，没给取最新的；对不上的回空串，不猜。
+ *  导入写的写“第 N 次导入 · 事务!行”，其余“第 N 条写入”。changes 是 GET /changes 的 entries。 */
+export function sourceWrite(assignment: string, itemId: string | undefined, changes: Data[] = [], until?: string): string {
+  const entry = [...changes].reverse().find((row) => (!until || String(row.at).slice(0, 10) <= until) && touches(row, assignment, itemId));
   if (!entry) return '';
   return entry.importId ? `第 ${entry.importId} 次导入 · ${entry.importRow}` : `第 ${entry.seq} 条写入`;
+}
+
+/** 来源一行的“来自哪一条写入”：每条承接按它在这几天里的最后一天取（今天以前的按那天，今天起的取最新）；
+ *  几条承接写入一样的写一次，不一样的按阶段分开写；对不上的承接不写。 */
+export function sourceWrites(row: { itemId?: string; assignments: readonly { id: string; phase: string; last: string }[] }, changes: Data[], today: string): string {
+  const found = row.assignments.map((a) => ({ phase: a.phase, write: sourceWrite(a.id, row.itemId, changes, a.last < today ? a.last : undefined) })).filter((a) => a.write);
+  if (!found.length) return '';
+  if (found.length === row.assignments.length && new Set(found.map((a) => a.write)).size === 1) return found[0].write;
+  return found.map((a) => `${a.phase}：${a.write}`).join('；');
 }
 
 /** 选身份框的候选（5.10 节）：按姓名或工号就地筛，按池分组，不占池的放最后。 */

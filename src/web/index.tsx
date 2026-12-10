@@ -8,7 +8,7 @@ import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
-  pickTrain, pastWindow, longTermBlock, poolSources, sourceWrite, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  pickTrain, pastWindow, longTermBlock, poolSources, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
@@ -3072,7 +3072,7 @@ function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; ca
   const total = rows.reduce((n, row) => n + row.personDays, 0);
   return <><h2>{pool} · 来源</h2><p class="muted num">{what}：{rows.length ? `${rows.length} 条占用，共 ${amount(total)} 人天` : '没有占用'}</p>
     {!changes.value ? <Loading error={changes.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
-      [row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrite(row.itemId, changes.value!.entries) || '—'])}/>}</>;
+      [row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '') || ''])}/>}</>;
 }
 
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */

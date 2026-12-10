@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, pastWindow, longTermBlock, pastPeopleLine, poolSources, sourceWrite, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, pastWindow, longTermBlock, pastPeopleLine, poolSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -700,7 +700,11 @@ test('F-08 人力页的数接回来源（D-162）：整根容量条、一段、�
   assert.deepEqual(whole.map((row) => `${row.name} ${row.personDays}`), ['大需求 A · 开发 24', '年度专项 · 开发 8', '需求 B（开发 2、配合测试 3） 5']);
   assert.deepEqual(poolSources(capacity, 'P-001', { only: ['SW-0001-1'] }).map((row) => row.name), ['大需求 A · 开发']);
   assert.deepEqual(poolSources(capacity, 'P-001', { date: '2027-03-04' }).map((row) => `${row.name} ${row.personDays}`), ['大需求 A · 开发 3', '年度专项 · 开发 1', '需求 B · 开发 1']);
-  assert.match(sourceWrite('SW-0001', changes.entries), /^第 1 次导入 · 事务!\d+$|^第 \d+ 条写入$/);
+  // 来自哪一条写入按承接对（D-162）：年度专项的承接 3 月 4 日开工记过一笔，取它；大需求 A、需求 B 的两条承接都只有导入那一笔。
+  assert.deepEqual(whole.map((row) => `${row.name.split(/ · |（/)[0]} ${sourceWrites(row, changes.entries, '2027-03-04')}`),
+    ['大需求 A 第 1 次导入 · 事务!2', '年度专项 第 61 条写入', '需求 B 第 1 次导入 · 事务!4']);
+  // 不带承接编号的写入（需求 C 的 item.create 没有承接）不顶替；对不上的承接不写。
+  assert.deepEqual([sourceWrite('SW-0007-1', 'SW-0007', changes.entries), sourceWrite('SW-9999-1', 'SW-9999', changes.entries)], ['第 66 条写入', '']);
   const view = peopleView(capacity, undefined, (await get('/board?types=需求,专项,穿刺')).items, '27.03 窗口', '2027-03-04', '2027-03-15');
   assert.deepEqual(view.detail('P-001').bar.parts.map((part) => `${part.name} ${part.ids.join('、')}`), ['大需求 A SW-0001-1', '年度专项 SW-0002-1', '需求 B SW-0003-1、SW-0003-3']);
 });
@@ -719,4 +723,19 @@ test('H-09 长期超载一块：写入到 3 月 22 日以后小王一行（F-49�
   await post('/assignments/SW-0008-1/finish', { baseVersion: 78 }, '接入组长甲');
   onDate('2027-03-22');
   assert.deepEqual(longTermBlock((await get('/capacity/load')).longTerm)!.rows, [{ name: '小王', kind: '人', days: '超载 12 天' }]);
+});
+
+test('F-08 来源按那一天取写入（D-162）：今天以前的日子取那天结束以前最后一条，今天起取最新的', async (t) => {
+  const { call, get, onDate } = await live(t);
+  onDate('2027-03-18');
+  const res = await call('/assignments/SW-0001-1/finish', 'POST', { baseVersion: 73, actualFinish: '2027-03-18' });
+  assert.equal(res.status, 200);
+  onDate('2027-03-26');
+  const [capacity, changes] = await Promise.all([get('/capacity?from=2027-02-16&to=2027-03-15&level=person'), get('/changes')]);
+  const finish = changes.entries.at(-1);
+  assert.deepEqual([finish.kind, finish.target.id], ['assign.finish', 'SW-0001-1']);
+  const row = poolSources(capacity, 'P-001').find((source) => source.itemId === 'SW-0001')!;
+  // 27.03 的窗口到 3 月 15 日，那时大需求 A 的承接还只有导入那一笔；3 月 18 日的做完不算。
+  assert.equal(sourceWrites(row, changes.entries, '2027-03-26'), '第 1 次导入 · 事务!2');
+  assert.equal(sourceWrite('SW-0001-1', 'SW-0001', changes.entries), `第 ${finish.seq} 条写入`);
 });
