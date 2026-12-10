@@ -1,7 +1,7 @@
 # people-view-and-pool Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+人力页和人力池的维护：名单、所在池、可投入比例、负载。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 人力视图
 导航“人力”的“人力”页签 SHALL 回答整个团队、每个池、每个人在一段时间里还剩多少人力，哪天哪里超载、为什么；分全团队 → 各池 → 人三层，加“负载”一块（说明书 5.17 节，2026-12-09 第二版，取代第一版的“忙闲”页签，5.4 节）。

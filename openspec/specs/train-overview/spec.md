@@ -1,7 +1,7 @@
 # train-overview Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+班次页、班次详情和首页当前班次卡：按池、按类别的余量和瓶颈池。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 班次页
 班次页 SHALL 是一张“接下来四班，各还剩几人”的表：当前班和后面三个发车的班次，每班一行；每班按类别（SE、开发、测试）写“还剩几人”（一位小数，见 pool-and-occupancy 的“几个人空着”），下面一行点出瓶颈池，如“接入组 3 月 4～9 日超载 0.1 人”（说明书 5.2 节第二版说明，2026-12-09；规则和布局照旧，D-94）。

@@ -1,7 +1,7 @@
 # v1-migration Specification
 
 ## Purpose
-TBD - created by archiving change rework-pools-and-assignments. Update Purpose after archive.
+第一版数据转成第二版的规则、转换后的核对口径、migrate-v1 迁移正式实例。依据是 docs/输出/工具详细设计说明书.md；由 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 第一版数据的转换规则
 第一版的数据（导入第一版模板时，和 `migrate-v1` 读第一版的库时） SHALL 用同一套规则转成第二版的池、人员、需求和承接；规则以说明书 6.6 节末尾“第一版模板怎么转换”的表为准（讨论定稿 10.3 节）。

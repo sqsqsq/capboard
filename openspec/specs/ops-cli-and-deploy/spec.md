@@ -1,7 +1,7 @@
 # ops-cli-and-deploy Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+运维 CLI、配置、发布包、自检和冒烟、备份回退、日志，以及内网二次开发的对接点。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: CLI 的通用规则
 CLI SHALL 是一个只依赖 Node.js 的单文件 `capboard.cjs`，只调 HTTP 接口，不解析 Excel（导入时把本地文件原样传给服务端）。

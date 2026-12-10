@@ -1,7 +1,7 @@
 # http-api Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+HTTP 接口的通用约定、错误和状态码、接口清单和性能目标。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 接口的通用约定
 服务端 SHALL 用 Node.js 自带的 `http` 模块提供 HTTP 接口，前缀 `/api/v1`，网页和接口同一个地址（外网默认 `http://127.0.0.1:8360`）（说明书 8.1 节，2026-12-09 第二版加数的写法）。

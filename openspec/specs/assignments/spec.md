@@ -1,7 +1,7 @@
 # assignments Specification
 
 ## Purpose
-TBD - created by archiving change rework-pools-and-assignments. Update Purpose after archive.
+需求的承接：一条需求挂多条承接（开发、测试、配合测试、设计），分配、开始、完成、改剩余天数，以及首次计划、当前预计、实际三套日期。依据是 docs/输出/工具详细设计说明书.md；由 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 承接和意向
 一条需求 SHALL 能挂多条承接，同一阶段也可以有多条；承接是“这条需求的某一段落到哪个池、几个人、多少比例、多少人天”，人只改承接，不直接改需求（说明书 6.2 节“第二版的对象和字段”，讨论定稿第 2 节）。

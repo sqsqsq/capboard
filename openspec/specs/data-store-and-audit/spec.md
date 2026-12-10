@@ -1,7 +1,7 @@
 # data-store-and-audit Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+SQLite 存储、录入记录、数据版本号、回看、锁定和更正。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: SQLite 存储
 系统 SHALL 用 Node.js 自带的 `node:sqlite`（`DatabaseSync`）把全部数据存在一个库 `<数据目录>/capboard.db`，按说明书 6.9 节的建表语句建五张表：`schema_version`、`entries`、`imports`、`notifications`、`frozen`；第二版库结构版本是 2：`entries` 加一列 `level`，`frozen.data` 改存比例，表的个数不变（D-125，2026-12-09 第二版）。

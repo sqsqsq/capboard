@@ -1,7 +1,7 @@
 # items Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+事务的提出、需求看板、需求详情、需求状态，以及退回、仅跟踪、关闭、取消、重新提。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 提事务
 1 级以上的人 SHALL 能提需求（数据对象仍叫事务，页面上叫“需求”，D-108）：填需求卡，产品只填总工作量，不填人数、天数、人员；写一条 `item.create`，生成编号（`SW-` 加四位流水号，不复用，D-27），状态“待接纳”，进待接纳队列末尾，通知 4 级的人“有新需求”（说明书 3.1 节，2026-12-09 第二版）。

@@ -1,7 +1,7 @@
 # change-impact-and-notification Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+统一的写入流程：写入前的影响预览、并发控制、站内通知和提醒。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 统一的写入流程和影响
 任何一次写入（网页或 CLI 录入、正式导入、调日历参数） SHALL 走同一个流程：检查 `baseVersion` → 算写入前的结果 A → 追加录入记录（导入是一批、一个数据库事务）→ 算写入后的结果 B → 比较得出影响 → 把影响写进这条记录的 `effect`（导入写进导入批次）→ 按通知规则发通知 → 推送“数据已更新”。接口返回 `impact`（说明书 7.8 节，2026-12-09 第二版：流程不变，影响的内容按池和类别改）。

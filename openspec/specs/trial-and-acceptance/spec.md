@@ -1,7 +1,7 @@
 # trial-and-acceptance Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+试算、预计班次、接纳并承诺、排序会、让路、动用缓冲。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 试算
 试算 SHALL 按承接算，只在承接选的池里找：一次分配（接纳时当场填的，或在分配抽屉里一起确认的）的几条承接作为一组，先排前置都已排定（或不在这一组）的行，可以同时排的按阶段（设计 → 开发 → 测试）、再按填写顺序，一条一条放，后放的把先放的当成已占；前置互相等待、排不出先后的，MUST 返回 422 并指出哪几行（D-149）；每条给开始、结束、工期、按截止侧对出的班次和候选名单，整组给完成日、预计班次、离封版、最晚开工日和原因；试算不保存、不改数据，所有人都能运行（说明书 7.5 节，讨论定稿 6.1、6.2 节，2026-12-09 第二版）。

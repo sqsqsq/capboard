@@ -1,7 +1,7 @@
 # train-calendar Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+工作日表、班次日期推算、是否发车、班次参数。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 工作日表和日期约定
 日历引擎 SHALL 按日历配置 `calendar.json` 生成工作日表：配置范围内（默认 2026-12-01 到 2027-12-31）周一到周五，去掉节假日，加上调休上班日，升序；2026 年 12 月按周一到周五。

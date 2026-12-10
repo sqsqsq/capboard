@@ -1,7 +1,7 @@
 # pool-and-occupancy Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+按池、按比例的占用，剩余和还剩几人，最大余数法，超载。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 计算核心是纯函数
 日历引擎和产能引擎 MUST 只做计算：不读文件、不联网、不取系统时间，“今天”由调用方传入。每次计算的输入 = 录入记录按 seq 重放得到的当前数据 + 日历配置 + 今天；占用、空余、试算结果都不存，每次写入后全部重算。回看就是换一个“今天”和一份截到那天的数据。

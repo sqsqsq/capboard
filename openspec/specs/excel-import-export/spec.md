@@ -1,7 +1,7 @@
 # excel-import-export Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+输入模板、只校验、正式导入、导出当前数据和导入历史。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 只校验
 上传一份 .xlsx（网页上传后自动只校验，或 CLI 把本地文件传给服务端） SHALL 先只校验：按《输入模板说明》第 4～8、12 节和网页录入同一套检查，给出预览和问题清单，不改任何数据，数据版本号不变，不记导入批次。所有人都能做（0 级）（2026-12-09 第二版：预览加转换结果）。

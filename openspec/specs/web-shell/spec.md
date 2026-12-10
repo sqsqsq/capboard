@@ -1,7 +1,7 @@
 # web-shell Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+导航和页面清单、顶部信息栏、首页按角色、公共交互、视觉规范、界面用语。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 页面清单
 网页 SHALL 用左侧导航组织页面，从上到下是首页、班次、需求、人力、排序会，最下面单独放“设置”（D-81）；第二版各入口放这些（说明书 5.1 节，2026-12-09 第二版）：

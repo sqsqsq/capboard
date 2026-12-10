@@ -1,7 +1,7 @@
 # boarding-and-release Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+封版检查、上车和发车。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 封版检查清单
 【第二批】班次详情的封版检查 SHALL 列出承诺本班或预计本班的随火车需求（承诺“双月版本”的不列，已有实际上车班次的不列），每条标：是不是“待上车”（上车承接都完成、没有上车承接的意向）；各条上车承接的截止侧和对应封版日；测试承接的完成日期和报告编号（说明书 3.5 节第 1 步，2026-12-09 第二版：原为按事务标验收通过和云侧完成日）。

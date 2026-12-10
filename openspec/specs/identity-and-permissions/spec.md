@@ -1,7 +1,7 @@
 # identity-and-permissions Specification
 
 ## Purpose
-TBD - created by archiving change add-capboard-v1. Update Purpose after archive.
+选身份、十个角色和 0～5 级权限、字段责任、身份来源。依据是 docs/输出/工具详细设计说明书.md；由 add-capboard-v1 和 rework-pools-and-assignments 合并而来（2026-12-10 归档）。
 ## Requirements
 ### Requirement: 选身份
 系统 SHALL 让用户按姓名或工号从人员表里选一个人作为身份，不设密码；网页把选择记在 Cookie `capboard_user_<端口>`（名字带上实例的端口，如 `capboard_user_8360`，D-101），CLI 用请求头 `X-Capboard-User` 带上，值是工号或姓名。选了谁，就按这个人的工具角色取等级（说明书 2.2 节，2026-12-09 第二版）。
