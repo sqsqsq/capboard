@@ -54,10 +54,11 @@ a.pr:hover { background: #fafaf8; }
   </div>
 
   <div class="faint num" style="font-size:13px;margin-top:10px"><span data-tip="按池的产能算：按成员的池是每人的投入比例相加，按人数的池是人数 × 比例。请假不扣">全团队每天满额 SE 2.5、开发 13.5、测试 5 人</span> · 6 个池 · 名单上 22 人　<a class="link" href="#">看名单 →</a></div>
-  <!-- 班次条：和班次页同一条、记同一个选择，一块对一块，能左右滑（脚本在 shell.js）。以前的班算不出人力，灰显、点不了 -->
-  <nav class="tbar" data-sel="27.03" data-cur="27.03" data-off-note="以前的班看不了人力，显示当前班">
+  <!-- 班次条：和班次页同一条、记同一个选择，一块对一块，能左右滑（脚本在 shell.js）。以前的班也能选，状态写“已过去”，数取每天的快照（D-160）；
+       不发车、日历没配全的班点不了。28.01 是演示：假设设置里班次年份加了 2028、日历只配到 2027 年底 -->
+  <nav class="tbar" data-sel="27.03" data-cur="27.03">
     <div class="tb off" data-t="27.01" data-tip="27.01 不发车"><div class="n num">27.01</div><div class="d num">1 月 13 日封版</div><div class="s num">不发车</div></div>
-    <div class="tb off" data-t="27.02" data-tip="以前的班没有按池的占用"><div class="n num">27.02</div><div class="d num">2 月 15 日封版</div><div class="s num">看不了人力</div></div>
+    <div class="tb" data-t="27.02"><div class="n num">27.02</div><div class="d num">2 月 15 日封版</div><div class="s num">已过去</div></div>
     <div class="tb" data-t="27.03"><div class="n num">27.03<span class="tag">当前</span></div><div class="d num">3 月 15 日封版</div><div class="s num"><span class="bad">超载 4 天</span></div></div>
     <div class="tb" data-t="27.04"><div class="n num">27.04</div><div class="d num">4 月 13 日封版</div><div class="s num">人手够</div></div>
     <div class="tb" data-t="27.05"><div class="n num">27.05</div><div class="d num">5 月 13 日封版</div><div class="s num">人手够</div></div>
@@ -68,11 +69,28 @@ a.pr:hover { background: #fafaf8; }
     <div class="tb" data-t="27.10"><div class="n num">27.10</div><div class="d num">10 月 13 日封版</div><div class="s num">人手够</div></div>
     <div class="tb" data-t="27.11"><div class="n num">27.11</div><div class="d num">11 月 15 日封版</div><div class="s num">人手够</div></div>
     <div class="tb" data-t="27.12"><div class="n num">27.12</div><div class="d num">12 月 14 日封版</div><div class="s num">人手够</div></div>
+    <div class="tb off" data-t="28.01" data-why="日历没配全" data-tip="日历范围不够（到 2027-12-31）"><div class="n num">28.01</div><div class="d num">日历没配全</div><div class="s num"></div></div>
   </nav>
+  <script>
+  // 地址带 ?today=2027-03-26：假设今天 3 月 26 日（27.03 发布的第二天），27.03 成了以前的班，27.04 是当前班。条上的字在 shell.js 读之前改好
+  const PAST = new URLSearchParams(location.search).get('today') === '2027-03-26';
+  if (PAST) {
+    document.body.dataset.asof = '3 月 26 日 09:30';
+    document.body.dataset.today = '3 月 26 日（周五）';
+    const bar = document.querySelector('.tbar'), b = (t) => bar.querySelector(`[data-t="${t}"]`);
+    bar.dataset.cur = bar.dataset.sel = '27.04';
+    b('27.03').querySelector('.n').innerHTML = '27.03';
+    b('27.03').querySelector('.s').innerHTML = '已过去';
+    b('27.04').querySelector('.n').innerHTML = '27.04<span class="tag">当前</span>';
+    b('27.04').querySelector('.s').innerHTML = '<span class="bad">超载 1 天</span>';
+    b('27.05').querySelector('.s').innerHTML = '<span class="bad">超载 3 天</span>';
+  }
+  </script>
 
   <section class="sec">
-    <!-- “按日子 ▾”管窗口，放在窗口这一行右头。选了某个时段：条上不选哪一班，这一行写“本月：3 月 4～31 日（从今天算）”；按池的占用只从今天算，所以没有“最近 60 天”，自定义的起日不早于今天；点条上任一班回到按班次看 -->
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="kicker num" id="dh"></span><a class="link" style="font-size:13px" href="#" data-tip="本月（从今天到月底）、自定义（起日不早于今天）">按日子 ▾</a></div>
+    <!-- “按日子 ▾”管窗口，放在窗口这一行右头：本月（1 号到月底）、最近 60 天、自定义（起日不限）。选了某个时段：条上不选哪一班，这一行写“本月：3 月 1～31 日”；
+         今天以前的日子取每天的快照，柱子画成“已发生”的浅色；结论分“已过去的 N 天”“今天起”两句；点条上任一班回到按班次看（D-160） -->
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><span class="kicker num" id="dh"></span><a class="link" style="font-size:13px" href="#" data-tip="本月（1 号到月底）、最近 60 天、自定义（不限）">按日子 ▾</a></div>
     <div class="card hero" style="margin-top:0">
       <div class="hero-top">
         <div>
@@ -80,7 +98,7 @@ a.pr:hover { background: #fafaf8; }
           <div class="sub num" style="font-size:14px;margin-top:6px" id="vsub"></div>
         </div>
         <div style="display:flex;gap:12px;align-items:center;white-space:nowrap">
-          <label class="muted" style="font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox">显示<span class="term">试算</span></label>
+          <label class="muted" id="trial" style="font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox">显示<span class="term">试算</span></label>
         </div>
       </div>
       <div class="days chart num" id="chart"></div>
@@ -88,21 +106,29 @@ a.pr:hover { background: #fafaf8; }
     </div>
   </section>
 
-  <section class="sec">
+  <section class="sec" id="poolsec">
     <div class="sec-h"><span>全团队 → 池 → 人</span><span class="faint" style="font-weight:400">点一个池展开到人</span></div>
     <div class="card" id="plist"></div>
-    <div class="faint num" style="font-size:13px;margin-top:10px">开发（<span class="term">待确认池</span>）有 2 条意向等认领：15 人天的新事务的开发、配合测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
-    <div class="faint num" style="font-size:13px;margin-top:4px">测试（待确认池）有 1 条意向等认领：15 人天的新事务的测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
+    <div id="intents"><div class="faint num" style="font-size:13px;margin-top:10px">开发（<span class="term">待确认池</span>）有 2 条意向等认领：15 人天的新事务的开发、配合测试。<a class="link" href="v2-accept.html">去排序会 →</a></div>
+    <div class="faint num" style="font-size:13px;margin-top:4px">测试（待确认池）有 1 条意向等认领：15 人天的新事务的测试。<a class="link" href="v2-accept.html">去排序会 →</a></div></div>
   </section>
 
-  <section class="sec">
+  <section class="sec" id="loadsec">
     <div class="sec-h"><span id="lh"></span></div>
     <div class="card grid-rows" id="load"></div>
+    <div class="num" style="font-size:13px;margin-top:10px" id="rewind"></div>
+  </section>
+
+  <!-- 长期超载（F-49）：不随条上选的班和“按日子”变；首页“长期超载：N 人、N 个池”链到这里 -->
+  <section class="sec" id="longterm">
+    <div class="sec-h"><span>长期超载</span><span class="faint" style="font-weight:400" id="lt-range"></span></div>
+    <div class="card grid-rows" id="lt"></div>
   </section>
 </main>
 <script src="shell.js"></script>
 <script>
-// 演示数据 D1，今天 3 月 4 日。地址带 #27.04 选中 27.04；带池（#dev）的选中 27.03、展开那个池
+// 演示数据 D1，今天 3 月 4 日。地址带 #27.04 选中 27.04；带池（#dev）的选中 27.03、展开那个池。
+// 带 ?today=2027-03-26&train=27.03：今天 3 月 26 日，27.03 是以前的班，数取每天的快照（D-160；另起的实例实测，【推算】）
 const fmt = (n) => (n < 0 ? '−' + -n : String(n));
 const R = (v, n) => Array(n).fill(v);
 const TR = {
@@ -133,13 +159,43 @@ const TR = {
     open: null, expand: false,
     load: [['开发甲组', '46.3%', '74 / 160 人天'], ['测试', '40%', '24 / 60 人天'], ['SE 组、云组、接入组、测试二组', '0%', '']] },
 };
+// 以前的班（D-160）。27.02：窗口整段在工具上线以前，没有快照。27.03：3 月 3 日起才有快照，前面的日子不画柱子
+const NONE = { none: true, head: '1 月 4 日～2 月 15 日 · 已过去，数取每天的快照', verdict: '这一班的日子里没有记录，那时工具里还没有数据' };
+const N11 = Array(11).fill(null);
+const P03 = { past: true, head: '2 月 16 日～3 月 15 日 · 已过去，数取每天的快照',
+  verdict: '接入组<span class="bad"><span class="term">超载</span> 8 天，最多 0.1 人</span>',
+  sub: '这段时间开发用了 49%，测试 0%。',
+  ax: ['2/16', '2/17', '2/18', '2/19', '2/22', '2/23', '2/24', '2/25', '2/26', '3/1', '3/2', '3/3', '3/4', '3/5', '3/8', '3/9', '3/10', '3/11', '3/12', '3/15 封版'],
+  chart: [['SE', [...N11, 0, ...R(1.5, 8)], 2.5], ['开发', [...N11, 0, ...R(7.4, 8)], 13.5],
+    ['　其中接入组', [...N11, null, ...R(-0.1, 8)], 1], ['测试', [...N11, 3, ...R(5, 8)], 5]],
+  note: '3 月 3 日以前没有记录。3 月 3 日只有开发甲组、测试两个池（别的池 3 月 4 日才建）。',
+  pools: [['SE'], ['se', 'SE 组', '按成员 3 人 · 组长 SE 组长甲', 1.5, '3/4～3/15'],
+    ['开发'], ['acc', '接入组', '按人数 2 人 × 50% · 组长 接入组长甲', -0.1, '3/4～3/15', '8 天'],
+    ['dev', '开发甲组', '按成员 8 人 · 组长 开发组长甲', 0, '3/3'],
+    ['cloud', '云组', '按成员 5 人 · 组长 组长乙', 4.5, '都空着'],
+    ['测试'], ['test', '测试', '按成员 3 人 · 组长 测试组长甲', 3, '都空着'], ['test2', '测试二组', '按成员 2 人 · 组长 测试组长甲', 2, '都空着']],
+  open: 'acc', expand: true,
+  load: [['接入组', '110%', '8.8 / 8 人天'], ['开发甲组', '66.7%', '48 / 72 人天'], ['SE 组', '40%', '8 / 20 人天'], ['云组、测试、测试二组', '0%', '']],
+  rewind: '回看 3 月 15 日（封版那天）的全站 →' };
+TR['27.02'] = NONE;
+if (PAST) { delete TR['27.04']; TR['27.03'] = P03; }
+const LT = PAST ? { range: '最近 60 个工作日 · 已有记录 17 天', rows: [['接入组', '池', '超载 16 天']] }
+  : { range: '最近 60 个工作日 · 已有记录 1 天', rows: [] };
+function longTerm() {
+  document.getElementById('lt-range').textContent = LT.range;
+  const g = 'grid-template-columns:minmax(0,1fr) 120px 160px';
+  document.getElementById('lt').innerHTML = LT.rows.length
+    ? `<div class="gr gh" style="${g}"><span>超载不少于 12 天的</span><span></span><span style="text-align:right">超载</span></div>`
+      + LT.rows.map(([n, k, d]) => `<div class="gr" style="${g}"><span>${n}</span><span class="faint">${k}</span><span class="num bad" style="text-align:right">${d}</span></div>`).join('')
+    : `<div class="gr" style="grid-template-columns:1fr"><span class="faint">没有长期超载的人和池（超载不少于 12 天才算）。</span></div>`;
+}
 function chart(t) {
   const n = t.ax.length, el = document.getElementById('chart');
   el.style.setProperty('--n', n);
   let h = '<span></span>' + t.ax.map((d, i) => `<span class="ax${i === n - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
   for (const [name, vals, full] of t.chart) {
     h += `<span class="lab">${name}</span>`;
-    h += vals.map((v) => `<span class="col${v < 0 ? ' neg' : ''}"><b>${fmt(v)}</b><i style="--h:${Math.max(0, v / full * 100)}%"></i></span>`).join('');
+    h += vals.map((v) => v == null ? '<span></span>' : `<span class="col${v < 0 ? ' neg' : ''}"><b>${fmt(v)}</b><i style="--h:${Math.max(0, v / full * 100)}%"></i></span>`).join('');
     h += `<span class="tail">满额 ${full} 人</span>`;
   }
   el.innerHTML = h;
@@ -149,12 +205,12 @@ function plist(t, key) {
   let h = '<div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span></span></div>';
   for (const [k, title, sub, v, tight, over, tag, tip] of t.pools) {
     if (!title) { h += `<div class="pr cat"><span>${k}</span><span></span><span></span><span></span><span></span></div>`; continue; }
-    const href = t.expand ? '#' + k : location.hash || '#';
+    const href = t.expand && pools()[k] ? '#' + k : location.hash || '#';
     h += `<a class="pr" href="${href}"><div><div class="title">${title}${tag ? `<span class="it">${tag}</span>` : ''}</div><div class="sub">${sub}</div></div>`
       + `<span class="r v num${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}"${tip ? ` data-tip="${tip}"` : ''}>${fmt(v)}<small style="font-size:13px;font-weight:400"> 人</small></span>`
       + `<span class="${tight === '都空着' ? 'faint' : 'muted num'}">${tight}</span><span class="r ${over ? 'bad' : 'faint'} num">${over || ''}</span>`
       + `<span class="caret">${k === key ? '▴' : '▾'}</span></a>`;
-    if (k === key) h += `<div class="pd">${detail(POOLS[k])}</div>`;
+    if (k === key) h += `<div class="pd">${detail(pools()[k])}</div>`;
   }
   document.getElementById('plist').innerHTML = h;
 }
@@ -163,6 +219,7 @@ function load(t, name) {
   const g = 'grid-template-columns:minmax(0,1fr) 120px 160px';
   document.getElementById('load').innerHTML = `<div class="gr gh" style="${g}"><span>池</span><span style="text-align:right">负载</span><span style="text-align:right">已占 / 产能</span></div>`
     + t.load.map(([p, r, o]) => `<div class="gr" style="${g}"><span${o ? '' : ' class="faint"'}>${p}</span><span class="num${o ? '' : ' faint'}" style="text-align:right">${r}</span><span class="num faint" style="text-align:right">${o}</span></div>`).join('');
+  document.getElementById('rewind').innerHTML = t.rewind ? `<a class="link" href="#" data-tip="把顶栏的日子设成封版日，全站只读，看那天大家看到的样子">${t.rewind}</a>` : '';
 }
 
 // 点开一个池：变化点、容量条（人天在悬停）、时间条（安排一样的人合成一行）、每天还剩、意向。
@@ -188,12 +245,20 @@ const POOLS = {
     rows: [['测试 1、3', [], ''], ['测试 2', [[3, 3, '需求 B 测试 · 100%']], '3/11 起空']], left: [3, 3, 2, 2, 2, 3, 3, 3] },
   test2: { change: '到封版前都空着', cap: [0, 16, []], rows: [['测试 4、5', [], '']], left: [2, 2, 2, 2, 2, 2, 2, 2] },
 };
+// 以前的 27.03 只做了接入组的展开（快照里每天配置 E 60%、需求 F 50%，3 月 3 日还没有这个池）
+const POOLS_P = {
+  acc: { ax: P03.ax, change: '3 月 4 日起每天超载 0.1 人：配置 E 60%、需求 F 50% 叠在一起', cap: [8.8, 8, [['配置 E', 4.8, '配置 E：4.8 人天'], ['需求 F', 4, '需求 F：4 人天']]],
+    rows: [['配置 E', [[13, 8, '60%']], ''], ['需求 F', [[13, 8, '50% · 硬派']], '']],
+    left: [...N11, null, ...R(-0.1, 8)],
+    note: '按人数的池不分到人：一条承接一行。人的时间条按每天的快照画。' },
+};
+const pools = () => (PAST && shown === '27.03' ? POOLS_P : POOLS);
 const C = ['c1', 'c2', 'c3', 'c4'], LG = ['#4b5563', '#8b929c', '#b9bdc4', '#d6d9dd'];
-function strips(rows) {
+function strips(rows, n) {
   let t = '';
   for (const [name, bars, tail] of rows) {
     t += `<span class="lab">${name}</span>`;
-    if (!bars.length) t += '<span class="track">空着</span>';
+    if (!bars.length) t += `<span class="track" style="grid-column:2 / span ${n}">空着</span>`;
     else {
       let c = 1;
       for (const [from, n, what, cut] of bars) {
@@ -201,7 +266,7 @@ function strips(rows) {
         t += `<span class="b${cut ? ' cut' : ''}" style="grid-column:${from + 1} / span ${n}" data-tip="${name} · ${what}">${what}</span>`;
         c = from + n;
       }
-      if (c <= 8) t += `<span style="grid-column:${c + 1} / span ${9 - c}"></span>`;
+      if (c <= n) t += `<span style="grid-column:${c + 1} / span ${n + 1 - c}"></span>`;
     }
     t += `<span class="tail">${tail}</span>`;
   }
@@ -209,29 +274,34 @@ function strips(rows) {
 }
 function detail(p) {
   const [used, total, segs] = p.cap;
-  const cap = segs.map(([n, d, tip], i) => `<span class="${C[i]}" style="width:${(d / total * 100).toFixed(1)}%" data-tip="${tip}"></span>`).join('');
+  const ax = p.ax || AX, n = ax.length, base = Math.max(used, total);   // 超了产能的，按已占画满
+  const cap = segs.map(([nm, d, tip], i) => `<span class="${C[i]}" style="width:${(d / base * 100).toFixed(1)}%" data-tip="${tip}"></span>`).join('');
   const lg = segs.map(([n], i) => `<span><i style="background:${LG[i]}"></i>${n}</span>`).join('') + '<span><i style="box-shadow:inset 0 0 0 1px var(--line-2)"></i>空着</span>';
-  const ax = '<span></span>' + AX.map((d, i) => `<span class="ax${i === 7 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
-  const left = '<span class="lab">每天还剩</span>' + p.left.map((v) => `<span class="rv${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}">${fmt(v)}</span>`).join('') + '<span></span>';
+  const axs = '<span></span>' + ax.map((d, i) => `<span class="ax${i === n - 1 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
+  const left = '<span class="lab">每天还剩</span>' + p.left.map((v) => v == null ? '<span></span>' : `<span class="rv${v < 0 ? ' bad' : v === 0 ? ' warn' : ''}">${fmt(v)}</span>`).join('') + '<span></span>';
   return `<div class="pd-head"><div class="num" style="font-size:14px">${p.change}</div>
-      <div><div class="muted">这段日子的人力，被谁占着</div><div class="cap" style="margin-top:8px" data-tip="已占 ${used} / 共 ${total} · 空 ${total - used} 人天">${cap}</div><div class="legend">${lg}</div></div></div>
-    <div class="days tlx num">${ax}${strips(p.rows)}${left}</div>
+      <div><div class="muted">这段日子的人力，被谁占着</div><div class="cap" style="margin-top:8px" data-tip="已占 ${used} / 共 ${total} · ${used > total ? `超 ${+(used - total).toFixed(1)}` : `空 ${total - used}`} 人天">${cap}</div><div class="legend">${lg}</div></div></div>
+    <div class="days tlx num" style="--n:${n}">${axs}${strips(p.rows, n)}${left}</div>
     ${p.note ? `<div class="pnote num">${p.note}</div>` : ''}
     ${p.intent ? `<div class="intent num"><span class="it">需求 C 意向</span>${p.intent}</div>` : ''}`;
 }
-// 选中哪班由班次条定（shell.js，地址里的 ?train= 或 #27.04）；原型只有 27.03、27.04 的数，点别的班只播动画、下面不换
+// 选中哪班由班次条定（shell.js，地址里的 ?train= 或 #27.04）；原型只有 27.02、27.03、27.04 的数（假设今天 3 月 26 日时只有 27.02、27.03），点别的班只播动画、下面不换
 let shown = '27.03';
+const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
 function render() {
   const h = location.hash.slice(1);
   const pick = document.querySelector('.tbar').dataset.sel;
   if (TR[pick]) shown = pick;
   const name = shown, t = TR[name];
-  const key = t.expand ? (POOLS[h] ? h : t.open) : null;
   document.getElementById('dh').textContent = t.head;
   document.getElementById('verdict').innerHTML = t.verdict;
-  document.getElementById('vsub').textContent = t.sub;
-  chart(t); plist(t, key); load(t, name);
+  document.getElementById('vsub').textContent = t.sub || '';
+  // 以前的班不放试算、待确认池的意向；整段没有快照的不画图、不列池和负载
+  show('trial', !t.past && !t.none); show('intents', !t.past && !t.none);
+  show('chart', !t.none); show('cnote', !t.none); show('poolsec', !t.none); show('loadsec', !t.none);
+  if (!t.none) { const key = t.expand ? (pools()[h] ? h : t.open) : null; chart(t); plist(t, key); load(t, name); }
 }
+longTerm();
 window.addEventListener('hashchange', render);
 document.addEventListener('tbar', render);
 render();

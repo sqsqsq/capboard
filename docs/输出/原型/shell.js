@@ -132,6 +132,8 @@ function toast(html) {
 // 连续变小、变淡，往中间靠，看上去间距一样。滚动时每一帧按位置算 transform 和 opacity，不动布局；拖、滑、点、箭头都一样顺。
 // 滑停以后停在中线上的那块就是选中的班；停在点不了的班上，自己滑回最近一个能选的。只用 scroll-snap、平滑滚动，不引入轮播库。
 // 页面写 <nav class="tbar" data-sel="选中的班" data-cur="当前班"> 和一排 .tb 块；地址里的 ?train= 定选中哪班（人力页也认 #27.04）。
+// 点不了的块（不发车、日历没配全）加 class="off" 和 data-why（原因），读屏读“27.01 不发车”；选中的块带 aria-current。
+// 到头的箭头 disabled；“回到当前”不显示时不渲染（hidden），都不在 Tab 顺序里（D-162）。
 (function () {
   const nav = document.querySelector('.tbar');
   if (!nav) return;
@@ -154,8 +156,10 @@ function toast(html) {
   };
 
   const blocks = [...nav.querySelectorAll('.tb')];
+  const why = (b) => b.dataset.why || b.querySelector('.s').textContent.trim();
   blocks.forEach((b) => {   // 班次号旁边的状态圆点，颜色跟着状态字
     const s = b.querySelector('.s'), n = b.querySelector('.n');
+    if (b.classList.contains('off')) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', `${b.dataset.t} ${why(b)}`); }
     const dot = document.createElement('i');
     dot.className = 'tdot' + (b.classList.contains('off') ? '' : s.querySelector('.bad') ? ' bad' : s.querySelector('.warn') ? ' warn' : '');
     n.insertBefore(dot, n.firstChild.nextSibling);
@@ -180,20 +184,29 @@ function toast(html) {
   back.className = 'tbar-back link';
   back.href = '#';
   back.textContent = `回到当前 ${nav.dataset.cur}`;
+  back.hidden = true;
   nav.replaceChildren(back, sc, L, R);
 
   const ok = (b) => b && !b.classList.contains('off');
   const idx = (b) => blocks.indexOf(b);
   const q = new URLSearchParams(location.search).get('train');
   const qh = (location.hash.match(/^#(\d\d\.\d\d)$/) || [])[1];
-  // 带来的班这一页看不了（人力页上以前的班）：选当前班，条上面左边一行小字，文字由页面在 data-off-note 里给
-  if (nav.dataset.offNote && blocks.some((b) => b.dataset.t === q && !ok(b))) {
+  // 地址里的班选不了（没有这一班、不发车、日历没配全）：显示当前班，条上面左边一句原因；地址和左侧链接写实际选中的班（D-162）
+  const want = q || qh;
+  if (want && !blocks.some((b) => b.dataset.t === want && ok(b))) {
+    const b = blocks.find((x) => x.dataset.t === want);
     const n = document.createElement('div');
     n.className = 'tbar-note';
-    n.textContent = nav.dataset.offNote;
+    n.textContent = (!b ? `没有 ${want} 这一班` : why(b) === '日历没配全' ? `${want} 的日历没配全` : `${want} ${why(b)}`) + `，显示当前班 ${nav.dataset.cur}。`;
     nav.prepend(n);
   }
-  let sel = blocks.find((b) => b.dataset.t === (q || qh) && ok(b)) || blocks.find((b) => b.dataset.t === nav.dataset.sel) || cur;
+  let sel = blocks.find((b) => b.dataset.t === want && ok(b)) || blocks.find((b) => b.dataset.t === nav.dataset.sel) || cur;
+  if (want && want !== sel.dataset.t) {
+    const u = new URL(location.href);
+    u.searchParams.set('train', sel.dataset.t);
+    if (qh) u.hash = '';
+    history.replaceState(null, '', u);
+  }
 
   // 每一帧：按离中线的远近定大小、透明度、往中间靠多少，中线上的那块描深色边、浮起来
   function draw() {
@@ -209,7 +222,8 @@ function toast(html) {
       b.style.setProperty('--kn', Math.min(1, 2 * k).toFixed(3));
       b.style.setProperty('--c', Math.max(0, 1 - a * 1.6).toFixed(3));
     });
-    if (cur) back.classList.toggle('on', Math.abs(idx(cur) - m) > 2.5);
+    const far = !!cur && Math.abs(idx(cur) - m) > 2.5;
+    if (far !== back.classList.contains('on')) { back.classList.toggle('on', far); back.hidden = !far; }
   }
   let raf = 0;
   const paint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
@@ -220,12 +234,14 @@ function toast(html) {
     });
   }
   function mark(b) {
-    blocks.forEach((x) => x.classList.toggle('sel', x === b));
+    blocks.forEach((x) => { x.classList.toggle('sel', x === b); if (x === b) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); });
     nav.dataset.sel = b.dataset.t;
     links(b.dataset.t);
     const on = blocks.filter(ok);
-    L.classList.toggle('no', on.indexOf(b) <= 0);
-    R.classList.toggle('no', on.indexOf(b) >= on.length - 1);
+    L.disabled = on.indexOf(b) <= 0;
+    R.disabled = on.indexOf(b) >= on.length - 1;
+    L.classList.toggle('no', L.disabled);
+    R.classList.toggle('no', R.disabled);
   }
   function commit(b) {   // 定下选中的班：地址、链接、下面的内容淡入，再发一个 tbar 事件给页面
     if (!ok(b) || b === sel) return;

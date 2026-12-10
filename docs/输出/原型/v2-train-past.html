@@ -38,6 +38,7 @@
     <div class="tb" data-t="27.10"><div class="n num">27.10</div><div class="d num">10 月 13 日封版</div><div class="s num">没有需求</div></div>
     <div class="tb" data-t="27.11"><div class="n num">27.11</div><div class="d num">11 月 15 日封版</div><div class="s num">没有需求</div></div>
     <div class="tb" data-t="27.12"><div class="n num">27.12</div><div class="d num">12 月 14 日封版</div><div class="s num">没有需求</div></div>
+    <div class="tb off" data-t="28.01" data-why="日历没配全" data-tip="日历范围不够（到 2027-12-31）"><div class="n num">28.01</div><div class="d num">日历没配全</div><div class="s num"></div></div>
   </nav>
   <div class="kicker num" style="margin-top:18px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 已发车</div>
   <div class="concl num">3 月 25 日发车：上了 2 条，按时 2；<span class="bad">顺延 1（承诺未兑现）</span>。</div>
@@ -76,11 +77,19 @@
       <div class="gr"><span class="k">四类</span><span>按时 2 · 提前 0 · <span class="bad">顺延 1</span> · 撤出 0</span></div>
       <div class="gr"><span class="k">顺延的原因</span><span>需求 B：“接口联调问题，测试 3 月 16 日才完”</span></div>
       <div class="gr"><span class="k">提出到上线</span><span>平均 15.5 个工作日 · 最长 16 个工作日（15 人天的新事务）</span></div>
-      <div class="gr"><span class="k">同时进行</span><span>最多 6 条需求（3 月 4～8 日）</span></div>
+      <div class="gr"><span class="k">同时进行</span><span>最多 6 条需求</span></div>
       <div class="gr"><span class="k">实际发布日</span><div><div>3 月 25 日</div><div class="sub">开发经理乙 3 月 26 日填</div></div></div>
       <div class="gr"><span class="k">补填的</span><span>是否按时发车：是 · 全量测试实际人天：<span class="faint">没填</span> · 发布后缺陷：<span class="faint">没填</span></span></div>
     </div>
-    <div class="faint" style="font-size:13px;margin-top:10px">各类是哪几条，看上面的分组。复盘是第二批，做好以后接在这里。</div>
+    <div class="faint" style="font-size:13px;margin-top:10px">各类是哪几条，看上面的分组。</div>
+  </section>
+
+  <!-- 人力小卡（过去时，D-160）：这一班的日子里超载和负载，数取每天的快照。按这页的走法（3 月 4 日接纳新事务，需求 F 3 月 9 日做完，
+       新事务 3 月 10 日开发完、3 月 15 日测完）重放到 3 月 26 日读 2 月 16 日～3 月 15 日的快照，【推算】。没有快照的班写“那时工具里还没有数据”，不放链接。
+       人力页原型的“今天 3 月 26 日”是没做这些写入的 D1，数不一样 -->
+  <section class="sec">
+    <div class="sec-h"><span>人力</span></div>
+    <div class="card num" style="padding:16px 24px;display:flex;justify-content:space-between;align-items:center;gap:24px"><span>这一班的日子里：<span class="bad">接入组超载 4 天</span> · 开发用了 68%、测试 7%</span><a class="link" href="v2-people.html?today=2027-03-26&amp;train=27.03">看 27.03 的人力 →</a></div>
   </section>
 </main>
 <script src="shell.js"></script>
