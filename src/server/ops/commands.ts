@@ -159,7 +159,7 @@ export async function serve(config: Config, nodeWarning?: string) {
     await runDaily(true);
     const server = createApplication({
       store, clock, identity: plugin?.identity, plugin: plugin?.info, calendar: config.calendar,
-      instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays,
+      instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays, overload: config.overload,
       notifier, reader,
       logError: (requestId, error) => log('error', { requestId, error: error instanceof Error ? error.stack : String(error) }),
       log,

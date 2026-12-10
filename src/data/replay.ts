@@ -218,7 +218,8 @@ export function replay(entries: readonly Entry[]): Snapshot {
         state.boarding.set(id, entry);
         if (typeof payload.boardedTrain === 'string') {
           apply(state.items, id, entry, {
-            boardedTrain: payload.boardedTrain, status: '已完成', todayPhase: payload.todayPhase, todayPhaseDate: date,
+            boardedTrain: payload.boardedTrain,
+            ...(state.pooled ? {} : { status: '已完成', todayPhase: payload.todayPhase, todayPhaseDate: date }),
           });
         }
         break;

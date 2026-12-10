@@ -8,6 +8,7 @@ import { badRequest, missing } from '../errors.ts';
 import { dateValue, type RequestContext } from '../http.ts';
 import type { View } from '../views.ts';
 import { ownerOf } from './assignments.ts';
+import { releasedOn } from './delivery-review.ts';
 
 const fraction = (amount: number) => amount / 100;
 
@@ -69,7 +70,7 @@ export function boardItem(view: View, item: Item) {
     fromImport: firstCommit?.importId != null };
 }
 
-export async function poolViewsRoute(ctx: RequestContext) {
+export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDays: 60, minDays: 12 }) {
   const [resource, id, operation] = ctx.path;
   if (ctx.request.method !== 'GET') return undefined;
   const { view, url } = ctx;
@@ -125,6 +126,7 @@ export async function poolViewsRoute(ctx: RequestContext) {
     });
     return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train)),
       hypothetical: summary(alternatives.get(train.train)),
+      releasedOn: releasedOn(view, train.train), awaitingRelease: train.depart && !('problem' in train) && view.today > train.release && !releasedOn(view, train.train),
       expectedBoarding: [...view.state.items.values()].filter(({ value }) => value.withTrain && !value.boardedTrain
         && view.pooled?.items.get(value.id)?.train === train.train).map(({ value }) => ({ id: value.id, name: value.name })),
       riskCount: [...view.state.items.values()].filter(({ value }) => value.committedTrain === train.train && view.pooled?.items.get(value.id)?.delayed).length,
@@ -147,6 +149,20 @@ export async function poolViewsRoute(ctx: RequestContext) {
     const rows = [...capacity.daily].filter(([date]) => date >= from && last && date <= last);
     const incidents = last ? overloads(capacity, view.state, from, last) : [];
     const upcoming = nextTen ? overloads(current, view.state, view.today, nextTen) : [];
+    const historical = wd.days.filter((day) => day < view.today).slice(-longTerm.windowDays);
+    const observedDates = historical.filter((day) => current.daily.has(day));
+    const historicalIncidents = observedDates.length ? overloads(current, view.state, observedDates[0], observedDates.at(-1)) : [];
+    const byPerson = new Map<string, Set<string>>();
+    const byPool = new Map<string, Set<string>>();
+    for (const entry of historicalIncidents) {
+      const group = entry.person ? byPerson : byPool;
+      const key = entry.person ?? entry.pool;
+      const days = group.get(key) ?? new Set<string>();
+      days.add(entry.date);
+      group.set(key, days);
+    }
+    const qualifying = (group: Map<string, Set<string>>, label: (id: string) => string | undefined) => [...group].flatMap(([id, dates]) =>
+      dates.size >= longTerm.minDays ? [{ id, name: label(id) ?? id, days: dates.size }] : []);
     const personLoads = people.filter((person) => pools.some((pool) => pool.id === person.poolId && pool.source === '按成员')).map((person) => {
       const totals = rows.reduce((sum, [, day]) => ({ capacity: sum.capacity + (day.persons[person.id]?.cap ?? 0),
         occupied: sum.occupied + (day.persons[person.id]?.occ.reduce((total, entry) => total + entry.pct, 0) ?? 0) }), { capacity: 0, occupied: 0 });
@@ -160,7 +176,8 @@ export async function poolViewsRoute(ctx: RequestContext) {
       const affected = incidents.filter((row) => row.pool === pool.id);
       return { id: pool.id, name: pool.name, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
         overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ pool: id }) => id === pool.id) };
-    }), overloads: incidents };
+    }), overloads: incidents, longTerm: { ...longTerm, observedDays: observedDates.length,
+      people: qualifying(byPerson, (id) => view.state.people.get(id)?.value.name), pools: qualifying(byPool, (id) => view.state.pools.get(id)?.value.name) } };
   }
   if (id) return undefined;
   const train = url.searchParams.get('train');

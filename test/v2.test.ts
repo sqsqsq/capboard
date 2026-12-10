@@ -54,6 +54,134 @@ async function instance(t: TestContext, demo = true, initialDate = '2027-03-04')
 
 const manager = '开发经理乙';
 
+test('H-10 只按开发池正余量粗算，不写入', async (t) => {
+  const { call, store } = await instance(t);
+  const result = await call('/estimate', 'POST', { totalPersonDays: 15, earliestStart: '2027-03-04' }, '产品甲');
+  assert.equal(result.status, 200);
+  const body = await result.json();
+  assert.deepEqual([body.finish, body.train, body.advice, body.dataVersion], ['2027-03-05', '27.03', '没算云侧、SE、测试，没算哪个组接', 73]);
+  assert.equal(await store.currentVersion(), 73);
+});
+
+test('H-09 冻结的个人超载第 12 天计入长期超载，今天不进历史', async (t) => {
+  const { call, onDate } = await instance(t);
+  assert.equal((await call('/pool/parallel', 'POST', { baseVersion: 73, type: '公共事务', personId: '姓名:小王', pct: 60,
+    from: '2027-03-04', to: '2027-05-31' }, manager)).status, 200);
+  const id = (await (await call('/items', 'POST', { baseVersion: 74, name: '长期超载算例', totalPersonDays: 30 }, '产品甲')).json()).item.id;
+  const plan = { phase: '开发', pool: 'P-006', people: 1, pct: 50, personDays: 30, named: ['姓名:小王'], manualStart: '2027-03-04' };
+  assert.equal((await call(`/items/${id}/accept`, 'POST', { baseVersion: 75, committedTrain: '27.03', reason: '观察负载', assignments: [plan] }, manager)).status, 200);
+  const forced = await call(`/items/${id}/assignments/force`, 'POST', { baseVersion: 76, assignments: [{ ...plan, id: `${id}-1`, confirmed: true }], reason: '观察硬派' }, manager);
+  assert.equal(forced.status, 200);
+  // D-140：与本用例无关的 D1 承接按计划点完成。
+  onDate('2027-03-09');
+  assert.equal((await call('/assignments/SW-0009-1/finish', 'POST', { baseVersion: 77 }, '接入组长甲')).status, 200);
+  onDate('2027-03-10');
+  assert.equal((await call('/assignments/SW-0008-1/finish', 'POST', { baseVersion: 78 }, '接入组长甲')).status, 200);
+  onDate('2027-03-19');
+  const early = await (await call('/capacity/load')).json();
+  assert.deepEqual([early.longTerm.people, early.longTerm.pools], [[], []]);
+  assert.ok(early.people.find((row: any) => row.name === '小王').soon);
+  onDate('2027-03-22');
+  const late = await (await call('/capacity/load')).json();
+  assert.deepEqual(late.longTerm.people, [{ id: '姓名:小王', name: '小王', days: 12 }]);
+  assert.deepEqual(late.longTerm.pools, []);
+});
+
+test('H-12 / H-13 封版、发车、实际发布日期更正及跨班次交付复盘', async (t) => {
+  const { call, onDate } = await instance(t);
+  let baseVersion = 73;
+  const write = async (path: string, fields: object, user = manager, method = 'POST', expected = 200) => {
+    const res = await call(path, method, { ...fields, baseVersion }, user);
+    const body = await res.json();
+    assert.equal(res.status, expected, `${path} ${JSON.stringify(body.error)}`);
+    if (expected === 200) baseVersion = body.dataVersion;
+    return body;
+  };
+  const get = async (path: string) => (await (await call(path)).json());
+  const { item } = await write('/items', { name: '提前上车算例', totalPersonDays: 2 }, '产品甲');
+  await write(`/items/${item.id}/accept`, { committedTrain: '27.04', reason: '先承诺次班', assignments: [
+    { phase: '开发', pool: 'P-001', people: 1, personDays: 2, named: ['姓名:开发 6'], confirmed: true },
+  ] });
+  await write('/trains/27.03/boarding', { itemId: 'SW-0003', boarded: true, merged: true }, manager, 'POST', 422);
+  onDate('2027-03-05');
+  await write(`/assignments/${item.id}-1/finish`, { actualStart: '2027-03-04', actualFinish: '2027-03-05' }, '开发 6');
+  await write('/assignments/SW-0003-1/finish', { actualFinish: '2027-03-05' }, '开发 5');
+  onDate('2027-03-09');
+  await write('/assignments/SW-0009-1/finish', { actualFinish: '2027-03-09' }, '接入组长甲');
+  onDate('2027-03-10');
+  await write('/assignments/SW-0003-2/finish', { actualStart: '2027-03-08', actualFinish: '2027-03-10', reportNo: 'R-B' }, '测试 2');
+  onDate('2027-03-15');
+  await write('/items/SW-0007/recommit', { withTrain: false, reason: '改成配置下发' });
+  const checklist = await get('/trains/27.03');
+  assert.ok(!checklist.boarding.find(({ id }: { id: string }) => id === 'SW-0008'));
+  assert.ok(checklist.boarding.find(({ id }: { id: string }) => id === 'SW-0003').assignments.some(({ reportNo }: { reportNo: string }) => reportNo === 'R-B'));
+  await write('/trains/27.03/boarding', { itemId: 'SW-0003', boarded: true }, manager, 'POST', 422);
+  await write('/trains/27.03/boarding', { itemId: 'SW-0003', boarded: true, merged: true });
+  await write('/trains/27.03/boarding', { itemId: item.id, boarded: true, merged: true });
+  await write('/trains/27.03/boarding', { itemId: 'SW-0009', boarded: false, nextTrain: '27.03', reason: '主干待合入' }, manager, 'POST', 422);
+  await write('/trains/27.03/boarding', { itemId: 'SW-0009', boarded: false, nextTrain: '27.04', reason: '主干待合入' });
+  assert.equal((await get('/items/SW-0003')).item.status, '待发布');
+  assert.deepEqual([(await get('/items/SW-0009')).item.status, (await get('/items/SW-0009')).item.train], ['待上车', '27.04']);
+  onDate('2027-03-18');
+  await write('/assignments/SW-0001-1/finish', { actualFinish: '2027-03-18' }, manager);
+  onDate('2027-03-25');
+  assert.equal((await get('/trains/27.03/report')).awaitingRelease, false);
+  onDate('2027-03-26');
+  assert.equal((await get('/trains/27.03/report')).awaitingRelease, true);
+  await write('/trains/27.03/report', { releasedOn: '2027-03-25' }, '测试组长甲', 'PUT', 403);
+  await write('/trains/27.03/report', { releasedOn: '2027-03-27' }, manager, 'PUT', 422);
+  await write('/trains/27.03/report', { releasedOn: '2027-03-26' }, manager, 'PUT');
+  await write('/trains/27.03/report', { releasedOn: '2027-03-25', fullTestPersonDays: 9.5 }, manager, 'PUT');
+  assert.equal((await get('/items/SW-0003')).item.status, '已发布');
+  assert.deepEqual([(await get(`/items/${item.id}/review`)).review.releasedOn, (await get('/trains/27.03/report')).fill.fullTestPersonDays], ['2027-03-25', 9.5]);
+  onDate('2027-04-09');
+  await write('/assignments/SW-0001-2/finish', { actualStart: '2027-03-19', actualFinish: '2027-04-09', reportNo: 'R-A' }, '测试 1');
+  onDate('2027-04-13');
+  await write('/trains/27.04/boarding', { itemId: 'SW-0001', boarded: true, merged: true });
+  await write('/trains/27.04/boarding', { itemId: 'SW-0009', boarded: true, merged: true });
+  onDate('2027-04-26');
+  await write('/trains/27.04/report', { releasedOn: '2027-04-23' }, manager, 'PUT');
+  const march = await get('/trains/27.03/report');
+  const april = await get('/trains/27.04/report');
+  const ids = (rows: any[]) => rows.map((row) => row.id);
+  assert.deepEqual([ids(march.onTime), ids(march.early), ids(march.deferred), ids(march.withdrawn)], [['SW-0003'], [], ['SW-0009'], []]);
+  assert.deepEqual([ids(april.onTime), ids(april.early), ids(april.deferred), ids(april.withdrawn)], [['SW-0001'], [item.id], [], ['SW-0007']]);
+  const review = await get('/trains/27.04/review?from=27.03&to=27.04');
+  assert.deepEqual([review.count, review.onTime, review.deferred, review.onTimeRate, review.deferredRate], [4, 3, 1, 0.75, 0.25]);
+  assert.equal((await get('/items/SW-0001/review')).review.fromImport, true);
+});
+
+test('V-12 发布之后配置仍照占；V-08 改承诺的旧班记承诺未兑现', async (t) => {
+  const { call, onDate } = await instance(t);
+  const create = await call('/items', 'POST', { baseVersion: 73, name: '含配置的复盘算例', totalPersonDays: 5 }, '产品甲');
+  const id = (await create.json()).item.id;
+  const accept = await call(`/items/${id}/accept`, 'POST', { baseVersion: 74, committedTrain: '27.03', reason: '初次承诺', assignments: [
+    { phase: '开发', pool: 'P-001', people: 1, personDays: 3, named: ['姓名:开发 6'], confirmed: true },
+    { phase: '开发', pool: 'P-007', people: 1, personDays: 2, manualStart: '2027-04-12', side: '不限', confirmed: true },
+  ] }, manager);
+  assert.equal(accept.status, 200);
+  onDate('2027-03-08');
+  const result = await call(`/assignments/${id}-1/finish`, 'POST', { baseVersion: 75, actualStart: '2027-03-04', actualFinish: '2027-03-08' }, '开发 6');
+  assert.equal(result.status, 200);
+  assert.equal((await call(`/items/${id}/recommit`, 'POST', { baseVersion: 76, committedTrain: '27.04', reason: '改到后班' }, manager)).status, 200);
+  onDate('2027-04-13');
+  const oldReport = (await (await call('/trains/27.03/report')).json()).deferred.find((row: any) => row.id === id);
+  assert.equal(oldReport.reason, '改到后班');
+  const board = await call('/trains/27.04/boarding', 'POST', { baseVersion: 77, itemId: id, boarded: true, merged: true }, manager);
+  assert.equal(board.status, 200);
+  const manifest = await (await call('/trains/27.04')).json();
+  assert.deepEqual(manifest.boarded.find((row: any) => row.id === id).marks, ['配置未完成']);
+  const future = await (await call('/capacity?from=2027-04-13&to=2027-04-13')).json();
+  assert.ok(future.days[0].sources['P-007'].some((source: any) => source.id === `${id}-2`));
+  onDate('2027-04-26');
+  assert.equal((await call('/trains/27.04/report', 'PUT', { baseVersion: 78, releasedOn: '2027-04-23' }, manager)).status, 200);
+  const item = (await (await call(`/items/${id}`)).json()).item;
+  assert.deepEqual([item.status, item.marks], ['已发布', ['配置未完成']]);
+  const review = (await (await call(`/items/${id}/review`)).json()).review;
+  assert.deepEqual([review.firstCommit.train, review.committedTrain, review.commitmentHistory.at(-1).reason, review.commitmentHistory.at(-1).by],
+    ['27.03', '27.04', '改到后班', manager]);
+});
+
 test('D-156 同比拆分每天动用缓冲，抵扣到零后报告类别差额', async () => {
   const date = '2027-03-04';
   const state = replay([...(await d1Entries()).slice(0, 16),

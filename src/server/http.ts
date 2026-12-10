@@ -26,6 +26,7 @@ import { roleLevelsRoute } from './routes/role-levels.ts';
 import { workPoolsRoute } from './routes/work-pools.ts';
 import { assignmentsRoute } from './routes/assignments.ts';
 import { poolViewsRoute } from './routes/pool-views.ts';
+import { deliveryReviewRoute } from './routes/delivery-review.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { isProposer, visibleEntry } from './permissions.ts';
 import { describePeopleOccupations } from './people-occupations.ts';
@@ -37,6 +38,7 @@ interface AppOptions {
   store: StoreProvider;
   clock: Clock;
   calendar: CalendarConfig;
+  overload?: { windowDays: number; minDays: number };
   instance: '正式' | '体验';
   identity?: IdentityProvider;
   plugin?: PluginInfo;
@@ -225,8 +227,26 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   }
   const assigned = await assignmentsRoute(ctx);
   if (assigned) return assigned;
-  const poolView = await poolViewsRoute(ctx);
+  const review = await deliveryReviewRoute(ctx);
+  if (review) return review;
+  const poolView = await poolViewsRoute(ctx, options.overload);
   if (poolView) return poolView;
+  if (method === 'POST' && resource === 'estimate' && !id) {
+    const body = await readJson(request);
+    const total = personDaysValue(body.totalPersonDays, '总工作量');
+    if (total <= 0) return invalid('总工作量必须大于 0');
+    const from = [view.today, view.calendar.scheduleFrom, dateValue(body.earliestStart, '最早可开工日') ?? ''].sort().at(-1)!;
+    const ids = [...view.state.pools.values()].filter(({ value }) => value.category === '开发').map(({ value }) => value.id);
+    let remaining = total;
+    let finish;
+    for (const day of view.calendar.workdays.between(from, view.calendar.workdays.range.to)) {
+      const pools = view.pooled?.daily.get(day)?.pools;
+      remaining -= ids.reduce((sum, id) => sum + Math.max(0, pools?.[id]?.rem ?? 0), 0);
+      if (remaining <= 0) { finish = day; break; }
+    }
+    const train = finish && view.calendar.trains.find((train) => train.depart && !('problem' in train) && train.seal >= finish)?.train;
+    return { finish, train, advice: '没算云侧、SE、测试，没算哪个组接', outside: !train };
+  }
   if (method === 'POST' && resource === 'trials' && !id) return formatTrial(await readJson(request), view);
   if (method === 'GET' && resource === 'calendar' && !id) return {
     config: options.calendar, trains: view.calendar.trains, problems: view.calendar.problems,
@@ -452,7 +472,8 @@ export function createApplication(options: AppOptions) {
       }
       const asOf = dateValue(url.searchParams.get('asOf'), '查看日期');
       if (asOf && asOf > clock.today()) return invalid('查看日期不能晚于今天');
-      if (asOf && asOf < clock.today() && request.method !== 'GET' && path[0] !== 'trials') return invalid('回看时只能查询');
+      if (asOf && asOf < clock.today() && request.method !== 'GET'
+        && !(path.length === 1 && ['trials', 'estimate'].includes(path[0]))) return invalid('回看时只能查询');
       const view = await reader.read(asOf);
       const imports = await store.listImports({ untilTime: `${view.today}T23:59:59+08:00` });
       meta = {
