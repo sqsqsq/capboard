@@ -1,6 +1,6 @@
 import { departingTrains } from '../../core/calendar.ts';
 import type { Assignment, Item } from '../../core/model.ts';
-import { overloads } from '../../core/pool-impact.ts';
+import { overloads, poolShortages } from '../../core/pool-impact.ts';
 import { poolCapacity } from '../../core/pool-capacity.ts';
 import { toHundredths } from '../../core/quantities.ts';
 import { requireIdentity } from '../auth.ts';
@@ -126,9 +126,12 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
     });
     return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train)),
       hypothetical: summary(alternatives.get(train.train)),
+      workdays: byTrain.get(train.train)?.days,
+      bottlenecks: poolShortages(overlay?.capacity ?? view.pooled!, view.state, byTrain.get(train.train)?.days ?? []),
       releasedOn: releasedOn(view, train.train), awaitingRelease: train.depart && !('problem' in train) && view.today > train.release && !releasedOn(view, train.train),
       expectedBoarding: [...view.state.items.values()].filter(({ value }) => value.withTrain && !value.boardedTrain
-        && view.pooled?.items.get(value.id)?.train === train.train).map(({ value }) => ({ id: value.id, name: value.name })),
+        && view.pooled?.items.get(value.id)?.train === train.train).map(({ value }) => ({ id: value.id, name: value.name,
+        incomplete: view.pooled?.items.get(value.id)?.incomplete || undefined })),
       riskCount: [...view.state.items.values()].filter(({ value }) => value.committedTrain === train.train && view.pooled?.items.get(value.id)?.delayed).length,
     })), freeSoon: view.pooled.freeSoon, trialOccupations: overlay?.trials };
   }
@@ -176,7 +179,7 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
       const affected = incidents.filter((row) => row.pool === pool.id);
       return { id: pool.id, name: pool.name, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
         overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ pool: id }) => id === pool.id) };
-    }), overloads: incidents, longTerm: { ...longTerm, observedDays: observedDates.length,
+    }), days: rows.map(([day]) => day), overloads: incidents, longTerm: { ...longTerm, observedDays: observedDates.length,
       people: qualifying(byPerson, (id) => view.state.people.get(id)?.value.name), pools: qualifying(byPool, (id) => view.state.pools.get(id)?.value.name) } };
   }
   if (id) return undefined;

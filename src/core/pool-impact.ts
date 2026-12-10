@@ -5,6 +5,43 @@ const change = (previous: number | null, next: number | null): [number | null, n
   previous === null ? null : previous / 100, next === null ? null : next / 100,
 ];
 
+export function poolShortages(capacity: PoolCapacity, state: Snapshot, days: readonly string[]) {
+  return days.flatMap((date) => Object.entries(capacity.daily.get(date)?.pools ?? {})
+    .filter(([, row]) => row.rem < 0)
+    .map(([poolId, row]) => ({ date, poolId, name: state.pools.get(poolId)?.value.name, shortage: -row.rem / 100 })));
+}
+
+type Shortage = { date: string; shortage: number; pool?: string; poolId?: string; poolName?: string; name?: string; person?: string };
+export function mergePoolShortages(rows: readonly Shortage[], workdays: readonly string[]) {
+  const byDay = new Map<string, Shortage[]>();
+  for (const row of rows) {
+    if (row.person) continue;
+    const entries = byDay.get(row.date) ?? [];
+    entries.push(row);
+    byDay.set(row.date, entries);
+  }
+  const spans: { pool: string; name: string; from: string; to: string; shortage: number }[] = [];
+  let previous = new Map<string, typeof spans[number]>();
+  for (const date of workdays) {
+    const today = new Map<string, typeof spans[number]>();
+    for (const row of byDay.get(date) ?? []) {
+      const pool = row.pool ?? row.poolId;
+      if (!pool) continue;
+      const last = previous.get(pool);
+      if (last?.shortage === row.shortage) {
+        last.to = date;
+        today.set(pool, last);
+      } else {
+        const span = { pool, name: row.poolName ?? row.name ?? pool, from: date, to: date, shortage: row.shortage };
+        spans.push(span);
+        today.set(pool, span);
+      }
+    }
+    previous = today;
+  }
+  return spans;
+}
+
 export function comparePools(before: PoolCapacity | undefined, after: PoolCapacity, state: Snapshot, today: string) {
   const zero = { remaining: 0, people: 0 };
   const categoryKeys = ['SE', '开发', '测试'] as const;

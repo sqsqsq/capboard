@@ -3,7 +3,7 @@ import { trialAssignments } from '../../core/assignment-trial.ts';
 import { departingTrains, OUTSIDE_CALENDAR } from '../../core/calendar.ts';
 import type { Assignment, AssignmentPhase, Item, Person } from '../../core/model.ts';
 import { poolCapacity } from '../../core/pool-capacity.ts';
-import { comparePools } from '../../core/pool-impact.ts';
+import { comparePools, poolShortages } from '../../core/pool-impact.ts';
 import { requireIdentity } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, object, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
@@ -270,7 +270,9 @@ function previewTrial(view: View, body: Body) {
   const computed = evaluate(view, input, lines, { ...body, replan: true });
   const reverse = new Map([...lines.keys].map(([key, id]) => [id, key]));
   const response = (row: typeof computed.result) => ({ ...row,
-    assignments: row.assignments.map(({ id, dates, ...result }) => ({ ...result, key: reverse.get(id) ?? id, days: dates.length })) });
+    assignments: row.assignments.map(({ id, dates, ...result }) => ({ ...result, key: reverse.get(id) ?? id, days: dates.length })),
+    problems: row.problems.map((problem) => ({ ...problem, key: problem.id && (reverse.get(problem.id) ?? problem.id) })),
+  });
   const focus = lines.parsed.find((row) => row.id === lines.keys.get(String(body.variantKey)))
     ?? lines.parsed.find((row) => row.confirmed && row.phase !== '配合测试');
   const variantInfo = focus && computed.result.assignments.find((result) => result.id === focus.id);
@@ -363,8 +365,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
       .map(([id, summary]) => ({ id, name: itemAt(ctx.view, id).name, ...summary })),
     capacity: ctx.view.pooled!.windows[0],
     seal: departingTrains(ctx.view.calendar).find((train) => train.train === ctx.view.pooled?.windows[0]?.train)?.seal,
-    bottlenecks: ctx.view.pooled!.windows[0]?.days.flatMap((date) => Object.entries(ctx.view.pooled?.daily.get(date)?.pools ?? {})
-      .filter(([, row]) => row.rem < 0).map(([poolId, row]) => ({ date, poolId, name: ctx.view.state.pools.get(poolId)?.value.name, shortage: -row.rem / 100 }))) ?? [],
+    bottlenecks: poolShortages(ctx.view.pooled!, ctx.view.state, ctx.view.pooled!.windows[0]?.days ?? []),
     candidates: [...ctx.view.state.items.values()].map(({ value }) => value)
       .filter((item) => item.decision === '已接纳' && !item.closed && !item.boardedTrain && item.committedTrain !== '双月版本')
       .map((item) => ({ id: item.id, name: item.name, committedTrain: item.committedTrain,

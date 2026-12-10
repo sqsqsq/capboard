@@ -12,6 +12,7 @@ import { replay } from '../src/data/replay.ts';
 import { defaultRoleLevels } from '../src/core/role-levels.ts';
 import { convertV1 } from '../src/core/v1-conversion.ts';
 import { poolCapacity } from '../src/core/pool-capacity.ts';
+import { mergePoolShortages } from '../src/core/pool-impact.ts';
 import { calculateCalendar } from '../src/core/calendar.ts';
 import { forecastsFor } from '../src/core/assignment-forecast.ts';
 import type { Item } from '../src/core/model.ts';
@@ -470,6 +471,9 @@ test('S-02 / K-02～K-06 / K-04 / K-05 / K-06 合同例 1、例 2 第二版试�
   const draft = await trial.json();
   assert.equal(trial.status, 200, JSON.stringify(draft.error));
   assert.deepEqual([draft.result.finish, draft.result.train, draft.result.margin, draft.result.latestStart], ['2027-03-15', '27.03', 0, '2027-03-04']);
+  assert.equal(draft.result.incomplete, 0);
+  assert.deepEqual(draft.ifAccepted.trains.find((row: any) => row.train === '27.03').pools
+    .find((row: any) => row.pool === 'P-001').people, [3, 0]);
   assert.deepEqual(draft.result.assignments[0].candidates, ['开发 6', '开发 7', '开发 8']);
   assert.deepEqual(draft.variants.map((row: any) => [row.label, row.finish, row.train]), [
     ['晚一天开工', '2027-03-23', '27.04'], ['少一个人', '2027-03-23', '27.04'],
@@ -524,6 +528,15 @@ test('S-05 / S-06 / S-07 / S-08 / S-10 第一版日期在第二版承接中重�
   assert.deepEqual(result('2027-03-04', 5, 3, undefined, 3).slice(1), ['2027-03-10', '2027-03-15', '27.03']);
 });
 
+test('11.1 连续工作日的同池等量超载合并，变动或中断分开', () => {
+  const days = ['2027-03-04', '2027-03-05', '2027-03-08', '2027-03-09', '2027-03-10', '2027-03-11', '2027-03-12'];
+  const rows = days.flatMap((date, index) => index === 5 ? [] : [{ date, poolId: 'P-007', name: '接入组', shortage: index === 4 ? 0.2 : 0.1 }]);
+  const spans = mergePoolShortages([...rows, { date: days[4], pool: 'P-007', shortage: 0.5, person: '示例人员' }], days);
+  assert.deepEqual(spans.map(({ from, to, shortage }) => [from, to, shortage]), [
+    ['2027-03-04', '2027-03-09', 0.1], ['2027-03-10', '2027-03-10', 0.2], ['2027-03-12', '2027-03-12', 0.1],
+  ]);
+});
+
 test('D-155 待确认池和产能为零的池不参与试算，也不挤占后排承接', async (t) => {
   const { call, store } = await instance(t);
   const queue = async () => (await (await call('/queue')).json());
@@ -531,6 +544,9 @@ test('D-155 待确认池和产能为零的池不参与试算，也不挤占后�
   assert.deepEqual(initial.waiting.map((row: any) => [row.id, row.waitingPool.length, row.trial]), [['SW-0006', 3, undefined]]);
   assert.deepEqual(initial.unassigned, []);
   assert.deepEqual([...new Set(initial.bottlenecks.map((row: any) => row.name))], ['接入组']);
+  const overview = (await (await call('/overview')).json()).trains.find((train: any) => train.train === '27.03');
+  assert.deepEqual(overview.bottlenecks, initial.bottlenecks);
+  assert.deepEqual(overview.expectedBoarding.filter((row: any) => row.incomplete).map((row: any) => row.name), ['需求 C']);
   const trials = await call('/trials', 'POST', { itemId: 'SW-0006', assignments: acceptance.assignments.map(({ pool, ...row }, i) =>
     ({ ...row, pool: i === 1 ? 'P-004' : 'P-003' })) });
   assert.equal(trials.status, 200);
