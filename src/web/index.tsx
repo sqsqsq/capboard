@@ -3028,7 +3028,8 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
   const shown = after ?? view;
   const poolAfter = (id: string) => after?.table.flatMap((group) => group.pools).find((row) => row.id === id);
   const later = train && train !== current && !view.past ? laterNote(train, current) : '';
-  const sources = (poolId: string, what: string, pick: { only?: string[]; date?: string } = {}) => env.drawer(<PoolSources env={env} capacity={value}
+  // 来源跟着页面显示的数走：勾了“显示试算”用叠加后的数据（D-162，复检第 2 条）。
+  const sources = (poolId: string, what: string, pick: { only?: string[]; date?: string } = {}) => env.drawer(<PoolSources env={env} capacity={after ? trial.value! : value}
     pool={view.table.flatMap((group) => group.pools).find((row) => row.id === poolId)?.name ?? poolId} poolId={poolId} what={what} pick={pick}/>);
   return <><div class="window-line"><span class="kicker num">{scope.head}</span>{days}</div>
     {later && <p class="later-note">{later}</p>}
@@ -3072,7 +3073,7 @@ function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; ca
   const total = rows.reduce((n, row) => n + row.personDays, 0);
   return <><h2>{pool} · 来源</h2><p class="muted num">{what}：{rows.length ? `${rows.length} 条占用，共 ${amount(total)} 人天` : '没有占用'}</p>
     {!changes.value ? <Loading error={changes.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
-      [row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '') || ''])}/>}</>;
+      [row.trial ? <>{row.name} <span class="it">试算</span></> : row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '') || ''])}/>}</>;
 }
 
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
@@ -3085,11 +3086,12 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
   const width = view.dates.length;
   return <div class="pd"><div class="pd-head"><div class="num" style={{ fontSize: '14px' }}>{detail.change}</div>
     <div><div class="muted">这段日子的人力，被谁占着</div>
-      <div class="cap" role="button" tabIndex={0} style={{ marginTop: '8px', cursor: 'pointer' }} data-help={tip} aria-label={`${tip}，点开看来源`}
-        onClick={() => onSources('整根容量条')} onKeyDown={(event) => { if (event.key === 'Enter') onSources('整根容量条'); }}>{detail.bar.parts.map((part, i) => <button key={part.name} type="button" class={`c${i + 1}`} data-help={part.tip} aria-label={`${part.tip}，点开看来源`}
+      {/* 整根和每一段各是一个按钮，不嵌套：整根垫在底下铺满，段叠在上面（复检第 3 条）。 */}
+      <div class="cap cap-keys" style={{ marginTop: '8px' }}><button type="button" class="cap-all" data-help={tip} aria-label={`${tip}，点开看来源`} onClick={() => onSources('整根容量条')}/>
+        {detail.bar.parts.map((part, i) => <button key={part.name} type="button" class={`c${i + 1}${part.trial ? ' trial' : ''}`} data-help={part.tip} aria-label={`${part.tip}，点开看来源`}
         style={{ width: `${100 * part.personDays / Math.max(1, detail.bar.total, detail.bar.parts.reduce((n, row) => n + row.personDays, 0))}%` }}
-        onClick={(event) => { event.stopPropagation(); onSources(part.name, { only: part.ids }); }}/>)}</div>
-      <div class="legend">{detail.bar.parts.map((part, i) => <span key={part.name} data-help={part.tip}><i class={`c${i + 1}`}/>{part.name}</span>)}<span><i/>空着</span></div></div></div>
+        onClick={() => onSources(part.name, { only: part.ids })}/>)}</div>
+      <div class="legend">{detail.bar.parts.map((part, i) => <span key={part.name} data-help={part.tip}><i class={`c${i + 1}${part.trial ? ' trial' : ''}`}/>{part.name}{part.trial && <span class="it">试算</span>}</span>)}<span><i/>空着</span></div></div></div>
     <div class="days tlx num" style={columns}><span/>{view.dates.map((date) => <span key={date} class={`ax${date === seal ? ' seal' : ''}`}>{slash(date)}</span>)}<span/>
       {detail.lines.map((line) => <Fragment key={line.name}><span class={`lab${line.over ? ' bad' : ''}`}>{line.name}</span>
         {line.segments.length ? (() => { let at = 0; return line.segments.flatMap((bar, i) => { const gap = bar.from - at; at = bar.from + bar.span;

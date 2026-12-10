@@ -306,12 +306,14 @@ function offBlock(train: Data, current: string | undefined): BarBlock | undefine
 
 /** 地址里带的班能不能选：不能选的（没有这一班、日历没配全、不发车）选当前班，条上方写原因（D-162）。以前的班能选。 */
 export function pickTrain(blocks: BarBlock[], wanted: string | undefined, current: string | undefined): { selected?: string; note?: string } {
-  const fallback = current ?? blocks.find((block) => !block.off)?.train;
-  if (!wanted) return { selected: fallback };
+  // 日历里的班都过了封版日、没有当前班：落在最后一个发车的班，并写明（D-162，复检第 5 条）。
+  const fallback = current ?? blocks.findLast((block) => !block.off)?.train;
+  const none = current || !fallback ? '' : `日历里已经没有当前班，显示最后一班 ${fallback}。`;
+  if (!wanted) return none ? { selected: fallback, note: none } : { selected: fallback };
   const block = blocks.find((row) => row.train === wanted);
   if (block && !block.off) return { selected: wanted };
   const why = !block ? `没有 ${wanted} 这一班` : block.gap ? `${wanted} 的日历没配全` : `${wanted} 不发车`;
-  return { selected: fallback, note: `${why}，显示当前班 ${fallback}。` };
+  return { selected: fallback, note: none ? `${why}；${none}` : `${why}，显示当前班 ${fallback}。` };
 }
 
 /** 班次号旁边的状态圆点：有红字的红，有琥珀字的琥珀，其余灰，点不了的也灰。 */
@@ -1093,10 +1095,12 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       : runs.map((run, i) => !past && i === runs.length - 1 && run.to === dates.at(-1)
         ? `${day(run.from)}起 ${people(run.value)} 人${freed(run.from) ? `：${freed(run.from)}` : ''}` : `${daySpan(run.from, run.to)} ${people(run.value)} 人`).join('，');
     // 容量条：按事务合并，人天从多到少，最多四段，多的合成“其他”。
-    const parts = new Map<string, { name: string; personDays: number; phases: Map<string, number>; ids: Set<string> }>();
+    // 勾了“显示试算”，capacity 是叠加后的数，trialOccupations 列出试算的编号，那几段标“试算”。
+    const trials = new Set<string>((capacity.trialOccupations ?? []).map((row: Data) => row.id));
+    const parts = new Map<string, { name: string; personDays: number; phases: Map<string, number>; ids: Set<string>; trial?: boolean }>();
     for (const source of sourcesOf(poolId)) {
       const key = source.itemId ?? source.name;
-      const part = parts.get(key) ?? { name: itemOf(source.name), personDays: 0, phases: new Map(), ids: new Set<string>() };
+      const part = parts.get(key) ?? { name: itemOf(source.name), personDays: 0, phases: new Map(), ids: new Set<string>(), trial: trials.has(source.itemId) };
       const phase = source.name.split(' · ')[1] ?? '';
       part.personDays += source.amount / 100;
       part.phases.set(phase, (part.phases.get(phase) ?? 0) + source.amount / 100);
@@ -1104,11 +1108,11 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       parts.set(key, part);
     }
     const sorted = [...parts.values()].filter((part) => part.personDays > 0).sort((a, b) => b.personDays - a.personDays);
-    const shown = sorted.length <= 4 ? sorted : [...sorted.slice(0, 3), { name: '其他', personDays: sorted.slice(3).reduce((n, part) => n + part.personDays, 0), phases: new Map(),
+    const shown = sorted.length <= 4 ? sorted : [...sorted.slice(0, 3), { name: '其他', personDays: sorted.slice(3).reduce((n, part) => n + part.personDays, 0), phases: new Map(), trial: false,
       ids: new Set(sorted.slice(3).flatMap((part) => [...part.ids])) }];
     const bar = { total: totals.capacity, remaining: totals.remaining, tip: `已占 ${people(totals.occupied)} / 共 ${people(totals.capacity)} · ${totals.remaining < 0 ? `超 ${people(-totals.remaining)}` : `空 ${people(totals.remaining)}`} 人天`,
-      parts: shown.map((part) => ({ name: part.name, personDays: round(part.personDays), ids: [...part.ids],
-        tip: `${part.name}：${people(part.personDays)} 人天${part.phases.size > 1 ? `（${[...part.phases].map(([phase, n]) => `${phase} ${people(n)}`).join('，')}）` : ''}` })) };
+      parts: shown.map((part) => ({ name: part.name, personDays: round(part.personDays), ids: [...part.ids], trial: !!part.trial,
+        tip: `${part.name}${part.trial ? '（试算）' : ''}：${people(part.personDays)} 人天${part.phases.size > 1 ? `（${[...part.phases].map(([phase, n]) => `${phase} ${people(n)}`).join('，')}）` : ''}` })) };
     const forced = [...new Set(sourcesOf(poolId).map((entry) => entry.id as string))]
       .map((id) => ({ id, row: assignments.get(id), item: items.find((entry) => (entry.assignments ?? []).some((row: Data) => row.id === id)) }))
       .filter(({ row }) => row?.forced).map(({ row, item }) => `${spaced(item?.name ?? '')}是${row!.forcedBy}硬派的${row!.forceReason ? `，原因“${row!.forceReason}”` : ''}。`);
@@ -1149,51 +1153,65 @@ export function pastPeopleLine(view: { none: boolean; brief: Part[]; use: { dev:
 }
 
 /** 一个池在窗口里那几天的占用，给“来源”抽屉（D-162）：一条需求一行（同容量条按事务合并，几个阶段写在括号里），人天按选的日子相加。
- *  only 是只看的承接编号（容量条的一段），date 是只看那一天。assignments 是这一行的承接和它在这几天里的最后一天，给“来自哪一条写入”。 */
+ *  only 是只看的承接编号（容量条的一段），date 是只看那一天。sources 是这一行的来源对象（承接、全量测试、并行占用……）和它在这几天里的最后一天，给“来自哪一条写入”。
+ *  勾了“显示试算”传叠加后的 capacity，试算那几行 trial 为真。 */
 export function poolSources(capacity: Data, poolId: string, { only, date }: { only?: readonly string[]; date?: string } = {}) {
-  type Row = { name: string; itemId?: string; personDays: number; days: string[]; phases: Map<string, number>; assignments: Map<string, { id: string; phase: string; last: string }> };
+  type Row = { name: string; itemId?: string; trial: boolean; personDays: number; days: string[]; phases: Map<string, number>; sources: Map<string, { id: string; phase: string; last: string }> };
+  const trials = new Set<string>((capacity.trialOccupations ?? []).map((row: Data) => row.id));
   const rows = new Map<string, Row>();
   for (const row of capacity.days as Data[]) {
     if (date && row.date !== date) continue;
     for (const source of row.sources?.[poolId] ?? []) {
       if (only && !only.includes(source.id) || !source.amount) continue;
       const key = source.itemId ?? source.id;
-      const entry = rows.get(key) ?? { name: itemOf(source.name), itemId: source.itemId, personDays: 0, days: [] as string[], phases: new Map(), assignments: new Map() };
-      const phase = String(source.name).split(' · ')[1] ?? '';
+      const entry = rows.get(key) ?? { name: itemOf(source.name), itemId: source.itemId, trial: trials.has(source.itemId), personDays: 0, days: [] as string[], phases: new Map(), sources: new Map() };
+      const phase = source.itemId ? String(source.name).split(' · ')[1] ?? '' : '';
       entry.personDays = round(entry.personDays + source.amount / 100);
       entry.phases.set(phase, round((entry.phases.get(phase) ?? 0) + source.amount / 100));
-      entry.assignments.set(source.id, { id: source.id, phase, last: String(row.date) });
+      entry.sources.set(source.id, { id: source.id, phase, last: String(row.date) });
       if (!entry.days.includes(row.date)) entry.days.push(String(row.date));
       rows.set(key, entry);
     }
   }
-  return [...rows.values()].sort((a, b) => b.personDays - a.personDays).map(({ phases, assignments, ...row }) => ({ ...row, assignments: [...assignments.values()],
+  return [...rows.values()].sort((a, b) => b.personDays - a.personDays).map(({ phases, sources, ...row }) => ({ ...row, sources: [...sources.values()],
     name: phases.size > 1 ? `${row.name}（${[...phases].map(([phase, n]) => `${phase} ${people(n)}`).join('、')}）` : `${row.name}${[...phases.keys()][0] ? ` · ${[...phases.keys()][0]}` : ''}` }));
 }
 
-/** 这条写入动没动过这条承接：目标是这条承接，或写入内容的承接里带它的编号（接纳、分配、硬派、导入新建）；
- *  新建承接的 item.create、item.accept 按需求对（D-162）。不带承接编号的写入（改剩余天数等）不算。 */
-function touches(entry: Data, assignment: string, itemId?: string): boolean {
-  if (entry.target?.type === 'assignment') return entry.target.id === assignment;
-  if (['item.create', 'item.accept'].includes(entry.kind) && itemId && entry.target?.id === itemId) return true;
-  const listed = (value: unknown): boolean => Array.isArray(value) ? value.some(listed) : !!value && typeof value === 'object' && (value as Data).id === assignment;
+/** 这条写入动没动过这个来源对象（D-162）：
+ *  承接——目标是这条承接，或写入内容的承接里带它的编号；新建承接的 item.create、item.accept 按需求对；
+ *  试算——保存这次试算的 trial.save；全量测试、开发修问题——设这一班这项班次参数的 train.param；
+ *  其余（并行占用的 parallel.upsert、请假借调的 leave.upsert……）——目标是这一条的写入。不带编号的写入（改剩余天数等）不算。 */
+function touches(entry: Data, source: { id: string; itemId?: string }, trial: boolean): boolean {
+  const { id, itemId } = source;
+  if (trial) return entry.kind === 'trial.save' && entry.payload?.trialId === itemId;
+  const shared = id.match(/^(.+)-(全量测试|开发修问题)$/);
+  if (shared) return entry.kind === 'train.param' && entry.target?.id === shared[1]
+    && (shared[2] === '全量测试' ? ['fullTestPersonDays', 'fullTestShares'] : ['devFixPersonDays', 'devFixShares']).some((key) => Object.hasOwn(entry.payload ?? {}, key));
+  if (!itemId) return entry.target?.id === id && entry.target?.type !== 'item';
+  if (entry.target?.type === 'assignment') return entry.target.id === id;
+  if (['item.create', 'item.accept'].includes(entry.kind) && entry.target?.id === itemId) return true;
+  const listed = (value: unknown): boolean => Array.isArray(value) ? value.some(listed) : !!value && typeof value === 'object' && (value as Data).id === id;
   return listed(entry.payload?.assignments);
 }
 
-/** 一条承接“来自哪一条写入”：until 给了（今天以前的日子）取那天结束以前最后一条动过它的写入，没给取最新的；对不上的回空串，不猜。
- *  导入写的写“第 N 次导入 · 事务!行”，其余“第 N 条写入”。changes 是 GET /changes 的 entries。 */
-export function sourceWrite(assignment: string, itemId: string | undefined, changes: Data[] = [], until?: string): string {
-  const entry = [...changes].reverse().find((row) => (!until || String(row.at).slice(0, 10) <= until) && touches(row, assignment, itemId));
+/** 一个来源对象“来自哪一条写入”：until 给了（今天以前的日子）取那天结束以前最后一条动过它的写入，没给取最新的；对不上的回空串，不猜。
+ *  导入写的写“第 N 次导入 · 表!行”，保存试算写“第 N 条写入（保存试算）”，其余“第 N 条写入”；
+ *  全量测试没有设过班次参数（或设回空）的，用的是内置日历的默认值，写“内置日历配置”（5.1 节）。changes 是 GET /changes 的 entries。 */
+export function sourceWrite(source: { id: string; itemId?: string; trial?: boolean }, changes: Data[] = [], until?: string): string {
+  const entry = [...changes].reverse().find((row) => (!until || String(row.at).slice(0, 10) <= until) && touches(row, source, !!source.trial));
+  const fullTest = source.id.endsWith('-全量测试');
+  if (fullTest && (!entry || ['fullTestPersonDays', 'fullTestShares'].every((key) => (entry.payload?.[key] as unknown[] | undefined)?.[1] == null))) return '内置日历配置';
   if (!entry) return '';
-  return entry.importId ? `第 ${entry.importId} 次导入 · ${entry.importRow}` : `第 ${entry.seq} 条写入`;
+  if (entry.importId) return `第 ${entry.importId} 次导入 · ${entry.importRow}`;
+  return `第 ${entry.seq} 条写入${entry.kind === 'trial.save' ? '（保存试算）' : ''}`;
 }
 
-/** 来源一行的“来自哪一条写入”：每条承接按它在这几天里的最后一天取（今天以前的按那天，今天起的取最新）；
- *  几条承接写入一样的写一次，不一样的按阶段分开写；对不上的承接不写。 */
-export function sourceWrites(row: { itemId?: string; assignments: readonly { id: string; phase: string; last: string }[] }, changes: Data[], today: string): string {
-  const found = row.assignments.map((a) => ({ phase: a.phase, write: sourceWrite(a.id, row.itemId, changes, a.last < today ? a.last : undefined) })).filter((a) => a.write);
+/** 来源一行的“来自哪一条写入”：每个来源对象按它在这几天里的最后一天取（今天以前的按那天，今天起的取最新）；
+ *  几个写入一样的写一次，不一样的按阶段分开写；对不上的不写。 */
+export function sourceWrites(row: { itemId?: string; trial?: boolean; sources: readonly { id: string; phase: string; last: string }[] }, changes: Data[], today: string): string {
+  const found = row.sources.map((a) => ({ phase: a.phase, write: sourceWrite({ id: a.id, itemId: row.itemId, trial: row.trial }, changes, a.last < today ? a.last : undefined) })).filter((a) => a.write);
   if (!found.length) return '';
-  if (found.length === row.assignments.length && new Set(found.map((a) => a.write)).size === 1) return found[0].write;
+  if (found.length === row.sources.length && new Set(found.map((a) => a.write)).size === 1) return found[0].write;
   return found.map((a) => `${a.phase}：${a.write}`).join('；');
 }
 
