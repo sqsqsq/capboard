@@ -46,3 +46,9 @@ export function receiptMetric(impact: Impact | undefined, { item, train, exclude
   if (first) return people.size > 1 ? `${first[0]} 等 ${people.size} 人超载` : `${first[0]} 有 ${first[1].size} 天超载`;
 }
 
+
+/** 第二版的影响（按池，带 newDelays）不进第一版的取数。 */
+export function writeMetric(impact: Record<string, any> | undefined, context: Context = {}): string | undefined {
+  if (!impact || 'newDelays' in impact) return;
+  return receiptMetric(impact as Impact, context);
+}

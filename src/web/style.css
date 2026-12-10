@@ -461,3 +461,4 @@ tr[data-open]:hover, tr[data-open]:focus-within { background: #fafaf8; }
 .v2-intent { display: inline-block; color: #536071; border: 1px dashed #8290a2; border-radius: .3rem; padding: .12rem .4rem; }
 .v2-marks { display: grid; justify-items: start; gap: .25rem; }
 .v2-following { display: grid; justify-items: start; gap: .25rem; margin: .25rem 0 0 .75rem; }
+.role-levels td { vertical-align: middle; }

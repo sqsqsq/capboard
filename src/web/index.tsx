@@ -1,4 +1,4 @@
-import { receiptMetric } from './receipt-metric.ts';
+import { writeMetric } from './receipt-metric.ts';
 import { calendarCaption, trialCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
@@ -7,7 +7,8 @@ import { mergePoolShortages } from '../core/pool-impact.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { render, type ComponentChildren } from 'preact';
+import { roleLevelRows } from './v2-view.ts';
+import { render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
 
@@ -81,6 +82,14 @@ function Choice({ label, name, values, value, onChange }: {
   return <fieldset class="choice-field"><legend>{label}</legend><div class="choice">{values.map((option) =>
     <label key={option}><input type="radio" name={name} value={option} defaultChecked={option === value}
       onChange={() => onChange?.(option)}/><span>{option}</span></label>)}</div></fieldset>;
+}
+
+/** 下拉一律受控：值放在 state 里，从库里的值起步。不用 defaultValue（select 上不生效）。 */
+function Select({ initial, onChange, children, ...rest }: Omit<JSX.SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'> & {
+  initial?: string | number | null; onChange?: (value: string) => void; children: ComponentChildren;
+}) {
+  const [value, setValue] = useState(initial == null ? '' : String(initial));
+  return <select {...rest} value={value} onChange={(event) => { setValue(event.currentTarget.value); onChange?.(event.currentTarget.value); }}>{children}</select>;
 }
 
 function BoardingVerdict({ item, explain = false }: { item: Data; explain?: boolean }) {
@@ -942,7 +951,7 @@ async function withMetric(receipt: Receipt, impact: Data | undefined, context: {
       for (const item of (await request('/items')).items ?? []) names[item.id] = item.name;
     } catch { /* The write itself has already succeeded. */ }
   }
-  const metric = receiptMetric(impact as ImpactModel, { ...context, names });
+  const metric = writeMetric(impact, { ...context, names });
   return { ...receipt, text: receipt.text + (metric ? metric + '。' : '') };
 }
 
@@ -2089,7 +2098,7 @@ function Calendar({ env }: { env: Env }) {
         <label>发布日<input name="releaseDate" type="date" defaultValue={initial.releaseDate}/><small>这班计划上线的日期。</small></label>
         <label>众测天数<input name="crowdDays" type="number" min="1" defaultValue={initial.crowdDays}/><small>众测占用的工作日数。</small></label>
         <label>云侧提前天数<input name="cloudAheadDays" type="number" min="1" defaultValue={initial.cloudAheadDays}/><small>云侧相对端侧提前的工作日数。</small></label>
-        <label>是否发车<select name="depart" defaultValue={initial.depart}><option>是</option><option>否</option></select></label>
+        <label>是否发车<Select name="depart" initial={initial.depart}><option>是</option><option>否</option></Select></label>
         <label>备注<input name="note" defaultValue={initial.note}/><small>补充这班的发布安排。</small></label>
       </>}
       {active.actor?.level >= 3 && <><label>全量测试天数<input name="fullTestDays" type="number" min="1" defaultValue={initial.fullTestDays}/><small>全量测试持续的工作日数。</small></label>
@@ -2156,13 +2165,15 @@ function RoleLevelsPage({ env }: { env: Env }) {
   const { value, error } = useResource('/role-levels', env);
   const [failure, setFailure] = useState('');
   const [saving, setSaving] = useState(false);
+  const [levels, setLevels] = useState<Record<string, number>>({});
+  useEffect(() => { if (value) setLevels(value.roleLevels); }, [value?.dataVersion]);
   if (!value) return <Loading error={error}/>;
   const editable = !env.asOf && env.actor?.level === 5;
-  const rows = Object.entries(value.roleLevels) as [string, number][];
-  return <Panel title="角色和等级"><form key={value.dataVersion} onSubmit={async (event) => {
+  const rows = roleLevelRows({ ...value.roleLevels, ...levels });
+  return <Panel title="角色和等级"><form key={value.dataVersion} class="role-levels" onSubmit={async (event) => {
     event.preventDefault();
     const data = record(event.currentTarget);
-    const roleLevels = Object.fromEntries(rows.map(([role]) => [role, number(data, role)]));
+    const roleLevels = Object.fromEntries(rows.map(({ role, level }) => [role, level]));
     setSaving(true);
     setFailure('');
     try {
@@ -2171,10 +2182,11 @@ function RoleLevelsPage({ env }: { env: Env }) {
     } catch (error) { setFailure(errorString(error)); }
     finally { setSaving(false); }
   }}><table><thead><tr><th scope="col">工具角色</th><th scope="col">等级</th></tr></thead><tbody>
-    {rows.map(([role, level]) => <tr key={role}><th scope="row">{role}</th><td>{editable
-      ? <select name={role} aria-label={`${role}的等级`} defaultValue={level}>
+    {rows.map(({ role, level, text }) => <tr key={role}><td>{role}</td><td>{editable
+      ? <select name={role} aria-label={`${role}的等级`} value={String(level)}
+        onChange={(event) => setLevels((current) => ({ ...value.roleLevels, ...current, [role]: Number(event.currentTarget.value) }))}>
         {[0, 1, 2, 3, 4, 5].map((option) => <option key={option} value={option}>{option} 级</option>)}
-      </select> : `${level} 级`}</td></tr>)}
+      </select> : text}</td></tr>)}
   </tbody></table>{editable && <div class="toolbar"><label>原因<input name="reason" required/></label>
     <button class="primary" disabled={saving}>保存</button></div>}
   {failure && <p class="alert error" role="alert">{failure}</p>}</form></Panel>;
@@ -2206,9 +2218,9 @@ function V2CardForm({ env, item }: { env: Env; item?: Data }) {
       earliestStart: str(form, 'earliestStart'), dependencyReady: str(form, 'dependencyReady'), dependency: str(form, 'dependency'), note: str(form, 'note') })}
     receipt={() => ({ text: item ? '已更新需求卡。' : '已提出需求。', href: '#items', destination: '查看需求看板' })} cancel>
     <label>名称<input name="name" defaultValue={item?.name} required/></label>
-    <label>类型<select name="type" defaultValue={item?.type ?? '需求'}>{['需求', '专项', '穿刺'].map((type) => <option key={type}>{type}</option>)}</select></label>
+    <label>类型<Select name="type" initial={item?.type ?? '需求'}>{['需求', '专项', '穿刺'].map((type) => <option key={type}>{type}</option>)}</Select></label>
     <label>总工作量（人天）<input name="totalPersonDays" type="number" min="0.01" step="0.01" defaultValue={item?.totalPersonDays} required/></label>
-    <label>紧急程度<select name="urgency" defaultValue={item?.urgency ?? '普通'}>{['普通', '紧急', '固定日期', '技术改进'].map((type) => <option key={type}>{type}</option>)}</select></label>
+    <label>紧急程度<Select name="urgency" initial={item?.urgency ?? '普通'}>{['普通', '紧急', '固定日期', '技术改进'].map((type) => <option key={type}>{type}</option>)}</Select></label>
     <label>紧急或固定日期的理由<input name="urgencyReason" defaultValue={item?.urgencyReason}/></label>
     <label>期望上线日<input name="expectedRelease" type="date" defaultValue={item?.expectedRelease}/></label>
     <label>最早可开工<input name="earliestStart" type="date" defaultValue={item?.earliestStart}/></label>
@@ -2239,9 +2251,9 @@ function V2Recommit({ env, item }: { env: Env; item: Data }) {
     fields={(form) => ({ withTrain, committedTrain: withTrain ? str(form, 'train') : null, reason: str(form, 'reason') })}
     receipt={() => ({ text: '已改承诺。', href: itemLinkV2(item.id), destination: '查看需求' })}>
     <label><input type="checkbox" checked={withTrain} onChange={(event) => setWithTrain(event.currentTarget.checked)}/>随火车发布</label>
-    {withTrain && <label>承诺班次<select name="train" defaultValue={item.committedTrain} required><option value="">选择班次</option>
+    {withTrain && <label>承诺班次<Select name="train" initial={item.committedTrain} required><option value="">选择班次</option>
       {calendar.value?.trains.filter((train: Data) => train.depart && !train.problem).map((train: Data) => <option key={train.train}>{train.train}</option>)}
-    </select></label>}<label>原因<input name="reason"/></label>
+    </Select></label>}<label>原因<input name="reason"/></label>
   </EditForm></>;
 }
 
@@ -2622,10 +2634,10 @@ function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
       }) : undefined })} previewDetails={(result) => <p>每天产能 {peopleAmount(result.capacityChange)} 人</p>}
     receipt={() => ({ text: '已保存人力池。', href: '#settings/pools', destination: '查看池管理' })}>
     <label>名称<input name="name" defaultValue={pool?.name} required/></label>
-    <label>类别<select name="category" defaultValue={pool?.category ?? '开发'}><option>SE</option><option>开发</option><option>测试</option></select></label>
-    <label>端侧或云侧<select name="side" defaultValue={pool?.side}><option>端侧</option><option>云侧</option></select></label>
-    <label>组长<select name="leader" defaultValue={pool?.leader ?? ''}><option value="">未设</option>
-      {people.value?.people.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+    <label>类别<Select name="category" initial={pool?.category ?? '开发'}><option>SE</option><option>开发</option><option>测试</option></Select></label>
+    <label>端侧或云侧<Select name="side" initial={pool?.side ?? '端侧'}><option>端侧</option><option>云侧</option></Select></label>
+    <label>组长<Select name="leader" initial={pool?.leader ?? ''}><option value="">未设</option>
+      {people.value?.people.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></label>
     <label>产能来源<select value={source} onChange={(event) => setSource(event.currentTarget.value)}><option>按成员</option><option>按人数</option></select></label>
     {source === '按人数' && <label>人数档（如 2×50%，1×100%）<input name="tiers" required
       defaultValue={pool?.tiers?.map((tier: Data) => `${tier.people}×${tier.pct}%`).join('，')}/></label>}
@@ -2670,18 +2682,18 @@ function V2RosterEditor({ env, target, row, pools, people }: { env: Env; target:
       receipt={() => ({ text: `已${deleting ? '删除' : '保存'}${title}。`, href: '#people/roster', destination: '查看名单和请假' })}>
       {!deleting && (target === 'people' ? <>
         <label>姓名<input name="name" defaultValue={row?.name} required/></label><label>工号<input name="empNo" defaultValue={row?.empNo}/></label>
-        <label>所在池<select name="poolId" defaultValue={row?.poolId ?? ''}><option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+        <label>所在池<Select name="poolId" initial={row?.poolId ?? ''}><option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</Select></label>
         <label>可投入比例（%）<input type="number" name="pct" min="10" max="100" step="10" defaultValue={row?.pct ?? 100} required/></label>
         <label>入池日<input name="joinDate" type="date" defaultValue={row?.joinDate}/></label><label>离池日<input name="leaveDate" type="date" defaultValue={row?.leaveDate}/></label>
         {editRoles && <label>工具角色（多项用、隔开）<input name="roles" defaultValue={row?.roles.join('、')}/></label>}
       </> : <>
-        {target === 'leaves' ? <label>人员<select name="person" defaultValue={row?.person} required><option value="">选择人员</option>
-          {people.filter((person) => person.poolId).map((person) => <option key={person.id}>{person.name}</option>)}</select></label> : <>
-          <label>类型<select name="type" defaultValue={row?.type}>{['问题处理', '公共事务', '专项', '穿刺', '缓冲'].filter((type) => type !== '缓冲' || env.actor?.level >= 4).map((type) => <option key={type}>{type}</option>)}</select></label>
+        {target === 'leaves' ? <label>人员<Select name="person" initial={row?.person} required><option value="">选择人员</option>
+          {people.filter((person) => person.poolId).map((person) => <option key={person.id}>{person.name}</option>)}</Select></label> : <>
+          <label>类型<Select name="type" initial={row?.type ?? '问题处理'}>{['问题处理', '公共事务', '专项', '穿刺', '缓冲'].filter((type) => type !== '缓冲' || env.actor?.level >= 4).map((type) => <option key={type}>{type}</option>)}</Select></label>
           <label>名称<input name="name" defaultValue={row?.name}/></label><label>挂到<select value={personMode ? 'person' : 'pool'} onChange={(event) => setPersonMode(event.currentTarget.value === 'person')}><option value="pool">池</option><option value="person">人</option></select></label>
-          {personMode ? <><label>人员<select name="personId" defaultValue={row?.personId} required><option value="">选择人员</option>{people.filter((person) => person.poolId).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+          {personMode ? <><label>人员<Select name="personId" initial={row?.personId} required><option value="">选择人员</option>{people.filter((person) => person.poolId).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></label>
             <label>比例（%）<input name="pct" type="number" min="10" max="100" step="10" defaultValue={row?.pct ?? 100}/></label></>
-            : <><label>池<select name="poolId" defaultValue={row?.poolId} required><option value="">选择池</option>{pools.map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select></label>
+            : <><label>池<Select name="poolId" initial={row?.poolId} required><option value="">选择池</option>{pools.map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</Select></label>
               <label>总人天<input name="personDays" type="number" min="0.01" step="0.01" defaultValue={row?.personDays} required/></label></>}
         </>}
         <label>开始<input name="from" type="date" defaultValue={row?.from ?? env.today} required/></label><label>结束<input name="to" type="date" defaultValue={row?.to ?? env.today} required/></label>
@@ -2885,7 +2897,7 @@ function V2Release({ env, train, codes }: { env: Env; train: string; codes: stri
       fullTestPersonDays: str(form, 'effort') === '' ? undefined : number(form, 'effort'), defects: str(form, 'defects') === '' ? undefined : number(form, 'defects') })}
     receipt={() => ({ text: '已保存发车报告。', href: `#overview/${train}?release=true`, destination: '查看班次' })}>
     <label>实际发布日<input type="date" name="releasedOn" min={value.train.seal} max={env.today} defaultValue={report.value?.releasedOn}/></label>
-    <label>是否按时发车<select name="onTime" defaultValue={report.value?.fill.onTime == null ? '' : report.value.fill.onTime ? '是' : '否'}><option value="">待确认</option><option>是</option><option>否</option></select></label>
+    <label>是否按时发车<Select name="onTime" initial={report.value?.fill.onTime == null ? '' : report.value.fill.onTime ? '是' : '否'}><option value="">待确认</option><option>是</option><option>否</option></Select></label>
     <label>全量测试实际人天<input type="number" name="effort" step="0.01" min="0" defaultValue={report.value?.fill.fullTestPersonDays}/></label>
     <label>发布后缺陷<input type="number" name="defects" step="1" min="0" defaultValue={report.value?.fill.defects}/></label>
   </EditForm></>);
