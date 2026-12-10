@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -924,4 +924,27 @@ test('F-08 / K-02 窄的试算段只写“试”，再窄只靠样式（D-162，
   assert.match(css, /\.pd \.tlx \.b\.trial \{ container-type: inline-size; \}/);
   assert.match(css, /@container \(max-width: 47\.9px\) \{ \.pd \.tlx \.b\.trial \.tf \{ display: none; \} \.pd \.tlx \.b\.trial \.ts \{ display: inline; \} \}/);
   assert.match(css, /@container \(max-width: 11\.9px\) \{ \.pd \.tlx \.b\.trial \.ts \{ display: none; \} \}/);
+  // “（试算）”单独一块不缩，省略号只截前后的名称和人数（复检 5 第 2 条）；这几条要在容器查询前面，窄的时候才能被盖掉。
+  const block = css.indexOf('.pd .tlx .b.trial .tm { flex: none; }');
+  assert.ok(block > 0 && block < css.indexOf('@container (max-width: 47.9px)'));
+  assert.match(css, /\.pd \.tlx \.b\.trial \.tf \{ display: flex; min-width: 0; \}/);
+  assert.match(css, /\.pd \.tlx \.b\.trial \.tx \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/);
+});
+
+test('F-08 侧栏 Tab 的边界按浏览器能停的元素算（D-162，复检 5 第 1 条）：含 summary，不含收起的 details 里的内容', () => {
+  const stop = (tabIndex: number, extra: Partial<Parameters<typeof isTabStop>[0]> = {}) => isTabStop({ tabIndex, rendered: true, folded: false, ...extra });
+  assert.deepEqual([
+    stop(0),                              // summary（“＋ 再加一个池”）、button、a[href]
+    stop(0, { folded: true }),            // 收起的 details 里的菜单项
+    stop(0, { disabled: true }),          // 禁用的按钮
+    stop(0, { type: 'hidden' }),          // 隐藏输入
+    stop(0, { rendered: false }),         // 没画出来的
+    stop(-1),                             // 普通 div、侧栏本身
+  ], [true, false, false, false, false, false]);
+});
+
+test('F-08 / H-16 字段“有值”的判断：null、空串、空对象都算清空，0 和有内容的对象算有值（D-162，复检 4 第 1 条）', () => {
+  const write = (value: unknown) => ({ payload: { fullTestShares: [{ 'P-002': 12 }, value] } });
+  assert.deepEqual([null, undefined, '', {}, 0, 12, { 'P-002': 12 }].map((value) => setsField(write(value), 'fullTestShares')),
+    [false, false, false, false, true, true, true]);
 });

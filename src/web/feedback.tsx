@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { wrapFocus } from './v2-view.ts';
+import { isTabStop, wrapFocus } from './v2-view.ts';
 
 export interface Receipt {
   text: string;
@@ -60,18 +60,37 @@ export function DrawerLayer({ value, close }: { value: ComponentChildren; close:
     } else if (opener.current) { if (opener.current.isConnected) opener.current.focus(); opener.current = null; }
     if (!open) return;
     // 开着时 Tab、Shift+Tab 都留在侧栏里，碰不到遮罩后面的页面（复检 4 第 3 条）。
+    let back = false;
+    const tabStops = (box: HTMLElement) => {
+      // 收起的 details 里，只有它自己的 summary 能 Tab 到。
+      const folded = (element: HTMLElement) => { for (let up = element.parentElement?.closest('details'); up && box.contains(up); up = up.parentElement?.closest('details')) {
+        if (!up.open && element.closest('summary')?.parentElement !== up) return true; } return false; };
+      return [...box.querySelectorAll<HTMLElement>('*')].filter((element) => isTabStop({ tabIndex: element.tabIndex, disabled: (element as HTMLButtonElement).disabled,
+        type: (element as HTMLInputElement).type, rendered: element.getClientRects().length > 0, folded: folded(element) }));
+    };
+    const pull = (event: FocusEvent) => {
+      const box = section.current;
+      if (!box || box.contains(event.target as Node)) return;
+      const items = tabStops(box);
+      (items.length ? items[back ? items.length - 1 : 0] : box).focus();
+    };
     const trap = (event: KeyboardEvent) => {
       const box = section.current;
       if (event.key !== 'Tab' || !box) return;
-      const items = [...box.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
-        .filter((element) => element.getClientRects().length);
-      const to = wrapFocus(items.indexOf(document.activeElement as HTMLElement), items.length, event.shiftKey);
+      const items = tabStops(box);
+      // 焦点丢了（点掉的按钮没了，落到 body）：让浏览器从丢的地方接着走，走出侧栏再由 focusin 拉回来。
+      if (document.activeElement === document.body || !document.activeElement) { back = event.shiftKey; return; }
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      // 焦点在侧栏里、却不在名单上（少见），交给浏览器自己走。
+      if (at < 0 && document.activeElement !== box && box.contains(document.activeElement)) return;
+      const to = wrapFocus(at, items.length, event.shiftKey);
       if (to === undefined) return;
       event.preventDefault();
       (to < 0 ? box : items[to]).focus();
     };
     document.addEventListener('keydown', trap);
-    return () => document.removeEventListener('keydown', trap);
+    document.addEventListener('focusin', pull);
+    return () => { document.removeEventListener('keydown', trap); document.removeEventListener('focusin', pull); };
   }, [open]);
   useEffect(() => {
     if (value) { setRetained(value); return; }

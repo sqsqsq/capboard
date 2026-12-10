@@ -792,5 +792,8 @@ a.row { color: inherit; text-decoration: none; }
 /* 试算段按自己的宽度换写法：放不下“（试算）”（12px 字 4 个 = 48px）只写“试”，放不下“试”（12px）什么都不写（复检 4 第 2 条） */
 .pd .tlx .b.trial { container-type: inline-size; }
 .pd .tlx .b.trial .ts { display: none; }
+.pd .tlx .b.trial .tf { display: flex; min-width: 0; }
+.pd .tlx .b.trial .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd .tlx .b.trial .tm { flex: none; }
 @container (max-width: 47.9px) { .pd .tlx .b.trial .tf { display: none; } .pd .tlx .b.trial .ts { display: inline; } }
 @container (max-width: 11.9px) { .pd .tlx .b.trial .ts { display: none; } }

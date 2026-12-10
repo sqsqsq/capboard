@@ -3076,6 +3076,12 @@ function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; ca
       [row.trial ? <>{row.name} <span class="it">试算</span></> : row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrites(row, changes.value!.entries, env.today ?? '', calendar.value!.trains) || ''])}/>}</>;
 }
 
+/** 试算段的全写：“（试算）”单独一块不缩，省略号只截前后的名称和人数（复检 5 第 2 条）。 */
+function TrialText({ text }: { text: string }) {
+  const [head, tail] = text.split('（试算）');
+  if (tail === undefined) return <span class="tf"><span class="tx">{text}</span></span>;
+  return <span class="tf">{head && <span class="tx">{head}</span>}<span class="tm">（试算）</span>{tail && <span class="tx">{tail}</span>}</span>;
+}
 /** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
 function PoolDetail({ view, after, id, columns, seal, onSources }: { view: ReturnType<typeof peopleView>; after?: ReturnType<typeof peopleView>; id: string; columns: JSX.CSSProperties; seal?: string;
   onSources: (what: string, pick?: SourcePick) => void }) {
@@ -3103,7 +3109,7 @@ function PoolDetail({ view, after, id, columns, seal, onSources }: { view: Retur
           return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, bar.pick
             ? <button key={i} type="button" {...look} aria-label={`${bar.tip}，点开看来源`} onClick={() => onSources(bar.tip, { segment: bar.pick })}>
               {/* 试算段放不下全文时只写“试”，再窄就只靠样式认（复检 4 第 2 条，宽度判断在样式表里） */}
-              {bar.trial && bar.text ? <><span class="tf">{bar.text}</span><span class="ts">试</span></> : bar.text}</button>
+              {bar.trial && bar.text ? <><TrialText text={bar.text}/><span class="ts">试</span></> : bar.text}</button>
             : <span key={i} {...look}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
           : <span class="track" style={{ gridColumn: `span ${width}` }}>空着</span>}<span class="tail">{line.tail}</span></Fragment>)}
       <span class="lab">每天还剩</span>{detail.counts.map((n, i) => n === null ? <span key={i}/> : <button key={i} type="button" class={`rv link ${negative(n)}`}

@@ -1260,7 +1260,7 @@ const writeText = (entry: Data) =>
 /** 全量测试、开发修问题“来自哪一条写入”：用到的字段里那天有值的，各取最后一次设它的写入，再取最新的一条；都没设过（全用默认值）写“内置日历配置”。
  *  until 给了（今天以前）按 train.param 的 payload 算到那天结束；没给（今天起）有 GET /calendar 的班就用它逐字段的 sources，两边结果一样。 */
 /** 这条写入把字段设成了有值：null、空串、空对象 {}（设置页清空分摊写的）都算清空（复检 4 第 1 条）。两条路共用。 */
-const setsField = (entry: Data, field: string) => {
+export const setsField = (entry: Data, field: string) => {
   const value = (entry.payload?.[field] as unknown[] | undefined)?.[1];
   return value != null && value !== '' && !(typeof value === 'object' && !Array.isArray(value) && !Object.keys(value as object).length);
 };
@@ -1315,6 +1315,11 @@ export function boardOrder(a: Data, b: Data): number {
   return key(a.committedTrain).localeCompare(key(b.committedTrain)) || key(a.finish).localeCompare(key(b.finish));
 }
 
+/** 浏览器 Tab 能停的元素（复检 5 第 1 条）：tabIndex ≥ 0（原生的 a[href]、button、input、select、textarea、summary 都是 0），
+ *  没禁用，不是隐藏输入，画出来了，也不在收起的 details 里（收起的 details 只有它的 summary 能停）。 */
+export function isTabStop(element: { tabIndex: number; disabled?: boolean; type?: string; rendered: boolean; folded: boolean }): boolean {
+  return element.tabIndex >= 0 && !element.disabled && element.type !== 'hidden' && element.rendered && !element.folded;
+}
 /** 侧栏开着时 Tab 绕圈（复检 4 第 3 条）：at 是焦点在侧栏可聚焦元素里的位置（-1 是侧栏本身或侧栏外），
  *  返回要跳到的位置；不用拦（在中间正常走）返回 undefined。 */
 export function wrapFocus(at: number, count: number, back: boolean): number | undefined {
