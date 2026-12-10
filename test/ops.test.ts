@@ -12,8 +12,8 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { createApplication } from '../src/server/http.ts';
-import { verify } from '../src/server/ops/commands.ts';
-import { createLogger } from '../src/server/ops/log.ts';
+import { claimInstance, verify } from '../src/server/ops/commands.ts';
+import { createLogger, errorTrace } from '../src/server/ops/log.ts';
 import { readConfig } from '../src/server/config.ts';
 import { createNotifier, loadPlugin } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
@@ -49,7 +49,7 @@ async function startPlugin(t: TestContext, file: string, date = '2027-03-04') {
   const reader = createViewReader(store, settings.calendar, clock);
   const server = createApplication({ store, clock, calendar: settings.calendar, instance: settings.instance,
     identity: plugin.identity, plugin: plugin.info, notifier, reader, log,
-    logError: (requestId, error) => log('error', { requestId, error }),
+    logError: (requestId, error) => log('error', { requestId, error: errorTrace(error) }),
   });
   server.listen(settings.port, settings.host);
   await once(server, 'listening');
@@ -179,10 +179,10 @@ test('O-11 外部通知和站内通知一起发，外部失败后写入照常', 
   assert.ok((await second.json()).impact);
   assert.equal(await store.currentVersion(), 36);
   assert.equal((await inbox()).filter((note) => note.kind === 'item-new').length, 2);
-  await waitForLog('notification-error', ({ message }) => message === '模拟异步发送失败');
+  await waitForLog('notification-error', ({ message, stack }) => message === '模拟异步发送失败' && /notify\.cjs:\d+/.test(String(stack)));
   assert.equal((await submitItem(api, 36, headers)).status, 200);
   assert.equal((await inbox()).filter((note) => note.kind === 'item-new').length, 3);
-  await waitForLog('notification-error', ({ message }) => message === '模拟同步发送失败');
+  await waitForLog('notification-error', ({ message, stack }) => message === '模拟同步发送失败' && /notify\.cjs:\d+/.test(String(stack)));
   await store.appendEntries([accepted]);
   await dailyTasks(clock, reader, notifier, log, () => '', () => {})(true);
   assert.ok((await inbox()).some((note) => note.kind === 'overdue'));
@@ -222,6 +222,50 @@ test('O-05 自动化测试失败后，发布验证停在第一步', async (t) =>
   const child = join(dir, 'failing-test.cjs');
   await writeFile(child, 'if (process.argv[2] === "test") process.exit(1);');
   await assert.rejects(verify(child, join(dir, 'missing-config.json')), /自动化测试未通过/);
+});
+
+test('16.17 插件身份错误的日志保留原文和调用栈', async (t) => {
+  const dir = await tempDirectory(t);
+  await writeFile(join(dir, 'identity.cjs'), `module.exports = {
+    apiVersion: 1,
+    identity: () => ({
+      loginMode: () => ({ kind: 'pick-person' }),
+      resolve() { throw new Error('身份解析失败'); },
+      callback() { throw new Error('回调没有带 ticket'); },
+    }),
+  };`);
+  const { api, records } = await startPlugin(t, await pluginConfig(dir, { file: 'identity.cjs' }));
+  const response = await fetch(`${api}/auth/callback`);
+  assert.equal(response.status, 500);
+  const requestId = response.headers.get('x-request-id');
+  assert.ok(requestId);
+  assert.equal((await response.json()).error.details.requestId, requestId);
+  const callback = records.find(({ event, details }) => event === 'error' && details.requestId === requestId)?.details;
+  assert.match(String(callback?.error), /服务端插件身份回调失败[\s\S]*回调没有带 ticket[\s\S]*identity\.cjs:\d+/);
+  const session = await fetch(`${api}/session`);
+  assert.equal(session.status, 200);
+  const resolveError = records.find(({ event }) => event === 'identity-error')?.details;
+  assert.equal(resolveError?.message, '身份解析失败');
+  assert.match(String(resolveError?.stack), /identity\.cjs:\d+/);
+});
+
+test('16.18 残留的已退出进程和当前进程锁都可重新取得', async (t) => {
+  const dir = await tempDirectory(t);
+  const file = await pluginConfig(dir, { file: 'unused.cjs' });
+  const settings = readConfig(file, file);
+  const child = execFile(process.execPath, ['-e', '']);
+  await once(child, 'exit');
+  const initial = claimInstance(settings);
+  initial();
+  const lock = join(settings.dataDir, 'capboard.pid');
+  for (const pid of [child.pid, process.pid]) {
+    assert.ok(pid);
+    await writeFile(lock, String(pid));
+    const release = claimInstance(settings);
+    assert.equal(await readFile(lock, 'utf8'), String(process.pid));
+    release();
+    await assert.rejects(readFile(lock), { code: 'ENOENT' });
+  }
 });
 
 test('16.5 服务端错误可用请求编号在当天的 JSON Lines 日志中查到', async (t) => {

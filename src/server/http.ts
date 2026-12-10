@@ -28,6 +28,7 @@ import { assignmentsRoute } from './routes/assignments.ts';
 import { poolViewsRoute } from './routes/pool-views.ts';
 import { deliveryReviewRoute } from './routes/delivery-review.ts';
 import { checkNodeVersion } from './runtime.ts';
+import { errorTrace } from './ops/log.ts';
 import { isProposer, visibleEntry } from './permissions.ts';
 import { describePeopleOccupations } from './people-occupations.ts';
 import { withSavedTrials } from './saved-trials.ts';
@@ -497,7 +498,7 @@ export function createApplication(options: AppOptions) {
           if (!who) options.log?.('identity-error', { requestId, message: '服务端插件返回的人不在名单里', id: resolved?.id });
         }
       } catch (error) {
-        options.log?.('identity-error', { requestId, message: error instanceof Error ? error.message : String(error) });
+        options.log?.('identity-error', { requestId, message: error instanceof Error ? error.message : String(error), stack: errorTrace(error) });
       }
       actor = who?.id;
       let payload: Body | Download;
@@ -540,7 +541,7 @@ export function createApplication(options: AppOptions) {
       });
       else {
         if (options.logError) options.logError(requestId, error);
-        else console.error(requestId, error instanceof Error ? error.message : String(error));
+        else console.error(requestId, errorTrace(error));
         sendJson(response, 500, {
           ...meta, error: { code: 'INTERNAL_ERROR', message: `服务端错误，请提供请求编号 ${requestId}`, details: { requestId } },
         });

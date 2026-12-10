@@ -93,8 +93,12 @@ test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种�
   const importCheck = await run(node, [cli, 'import', '--file', d1, '--dry-run', '--json', '--server', trial.address]);
   assert.equal(JSON.parse(importCheck.stdout).errors, 0);
   assert.match((await run(node, [cli, 'smoke', '--server', prod.address])).stdout, /只读冒烟通过 4\/4/);
+  for (const [config, instanceName] of [[formalConfig, '正式'], [demoConfig, '体验']]) {
+    await assert.rejects(run(node, [server, 'serve', '--config', config]), (error) =>
+      error.code === 2 && error.stderr.includes(`请先停掉${instanceName}实例的服务`));
+  }
   await assert.rejects(run(node, [server, 'reset-demo', '--config', demoConfig]), (error) =>
-    error.code === 2 && /请先停掉此数据目录的服务/.test(error.stderr));
+    error.code === 2 && /请先停掉体验实例的服务/.test(error.stderr));
   await assert.rejects(run(node, [server, 'reset-demo', '--config', formalConfig]), (error) =>
     error.code === 2 && /只能用于配置了 demo/.test(error.stderr));
   await stop(trial.child);

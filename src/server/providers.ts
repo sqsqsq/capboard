@@ -8,6 +8,7 @@ import type { StoreProvider } from '../data/store.ts';
 import type { IdentityProvider } from './auth.ts';
 import type { Clock } from './clock.ts';
 import type { Config } from './config.ts';
+import { errorTrace } from './ops/log.ts';
 
 export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' | 'train-changed' | 'miss-risk'
   | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
@@ -105,7 +106,7 @@ export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Noti
         void setImmediate()
           .then(() => plugin.send({ ...notice, to: structuredClone(people) }))
           .catch((error: unknown) => {
-            log?.('notification-error', { message: errorMessage(error), kind: notice.kind, link: notice.link });
+            log?.('notification-error', { message: errorMessage(error), stack: errorTrace(error), kind: notice.kind, link: notice.link });
           });
       }
     },

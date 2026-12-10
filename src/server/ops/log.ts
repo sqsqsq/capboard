@@ -2,6 +2,18 @@ import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Clock } from '../clock.ts';
 
+export function errorTrace(error: unknown): string {
+  const traces: string[] = [];
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    traces.push(error.stack ?? error.message);
+    error = error.cause;
+  }
+  if (error !== undefined && !(error instanceof Error)) traces.push(String(error));
+  return traces.join('\n由以下错误引起：\n');
+}
+
 export function createLogger(dir: string, clock: Clock, retentionDays: number) {
   const logs = join(dir, 'logs');
   mkdirSync(logs, { recursive: true });

@@ -19,11 +19,12 @@ import { createViewReader } from '../views.ts';
 import { demoData } from './demo.ts';
 import { SQLiteStore } from '../../data/sqlite-store.ts';
 import { migrateV1 } from './migrate-v1.ts';
-import { createLogger } from './log.ts';
+import { createLogger, errorTrace } from './log.ts';
 
-function claimInstance(config: Config): () => void {
+export function claimInstance(config: Config): () => void {
   mkdirSync(config.dataDir, { recursive: true });
   const lock = join(config.dataDir, 'capboard.pid');
+  const busy = `请先停掉${config.instance}实例的服务`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(lock, 'wx');
@@ -37,16 +38,18 @@ function claimInstance(config: Config): () => void {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       try {
         const pid = Number(readFileSync(lock, 'utf8'));
-        if (!Number.isSafeInteger(pid) || pid < 1) throw new Error('实例正在启动');
-        process.kill(pid, 0);
-        throw new Error('请先停掉此数据目录的服务');
+        if (pid !== process.pid) {
+          if (!Number.isSafeInteger(pid) || pid < 1) throw new Error(busy);
+          process.kill(pid, 0);
+          throw new Error(busy);
+        }
       } catch (check) {
-        if ((check as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error('请先停掉此数据目录的服务');
+        if ((check as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error(busy);
       }
       unlinkSync(lock);
     }
   }
-  throw new Error('请先停掉此数据目录的服务');
+  throw new Error(busy);
 }
 
 export async function migrate(config: Config) {
@@ -161,7 +164,7 @@ export async function serve(config: Config, nodeWarning?: string) {
       store, clock, identity: plugin?.identity, plugin: plugin?.info, calendar: config.calendar,
       instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays, overload: config.overload,
       notifier, reader,
-      logError: (requestId, error) => log('error', { requestId, error: error instanceof Error ? error.stack : String(error) }),
+      logError: (requestId, error) => log('error', { requestId, error: errorTrace(error) }),
       log,
     });
     server.listen(config.port, config.host);
