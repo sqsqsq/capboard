@@ -11,6 +11,7 @@ import { isProposer, requirePermission } from '../permissions.ts';
 import type { View } from '../views.ts';
 import { assignmentChanges, fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import { lastItemId } from './items.ts';
+import { queueSummary } from './queue-summary.ts';
 
 const phases: AssignmentPhase[] = ['设计', '开发', '测试', '配合测试'];
 const itemAt = (view: View, id: string) => view.state.items.get(id)?.value ?? missing(`没有需求 ${id}`);
@@ -358,7 +359,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
       return { id: item.id, name: item.name, order: item.queueOrder, committedTrain: item.committedTrain, trial,
         waitingPool: waitingPool.map((row) => ({ id: row.id, name: ctx.view.state.pools.get(row.poolId!)?.value.name })) };
     });
-    return { waiting, unassigned: [...ctx.view.pooled!.items].filter(([, row]) => row.status === '待分配')
+    return { ...await queueSummary(ctx.view, ctx.store), waiting, unassigned: [...ctx.view.pooled!.items].filter(([, row]) => row.status === '待分配')
       .map(([id, summary]) => ({ id, name: itemAt(ctx.view, id).name, ...summary })),
     capacity: ctx.view.pooled!.windows[0],
     seal: departingTrains(ctx.view.calendar).find((train) => train.train === ctx.view.pooled?.windows[0]?.train)?.seal,
@@ -411,10 +412,10 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         const b = planQueued(after, second, moving);
         if (!b.result.feasible || second.withTrain && (!b.result.train || b.result.train === OUTSIDE_CALENDAR)) invalid('让路需求排不进可用班次', { trial: b.result });
         const reason = reasonText(body, !ctx.preview);
-        const draft = (old: Item, planned: typeof a): Draft => ({ kind: 'item.accept', target: itemTarget(old.id), reason,
+        const draft = (old: Item, planned: typeof a, inserted?: string): Draft => ({ kind: 'item.accept', target: itemTarget(old.id), reason,
           payload: { ...fieldChanges({ ...old }, { committedTrain: planned.item.committedTrain }),
-            assignments: assignmentChanges(old.assignments ?? [], planned.updates) } });
-        return { result: { trials: [a.result, b.result] }, drafts: [draft(first, a), draft(second, b)] };
+            ...(inserted ? { insertItemId: inserted } : {}), assignments: assignmentChanges(old.assignments ?? [], planned.updates) } });
+        return { result: { trials: [a.result, b.result] }, drafts: [draft(first, a), draft(second, b, first.id)] };
       }
       if (bufferUse) {
         requirePermission(actor, 'buffer', '动用缓冲');

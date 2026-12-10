@@ -1,6 +1,6 @@
 import { previousCivilDay } from '../../core/calendar.ts';
 import type { Impact } from '../../core/impact.ts';
-import { replay } from '../../data/replay.ts';
+import { changes as readChanges, replay } from '../../data/replay.ts';
 import type { Entry, StoreProvider } from '../../data/store.ts';
 import type { View } from '../views.ts';
 
@@ -76,7 +76,7 @@ export async function queueSummary(view: View, store: StoreProvider) {
   }
   const changes = [...grouped].flatMap(([item, group]): Change[] => {
     const forecast = view.capacity.forecasts.get(item);
-    const to = forecast?.train ?? null;
+    const to = (view.pooled ? view.pooled.items.get(item)?.train : forecast?.train) ?? null;
     const cloud = forecast?.cloudToCheck ?? false;
     const cloudChanged = group.fromCloud !== undefined && group.fromCloud !== cloud;
     return group.from === to && !cloudChanged ? [] : [{
@@ -89,11 +89,11 @@ export async function queueSummary(view: View, store: StoreProvider) {
   const histories = new Map<string, Promise<Entry[]>>();
   const conclusions = (await Promise.all(today.map(async (entry): Promise<string | undefined> => {
     const { kind, payload, reason, target: { id } } = entry;
-    if (kind === 'item.status' && Array.isArray(payload.status) && payload.status[1] === '退回') {
+    if (kind === 'item.reject' || kind === 'item.status' && Array.isArray(payload.status) && payload.status[1] === '退回') {
       return `${itemName(id)}：退回${reason ? `，${reason}` : ''}`;
     }
     if (kind === 'buffer.use') {
-      return `动用缓冲：${payload.pool ?? '开发'} ${dateRange(String(payload.from), String(payload.to))} ${payload.people} 人${reason ? `，${reason}` : ''}`;
+      return `动用缓冲：${view.state.pools.get(String(payload.poolId))?.value.name ?? payload.pool ?? '开发'} ${dateRange(String(payload.from), String(payload.to))} ${payload.people} 人${reason ? `，${reason}` : ''}`;
     }
     if (kind !== 'item.accept') return undefined;
     let history = histories.get(id);
@@ -102,10 +102,12 @@ export async function queueSummary(view: View, store: StoreProvider) {
       histories.set(id, history);
     }
     const previous = replay((await history).filter((old) => old.seq < entry.seq)).items.get(id)?.value;
-    const label = payload.insertItemId ? '让路' : previous?.status === '已接纳' ? '重新接纳' : '接纳';
+    const label = payload.insertItemId ? '让路' : previous?.decision === '已接纳' || previous?.status === '已接纳' ? '重新接纳' : '接纳';
     const oldTrain = label !== '接纳' ? previous?.committedTrain : undefined;
-    const promise = oldTrain && oldTrain !== payload.committedTrain ? `${oldTrain} → ${payload.committedTrain}` : payload.committedTrain;
-    return `${itemName(id)}：${label}，承诺 ${promise}${payload.preconditions ? '，前提见答复' : ''}`;
+    const fields = readChanges(payload);
+    const nextTrain = Object.hasOwn(fields, 'committedTrain') ? fields.committedTrain : previous?.committedTrain;
+    const promise = oldTrain && oldTrain !== nextTrain ? `${oldTrain} → ${nextTrain ?? '不随火车'}` : nextTrain;
+    return `${itemName(id)}：${label}${promise ? `，承诺 ${promise}` : ''}${fields.preconditions ? '，前提见答复' : ''}`;
   }))).filter((line) => line !== undefined);
   return { changes, conclusions };
 }

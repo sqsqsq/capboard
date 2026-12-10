@@ -13,6 +13,8 @@ import { defaultRoleLevels } from '../src/core/role-levels.ts';
 import { convertV1 } from '../src/core/v1-conversion.ts';
 import { poolCapacity } from '../src/core/pool-capacity.ts';
 import { calculateCalendar } from '../src/core/calendar.ts';
+import { forecastsFor } from '../src/core/assignment-forecast.ts';
+import type { Item } from '../src/core/model.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
@@ -52,6 +54,94 @@ async function instance(t: TestContext, demo = true, initialDate = '2027-03-04')
   return { call, upload, store, clock, onDate: (date: string) => { today = date; } };
 }
 
+test('L7 十倍 D1 部门规模交易走查与耗时', async (t) => {
+  const { call, upload, store } = await instance(t, false);
+  const workbook = await readWorkbook(readAsset('demo'));
+  const people = workbook.getWorksheet('人员')!;
+  const items = workbook.getWorksheet('事务')!;
+  const read = (sheet: typeof people, rows: number, columns: number) => Array.from({ length: rows }, (_, i) =>
+    Array.from({ length: columns }, (_, j) => sheet.getRow(i + 2).getCell(j + 1).value));
+  const originalPeople = read(people, 16, 7);
+  const originalItems = read(items, 6, 25);
+  const write = (sheet: typeof people, row: number, cells: typeof originalPeople[number]) =>
+    cells.forEach((value, column) => { sheet.getRow(row).getCell(column + 1).value = value; });
+  for (let group = 0; group < 10; group++) {
+    const suffix = group === 0 ? '' : `（模拟 ${group + 1}）`;
+    const groupName = group === 0 ? '甲组' : `模拟组 ${group + 1}`;
+    for (const [i, original] of originalPeople.entries()) {
+      const cells = original.slice();
+      cells[0] = String(cells[0]) + suffix;
+      if (cells[2] === '开发' || cells[2] === '测试') cells[3] = cells[2] === '开发' ? groupName : group ? `模拟测试组 ${group + 1}` : null;
+      write(people, group * 16 + i + 2, cells);
+    }
+    for (const [i, original] of originalItems.entries()) {
+      const cells = original.slice();
+      cells[0] = null;
+      cells[1] = String(cells[1]) + suffix;
+      if (cells[3]) cells[3] = String(cells[3]) + suffix;
+      for (const idx of [14, 17]) if (cells[idx]) cells[idx] = String(cells[idx]).split('、').map((name) => name + suffix).join('、');
+      if (i === 5) { cells[19] = groupName; cells[17] = `测试 3${suffix}`; cells[21] = group + 1; }
+      write(items, group * 6 + i + 2, cells);
+    }
+  }
+  const input = new Uint8Array(await workbook.xlsx.writeBuffer());
+  const elapsed: Record<string, number> = {};
+  async function measured(name: string, run: () => Promise<Response>) {
+    const start = performance.now();
+    const res = await run();
+    const body = await res.json();
+    elapsed[name] = Math.round(performance.now() - start);
+    assert.equal(res.status, 200, `${name} ${JSON.stringify(body.error)}`);
+    return body;
+  }
+  const actor = '版本经理甲';
+  const preview = await measured('导入预览', () => upload(input, true));
+  assert.deepEqual([preview.counts.人员.added, preview.counts.事务.added, preview.errors], [160, 60, 0]);
+  const imported = await measured('确认导入', () => upload(input, false));
+  let version = imported.dataVersion;
+  let queue = await measured('排序会', () => call('/queue'));
+  assert.equal(queue.waiting.length, 10);
+  const first = queue.waiting[0];
+  let taken: DataBatch | undefined;
+  for (const [i, row] of queue.waiting.slice(0, 3).entries()) {
+    const details = await measured(`打开需求 ${i + 1}`, () => call(`/items/${row.id}`));
+    const assignments = details.item.assignments.map((line: any) => ({ id: line.id, confirmed: true }));
+    const plan = await measured(`试算 ${i + 1}`, () => call('/trials', 'POST', { itemId: row.id, assignments, variants: true }, actor));
+    assert.ok(plan.result.feasible, JSON.stringify(plan.result.problems));
+    const confirmed = await measured(`接纳 ${i + 1}`, () => call(`/items/${row.id}/accept`, 'POST', {
+      baseVersion: version, committedTrain: plan.result.train, assignments, reason: '部门规模彩排',
+    }, actor));
+    version = confirmed.dataVersion;
+    if (i === 0) taken = details.item;
+  }
+  const urgent = await measured('提急需求', () => call('/items', 'POST', { baseVersion: version, name: '部门彩排急需求', totalPersonDays: 14 }, '产品甲'));
+  version = urgent.dataVersion;
+  const urgentId = urgent.item.id;
+  const dev = taken!.assignments.find((row: any) => row.phase === '开发');
+  const test = taken!.assignments.find((row: any) => row.phase === '测试');
+  assert.ok(dev && test);
+  const intended = await measured('填意向', () => call(`/items/${urgentId}/assignments`, 'POST', { baseVersion: version, assignments: [
+    { key: 'dev', phase: '开发', pool: dev.poolId, people: 3, personDays: 12 },
+    { key: 'test', phase: '测试', pool: test.poolId, people: 1, personDays: 2 },
+    { phase: '配合测试', pool: dev.poolId, people: 3, follows: ['test'] },
+  ] }, actor));
+  version = intended.dataVersion;
+  queue = await measured('刷新排序会', () => call('/queue'));
+  const ids = [urgentId, ...queue.waiting.filter((row: any) => row.id !== urgentId).map((row: any) => row.id)];
+  version = (await measured('插队', () => call('/queue/order', 'POST', { baseVersion: version, ids }, actor))).dataVersion;
+  const move = { baseVersion: version, insertItemId: urgentId, yieldItemId: first.id, reason: '部门彩排让路' };
+  assert.equal((await measured('预览让路', () => call('/queue/yield?preview=true', 'POST', move, actor))).dataVersion, version);
+  assert.equal((await measured('确认让路', () => call('/queue/yield', 'POST', move, actor))).dataVersion, version + 2);
+  assert.ok((await store.listNotifications('姓名:产品甲')).some((note) => note.kind === 'item-accepted' && note.title.includes('部门彩排急需求')));
+  const exported = await call('/downloads/export');
+  const exportBytes = new Uint8Array(await exported.arrayBuffer());
+  const roundTrip = await measured('导出后原样预览', () => upload(exportBytes, true, version + 2, actor));
+  assert.ok(Object.values(roundTrip.counts).every((row: any) => row.added === 0 && row.updated === 0), JSON.stringify(roundTrip.counts));
+  t.diagnostic(JSON.stringify(elapsed));
+});
+
+type DataBatch = { assignments: { phase: string; poolId: string }[] };
+
 const manager = '开发经理乙';
 
 test('H-10 只按开发池正余量粗算，不写入', async (t) => {
@@ -87,7 +177,7 @@ test('H-09 冻结的个人超载第 12 天计入长期超载，今天不进历�
   assert.deepEqual(late.longTerm.pools, []);
 });
 
-test('H-12 / H-13 封版、发车、实际发布日期更正及跨班次交付复盘', async (t) => {
+test('L3 / H-12 / H-13 封版、发车、实际发布日期更正及跨班次交付复盘', async (t) => {
   const { call, onDate } = await instance(t);
   let baseVersion = 73;
   const write = async (path: string, fields: object, user = manager, method = 'POST', expected = 200) => {
@@ -372,7 +462,7 @@ test('7.13 / U-03 百分之一人天守恒、余数按顺序分配', () => {
   assert.deepEqual(largestRemainder(900, [3, 2, 0]), [540, 360, 0]);
 });
 
-test('K-02 / K-03 / 合同例 1、例 2 第二版试算、接纳一次写入', async (t) => {
+test('S-02 / K-02～K-06 / K-04 / K-05 / K-06 合同例 1、例 2 第二版试算、接纳一次写入', async (t) => {
   const { call } = await instance(t);
   const invalid = await call('/trials', 'POST', { assignments: [{ ...rows[0], personDays: 2.555 }] });
   assert.equal(invalid.status, 400);
@@ -384,6 +474,9 @@ test('K-02 / K-03 / 合同例 1、例 2 第二版试算、接纳一次写入', a
   assert.deepEqual(draft.variants.map((row: any) => [row.label, row.finish, row.train]), [
     ['晚一天开工', '2027-03-23', '27.04'], ['少一个人', '2027-03-23', '27.04'],
     ['多一个人', '2027-03-23', '27.04'], ['只能 1 个人做', '2027-03-29', '27.04'],
+  ]);
+  assert.deepEqual(draft.variants.map((row: any) => [row.from, row.days]), [
+    ['2027-03-05', 5], ['2027-03-04', 8], ['2027-03-11', 4], ['2027-03-04', 15],
   ]);
   const later = await (await call('/trials', 'POST', { itemId: 'SW-0006', assignments: acceptance.assignments, earliestStart: '2027-03-05' })).json();
   assert.deepEqual([later.result.finish, later.result.train], ['2027-03-23', '27.04']);
@@ -411,6 +504,24 @@ test('K-02 / K-03 / 合同例 1、例 2 第二版试算、接纳一次写入', a
   const moved = await call('/items/SW-0006/recommit', 'POST', { baseVersion: 74, committedTrain: '27.04', reason: '计划变更' }, manager);
   assert.equal(moved.status, 200);
   assert.equal((await (await call('/items/SW-0006')).json()).item.firstCommit.train, '27.03');
+});
+
+test('S-05 / S-06 / S-07 / S-08 / S-10 第一版日期在第二版承接中重算', () => {
+  const calendar = calculateCalendar(config);
+  const item: Item = { id: 'SW-0050', name: '日期算例', type: '需求', proposer: '产品甲', status: '进行中', decision: '已接纳', withTrain: true };
+  const result = (start: string, dev: number, testing: number, work?: { remaining: number; remainingAsOf: string }, people = 1) => {
+    const rows = forecastsFor({ ...item, assignments: [
+      { id: 'dev', itemId: item.id, phase: '开发', side: '端侧', confirmed: true, pct: 100, people, personDays: dev * people * 100,
+        trialStart: start, actualStart: start, ...work },
+      { id: 'test', itemId: item.id, phase: '测试', side: '端侧', confirmed: true, pct: 100, people: 1, personDays: testing * 100, trialStart: start },
+    ] }, calendar, calendar.workdays.range.from);
+    return [rows.get('dev')?.from, rows.get('dev')?.to, rows.get('test')?.to, rows.get('test')?.train];
+  };
+  assert.equal(result('2027-01-04', 25, 15, { remaining: 14, remainingAsOf: '2027-02-26' })[1], '2027-03-18');
+  assert.deepEqual(result('2027-01-19', 10, 3).slice(1), ['2027-01-31', '2027-02-03', '27.02']);
+  assert.equal(result('2027-01-02', 5, 1)[0], '2027-01-04');
+  assert.deepEqual(result('2027-01-04', 5, 1, { remaining: 5, remainingAsOf: '2026-12-10' }).slice(0, 2), ['2027-01-04', '2027-01-08']);
+  assert.deepEqual(result('2027-03-04', 5, 3, undefined, 3).slice(1), ['2027-03-10', '2027-03-15', '27.03']);
 });
 
 test('D-155 待确认池和产能为零的池不参与试算，也不挤占后排承接', async (t) => {
@@ -587,7 +698,7 @@ test('4.4 / V-09① 分配预览不写入、同池依次占用、换人不重排
   assert.deepEqual(item.assignments.map((row: any) => row.id), [`${id}-1`]);
 });
 
-test('V-02 两组开发、测试分别衔接，只确认对应的配合测试', async (t) => {
+test('V-02 / V-04 两组开发、测试分别衔接，两份报告随承接上车', async (t) => {
   const { call, onDate } = await instance(t);
   const id = (await (await call('/items', 'POST', { baseVersion: 73, name: '端云分批提测', totalPersonDays: 16 }, '产品甲')).json()).item.id;
   const accepted = await call(`/items/${id}/accept`, 'POST', { baseVersion: 74, committedTrain: '27.03', reason: '端云分批', assignments: [
@@ -615,6 +726,28 @@ test('V-02 两组开发、测试分别衔接，只确认对应的配合测试', 
   const planned = await preview.json();
   assert.equal(preview.status, 200, JSON.stringify(planned.error));
   assert.deepEqual(planned.trial.assignments.map((row: any) => [row.id, row.from, row.to]), [[`${id}-5`, '2027-03-08', '2027-03-09']]);
+  onDate('2027-03-09');
+  assert.equal((await call(`/assignments/${id}-3/finish`, 'POST', { baseVersion: 78, reportNo: 'R1' }, '测试 3')).status, 200);
+  assert.equal((await call(`/assignments/${id}-2/finish`, 'POST', { baseVersion: 79 }, '小王')).status, 200);
+  onDate('2027-03-10');
+  assert.equal((await call(`/assignments/${id}-4/start`, 'POST', { baseVersion: 80 }, '测试 4')).status, 200);
+  const ongoing = await item();
+  assert.deepEqual([ongoing.status, ongoing.marks], ['测试中', ['1/2 组完成']]);
+  onDate('2027-03-11');
+  assert.equal((await call(`/assignments/${id}-4/finish`, 'POST', { baseVersion: 81, reportNo: 'R2' }, '测试 4')).status, 200);
+  assert.equal((await item()).status, '待上车');
+  const checklist = (await (await call('/trains/27.03')).json()).boarding.find((row: any) => row.id === id);
+  assert.equal(checklist.ready, true);
+  assert.deepEqual(checklist.assignments.filter((row: any) => row.phase === '测试').map((row: any) => [row.reportNo, row.actualFinish]),
+    [['R1', '2027-03-09'], ['R2', '2027-03-11']]);
+});
+
+test('V-11 按人数的池按总余量安排，不校验个人档位，也不能指定人', async (t) => {
+  const { call } = await instance(t);
+  const row = { phase: '开发', pool: 'P-007', people: 1, pct: 100, personDays: 1 };
+  const trial = await (await call('/trials', 'POST', { earliestStart: '2027-03-11', assignments: [row] })).json();
+  assert.deepEqual([trial.result.finish, trial.result.assignments[0].candidates], ['2027-03-11', []]);
+  assert.equal((await call('/trials', 'POST', { earliestStart: '2027-03-11', assignments: [{ ...row, named: ['姓名:接入组长甲'] }] })).status, 422);
 });
 
 test('K-12 / 4.6 依次试算和动用缓冲均按真实池计算', async (t) => {
@@ -693,7 +826,7 @@ test('V-13 前置超期先只占今天，实际晚完成后推后续并保留三
     ['2027-03-05', '2027-03-09', '2027-03-10', '2027-03-11', '2027-03-10', '27.04', true]);
 });
 
-test('E-25 老工作直接登记；启动补跑按承接通知且当天不重复', async (t) => {
+test('L5 / E-25 老工作直接登记；启动补跑按承接通知且当天不重复', async (t) => {
   const { call, onDate, clock, store } = await instance(t);
   const input = { baseVersion: 73, type: '需求', name: '双月版本老工作', totalPersonDays: 5, legacy: true, committedTrain: '双月版本',
     startDate: '2027-03-04', status: '进行中', assignments: [{ phase: '开发', pool: 'P-001', people: 1, personDays: 5, named: ['姓名:开发 7'] }] };
@@ -817,7 +950,7 @@ test('X-02 / C-03 / C-04 / C-07 调班次先预览，公共工作按原预算扣
   assert.deepEqual(divide.train.devFixDays, ['2027-03-16', '2027-03-17', '2027-03-18', '2027-03-19', '2027-03-22', '2027-03-23', '2027-03-24']);
 });
 
-test('P-03 / P-05 / U-04 请假只提醒个人超载，挂池占用保持原预算', async (t) => {
+test('L4 / P-03 / P-05 / U-04 请假只提醒个人超载，挂池占用保持原预算', async (t) => {
   const { call, onDate } = await instance(t);
   const parallel = await call('/pool/parallel', 'POST', { baseVersion: 73, type: '问题处理', name: '3 月处理',
     poolId: 'P-001', from: '2027-03-01', to: '2027-03-31', personDays: 46, reason: '按月安排' }, manager);
@@ -1058,7 +1191,7 @@ test('V-14 配合前 3 天，测试和配合一起找日子，完成后确认实
   assert.deepEqual(written.payload.actualPersonDays, [null, 90]);
 });
 
-test('K-14②③ 让路先预览，确认一次写两条，期望余量由程序计算', async (t) => {
+test('L2 / K-14②③ 让路先预览，确认一次写两条，期望余量由程序计算', async (t) => {
   const { call } = await instance(t);
   const old = await call('/items/SW-0006/accept', 'POST', acceptance, manager);
   assert.equal(old.status, 200);

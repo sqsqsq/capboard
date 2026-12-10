@@ -50,7 +50,7 @@ async function changeWorkbook(edit: (workbook: Awaited<ReturnType<typeof readWor
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-test('E-01 / E-02 / E-03 / E-19 从空库只校验、正式导入和重复导入', async (t) => {
+test('L1 / E-01 / E-02 / E-03 / E-19 从空库只校验、正式导入和重复导入', async (t) => {
   const { upload, store, root } = await fixture(t);
   const preflight = await upload(d1, 0, undefined, true);
   assert.equal(preflight.status, 200);
@@ -166,6 +166,29 @@ test('E-14 同一个旧并行任务拆到两个池，导出预算合计并原样
   assert.deepEqual((await store.listEntries()).filter(({ kind }) => kind === 'parallel.upsert'), before);
 });
 
+test('E-28 从导出文件补工号，人员编号不变，已填工号不能换成另一个人', async (t) => {
+  const { root, upload, store } = await fixture(t);
+  const initial = await upload(d1, 0);
+  assert.equal(initial.status, 200);
+  const data = await fetch(`${root}/downloads/export`);
+  const book = await readWorkbook(Buffer.from(await data.arrayBuffer()));
+  const sheet = book.getWorksheet('人员')!;
+  const row = Array.from({ length: sheet.rowCount - 1 }, (_, i) => sheet.getRow(i + 2)).find((row) => row.getCell(1).value === versionManager)!;
+  row.getCell(2).value = 'V001';
+  const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  const preview = await upload(bytes, 38, versionManager, true);
+  assert.deepEqual([preview.body.counts.人员.added, preview.body.counts.人员.updated, preview.body.errors], [0, 1, 0]);
+  const confirmed = await upload(bytes, 38, versionManager);
+  assert.equal(confirmed.body.dataVersion, 39);
+  const [write] = await store.listEntries({ afterSeq: 38 });
+  assert.deepEqual([write.target.id, write.payload], [`姓名:${versionManager}`, { empNo: [null, 'V001'] }]);
+  assert.equal((await upload(bytes, 39, versionManager)).body.dataVersion, 39);
+  row.getCell(2).value = 'V002';
+  const other = await upload(Buffer.from(await book.xlsx.writeBuffer()), 39, versionManager, true);
+  assert.equal(other.body.errors, 1);
+  assert.ok(other.body.issues.some((row: { message: string }) => row.message.includes('人员姓名不能重名')));
+});
+
 test('10.1 原始模板可直接上传，八张表、批注和公式保留', async (t) => {
   const { upload } = await fixture(t);
   const template = readAsset('template');
@@ -270,7 +293,7 @@ test('E-22 第二版导入不修改已有需求的状态、开工日期和承诺
   assert.ok(item.assignments.every((row: { confirmed: boolean }) => !row.confirmed));
 });
 
-test('E-25 第二版老需求校验和在制需求承接转换', async (t) => {
+test('E-25 / E-26 第二版老需求校验和在制需求承接转换', async (t) => {
   const { upload, store } = await fixture(t);
   await upload(d1, 0);
   const changed = await changeWorkbook((book) => {
@@ -299,6 +322,8 @@ test('E-25 第二版老需求校验和在制需求承接转换', async (t) => {
   assert.deepEqual((writes[0].payload.assignments as [null, { phase: string }[]])[1].map((row) => row.phase), ['开发', '测试', '配合测试']);
   assert.deepEqual((writes[1].payload.assignments as [null, { phase: string; manualStart?: string }[]])[1].map((row) => [row.phase, row.manualStart]),
     [['测试', '2027-03-05'], ['配合测试', undefined]]);
+  const march = result.body.impact.trains.find((row: { train: string }) => row.train === '27.03');
+  assert.deepEqual([march.dev.remaining, march.test.remaining], [[24, 18], [21, 18]]);
 });
 
 test('10.15 / S-01 / S-03 / S-04 计算与 Excel 原生重算的 AC、AD、AE、AF 一致', async () => {

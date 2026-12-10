@@ -167,7 +167,7 @@ export function replay(entries: readonly Entry[]): Snapshot {
           break;
         }
         const item = state.items.get(id)?.value;
-        const { assignments, remove, ...fields } = payload;
+        const { assignments, remove, insertItemId, ...fields } = payload;
         apply(state.items, id, entry, { ...changes(fields), status: '已接纳', decision: '已接纳',
           ...assignmentFields(item, applyAssignments(item?.assignments, assignments as Record<string, unknown>[], remove as string[] | undefined)) });
         break;

@@ -81,7 +81,7 @@ export function forecastsFor(item: Item, calendar: CalendarResult, today: DateSt
       if (!outsidePredecessor) from = earliest && (earliest < workdays.range.from ? workdays.days[0] : workdays.atOrAfter(earliest));
       delayedByPredecessor = !row.manualStart && !row.actualStart && !!row.planned && !!next && next > row.planned.from && next > (own ?? '');
       if (row.remainingAsOf && row.remaining != null) {
-        const next = workdays.next(row.remainingAsOf);
+        const next = from && row.remainingAsOf < from ? from : workdays.next(row.remainingAsOf);
         planEnd = row.remaining === 0 ? row.remainingAsOf : next && workdays.nth(next, row.remaining);
       } else if (from) planEnd = workdays.nth(from, daysNeeded(row));
       outside = !finished && (outsidePredecessor || !!earliest && !planEnd);

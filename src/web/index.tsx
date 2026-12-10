@@ -861,7 +861,7 @@ function Imports({ env, hasPeople }: { env: Env; hasPeople: boolean }) {
     finally { setBusy(false); }
   };
   return <><Panel title="上传 Excel">
-    {!hasPeople && <p class="alert">先导入人员表。首份文件需要包含管理员和版本经理。</p>}
+    {!hasPeople && <p class="alert">先导入人员表。导入后须有 5 级和 4 级权限，可由同一个人承担。</p>}
     <div class="toolbar"><a class="button" href={`${api}/downloads/template`}>下载模板</a>
       <a class="button" href={`${api}/downloads/export${env.asOf ? `?asOf=${env.asOf}` : ''}`}>导出当前数据</a></div>
     {!env.asOf && <label>选择 .xlsx 文件<input type="file" accept=".xlsx" disabled={busy}
@@ -2353,8 +2353,10 @@ function V2AssignDrawer({ env, item, accept = false, legacy = false }: { env: En
           {row.phase !== '配合测试' && <label>人天<input type="number" min="0.01" step="0.01" value={row.personDays ?? ''} onInput={(event) => update(key, { personDays: event.currentTarget.valueAsNumber || null })}/></label>}
           {row.phase !== '配合测试' && <label>截止侧<select value={row.side ?? selectedPool?.side ?? '端侧'} onChange={(event) => update(key, { side: event.currentTarget.value })}>
             <option>端侧</option><option>云侧</option><option>不限</option></select></label>}
-          {selectedPool?.source === '按成员' && <label>指定的人<select multiple value={row.named ?? []} onChange={(event) =>
-            update(key, { named: Array.from(event.currentTarget.selectedOptions, ({ value }) => value) })}>
+          {selectedPool?.source === '按成员' && <label>指定的人<select multiple value={row.named ?? []} onChange={(event) => {
+            const named = Array.from(event.currentTarget.selectedOptions, ({ value }) => value);
+            update(key, { named, owner: named.length && !named.includes(row.owner) ? named[0] : row.owner });
+          }}>
             {members.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
           <label>负责人<select value={row.owner ?? ''} onChange={(event) => update(key, { owner: event.currentTarget.value || null })}>
             <option value="">池的组长</option>{(row.named?.length ? members.filter((person: Data) => row.named.includes(person.id)) : members)
@@ -2913,14 +2915,12 @@ function V2Queue({ env }: { env: Env }) {
   const pools = useResource('/pools', env);
   const [failure, setFailure] = useState('');
   if (!data.value || !items.value) return <Loading error={data.error || items.error}/>;
-  const { waiting = [], unassigned = [], capacity, candidates = [], bottlenecks, seal } = data.value;
+  const { waiting = [], unassigned = [], capacity, candidates = [], bottlenecks, seal, changes = [], conclusions = [] } = data.value;
   const record = (id: string) => items.value?.items.find((row: Data) => row.id === id);
   const open = (id: string, accept = false) => env.drawer(<V2AssignDrawer env={env} item={record(id)} accept={accept}/>);
-  async function shift(row: Data, direction: number, active: Env) {
+  async function move(from: number, to: number, active: Env) {
     const ids = waiting.map(({ id }: Data) => id);
-    const source = ids.indexOf(row.id);
-    const dest = source + direction;
-    [ids[source], ids[dest]] = [ids[dest], ids[source]];
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
     try { await send('/queue/order', { ids, baseVersion: active.version }); active.refresh('已调整排队顺序'); }
     catch (error) { setFailure(errorString(error)); }
   }
@@ -2944,12 +2944,16 @@ function V2Queue({ env }: { env: Env }) {
       <label>到<input name="to" type="date" min={active.today} defaultValue={active.today} required/></label>
       <label>每天动用人数<input name="people" type="number" min="0.01" step="0.01" required/></label><label>原因<input name="reason" required/></label>
     </EditForm></>)}>动用缓冲</LevelButton>
+    {!!conclusions.length && <button type="button" onClick={() => { void navigator.clipboard.writeText(conclusions.join('\n')); }}>复制本次结论</button>}
     {failure && <p class="alert error" role="alert">{failure}</p>}
-    <Panel title="待接纳"><Table headings={['顺序', '需求', '依次试算', '操作']} rows={waiting.map((row: Data, index: number) =>
+    {!!changes.length && <Panel title="本周要处理"><details><summary>预计班次变化 {changes.length} 条</summary>
+      {changes.map((row: Data) => <p key={row.item}><a href={itemLinkV2(row.item)}>{row.name}</a> · {row.from} → {display(row.to)}</p>)}</details></Panel>}
+    <Panel title="待接纳"><Table headings={['顺序', '需求', '依次试算', '操作']}
+      reorder={env.actor?.level >= 4 && !env.asOf ? (from, to) => void move(from, to, env) : undefined} rows={waiting.map((row: Data, index: number) =>
       [index + 1, <a href={itemLinkV2(row.id)}>{row.name}</a>, [row.trial?.feasible ? `${date(row.trial.finish)}完成 · ${row.trial.train ?? '不随火车'}`
         : row.trial ? '排不下' : '', row.waitingPool?.length ? '待选池' : ''].filter(Boolean).join(' · ') || '没填承接', !env.asOf && <div class="toolbar"><button type="button" onClick={() => open(row.id, true)}>接纳</button>
-          {index > 0 && <LevelButton env={env} level={4} action={(active) => void shift(row, -1, active)}>上移</LevelButton>}
-          {index < waiting.length - 1 && <LevelButton env={env} level={4} action={(active) => void shift(row, 1, active)}>下移</LevelButton>}
+          {index > 0 && <LevelButton env={env} level={4} action={(active) => void move(index, index - 1, active)}>上移</LevelButton>}
+          {index < waiting.length - 1 && <LevelButton env={env} level={4} action={(active) => void move(index, index + 1, active)}>下移</LevelButton>}
           <LevelButton env={env} level={4} action={(active) => yieldDrawer(row, active)}>让已接纳的需求让路</LevelButton></div>])}/></Panel>
     <Panel title="待分配"><Table headings={['需求', '待分配的阶段', '操作']} rows={unassigned.map((row: Data) => [<a href={itemLinkV2(row.id)}>{row.name}</a>,
       row.marks.join(' · '), !env.asOf && <button type="button" onClick={() => open(row.id)}>分配</button>])}/></Panel></>;
