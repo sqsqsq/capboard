@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, trainDetail, trainRows, boardCard, overloadTip, itemDates, itemDetail, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow, type PoolView } from './v2-view.ts';
+import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, trainDetail, trainRows, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow, type PoolView } from './v2-view.ts';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
@@ -2635,7 +2635,7 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
   const columns: { name: string; items: Data[] }[] = value ? [
     ...value.columns.filter((col: Data) => col.name !== '已发布').map((col: Data) => ({ name: col.name, items: col.items.filter((item: Data) => item.status !== '退回' && shown(item))
       .sort(col.name === '待接纳' ? (a: Data, b: Data) => (a.queueOrder ?? 0) - (b.queueOrder ?? 0)
-        : (a: Data, b: Data) => (a.committedTrain ?? '~').localeCompare(b.committedTrain ?? '~') || (a.finish ?? '~').localeCompare(b.finish ?? '~')) })),
+        : boardOrder) })),
     ...ended ? [{ name: '已结束', items: [...value.columns.flatMap((col: Data) => col.items.filter((item: Data) => item.status === '退回' || col.name === '已发布')), ...value.ended].filter(shown) }] : []] : [];
   const trains: string[] = (overview.value?.trains ?? []).filter((row: Data) => row.depart).map((row: Data) => row.train);
   const following = value?.tracking.filter(shown) ?? [];
@@ -2643,7 +2643,7 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
     <div class="bar"><div class="acts"><LevelButton env={env} level={1} primary action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton>
       <button type="button" onClick={() => env.drawer(<V2Estimate env={env}/>)}>先算一下</button></div>
       <div class="acts"><input class="search" type="search" placeholder="搜名称、编号" value={search} onInput={(event) => setSearch(event.currentTarget.value.trim())}/>
-        <details class="menu filter-menu"><summary class="button">筛选 ▾</summary><div class="menu-content filters">
+        <details class="menu filter-menu"><summary class="button">筛选</summary><div class="menu-content filters">
           <select class="filter" aria-label="池" value={pool} onChange={(event) => setPool(event.currentTarget.value)}><option value="">池：全部</option>
             {poolList.map((row) => <option key={row.id} value={row.id}>池：{row.name}</option>)}</select>
           <select class="filter" aria-label="负责人" value={owner} onChange={(event) => setOwner(event.currentTarget.value)}><option value="">负责人：全部</option>

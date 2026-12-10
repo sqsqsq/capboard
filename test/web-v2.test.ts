@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, trainDetail, trainRows } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, trainDetail, trainRows } from '../src/web/v2-view.ts';
 import { writeMetric } from '../src/web/receipt-metric.ts';
 
 // 发布包里也跑这些测试，那里没有源码，源码检查跳过。
@@ -342,4 +342,13 @@ test('F-35 / F-40 / F-42 日期、负号、状态圆点全站一个写法', () =
   assert.equal(people(-0.04), '0');
   assert.equal(people(null), '');
   assert.deepEqual(['设计中', '开发中', '测试中', '进行中', '晚开工', '超期', '已完成'].map(statusTone), ['run', 'run', 'run', 'run', 'warn', 'bad', '']);
+});
+
+test('F-35 / V-01 需求看板列内的顺序：按承诺班次再按预计做完，不随火车的排最后', async (t) => {
+  const get = await d1(t);
+  const board = await get('/board', '开发经理乙');
+  const dev = board.columns.find((col: { name: string }) => col.name === '开发').items;
+  assert.deepEqual([...dev].sort(boardOrder).map((item: { name: string }) => item.name), ['需求 F', '需求 B', '大需求 A', '配置 E']);
+  assert.ok(boardOrder({ committedTrain: '' }, { committedTrain: '27.04' }) > 0);
+  assert.ok(boardOrder({ committedTrain: null }, { committedTrain: '27.03' }) > 0);
 });

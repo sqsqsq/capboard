@@ -768,3 +768,9 @@ export function identityGroups(list: Data[], query: string) {
   }
   return [...groups].map(([name, rows]) => ({ name, rows })).sort((a, b) => Number(a.name === '不占池') - Number(b.name === '不占池'));
 }
+
+/** 看板列内的顺序（5.14 节）：先按承诺班次，再按预计做完；没有承诺班次（不随火车）、没有预计的排在后面。 */
+export function boardOrder(a: Data, b: Data): number {
+  const key = (value?: string | null) => value || '\uffff';
+  return key(a.committedTrain).localeCompare(key(b.committedTrain)) || key(a.finish).localeCompare(key(b.finish));
+}
