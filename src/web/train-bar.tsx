@@ -10,8 +10,9 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
   const scroller = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLAnchorElement>(null);
   const [sel, setSel] = useState(selected);
+  const [far, setFar] = useState(false);   // “回到当前”出不出；不出的时候不渲染，不进 Tab 顺序（D-162）
   // 滚动、拖动的状态放在 ref 里，不为每一帧重画。
-  const live = useRef({ blocks, sel, onSelect, down: false, moved: false, armed: false, x0: 0, s0: 0, raf: 0, quiet: undefined as ReturnType<typeof setTimeout> | undefined });
+  const live = useRef({ blocks, sel, onSelect, far: false, down: false, moved: false, armed: false, x0: 0, s0: 0, raf: 0, quiet: undefined as ReturnType<typeof setTimeout> | undefined });
   Object.assign(live.current, { blocks, sel, onSelect });
   const current = blocks.find((block) => block.current);
   const index = (train?: string) => live.current.blocks.findIndex((block) => block.train === train);
@@ -32,7 +33,9 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
       element.style.setProperty('--c', look.c.toFixed(3));
     });
     const at = live.current.blocks.findIndex((block) => block.current);
-    back.current?.classList.toggle('on', at >= 0 && Math.abs(at - m) > 2.5);
+    const away = at >= 0 && Math.abs(at - m) > 2.5;
+    back.current?.classList.toggle('on', away);
+    if (away !== live.current.far) { live.current.far = away; setFar(away); }
   }
   const paint = () => { if (!live.current.raf) live.current.raf = requestAnimationFrame(() => { live.current.raf = 0; draw(); }); };
   /** 打开时、别处带来另一班时：选中的直接在正中，不播动画。 */
@@ -119,7 +122,7 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
   const right = at >= 0 && !blocks.some((block, i) => i > at && !block.off);
   return <nav class={`tbar${sel ? '' : ' none'}`} aria-label="班次条">
     {note && <div class="tbar-note">{note}</div>}
-    {current && <a ref={back} class="tbar-back link" href="#" onClick={(event) => { event.preventDefault(); go(index(current.train)); }}>回到当前 {current.train}</a>}
+    {current && far && <a ref={back} class="tbar-back link on" href="#" onClick={(event) => { event.preventDefault(); go(index(current.train)); }}>回到当前 {current.train}</a>}
     <div ref={scroller} class="tbar-sc" tabIndex={0} aria-label="班次条：← → 换班"
       onScroll={() => { paint(); clearTimeout(live.current.quiet); live.current.quiet = setTimeout(settle, 160); }}
       onWheel={() => { live.current.armed = true; }} onTouchStart={() => { live.current.armed = true; }}
@@ -135,12 +138,13 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
         if (block) go(Number(block.dataset.i));
       }}>
       {blocks.map((block, i) => <div key={block.train} class="tslot"><div class={`tb${block.off ? ' off' : ''}${block.train === sel ? ' sel' : ''}`} data-i={i}
-        data-help={block.tip} aria-current={block.train === sel ? 'true' : undefined}>
+        data-help={block.tip} role="button" aria-current={block.train === sel ? 'true' : undefined}
+        aria-disabled={block.off ? 'true' : undefined} aria-label={block.off ? block.why : undefined}>
         <div class="n num">{block.train}<i class={`tdot ${barDot(block)}`}/>{block.current && <span class="tag">当前</span>}</div>
         <div class="d num">{block.date}</div>
         <div class="s num">{block.status.map((part, j) => <span key={j} class={part.tone || undefined}>{part.text}</span>)}</div></div></div>)}
     </div>
-    <button type="button" class={`tbar-arr l${left || at < 0 ? ' no' : ''}`} aria-label="前一班" onClick={() => step(-1)}>‹</button>
-    <button type="button" class={`tbar-arr r${right || at < 0 ? ' no' : ''}`} aria-label="后一班" onClick={() => step(1)}>›</button>
+    <button type="button" class={`tbar-arr l${left || at < 0 ? ' no' : ''}`} disabled={left || at < 0} aria-label="前一班" onClick={() => step(-1)}>‹</button>
+    <button type="button" class={`tbar-arr r${right || at < 0 ? ' no' : ''}`} disabled={right || at < 0} aria-label="后一班" onClick={() => step(1)}>›</button>
   </nav>;
 }

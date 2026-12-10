@@ -765,3 +765,13 @@ a.row { color: inherit; text-decoration: none; }
 .pd .tlx .lab, .pd .tlx .rv { line-height: 24px; }
 .sec .card .pd p.pnote { margin-top: 14px; }
 .sec .card .pd p.intent { margin-top: 12px; }
+/* 人力页：今天以前的柱子是“已发生”的浅色（D-160）；每天还剩、容量条能点开看来源（D-162） */
+.col.past b { color: var(--ink-3); }
+.col.past i::after { background: #d7dee9; }
+.hero .sub.earlier { margin: 0 0 6px; }
+.pd button.rv { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.pd button.rv.bad { color: var(--bad); }
+.pd button.rv.warn { color: var(--warn); }
+.cap button { cursor: pointer; }
+.load-rows .gr.one { grid-template-columns: 1fr; }
+.past-line { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 16px 24px; }

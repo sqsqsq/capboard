@@ -7,7 +7,8 @@ import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
-  awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
+  pickTrain, pastWindow, longTermBlock, poolSources, sourceWrite, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
@@ -26,6 +27,8 @@ interface Env {
   choose: () => void;
   runWrite: (roles: readonly string[], action: (env: Env) => void) => void;
   runLevel: (level: number, action: (env: Env) => void) => void;
+  /** 回看：把顶栏日子设成这一天，全站只读（人力页以前的班“回看封版那天的全站”，D-160）。 */
+  rewind?: (date: string) => void;
 }
 
 const nav = [['home', '首页'], ['overview', '班次'], ['items', '需求'], ['people', '人力'],
@@ -2914,106 +2917,178 @@ function Parts({ parts }: { parts: readonly Part[] }) {
   return <>{parts.map((part, i) => part.term ? <Term key={i} name={part.text as keyof typeof terms}/> : part.tone ? <span key={i} class={part.tone}>{part.text}</span> : part.text)}</>;
 }
 
-/** 人力页（5.17 节第二版，D-159）：总人力、班次条、窗口一行，下面是结论卡、池表、负载。 */
-function V2Capacity({ env, train: wanted, pool }: { env: Env; train?: string; pool?: string }) {
+/** 地址里带的班：不能选的选当前班、条上方写原因，把实际选中的班写回地址（导航的两个入口跟着地址走，D-162）。 */
+function useTrainPick(blocks: BarBlock[], wanted: string | undefined, current: string | undefined, hash: (train: string) => string, off = false) {
+  const pick = off ? {} : pickTrain(blocks, wanted, current);
+  const [held, setHeld] = useState<{ train: string; text: string }>();
+  useEffect(() => {
+    if (!pick.selected || pick.selected === wanted) return;
+    if (pick.note) setHeld({ train: pick.selected, text: pick.note });
+    location.replace(hash(pick.selected));
+  }, [pick.selected, wanted]);
+  return { selected: pick.selected, note: pick.note ?? (held && held.train === wanted ? held.text : undefined) };
+}
+
+/** 换班时改地址里的班，别的参数（池、focus）不动。 */
+const peopleHash = (train: string) => { const query = new URLSearchParams(location.hash.split('?')[1] ?? ''); query.set('train', train); return `#people?${query}`; };
+
+/** 人力页（5.17 节第二版，D-159、D-160）：总人力、班次条、窗口一行，下面是结论卡、池表、负载，最后长期超载。 */
+function V2Capacity({ env, train: wanted, pool, focus }: { env: Env; train?: string; pool?: string; focus?: string }) {
   const overview = useResource('/overview', env, true);
   const base = useResource('/capacity', env, true);
   const roster = useResource('/people', env, true);
+  const calendar = useResource('/calendar', env, true);
+  const longTerm = useResource('/capacity/load', env, true);
   const extraTrains = base.value ? overloadedTrains(base.value) : undefined;
   const extra = useResources(extraTrains?.map((train) => `/capacity?train=${encodeURIComponent(train)}`), env);
+  if (!overview.value || !base.value || !roster.value || !calendar.value) return <Loading error={overview.error || base.error || roster.error || calendar.error}/>;
+  return <V2CapacityPage env={env} wanted={wanted} pool={pool} focus={focus} trains={overview.value.trains} base={base.value} roster={roster.value.people}
+    calendar={calendar.value} longTerm={longTerm.value?.longTerm} extra={Object.fromEntries((extraTrains ?? []).map((train, i) => [train, extra.value?.[i]]))}/>;
+}
+
+function V2CapacityPage({ env, wanted, pool, focus, trains, base, roster, calendar, longTerm, extra }: {
+  env: Env; wanted?: string; pool?: string; focus?: string; trains: Data[]; base: Data; roster: Data[]; calendar: Data; longTerm?: Data; extra: Record<string, Data | undefined>;
+}) {
   const [mode, setMode] = useState('');
   const [range, setRange] = useState<{ from: string; to: string }>();
   const [overlay, setOverlay] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
-  if (!overview.value || !base.value || !roster.value) return <Loading error={overview.error || base.error || roster.error}/>;
-  const trains: Data[] = overview.value.trains;
+  const tail = useRef<HTMLElement>(null);
   const today = env.today ?? '';
-  const windows: Data[] = base.value.windows;
-  const current = windows[0]?.train;
-  const valid = (train?: string) => !!train && windows.some((row) => row.train === train);
-  const selected = mode ? undefined : valid(wanted) ? wanted : current;
-  const blocks = peopleBar(trains, base.value, Object.fromEntries((extraTrains ?? []).map((train, i) => [train, extra.value?.[i]])), today);
-  const team = teamLine(roster.value.people, base.value.pools);
+  // 别处带着班次或池链过来（地址变了），回到按班次看。
+  const first = useRef(true);
+  useEffect(() => { if (first.current) first.current = false; else setMode(''); }, [wanted, pool]);
+  const windows: Data[] = base.windows;
+  const current = currentTrainOf(trains, today);
+  const blocks = peopleBar(trains, base, extra, today);
+  const { selected: picked, note } = useTrainPick(blocks, wanted, current, peopleHash, !!mode);
+  const selected = mode ? undefined : picked;
+  // 首页“长期超载”的“看人力”带 focus=longterm：正文的数到了再滚到这一块（D-162）。
+  const scrolled = useRef(false);
+  const loaded = () => { if (focus === 'longterm' && !scrolled.current) { scrolled.current = true; tail.current?.scrollIntoView({ block: 'start' }); } };
+  const workdays = new Workdays(calendar.config).days;
+  const team = teamLine(roster, base.pools);
   const pick = (key: string) => { if (menu.current) menu.current.open = false; setMode(key); };
+  const monthEnd = today && previousCivilDay(today.slice(5, 7) === '12' ? `${Number(today.slice(0, 4)) + 1}-01-01`
+    : `${today.slice(0, 4)}-${String(Number(today.slice(5, 7)) + 1).padStart(2, '0')}-01`);
+  const span = (from: string, to: string) => workdays.filter((date) => date >= from && date <= to);
+  // 窗口：当前班和以后的班按 GET /capacity 的 windows；以前的班整段（D-160）；按日子：本月 1 号到月底、最近 60 个工作日、自定义不限。
+  let scope: { params: Record<string, string>; days: string[]; head: string; label: string; seal?: string } | undefined;
+  if (selected) {
+    const window = windows.find((row) => row.train === selected);
+    const seal = trains.find((row) => row.train === selected)?.seal;
+    const past = !window && pastWindow(trains, selected, workdays, calendar.config.scheduleFrom);
+    scope = window ? { params: { train: selected }, days: window.days, head: windowLine(windows, selected), label: `${selected} 窗口`, seal }
+      : past ? { params: { from: past.from, to: past.to }, days: past.days, head: past.head, label: `${selected} 窗口`, seal } : undefined;
+  } else if (mode === 'recent') {
+    const days = workdays.filter((date) => date < today).slice(-60);
+    scope = { params: { from: days[0] ?? today, to: days.at(-1) ?? today }, days, head: `最近 60 天：${daySpan(days[0], days.at(-1))}`, label: '最近 60 天' };
+  } else if (mode) {
+    const value = mode === 'custom' && range ? range : { from: `${today.slice(0, 8)}01`, to: monthEnd };
+    scope = { params: value, days: span(value.from, value.to), head: mode === 'month' ? `本月：${daySpan(value.from, value.to)}` : daySpan(value.from, value.to),
+      label: mode === 'month' ? '本月' : daySpan(value.from, value.to) };
+  }
+  const block = longTermBlock(longTerm);
   return <><p class="faint num team-line"><span data-help="按池的产能算：按成员的池是每人的可投入比例相加，按人数的池是人数 × 比例。请假不扣">{team.full}</span>{team.rest}　<a class="link" href="#people/roster">看名单 →</a></p>
-    <TrainBar blocks={blocks} selected={selected} note={wanted && !valid(wanted) && !mode ? '以前的班看不了人力，显示当前班' : undefined}
-      onSelect={(train) => { setMode(''); location.replace(`#people?train=${encodeURIComponent(train)}`); }}/>
-    <div key={`${selected ?? `${mode}:${range?.from}:${range?.to}`}:${pool ?? ''}`} class="tfade">
-      <V2CapacityBody env={env} train={selected} current={current} windows={windows} trains={trains} mode={mode} range={range} setRange={setRange}
-        overlay={overlay} setOverlay={setOverlay} pool={pool} days={<details ref={menu} class="menu days-menu"><summary class="link" data-help="本月（从今天到月底）、自定义（起日不早于今天）">按日子</summary><div class="menu-content">
-          {[['month', '本月'], ['custom', '自定义']].map(([key, text]) => <button key={key} type="button" class={mode === key ? 'on' : ''} onClick={() => pick(key)}>{text}</button>)}</div></details>}/></div></>;
+    <TrainBar blocks={blocks} selected={selected} note={mode ? undefined : note}
+      onSelect={(train) => { setMode(''); location.replace(peopleHash(train)); }}/>
+    {scope && <div key={`${selected ?? `${mode}:${range?.from}:${range?.to}`}:${pool ?? ''}`} class="tfade">
+      <V2CapacityBody env={env} train={selected} current={current} scope={scope} onLoaded={loaded} mode={mode} range={range ?? scope.params as { from: string; to: string }} setRange={setRange}
+        overlay={overlay} setOverlay={setOverlay} pool={pool} days={<details ref={menu} class="menu days-menu"><summary class="link" data-help="本月（1 号到月底）、最近 60 天、自定义（不限）">按日子</summary><div class="menu-content">
+          {[['month', '本月'], ['recent', '最近 60 天'], ['custom', '自定义']].map(([key, text]) => <button key={key} type="button" class={mode === key ? 'on' : ''} onClick={() => pick(key)}>{text}</button>)}</div></details>}/></div>}
+    {block && <section ref={tail} class="sec" id="longterm"><div class="sec-h"><span>长期超载</span><span class="faint" style={{ fontWeight: 400 }}>{block.range}</span></div>
+      <div class="card grid-rows load-rows">{block.rows.length ? <><div class="gr gh"><span>超载不少于 {longTerm!.minDays} 天的</span><span/><span class="r">超载</span></div>
+        {block.rows.map((row) => <div key={`${row.kind}:${row.name}`} class="gr"><span>{row.name}</span><span class="faint">{row.kind}</span><span class="num bad r">{row.days}</span></div>)}</>
+        : <div class="gr one"><span class="faint">{block.empty}</span></div>}</div></section>}</>;
 }
 
-function V2CapacityBody({ env, train, current, windows, trains, mode, range, setRange, overlay, setOverlay, pool, days }: {
-  env: Env; train?: string; current?: string; windows: Data[]; trains: Data[]; mode: string; range?: { from: string; to: string }; setRange: (range: { from: string; to: string }) => void;
-  overlay: boolean; setOverlay: (on: boolean) => void; pool?: string; days: ComponentChildren;
+function V2CapacityBody({ env, train, current, scope, mode, range, setRange, overlay, setOverlay, pool, days, onLoaded }: {
+  env: Env; onLoaded?: () => void; train?: string; current?: string; scope: { params: Record<string, string>; days: string[]; head: string; label: string; seal?: string }; mode: string;
+  range: { from: string; to: string }; setRange: (range: { from: string; to: string }) => void; overlay: boolean; setOverlay: (on: boolean) => void; pool?: string; days: ComponentChildren;
 }) {
   const [open, setOpen] = useState<string[]>();
   const today = env.today ?? '';
-  const monthEnd = today && previousCivilDay(today.slice(5, 7) === '12' ? `${Number(today.slice(0, 4)) + 1}-01-01`
-    : `${today.slice(0, 4)}-${String(Number(today.slice(5, 7)) + 1).padStart(2, '0')}-01`);
-  const params: Record<string, string> = train ? { train } : mode === 'month' ? { from: today, to: monthEnd } : range ? { ...range } : {};
-  const path = (trial: boolean) => `/capacity?${new URLSearchParams({ ...params, level: 'person', ...trial ? { overlay: 'true' } : {} })}`;
+  const path = (trial: boolean) => `/capacity?${new URLSearchParams({ ...scope.params, level: 'person', ...trial ? { overlay: 'true' } : {} })}`;
   const data = useResource(path(false), env, true);
-  const trial = useResource(overlay && !env.asOf ? path(true) : undefined, env, true);
+  const pastScope = !!scope.days.length && scope.days.at(-1)! < today;
+  const trial = useResource(overlay && !env.asOf && !pastScope ? path(true) : undefined, env, true);
   const load = useResource(data.value ? `/capacity/load?from=${data.value.from}&to=${data.value.to}` : undefined, env, true);
   const board = useResource('/board?types=需求,专项,穿刺', env, true);
   const value = data.value;
+  const ready = !!value && !!board.value && !!load.value;
+  useEffect(() => { if (ready) onLoaded?.(); }, [ready]);
   if (!value || !board.value) return <Loading error={data.error || board.error}/>;
-  const label = train ? `${train} 窗口` : mode === 'month' ? '本月' : slashSpan(value.from, value.to);
-  const seal = train && trains.find((row) => row.train === train)?.seal;
+  const { label, seal } = scope;
   const items: Data[] = board.value.items;
-  const view = peopleView(value, load.value, items, label, today, seal);
-  const after = trial.value && peopleView(trial.value, undefined, items, label, today, seal);
+  const view = peopleView(value, load.value, items, label, today, seal, scope.days);
+  const after = trial.value && !view.past ? peopleView(trial.value, undefined, items, label, today, seal, scope.days) : undefined;
   const expanded = open ?? (pool && view.table.some((group) => group.pools.some((row) => row.id === pool)) ? [pool] : view.open ? [view.open] : []);
   const columns = { gridTemplateColumns: `104px repeat(${view.dates.length}, minmax(0, 1fr)) 120px` };
-  const negative = (n: number) => n < 0 ? 'bad' : n === 0 ? 'warn' : '';
+  const negative = (n: number | null) => n === null ? '' : n < 0 ? 'bad' : n === 0 ? 'warn' : '';
   const shown = after ?? view;
-  const head = train ? windowLine(windows, train) : mode === 'month' ? `本月：${daySpan(value.from, value.to)}（从今天算）` : daySpan(value.from, value.to);
   const poolAfter = (id: string) => after?.table.flatMap((group) => group.pools).find((row) => row.id === id);
-  return <><div class="window-line"><span class="kicker num">{head}</span>{days}</div>
-    {laterNote(train, current) && <p class="later-note">{laterNote(train, current)}</p>}
-    {mode === 'custom' && <div class="toolbar"><label>从<input type="date" min={today} value={range?.from ?? value.from} onChange={(event) => { const from = event.currentTarget.value < today ? today : event.currentTarget.value; setRange({ from, to: (range?.to ?? value.to) < from ? from : range?.to ?? value.to }); }}/></label>
-      <label>到<input type="date" min={range?.from ?? today} value={range?.to ?? value.to} onChange={(event) => setRange({ from: range?.from ?? value.from, to: event.currentTarget.value })}/></label></div>}
+  const later = train && train !== current && !view.past ? laterNote(train, current) : '';
+  const sources = (poolId: string, what: string, pick: { only?: string[]; date?: string } = {}) => env.drawer(<PoolSources env={env} capacity={value}
+    pool={view.table.flatMap((group) => group.pools).find((row) => row.id === poolId)?.name ?? poolId} poolId={poolId} what={what} pick={pick}/>);
+  return <><div class="window-line"><span class="kicker num">{scope.head}</span>{days}</div>
+    {later && <p class="later-note">{later}</p>}
+    {mode === 'custom' && <div class="toolbar"><label>从<input type="date" value={range.from} onChange={(event) => { const from = event.currentTarget.value; setRange({ from, to: range.to < from ? from : range.to }); }}/></label>
+      <label>到<input type="date" min={range.from} value={range.to} onChange={(event) => setRange({ from: range.from, to: event.currentTarget.value })}/></label></div>}
     <div class="card hero" style={{ marginTop: 0 }}><div class="hero-top"><div>
+      {shown.earlier && <p class="sub num earlier"><Parts parts={shown.earlier}/></p>}
       <p class="verdict">{after && '算上试算，'}<Parts parts={shown.verdict}/></p>
-      <p class="sub num">{shown.summary}</p></div>
-      <div class="hero-tools">{!env.asOf && <label class="check"><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>显示<Term name="试算"/></label>}</div></div>
-      <div class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}`}>{text}</span>)}<span/>
+      {shown.summary && <p class="sub num">{shown.summary}</p>}</div>
+      <div class="hero-tools">{!env.asOf && !view.past && <label class="check"><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>显示<Term name="试算"/></label>}</div></div>
+      {!view.none && <div class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}`}>{text}</span>)}<span/>
         {shown.chart.map((row) => <Fragment key={row.name}><span class="lab">{row.name.startsWith('其中') ? <>　{row.name}</> : row.name}</span>
-          {row.values.map((n, i) => <span key={i} class={`col${n < 0 ? ' neg' : ''}`} data-help={`${day(view.dates[i])} ${row.name.replace('其中', '')}还剩 ${amount(n)} 人`}>
-            <b>{amount(n)}</b><i style={{ '--h': `${Math.max(0, row.full ? n / row.full * 100 : 0)}%` }}/></span>)}<span class="tail">{row.tail}</span></Fragment>)}</div>
-      {view.chartNote && <p class="cnote num">{view.chartNote}</p>}</div>
-    <Block title="全团队 → 池 → 人" right={<span class="faint">点一个池展开到人</span>}><div class="card pools-table">
+          {row.values.map((n, i) => n === null ? <span key={i}/> : <span key={i} class={`col${n < 0 ? ' neg' : ''}${view.gone[i] ? ' past' : ''}`} data-help={`${day(view.dates[i])} ${row.name.replace('其中', '')}还剩 ${amount(n)} 人`}>
+            <b>{amount(n)}</b><i style={{ '--h': `${Math.max(0, row.full ? n / row.full * 100 : 0)}%` }}/></span>)}<span class="tail">{row.tail}</span></Fragment>)}</div>}
+      {!view.none && view.chartNote && <p class="cnote num">{view.chartNote}</p>}</div>
+    {!view.none && <><Block title="全团队 → 池 → 人" right={<span class="faint">点一个池展开到人</span>}><div class="card pools-table">
       <div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span/></div>
       {view.table.map((group) => <Fragment key={group.category}><div class="pr cat" data-help={group.tip}><span>{group.category}</span></div>
         {group.pools.map((row) => { const on = expanded.includes(row.id); const changed = poolAfter(row.id);
           const moved = changed && changed.value !== row.value;
           return <Fragment key={row.id}><button type="button" class="pr" aria-expanded={on} onClick={() => setOpen(on ? expanded.filter((id) => id !== row.id) : [...expanded, row.id])}>
             <div><div class="title">{row.name}{row.intents.map((tag) => <span key={tag} class="it">{tag}</span>)}</div><div class="sub">{row.sub}</div></div>
-            <span class="r" data-help={[row.skip, row.tip].filter(Boolean).join('\n')}><span class={`v num ${negative(changed?.value ?? row.value)}`}>{amount(row.value)}{moved && ` → ${amount(changed.value)}`}<small> 人</small></span>
+            <span class="r" data-help={[row.skip, row.tip].filter(Boolean).join('\n')}>{row.value !== null && <span class={`v num ${negative(changed?.value ?? row.value)}`}>{amount(row.value)}{moved && ` → ${amount(changed.value)}`}<small> 人</small></span>}
               {moved && <span class="sub faint">含试算</span>}{row.overdue && <span class="sub warn">{row.overdue}</span>}</span>
             <span class={`num ${row.tight === '都空着' ? 'faint' : 'muted'}`}>{row.tight}</span><span class="r bad num">{row.over}</span><span class="caret">{on ? '▴' : '▾'}</span></button>
-            {on && <PoolDetail view={view} after={after} id={row.id} columns={columns} seal={seal}/>}</Fragment>; })}</Fragment>)}</div>
+            {on && <PoolDetail view={view} after={after} id={row.id} columns={columns} seal={seal} onSources={(what, pick) => sources(row.id, what, pick)}/>}</Fragment>; })}</Fragment>)}</div>
       {view.pending.map((text) => <p key={text} class="pend-line num">{text}<a class="link" href="#queue">去排序会 →</a></p>)}</Block>
     <Block title={`负载 · ${label}`}><div class="card grid-rows load-rows">
       <div class="gr gh"><span>池</span><span class="r">负载</span><span class="r">已占 / 产能</span></div>
       {view.loads.rows.map((row) => <div key={row.name} class="gr"><span class={row.faint ? 'faint' : ''}>{row.name}</span><span class={`num r${row.faint ? ' faint' : ''}`}>{row.load}</span><span class="num faint r">{row.amount}</span></div>)}
       {view.loads.people.map((row) => <div key={row.name} class="gr"><span>{row.name}</span><span class="num r">{row.load}</span><span class="num bad r">{row.amount}</span></div>)}</div>
-      {view.loads.soon && <p class="sec-note bad">{view.loads.soon}</p>}</Block></>;
+      {view.loads.soon && <p class="sec-note bad">{view.loads.soon}</p>}
+      {view.past && train && seal && env.rewind && <p class="sec-note num"><button type="button" class="link" data-help="把顶栏的日子设成封版日，全站只读，看那天大家看到的样子"
+        onClick={() => env.rewind!(seal)}>回看 {day(seal)}（封版那天）的全站 →</button></p>}</Block></>}</>;
 }
 
-/** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。 */
-function PoolDetail({ view, after, id, columns, seal }: { view: ReturnType<typeof peopleView>; after?: ReturnType<typeof peopleView>; id: string; columns: JSX.CSSProperties; seal?: string }) {
+/** 来源抽屉（D-162）：一个池在这段日子里由哪些占用组成，每条来自哪一条写入。数取 GET /capacity 每天的 sources，写入取 GET /changes，不加接口。 */
+function PoolSources({ env, capacity, pool, poolId, what, pick }: { env: Env; capacity: Data; pool: string; poolId: string; what: string; pick: { only?: string[]; date?: string } }) {
+  const changes = useResource('/changes', env, true);
+  const rows = poolSources(capacity, poolId, pick);
+  const total = rows.reduce((n, row) => n + row.personDays, 0);
+  return <><h2>{pool} · 来源</h2><p class="muted num">{what}：{rows.length ? `${rows.length} 条占用，共 ${amount(total)} 人天` : '没有占用'}</p>
+    {!changes.value ? <Loading error={changes.error}/> : <Table empty="这几天没有占用。" headings={['占用', '人天', '日子', '来自哪一条写入']} rows={rows.map((row) =>
+      [row.itemId ? <a href={itemLinkV2(row.itemId)}>{row.name}</a> : row.name, amount(row.personDays), daySpan(row.days[0], row.days.at(-1)), sourceWrite(row.itemId, changes.value!.entries) || '—'])}/>}</>;
+}
+
+/** 点开一个池：变化点、容量条（人天在悬停）、人的时间条、每天还剩、意向（原班次详情每个池那一段，格子换成时间条）。容量条、每一段、每天还剩的数都能点开看来源（D-162）。 */
+function PoolDetail({ view, after, id, columns, seal, onSources }: { view: ReturnType<typeof peopleView>; after?: ReturnType<typeof peopleView>; id: string; columns: JSX.CSSProperties; seal?: string;
+  onSources: (what: string, pick?: { only?: string[]; date?: string }) => void }) {
   const detail = (after ?? view).detail(id);
   const base = view.detail(id);
   const tip = after && base.bar.remaining !== detail.bar.remaining ? `${detail.bar.tip.split(' · 空')[0]} · 空 ${amount(base.bar.remaining)} → ${amount(detail.bar.remaining)} 人天 · 含试算` : detail.bar.tip;
-  const negative = (n: number) => n < 0 ? 'bad' : n === 0 ? 'warn' : '';
+  const negative = (n: number | null) => n === null ? '' : n < 0 ? 'bad' : n === 0 ? 'warn' : '';
   const width = view.dates.length;
   return <div class="pd"><div class="pd-head"><div class="num" style={{ fontSize: '14px' }}>{detail.change}</div>
     <div><div class="muted">这段日子的人力，被谁占着</div>
-      <div class="cap" style={{ marginTop: '8px' }} data-help={tip} aria-label={tip}>{detail.bar.parts.map((part, i) => <span key={part.name} class={`c${i + 1}`} data-help={part.tip}
-        style={{ width: `${100 * part.personDays / Math.max(1, detail.bar.total)}%` }}/>)}</div>
+      <div class="cap" role="button" tabIndex={0} style={{ marginTop: '8px', cursor: 'pointer' }} data-help={tip} aria-label={`${tip}，点开看来源`}
+        onClick={() => onSources('整根容量条')} onKeyDown={(event) => { if (event.key === 'Enter') onSources('整根容量条'); }}>{detail.bar.parts.map((part, i) => <button key={part.name} type="button" class={`c${i + 1}`} data-help={part.tip} aria-label={`${part.tip}，点开看来源`}
+        style={{ width: `${100 * part.personDays / Math.max(1, detail.bar.total, detail.bar.parts.reduce((n, row) => n + row.personDays, 0))}%` }}
+        onClick={(event) => { event.stopPropagation(); onSources(part.name, { only: part.ids }); }}/>)}</div>
       <div class="legend">{detail.bar.parts.map((part, i) => <span key={part.name} data-help={part.tip}><i class={`c${i + 1}`}/>{part.name}</span>)}<span><i/>空着</span></div></div></div>
     <div class="days tlx num" style={columns}><span/>{view.dates.map((date) => <span key={date} class={`ax${date === seal ? ' seal' : ''}`}>{slash(date)}</span>)}<span/>
       {detail.lines.map((line) => <Fragment key={line.name}><span class={`lab${line.over ? ' bad' : ''}`}>{line.name}</span>
@@ -3021,7 +3096,8 @@ function PoolDetail({ view, after, id, columns, seal }: { view: ReturnType<typeo
           return [gap > 0 && <span key={`g${i}`} style={{ gridColumn: `span ${gap}` }}/>, <span key={i} class={`b${bar.cut ? ' cut' : ''}${bar.over ? ' over' : ''}`}
             style={{ gridColumn: `span ${bar.span}` }} data-help={bar.tip}>{bar.text}</span>]; }).concat(at < width ? [<span key="end" style={{ gridColumn: `span ${width - at}` }}/>] : []); })()
           : <span class="track" style={{ gridColumn: `span ${width}` }}>空着</span>}<span class="tail">{line.tail}</span></Fragment>)}
-      <span class="lab">每天还剩</span>{detail.counts.map((n, i) => <span key={i} class={`rv ${negative(n)}`}>{amount(n)}</span>)}<span/></div>
+      <span class="lab">每天还剩</span>{detail.counts.map((n, i) => n === null ? <span key={i}/> : <button key={i} type="button" class={`rv link ${negative(n)}`}
+        aria-label={`${day(view.dates[i])}还剩 ${amount(n)} 人，点开看来源`} onClick={() => onSources(`${day(view.dates[i])}还剩 ${amount(n)} 人`, { date: view.dates[i] })}>{amount(n)}</button>)}<span/></div>
     {detail.note && <p class="pnote num">{detail.note}</p>}
     {detail.intents.map((row) => <p key={row.tag} class="intent num"><span class="it">{row.tag}</span>{row.text}<a class="link" href={row.href}>去分配 →</a></p>)}</div>;
 }
@@ -3056,7 +3132,7 @@ function V2Trains({ env, id }: { env: Env; id?: string }) {
   const overview = useResource('/overview', env, true);
   const board = useResource('/board?types=需求,专项,穿刺', env, true);
   const trains: Data[] = overview.value?.trains ?? [];
-  const departing = trains.filter((train) => train.depart);
+  const departing = trains.filter((train) => train.depart && !train.problem);   // 日历没配全的班没有日子，不取详情（D-162）
   const details = useResources(overview.value ? departing.map((train) => `/trains/${encodeURIComponent(train.train)}`) : undefined, env);
   const released = details.value ? departing.filter((_, i) => details.value![i].releasedOn).map((train) => train.train as string) : undefined;
   const reports = useResources(released?.map((train) => `/trains/${encodeURIComponent(train)}/report`), env);
@@ -3066,10 +3142,14 @@ function V2Trains({ env, id }: { env: Env; id?: string }) {
   const byTrain = Object.fromEntries(departing.map((train, i) => [train.train, details.value![i]]));
   const reportOf = Object.fromEntries(released!.map((train, i) => [train, reports.value![i]]));
   const items: Data[] = board.value.items;
-  const blocks = rideBar(trains, byTrain, reportOf, items, today);
-  const selected = blocks.find((block) => block.train === id && !block.off)?.train ?? currentTrainOf(trains, today) ?? blocks.find((block) => !block.off)?.train;
+  return <>{head}<V2TrainsPage env={env} id={id} trains={trains} blocks={rideBar(trains, byTrain, reportOf, items, today)} byTrain={byTrain} reportOf={reportOf} items={items}/></>;
+}
+
+function V2TrainsPage({ env, id, trains, blocks, byTrain, reportOf, items }: { env: Env; id?: string; trains: Data[]; blocks: BarBlock[]; byTrain: Record<string, Data>; reportOf: Record<string, Data>; items: Data[] }) {
+  const hash = (code: string) => `#overview/${encodeURIComponent(code)}`;
+  const { selected, note } = useTrainPick(blocks, id, currentTrainOf(trains, env.today ?? ''), hash);
   const train = trains.find((row) => row.train === selected);
-  return <>{head}<TrainBar blocks={blocks} selected={selected} onSelect={(code) => location.replace(`#overview/${encodeURIComponent(code)}`)}/>
+  return <><TrainBar blocks={blocks} selected={selected} note={note} onSelect={(code) => location.replace(hash(code))}/>
     {train && <div key={selected} class="tfade"><V2TrainRide env={env} train={train} detail={byTrain[train.train]} report={reportOf[train.train]} items={items} trains={trains}/></div>}</>;
 }
 
@@ -3085,6 +3165,11 @@ function V2TrainRide({ env, train, detail, report, items, trains }: { env: Env; 
   const capacity = useResource(upcoming ? `/capacity?train=${encodeURIComponent(id)}` : undefined, env, true);
   const changes = useResource(stage === 'open' ? undefined : '/changes', env, true);
   const filled = useResource(stage === 'awaiting' || stage === 'departed' ? `/trains/${encodeURIComponent(id)}/report` : undefined, env, true);
+  // 以前的班（过了封版日的）的人力一行，数取那一班日子里每天的快照（D-160）。
+  const calendar = useResource(upcoming ? undefined : '/calendar', env, true);
+  const span = calendar.value ? pastWindow(trains, id, new Workdays(calendar.value.config).days, calendar.value.config.scheduleFrom) : undefined;
+  const pastCapacity = useResource(span ? `/capacity?from=${span.from}&to=${span.to}` : undefined, env, true);
+  const pastLoad = useResource(span ? `/capacity/load?from=${span.from}&to=${span.to}` : undefined, env, true);
   if ((upcoming && !capacity.value) || (stage !== 'open' && !changes.value)) return <Loading error={capacity.error || changes.error}/>;
   const workdays = upcomingWorkdays(trains);
   const view = ridePage({ train, detail, report: report ?? filled.value, items, pools: capacity.value?.pools, today, workdays,
@@ -3153,11 +3238,15 @@ function V2TrainRide({ env, train, detail, report, items, trains }: { env: Env; 
         {column.bad && <a class="bad num" href={`#people?train=${encodeURIComponent(id)}&pool=${encodeURIComponent(column.pool ?? '')}`} data-help={column.tip}>{column.note}</a>}</div>)}
         <a class="link" href={`#people?train=${encodeURIComponent(id)}`}>{card.link}</a></div></Block>}
     {(stage === 'awaiting' || stage === 'departed') && <Block title="发车报告" right={<LevelButton env={env} level={4} action={fill}>补填</LevelButton>}
-      note={stage === 'departed' ? '各类是哪几条，看上面的分组。复盘是第二批，做好以后接在这里。' : undefined}>
+      note={stage === 'departed' ? '各类是哪几条，看上面的分组。' : undefined}>
       {stage === 'awaiting' ? <div class="card pad"><p class="muted">{awaitingLine(train)}</p></div>
         : !filled.value ? <Loading error={filled.error}/> : <div class="card grid-rows rep num">{releaseReport(filled.value, changes.value?.entries).map((row) =>
           <div key={row.label} class="gr"><span class="k">{row.label}</span><div>{row.lines ? row.lines.map((text) => <div key={text}>{text}</div>) : <Parts parts={row.parts}/>}
             {row.sub && <div class="sub">{row.sub}</div>}</div></div>)}</div>}</Block>}
+    {!upcoming && <Block title="人力">{pastCapacity.value && pastLoad.value && span ? (() => {
+      const line = pastPeopleLine(peopleView(pastCapacity.value, pastLoad.value, items, '', today, train.seal, span.days), id);
+      return <div class="card pad num past-line"><span><Parts parts={line.parts}/></span>{line.link && <a class="link" href={`#people?train=${encodeURIComponent(id)}`}>{line.link}</a>}</div>;
+    })() : <Loading error={calendar.error || pastCapacity.error || pastLoad.error}/>}</Block>}
     {stage === 'departed' && <V2TrainReview env={env} train={id} codes={trains.filter((row) => row.depart && row.seal <= today).map((row) => row.train)}/>}</>;
 }
 
@@ -3523,7 +3612,7 @@ function App() {
   const liveEnv = useRef<Env>();
   const chosenTrain = useRef<string>();
   const env: Env = {
-    asOf, today: asOf || current.value?.asOf.today, stamp, flash, drawer: setDrawer, refresh, choose: () => choose(),
+    asOf, today: asOf || current.value?.asOf.today, stamp, flash, drawer: setDrawer, refresh, choose: () => choose(), rewind: (date) => setAsOf(date),
     runWrite: (roles, action) => {
       const live = liveEnv.current ?? env;
       if (!canWrite(live, roles)) return;
@@ -3558,7 +3647,7 @@ function App() {
   switch (resource) {
     case 'people': content = <><div class="busy-page-heading"><div><h1>人力</h1>{pooled && <p class="kicker">{peopleTab === 'roster' ? '谁在哪个池、能投入多少；请假借调和并行任务。' : '每个池哪天还剩几人，谁在忙什么。'}</p>}</div><PageTabs current={peopleTab} tabs={[[ 'availability', pooled ? '人力' : '忙闲', '#people/availability'], ['roster', '名单和请假', '#people/roster']]}/></div>
       {pooled ? peopleTab === 'roster' ? <V2Roster key={search} env={env} initialPool={new URLSearchParams(search).get('pool')}/>
-        : <V2Capacity env={env} train={new URLSearchParams(search).get('train') ?? undefined} pool={new URLSearchParams(search).get('pool') ?? undefined}/>
+        : <V2Capacity env={env} train={new URLSearchParams(search).get('train') ?? undefined} pool={new URLSearchParams(search).get('pool') ?? undefined} focus={new URLSearchParams(search).get('focus') ?? undefined}/>
         : peopleTab === 'roster' ? <Pool key={search} env={env} today={asOf || today} leave={new URLSearchParams(search).get('leave')} initialMonth={new URLSearchParams(search).get('month')}/>
           : <PeopleView env={env} today={asOf || today}/>}</>; break;
     case 'items': {
