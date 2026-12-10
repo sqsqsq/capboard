@@ -6,7 +6,7 @@ import type { Item, Leave, Parallel, Person, Sourced, TrainParam } from '../core
 import type { Snapshot } from '../data/replay.ts';
 import type { EntryKind } from '../data/store.ts';
 import { invalid } from '../server/errors.ts';
-import { missingRequiredLevels } from '../core/role-levels.ts';
+import { defaultRoleLevels, missingRequiredLevels } from '../core/role-levels.ts';
 import type { Level } from '../core/model.ts';
 import { lastItemId, nextQueueOrder, validateItem } from '../server/routes/items.ts';
 import { roleList } from '../server/routes/pool.ts';
@@ -119,7 +119,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
     const frequencies = new Map<string, number>();
     for (const { match } of prepared) frequencies.set(match.key, (frequencies.get(match.key) ?? 0) + 1);
     for (const { row, values, match } of prepared) {
-      const warn = (message: string) => issues.push({ sheet, row: row.line, level: '提醒', message });
+      const warn = (message: string, field?: string) => issues.push({ sheet, row: row.line, field, level: '提醒', message });
       if (frequencies.get(match.key)! > 1) {
         issues.push({ sheet, row: row.line, level: '错误', message: '同一批里有重复的行，这几行都不采用' });
         counts[sheet].skipped++;
@@ -140,11 +140,17 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             if (next.pool !== '开发' && next.pool !== '测试' && next.pool !== 'SE' && next.pool !== '不占池') invalid('所在池请填开发、测试、SE 或不占池');
             const defaultRoles = next.pool === '不占池' ? [] : [next.pool];
             const previous = roleList(current?.roles ?? defaultRoles, true);
-            const roles = roleList(values.roles ?? previous, true);
+            const supplied = values.roles as string[] | undefined;
+            if (!current && next.pool === '不占池' && !supplied?.length) invalid('不占池的人须填写工具角色', { field: 'roles' });
+            const known = supplied?.filter((role) => role === '版本经理' || Object.hasOwn(defaultRoleLevels, role));
+            if (supplied && known && supplied.length !== known.length) {
+              warn(`不认识的工具角色不采用：${supplied.filter((role) => !known.includes(role)).join('、')}`, '工具角色');
+            }
+            const roles = roleList(known?.length ? known : previous, true);
             const rolesChanged = roles.length !== previous.length || roles.some((role) => !previous.includes(role));
             if (original.state.people.size && level < 5 && rolesChanged) {
               next.roles = previous;
-              warn('改工具角色要 5 级');
+              warn('改工具角色要 5 级', '工具角色');
             } else next.roles = rolesChanged ? roles : previous;
             if (typeof next.joinDate === 'string' && typeof next.leaveDate === 'string' && next.joinDate > next.leaveDate) {
               invalid('离池日期不能早于入池日期');
@@ -226,13 +232,17 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             delete values.id;
             if (convert && current?.decision) {
               const item = legacyItem(current as unknown as Item, view.state);
+              if (values.committedTrain === '双月版本' && item.committedTrain !== '双月版本') {
+                delete values.committedTrain;
+                warn('改成“双月版本”不采用：改承诺不能选它，它只给录老工作用', '承诺班次');
+              }
               const cardFields = ['name', 'type', 'proposer', 'proposedOn', 'urgency', 'expectedRelease', 'urgencyReason', 'dependency', 'dependencyReady'];
               if (item.decision === '待接纳') cardFields.push('queueOrder');
               if (item.decision === '已接纳' && item.withTrain) cardFields.push('committedTrain');
               const card = Object.fromEntries(Object.entries(values).filter(([key]) => cardFields.includes(key)));
               const ignored = fieldChanges({ ...item }, Object.fromEntries(Object.entries(values)
                 .filter(([key]) => key !== 'note' && !cardFields.includes(key))));
-              if (Object.keys(ignored).length) warn('已转成承接的列不采用。第二版里请在需求的分配抽屉里改承接');
+              for (const key of Object.keys(ignored)) warn('已转成承接的列不采用。第二版里请在需求的分配抽屉里改承接', label(sheet, key));
               if (values.cloud === '是') warn('请给云侧的工作加一条云侧池的承接');
               const revised = { ...item, ...card };
               if (!revised.name || !revised.proposer || !['需求', '专项', '穿刺'].includes(revised.type)) invalid('请填写名称、类型和提出人');
@@ -275,7 +285,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             validateItem(item, view, id);
             if (!current) {
               const close = [...original.state.items.values()].find(({ value }) => similarName(value.name, item.name));
-              if (close) warn(`名称与“${close.value.name}”相近，请人工确认`);
+              if (close) warn(`和已有事务“${close.value.name}”相近，请确认是不是同一条`, '名称');
               lastItem++;
               if (next.status === '排队') queueOrder = Math.max(queueOrder, Number(next.queueOrder) + 1);
             }
@@ -326,7 +336,9 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
   }
   const missingLevels = missingRequiredLevels(view.capacity.people, view.state.roleLevels);
   for (const level of missingLevels) issues.push({
-    sheet: '人员', level: '错误', message: `导入以后库里没有 ${level} 级的人`,
+    sheet: '人员', field: '工具角色', level: '错误', message: level === 5
+      ? '导入以后没有 5 级的人（管理员），没人能改工具角色和等级对应表。改好前不能确认导入'
+      : '导入以后没有 4 级的人（开发经理、开发组长），没人能排序和正式导入。至少要有一个 5 级、一个 4 级的人，可以是同一个人。改好前不能确认导入',
   });
   const preview: Preview = { counts, changes, issues, drafts, missingLevels, hasPeopleSheet: !!sheets.人员 };
   if (!convert) return preview;

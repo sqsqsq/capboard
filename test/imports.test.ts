@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
+import type { Cell, DataValidation, Worksheet } from 'exceljs';
 import { readAsset } from '../src/assets.ts';
 import { exportIssues } from '../src/io/export.ts';
 import { calculateCalendar } from '../src/core/calendar.ts';
@@ -9,6 +10,7 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { readWorkbook, readXlsx } from '../src/io/read-xlsx.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
+import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
 
 const d1 = readAsset('demo');
@@ -124,14 +126,31 @@ test('E-14 / E-15 下载模板逐字节一致，导出后原样导入没有变�
   const { upload, root } = await fixture(t);
   await upload(d1, 0);
   const template = await fetch(`${root}/downloads/template`);
-  assert.deepEqual(Buffer.from(await template.arrayBuffer()), readAsset('template'));
+  const downloaded = Buffer.from(await template.arrayBuffer());
+  assert.deepEqual(downloaded, readAsset('template'));
+  const source = await readWorkbook(downloaded);
   const exportResponse = await fetch(`${root}/downloads/export`, { headers: { 'X-Capboard-User': encodeURIComponent(versionManager) } });
   assert.equal(exportResponse.status, 200);
   const out = Buffer.from(await exportResponse.arrayBuffer());
   const workbook = await readWorkbook(out);
-  assert.ok(workbook.getWorksheet('人员')?.getCell('G1').note);
-  assert.match(workbook.getWorksheet('事务')?.getCell('AC2').formula ?? '', /./);
-  assert.match(String(workbook.getWorksheet('事务')?.getCell('X2').dataValidation.formulae?.[0]), /双月版本/);
+  assert.deepEqual(workbook.getWorksheet('填写说明')?.getSheetValues(), source.getWorksheet('填写说明')?.getSheetValues());
+  const noteText = (note: Cell['note']) =>
+    typeof note === 'string' ? note : note?.texts?.map(({ text }) => text).join('');
+  const validations = (sheet: Worksheet) =>
+    (sheet.model as Worksheet['model'] & { dataValidations: Record<string, DataValidation> }).dataValidations;
+  for (const sheet of source.worksheets) {
+    const result = workbook.getWorksheet(sheet.name)!;
+    sheet.getRow(1).eachCell((cell) => assert.equal(noteText(result.getCell(cell.address).note), noteText(cell.note), `${sheet.name} ${cell.address}`));
+    const expected = validations(sheet);
+    const actual = validations(result);
+    assert.equal(Object.keys(actual).length, Object.keys(expected).length, sheet.name);
+    for (const [address, validation] of Object.entries(expected)) {
+      const saved = actual[address];
+      assert.deepEqual({ ...saved, showInputMessage: !!saved?.showInputMessage },
+        { ...validation, showInputMessage: !!validation.showInputMessage }, `${sheet.name} ${address}`);
+    }
+  }
+  assert.match(noteText(workbook.getWorksheet('人员')!.getCell('G1').note) ?? '', /导入时转成开发经理/);
   const read = await readXlsx(out);
   assert.equal(read.请假和借调?.rows.length, 0);
   assert.equal(read.并行占用?.rows.length, 0);
@@ -189,17 +208,60 @@ test('E-28 从导出文件补工号，人员编号不变，已填工号不能换
   assert.ok(other.body.issues.some((row: { message: string }) => row.message.includes('人员姓名不能重名')));
 });
 
-test('10.1 原始模板可直接上传，八张表、批注和公式保留', async (t) => {
+test('D-157 新模板可直接上传，第一版的表名、表头、列和公式保留', async (t) => {
   const { upload } = await fixture(t);
   const template = readAsset('template');
   const workbook = await readWorkbook(template);
-  assert.equal(workbook.worksheets.length, 8);
-  assert.ok(workbook.getWorksheet('人员')?.getCell('G1').note);
-  assert.ok(workbook.getWorksheet('事务')?.getCell('AC2').formula);
+  const old = await readWorkbook(d1);
+  assert.deepEqual(workbook.worksheets.map(({ name }) => name), old.worksheets.map(({ name }) => name));
+  for (const sheet of old.worksheets) {
+    const result = workbook.getWorksheet(sheet.name)!;
+    assert.deepEqual(result.getRow(1).values, sheet.getRow(1).values, sheet.name);
+    const formulas = (bookSheet: typeof sheet) => {
+      const cells: Array<[string, string]> = [];
+      bookSheet.eachRow((row) => row.eachCell(({ address, formula }) => { if (formula) cells.push([address, formula]); }));
+      return cells;
+    };
+    assert.deepEqual(formulas(result), formulas(sheet), sheet.name);
+  }
+  assert.equal(workbook.creator, 'capboard');
+  assert.equal(workbook.lastModifiedBy, 'capboard');
+  assert.match(String(workbook.getWorksheet('人员')?.getCell('C2').dataValidation.formulae?.[0]), /SE/);
   const preview = await upload(template, 0, undefined, true);
   assert.equal(preview.status, 200);
   assert.equal(preview.body.counts.班次参数.added, 12);
   assert.equal(preview.body.counts.事务.added, 0);
+});
+
+test('D-157 新模板导入 SE 人员，按所在组建池，空角色取默认且跳过未知角色', async (t) => {
+  const { upload, store } = await fixture(t);
+  const { entries, batch, supplement } = await demoData(config);
+  await store.resetDemo(entries, batch, supplement);
+  const latest = await readWorkbook(readAsset('template'));
+  for (const sheet of latest.worksheets) if (!['人员', '并行占用'].includes(sheet.name)) latest.removeWorksheet(sheet.id);
+  const people = latest.getWorksheet('人员')!;
+  people.getRow(6).values = ['SE 3', null, 'SE', 'SE 组'];
+  const first = await upload(Buffer.from(await latest.xlsx.writeBuffer()), 73, '开发组长甲');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.counts.人员.added, 1);
+  assert.ok(!first.body.issues.some(({ message }: { message: string }) => message === '改工具角色要 5 级'));
+  const [person] = await store.listEntries({ afterSeq: 73 });
+  assert.equal(person.kind, 'person.upsert');
+  assert.deepEqual([person.payload.poolId, person.payload.pct, person.payload.roles], [[null, 'P-005'], [null, 100], [null, ['SE']]]);
+
+  people.getRow(6).values = ['SE 样例乙', null, 'SE', '样例组', null, null, 'SE、SE 组长、未知角色'];
+  const parallel = latest.getWorksheet('并行占用')!;
+  parallel.getRow(5).values = ['公共事务', '不支持的类别', 'SE', new Date('2027-03-08T00:00:00Z'), new Date('2027-03-10T00:00:00Z'), 1];
+  const result = await upload(Buffer.from(await latest.xlsx.writeBuffer()), first.body.dataVersion, '开发经理乙');
+  assert.equal(result.status, 200);
+  assert.equal(result.body.counts.人员.added, 1);
+  assert.equal(result.body.counts.并行占用.skipped, 1);
+  assert.ok(result.body.issues.some((row: { field: string; message: string }) => row.field === '工具角色' && row.message.includes('未知角色')));
+  const writes = await store.listEntries({ afterSeq: first.body.dataVersion });
+  const created = writes.find(({ kind }) => kind === 'person.upsert');
+  const pool = writes.find(({ kind }) => kind === 'pool.upsert');
+  assert.ok(pool);
+  assert.deepEqual([created?.payload.poolId, created?.payload.roles], [[null, pool.target.id], [null, ['SE', 'SE 组长']]]);
 });
 
 test('10.4 问题清单是只有一张表的新工作簿', async () => {
@@ -240,7 +302,8 @@ test('E-06 / E-07 / E-11 忽略示例，重复行都跳过，相近名称照常�
   assert.equal(result.body.counts.事务.skipped, 2);
   assert.equal(result.body.dataVersion, 39);
   assert.equal(result.body.errors, 2);
-  assert.ok(result.body.issues.some((entry: { message: string }) => /名称.*相近/.test(entry.message)));
+  assert.ok(result.body.issues.some((entry: { field: string; message: string }) =>
+    entry.field === '名称' && entry.message === '和已有事务“需求 B”相近，请确认是不是同一条'));
 });
 
 test('E-18 / E-20 / E-21 并发校验、空白列不覆盖，缺少更新日期的剩余天数组不采用', async (t) => {
@@ -291,6 +354,22 @@ test('E-22 第二版导入不修改已有需求的状态、开工日期和承诺
   assert.equal(item.status, '待接纳');
   assert.equal(item.committedTrain, undefined);
   assert.ok(item.assignments.every((row: { confirmed: boolean }) => !row.confirmed));
+});
+
+test('D-157 已接纳的需求 B 改承诺为双月版本时不采用，也没有写入', async (t) => {
+  const { upload, store } = await fixture(t);
+  assert.equal((await upload(d1, 0)).body.dataVersion, 38);
+  const changed = await changeWorkbook((book) => {
+    const sheet = book.getWorksheet('事务')!;
+    const row = sheet.getRows(2, 6)!.find((row) => row.getCell('B').value === '需求 B')!;
+    row.getCell('X').value = '双月版本';
+  });
+  const result = await upload(changed, 38, versionManager);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.dataVersion, 38);
+  assert.ok(result.body.issues.some((row: { field: string; level: string; message: string }) =>
+    row.field === '承诺班次' && row.level === '提醒' && /“双月版本”不采用/.test(row.message)));
+  assert.deepEqual(await store.listEntries({ afterSeq: 38 }), []);
 });
 
 test('E-25 / E-26 第二版老需求校验和在制需求承接转换', async (t) => {

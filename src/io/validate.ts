@@ -46,7 +46,7 @@ export function normalizeRow(sheet: Sheet, row: ExcelRow): Body {
       if (typeof value !== 'string') invalid(`${name}请填写文字，用“、”分隔`, { field: key });
       out[key] = value.split('、').map((part) => part.trim()).filter(Boolean);
     } else if (key === 'train' && typeof value === 'number') {
-      invalid('认不出这一班，可能是 27.10 被 Excel 变成了数字', { field: key });
+      invalid('认不出这一班。可能是 27.10 被 Excel 变成了数字，请把这一列设成文本后重填', { field: key });
     } else {
       if (typeof value !== 'string') invalid(`${name}请填写文字`, { field: key });
       out[key] = value;

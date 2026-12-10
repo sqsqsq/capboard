@@ -78,6 +78,15 @@ async function normalizeNotes(bytes: Buffer): Promise<Buffer> {
     zip.file(file.name, updated + xml.slice(offset));
     changed = true;
   }
+  // Openpyxl writes plain note text; ExcelJS reads only rich-text runs in notes.
+  for (const file of zip.file(/^xl\/comments\d+\.xml$/)) {
+    const xml = await file.async('string');
+    const updated = xml.replace(/<text>(<t(?:\s[^>]*)?>[^<]*<\/t>)<\/text>/g, '<text><r>$1</r></text>');
+    if (updated !== xml) {
+      zip.file(file.name, updated);
+      changed = true;
+    }
+  }
   if (!changed) return bytes;
   const manifest = zip.file('[Content_Types].xml');
   if (manifest) {

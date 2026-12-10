@@ -21,9 +21,10 @@ export async function exportData(state: Snapshot, who: Person | undefined, train
     事务: [...state.items.values()].map(({ value }) => legacyItem(value, state)),
   };
   const guide = workbook.addWorksheet('第二版导出说明');
-  guide.addRow(['本文件沿用第一版输入模板。']);
+  guide.addRow(['本文件按第二版输入模板导出，表和列的位置与第一版相同。']);
   guide.addRow(['按池拆分的并行任务在旧表按开发、测试类别合计。旧表无法区分同一类别、同名、同起日而结束日或说明不同的任务，这些行请在人力页查看和修改。']);
-  guide.addRow(['逐池产能、可投入比例、挂人的并行任务、完整承接及实际、首次承诺和历史等第二版专有数据不随模板导出。']);
+  guide.addRow(['池的人数档、可投入比例、挂人的并行任务、承接的比例和意向、配合测试的时段等第二版专有数据不随模板导出。']);
+  guide.addRow(['前提条件、实际承接记录、首次承诺、实际上车班次、动用缓冲和历史等工具专有数据也不随模板导出。']);
   for (const name of Object.keys(columns) as Sheet[]) {
     const sheet = workbook.getWorksheet(name)!;
     const fields = columns[name];
@@ -41,11 +42,17 @@ export async function exportData(state: Snapshot, who: Person | undefined, train
       }
     }
   }
-  const list = [...new Set([...trainCodes, '双月版本'])].join(',');
-  if (list.length > 253) throw new Error('承诺班次的下拉列表超出 Excel 长度限制');
   const items = workbook.getWorksheet('事务')!;
-  for (let i = 2; i <= Math.max(300, records.事务.length + 1); i++) {
-    items.getCell(`X${i}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${list}"`] };
+  const trainValidation = items.getCell('X2').dataValidation;
+  const codes = [...new Set([...trainCodes, '双月版本'])];
+  const formula = `"${codes.join(',')}"`;
+  if (formula.length > 255) throw new Error('承诺班次的下拉列表超出 Excel 长度限制');
+  const matchesTemplate = formula === trainValidation.formulae?.[0];
+  const validation = matchesTemplate ? trainValidation : {
+    ...trainValidation, formulae: [formula], error: `请从下拉里选：${codes.join('、')}`,
+  };
+  for (let i = matchesTemplate ? 301 : 2; i <= Math.max(300, records.事务.length + 1); i++) {
+    items.getCell(`X${i}`).dataValidation = validation;
   }
   workbook.calcProperties.fullCalcOnLoad = true;
   return Buffer.from(await workbook.xlsx.writeBuffer());
