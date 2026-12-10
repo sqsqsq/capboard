@@ -666,3 +666,102 @@ a.row { color: inherit; text-decoration: none; }
 .card.pad > .muted:only-child { margin: 0; font-size: 13px; }
 .card.pad h3 { font-size: 13px; color: var(--ink-2); margin: 18px 0 6px; }
 .card.pad .toolbar { margin-bottom: 10px; }
+/* 班次条：班次、人力两页顶部共用（D-159，原型 style.css 的 .tbar 一组）。日历里所有班排成一整条：
+   选中的在正中间、最大、浮起来，两边按离中线的远近连续变小、变淡；缩小的块只留班次号和状态圆点。
+   大小、透明度、往中间靠都由 train-bar.tsx 在滚动时算（transform、opacity），这里只放静态的样子 */
+.tbar { position: relative; margin-top: 20px; }
+.tbar-sc { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; user-select: none;
+  padding: 16px calc(50% - 99px) 26px; outline: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+.tbar-sc::-webkit-scrollbar { display: none; }
+.tbar-sc.drag { scroll-snap-type: none; cursor: grabbing; }
+.tbar-sc:focus-visible .tb.sel { outline: 3px solid rgba(20, 40, 75, .2); outline-offset: 3px; }
+/* 块：每块套一个 198 宽的格子（不缩放，吸附到正中），块本身 200 宽、两边各探出 1px。--c 是“在中线上”的程度（深色边、阴影），--kd 是日子和状态字露多少，--kn 是班次号还在顶上的程度 */
+.tslot { flex: 0 0 198px; scroll-snap-align: center; }
+.tbar .tb { position: relative; width: 200px; height: 110px; margin: 0 -1px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  cursor: pointer; transform-origin: 50% 50%; will-change: transform, opacity;
+  box-shadow: 0 calc(var(--c, 0) * 6px) calc(var(--c, 0) * 18px) rgba(20, 40, 75, calc(var(--c, 0) * .2)); }
+.tbar .tb::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 12px; opacity: var(--c, 0); pointer-events: none; }
+.tbar .tb:hover { border-color: var(--line-2); }
+.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; line-height: 28px; transform: translateY(calc((1 - var(--kn, 1)) * 27px)); }
+.tbar .tb .n .tag { font-size: 12px; font-weight: 400; }
+.tbar .tb .d, .tbar .tb .s { font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
+.tbar .tb.off { cursor: default; }
+.tbar .tb.off:hover { border-color: var(--line); }
+.tbar .tb.off .n { color: var(--ink-3); }
+/* 人力页按日子看：条上不选任何一班 */
+.tbar.none .tb { box-shadow: none; }
+.tbar.none .tb::after { opacity: 0; }
+/* 状态圆点：红是有延期或超载，琥珀是依据不完整、待确认发车、有排满的日子，灰是没问题 */
+.tdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); }
+.tdot.bad { background: var(--bad); }
+.tdot.warn { background: #d08d16; }
+/* 两头的圆形箭头：鼠标移到条上才显出来，那一边还有能选的班才有，每次挪一班 */
+.tbar-arr { position: absolute; top: 50%; z-index: 30; width: 34px; height: 34px; min-height: 0; margin-top: -17px; padding: 0; border: 1px solid var(--line-2); border-radius: 50%; background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); font: inherit; font-size: 18px; line-height: 30px; color: var(--ink); cursor: pointer; opacity: 0; transition: opacity 150ms ease-out; }
+.tbar-arr.l { left: 6px; }
+.tbar-arr.r { right: 6px; }
+.tbar:hover .tbar-arr, .tbar-arr:focus-visible { opacity: 1; }
+.tbar .tbar-arr.no { opacity: 0; pointer-events: none; }
+/* 回到当前：当前班滑出视野才出现，在条上方右边；带来的班这页看不了时，条上方左边一行小字 */
+.tbar-back { position: absolute; right: 0; bottom: 100%; margin-bottom: 4px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 150ms ease-out; }
+.tbar-back.on { opacity: 1; pointer-events: auto; }
+.tbar-note { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; font-size: 12px; color: var(--ink-3); }
+/* 换班时下面的内容淡入；减少动态效果时直接到位 */
+.tfade { animation: tfade 150ms ease-out; }
+@keyframes tfade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tfade { animation: none; } .tbar-arr, .tbar-back { transition: none; } }
+/* 班次页（D-159，原型 v2-train.html）：日子一行、结论一行、上车一块按上车分组、人力小卡、发车报告 */
+.train-date { margin: 18px 0 0; }
+.concl { font-size: 15px; margin: 14px 0 0; }
+.grid-rows .grp { display: flex; justify-content: space-between; align-items: center; padding: 9px 20px; font-size: 13px; font-weight: 600; background: #fafaf8; border-top: 1px solid var(--line); }
+.grid-rows .grp .link { font-weight: 400; }
+.grid-rows button.grp { width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; min-height: 0; font: inherit; font-size: 13px; color: var(--ink-3); font-weight: 400; cursor: pointer; text-align: left; }
+.ride .gr { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.7fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 16px; color: inherit; text-decoration: none; }
+.ride .gr .r { text-align: right; }
+.ride .id { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
+.ride .gr .sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.ride .chk { display: flex; gap: 6px; align-items: center; justify-content: flex-end; font-size: 13px; color: var(--ink-2); margin: 0 0 8px; }
+.ride .acts { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.mk { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; border: 1px solid; vertical-align: 1px; }
+.mk.bad { color: var(--bad); border-color: #f8dcd8; background: #f8dcd8; }
+.mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 24px; align-items: start; padding: 18px 24px; }
+.mini > a.link { align-self: center; }
+.mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
+.mini .v small { font-size: 14px; font-weight: 400; margin-left: 2px; }
+.mini .v.warn { color: var(--warn); }
+.mini .v.negative { color: var(--bad); }
+.mini a.bad { display: block; font-size: 12px; margin-top: 2px; }
+.rep .gr { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; }
+.rep .k { color: var(--ink-2); }
+/* 人力页（D-159，原型 v2-people.html）：总人力一行、窗口一行、池展开 */
+.team-line { font-size: 13px; margin: 10px 0 0; }
+.window-line { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 10px; }
+.later-note { font-size: 13px; color: var(--ink-3); margin: -4px 0 10px; }
+.cnote { font-size: 12px; color: var(--ink-3); margin: 12px 0 0; }
+.pr .it { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 8px; border: 1px dashed var(--line-2); border-radius: 4px; font-size: 12px; font-weight: 400; color: var(--ink-2); vertical-align: 1px; }
+.pd { padding: 18px 20px 20px; background: #fafaf8; border-top: 1px solid var(--line); }
+.pd-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; margin-bottom: 18px; }
+.pd .tlx { row-gap: 8px; }
+.pd .tlx .b { height: 24px; line-height: 24px; border-radius: 6px; background: #dedcd6; color: var(--ink-2); font-size: 12px; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd .tlx .b.cut { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pd .tlx .b.over { background: repeating-linear-gradient(135deg, #f8dcd8 0 6px, #f3c9c3 6px 12px); color: var(--bad); }
+.pd .rv { font-size: 13px; font-weight: 600; text-align: center; align-self: center; }
+.pd .rv.bad { color: var(--bad); }
+.pd .rv.warn { color: var(--warn); }
+.pd .pnote { font-size: 12px; color: var(--ink-3); margin: 10px 0 0; }
+.pd .intent { font-size: 13px; color: var(--ink-2); margin: 12px 0 0; }
+.pd .intent .it { margin: 0 6px 0 0; }
+.pend-line { font-size: 13px; color: var(--ink-3); margin: 10px 0 0; }
+.pend-line + .pend-line { margin-top: 4px; }
+.pend-line .link { margin-left: 4px; }
+.card-links { display: flex; justify-content: space-between; margin: 10px 0 0; }
+.card-links a.bad, .pair a.bad, .queue-bad a.bad { color: var(--bad); text-decoration: none; }
+.card-links a.bad:hover, .pair a.bad:hover, .queue-bad a.bad:hover { text-decoration: underline; }
+.pd .it { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; border: 1px dashed var(--line-2); border-radius: 4px; font-size: 12px; font-weight: 400; color: var(--ink-2); vertical-align: 1px; }
+.days-menu > summary { list-style: none; cursor: pointer; font-size: 13px; }
+.days-menu .menu-content { right: 0; left: auto; }
+.days-menu .menu-content button.on { font-weight: 600; }
+.pd .tlx .lab, .pd .tlx .rv { line-height: 24px; }
+.sec .card .pd p.pnote { margin-top: 14px; }
+.sec .card .pd p.intent { margin-top: 12px; }

@@ -75,7 +75,7 @@ export function shortageSpans(rows: readonly Shortage[] = [], workdays: readonly
   return spans;
 }
 
-export interface TrainColumn { label: string; value: number | null; tone: '' | 'zero' | 'neg'; note: string; bad: boolean; tip?: string }
+export interface TrainColumn { label: string; value: number | null; tone: '' | 'zero' | 'neg'; note: string; bad: boolean; tip?: string; pool?: string }
 /** 首页当前班次卡：卡外一行、三栏的数和每栏下面那句（5.2 节）。 */
 export function trainCard(window: Data, pools: Data[], overloads: Shortage[], seal?: string) {
   const columns: TrainColumn[] = categories.map((category) => {
@@ -84,10 +84,10 @@ export function trainCard(window: Data, pools: Data[], overloads: Shortage[], se
     const span = shortageSpans(overloads.filter((row) => ids.has(row.pool ?? row.poolId ?? '')), window.days)[0];
     const note = span ? span.text : value == null ? '没有可比较的工作日' : value > 0 ? '到封版前每天都有'
       : value === 0 ? '有的日子一个都不剩' : `有的日子缺 ${people(-value)} 人`;
-    return { label: `${category}还剩`.replace('SE还', 'SE 还'), value, tone: value == null ? '' : value < 0 ? 'neg' : value === 0 ? 'zero' : '', note, bad: !!span,
+    return { label: `${category}还剩`.replace('SE还', 'SE 还'), value, tone: value == null ? '' : value < 0 ? 'neg' : value === 0 ? 'zero' : '', note, bad: !!span, pool: span?.pool,
       tip: span && `${people(value)} 是${chineseCount[ids.size] ?? ids.size}个${category}池加起来的。${span.name}自己不够，别的池的人不能顶。` };
   });
-  return { kicker: `${window.train} 班 · ${sealDay(seal)}封版 · 还有 ${window.days.length} 个工作日`, columns, link: `看 ${window.train} 每个池哪天空 →` };
+  return { kicker: `${window.train} 班 · ${sealDay(seal)}封版 · 还有 ${window.days.length} 个工作日`, columns, link: `看 ${window.train} 的人力 →` };
 }
 
 export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string }
@@ -110,7 +110,7 @@ function overloadRow(key: string, scope: Data[], load: Data, items: Data[]): Tod
     const forced = parts.filter(({ row }) => row.forced).map(({ item, row }) => `${spaced(item.name)}是${row.forcedBy}硬派的`);
     const detail = span && `${daySpan(span.from, span.to)}${span.from === span.to ? '' : '每天'}超载 ${people(span.shortage)} 人`;
     const stacked = parts.length > 1 ? `：${parts.map(({ item, row }) => `${item.name} ${row.pct}%`).join('、')} 叠在一起` : '';
-    return { key, title: `${soon[0].name}未来 10 个工作日会超载`, sub: [detail && detail + stacked, ...forced].filter(Boolean).join('，'), label: '看人力', href: '#people' };
+    return { key, title: `${soon[0].name}未来 10 个工作日会超载`, sub: [detail && detail + stacked, ...forced].filter(Boolean).join('，'), label: '看人力', href: `#people?pool=${encodeURIComponent(soon[0].id)}` };
   }
   return { key, title: `${soon.length} 个池未来 10 个工作日会超载`, sub: spans.map((span) => `${span.name} ${daySpan(span.from, span.to)}`).join('；'), label: '看人力', href: '#people' };
 }
@@ -254,11 +254,6 @@ export function statusTone(status?: string): '' | 'run' | 'warn' | 'bad' {
 }
 
 export interface GridRow { name: string; cells: { fill: number; tip: string; away?: boolean }[]; tail: string }
-export interface PoolView {
-  id: string; name: string; source: string; value: number; change: string; mini: boolean; intents: { tag: string; text: string; href: string }[];
-  bar: { tip: string; parts: { name: string; personDays: number; tip: string }[]; total: number }; rows: GridRow[]; counts: number[]; note: string;
-}
-
 const itemOf = (name: string) => name.split(' · ')[0];
 const round = (value: number) => Math.round(value * 100) / 100;
 const href = (id: string) => `#items/${encodeURIComponent(id)}`;
@@ -269,163 +264,347 @@ export function poolSource(pool: Data, members: number): string {
   return pool.source === '按人数' ? `按人数 ${(pool.tiers ?? []).map((tier: Data) => `${tier.people} 人 × ${tier.pct}%`).join('、')}` : `按成员 ${members} 人`;
 }
 
-/** 一段日子在窗口里的写法：盖满写空，从头开始写“到 3/8”，其余写“3/8～3/10”。 */
-function windowRange(dates: string[], window: string[]): string {
-  const from = dates[0]; const to = dates.at(-1)!;
-  if (to === window.at(-1)) return from === window[0] ? '' : `${slash(from)} 起`;
-  return from === window[0] ? `到 ${slash(to)}` : slashSpan(from, to);
+// ---- 班次条（D-159，说明书 5.2 节“班次条”，原型 shell.js）----
+
+/** 班次条的常数：块宽 200、格子宽 198、看上去的间距 12；隔 0、1、2、3 块及更远的缩放和不透明度。 */
+export const WHEEL = { width: 200, step: 198, gap: 12, scale: [1, 0.86, 0.74, 0.66], alpha: [1, 0.9, 0.7, 0.5] } as const;
+const lerp = (list: readonly number[], a: number) => {
+  const i = Math.floor(a);
+  return i >= list.length - 1 ? list[list.length - 1] : list[i] + (list[i + 1] - list[i]) * (a - i);
+};
+/** 离中线 a 块的那块，中心看上去离中线多远：一路把缩过的块宽和间距加过去。 */
+function reach(a: number) {
+  let x = 0; let k = 0;
+  for (; k + 1 <= a; k++) x += WHEEL.width * (lerp(WHEEL.scale, k) + lerp(WHEEL.scale, k + 1)) / 2 + WHEEL.gap;
+  const f = a - k;
+  return x + (WHEEL.width * (lerp(WHEEL.scale, k) + lerp(WHEEL.scale, k + f)) / 2 + WHEEL.gap) * f;
+}
+/** 离中线 d 块（左负右正，可带小数）的那块怎么画：缩放、不透明度（点不了的再乘 0.55）、往中间挪多少像素；
+ *  kd 是日子和状态露多少，kn 是班次号还在顶上的程度（缩到 0.86 → 0.78 之间先淡出日子和状态，再把班次号挪到正中），c 是描深色边的程度。 */
+export function wheel(d: number, off = false) {
+  const a = Math.abs(d);
+  const scale = lerp(WHEEL.scale, a);
+  const k = Math.min(1, Math.max(0, (scale - 0.78) / 0.08));
+  return { scale, alpha: lerp(WHEEL.alpha, a) * (off ? 0.55 : 1), shift: (Math.sign(d) * reach(a) - d * WHEEL.step) || 0,
+    kd: Math.max(0, 2 * k - 1), kn: Math.min(1, 2 * k), c: Math.max(0, 1 - a * 1.6) };
 }
 
-/** 班次详情（5.2 节第二版）：结论、三块、每池一段、上车。capacity 是 /capacity?train=…&level=person，train 是 /overview 的这一班。 */
-export function trainDetail(capacity: Data, train: Data, items: Data[]) {
-  const window = capacity.windows.find((row: Data) => row.train === train.train) ?? capacity.windows[0];
-  const dates: string[] = window.days;
-  const days: Data[] = capacity.days.filter((row: Data) => dates.includes(row.date));
-  const rows = items.flatMap((item) => (item.assignments ?? []).map((row: Data) => ({ item, row })));
-  const byId = new Map(rows.map((entry) => [entry.row.id, entry]));
-  const person = (id: string) => capacity.people.find((row: Data) => row.id === id);
-  const spans = shortageSpans(capacity.overloads.filter((row: Data) => dates.includes(row.date)), dates);
-  const open = (item: Data) => !ended.includes(item.status);
+export type Tone = '' | 'bad' | 'warn' | 'ok' | 'faint';
+/** 一句话里的一段：有的红、有的琥珀；term 是要挂名词解释的词。 */
+export interface Part { text: string; tone?: Tone; term?: boolean }
+export const partsText = (parts: readonly Part[]) => parts.map((part) => part.text).join('');
+export interface BarBlock { train: string; date: string; status: Part[]; off: boolean; current: boolean; tip?: string }
 
-  const view = (pool: Data): PoolView => {
-    const members = capacity.people.filter((row: Data) => row.poolId === pool.id);
-    const series = days.map((row) => row.pools[pool.id]?.remaining ?? 0);
-    const value = window.pools[pool.id]?.people ?? 0;
-    const totals = capacity.poolTotals[pool.id] ?? { capacity: 0, occupied: 0, remaining: 0 };
-    // 变化点：最后一个最紧的日子以后，每一段写一次；最后一段写“起”。
-    const last = series.findLastIndex((n) => n === value);
-    const runs: { from: string; to: string; value: number }[] = [];
-    for (let i = last + 1; i < series.length; i++) {
-      if (runs.at(-1)?.value === series[i]) runs.at(-1)!.to = dates[i];
-      else runs.push({ from: dates[i], to: dates[i], value: series[i] });
+/** 班次号旁边的状态圆点：有红字的红，有琥珀字的琥珀，其余灰，点不了的也灰。 */
+export function barDot(block: BarBlock): Tone {
+  if (block.off) return '';
+  return block.status.some((part) => part.tone === 'bad') ? 'bad' : block.status.some((part) => part.tone === 'warn') ? 'warn' : '';
+}
+
+/** 当前班：今天还没过封版的第一个发车的班。 */
+export function currentTrain(trains: Data[], today: string): string | undefined {
+  return trains.find((train) => train.depart && train.seal >= today)?.train;
+}
+
+export type Stage = 'off' | 'open' | 'sealed' | 'awaiting' | 'departed';
+/** 这一班在哪一步：不发车、没封版、封版日到发车前、待确认发车、已发车。detail 是 GET /trains/{班次}，没有时按日子推。 */
+export function trainStage(train: Data, detail: Data | undefined, today: string): Stage {
+  if (!train.depart) return 'off';
+  if (detail?.releasedOn) return 'departed';
+  if (detail?.awaitingRelease ?? train.awaitingRelease) return 'awaiting';
+  if (!detail && today > train.release) return 'departed';
+  return today >= train.seal ? 'sealed' : 'open';
+}
+
+/** 块上的日子：没发车的写封版日，已发车的写发布日，待确认发车的写计划发布日。 */
+function blockDate(train: Data, stage: Stage) {
+  return stage === 'awaiting' ? `${day(train.release)}计划发布` : stage === 'departed' ? `${day(train.release)}发布` : `${day(train.seal)}封版`;
+}
+
+type Rows = Data[];
+/** 没封版的分组：延期、依据不完整、能上（按需求编号对 /board 的 delayed、incomplete）。 */
+function openGroups(rows: Rows, byId: Map<string, Data>) {
+  const item = (row: Data) => byId.get(row.id) ?? row;
+  return { delayed: rows.filter((row) => item(row).delayed), incomplete: rows.filter((row) => !item(row).delayed && item(row).incomplete),
+    ok: rows.filter((row) => !item(row).delayed && !item(row).incomplete) };
+}
+/** 封版日到发车前的分组：还没定、已上车、本班未上车、没承诺本班（没承诺本班、又不是待上车的，不用定）。 */
+function sealedGroups(detail: Data, train: string) {
+  const rows: Rows = detail.boarding ?? [];
+  const settle = (row: Data) => row.committedTrain === train || row.ready;
+  return { undecided: rows.filter((row) => !row.missed && settle(row)), boarded: (detail.boarded ?? []) as Rows,
+    missed: rows.filter((row) => row.missed), other: rows.filter((row) => !row.missed && !settle(row)) };
+}
+/** 已发车的分组：顺延、撤出、按时、提前，最后是承诺以后的班、提前上了本班的（不算进本班的四类）。 */
+function departedGroups(detail: Data, report: Data | undefined) {
+  const four = ['deferred', 'withdrawn', 'onTime', 'early'].map((key) => (report?.[key] ?? []) as Rows);
+  const listed = new Set(four.flat().map((row) => row.id));
+  return { deferred: four[0], withdrawn: four[1], onTime: four[2], early: four[3], later: ((detail.boarded ?? []) as Rows).filter((row) => !listed.has(row.id)) };
+}
+
+/** 班次页的班次条：每块的日子和一句状态（web-shell“班次条”的“块上的状态”）。details、reports 按班次号放 GET /trains/{班次}、GET /trains/{班次}/report。 */
+export function rideBar(trains: Data[], details: Record<string, Data | undefined>, reports: Record<string, Data | undefined>, items: Data[], today: string): BarBlock[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const current = currentTrain(trains, today);
+  return trains.map((train) => {
+    const detail = details[train.train];
+    const stage = trainStage(train, detail ?? {}, today);
+    const base = { train: train.train, current: train.train === current, off: stage === 'off', date: blockDate(train, stage) };
+    if (stage === 'off') return { ...base, status: [{ text: '不发车' }], tip: `${train.train} 不发车` };
+    if (stage === 'awaiting') return { ...base, status: [{ text: '待确认发车', tone: 'warn' }], tip: '过了计划发布日，还没人填实际发布日' };
+    if (stage === 'departed') {
+      const deferred = reports[train.train]?.deferred?.length ?? 0;
+      return { ...base, status: [{ text: `上了 ${detail?.boarded?.length ?? 0} · ` }, { text: `顺延 ${deferred}`, tone: deferred ? 'bad' : '' }] };
     }
-    const verb = pool.category === 'SE' ? (row: Data) => `${row.name} 设计做完` : pool.category === '测试'
-      ? (row: Data) => `${row.name} 测完${row.item}` : (row: Data) => `${row.name} 忙完${row.item}`;
-    const freed = (from: string) => (capacity.freeSoon ?? []).filter((row: Data) => row.from === from && person(row.id)?.poolId === pool.id).map(verb).join('、');
-    const change = runs.map((run, i) => i === runs.length - 1 && run.to === dates.at(-1)
-      ? `${day(run.from)}起 ${people(run.value)} 人${freed(run.from) ? `：${freed(run.from)}` : ''}` : `${daySpan(run.from, run.to)} ${people(run.value)} 人`).join('，');
-    // 容量条：按事务合并，最多三段加“其他”。
-    const parts = new Map<string, { name: string; personDays: number; phases: Map<string, number> }>();
-    for (const row of days) for (const source of row.sources?.[pool.id] ?? []) {
-      const key = source.itemId ?? source.name;
-      const part = parts.get(key) ?? { name: itemOf(source.name), personDays: 0, phases: new Map() };
-      const phase = source.name.split(' · ')[1] ?? '';
-      part.personDays += source.amount / 100;
-      part.phases.set(phase, (part.phases.get(phase) ?? 0) + source.amount / 100);
-      parts.set(key, part);
+    if (stage === 'sealed') {
+      const groups = sealedGroups(detail ?? {}, train.train);
+      return { ...base, status: [{ text: `已上车 ${groups.boarded.length} · ` }, { text: `没定 ${groups.undecided.length}`, tone: groups.undecided.length ? 'warn' : '' }] };
     }
-    const sorted = [...parts.values()].filter((part) => part.personDays > 0).sort((a, b) => b.personDays - a.personDays);
-    const shown = sorted.length <= 4 ? sorted : [...sorted.slice(0, 3), { name: '其他', personDays: sorted.slice(3).reduce((sum, part) => sum + part.personDays, 0), phases: new Map() }];
-    const bar = { total: totals.capacity, tip: `已占 ${people(totals.occupied)} / 共 ${people(totals.capacity)} · 空 ${people(totals.remaining)} 人天`,
-      parts: shown.map((part) => ({ name: part.name, personDays: round(part.personDays),
-        tip: `${part.name}：${people(part.personDays)} 人天${part.phases.size > 1 ? `（${[...part.phases].map(([phase, n]) => `${phase} ${people(n)}`).join('，')}）` : ''}` })) };
-    // 格子：按成员一人一行；池里没分到人的占用（含按人数的池）一条一行。
-    const grid: GridRow[] = [];
-    if (pool.source !== '按人数') for (const member of members) {
-      const seen = new Map<string, { name: string; dates: string[] }>();
-      const cells = days.map((row) => {
-        const line = row.persons?.[member.id];
-        const occ = (line?.occ ?? []).filter((entry: Data) => entry.poolId === pool.id);
-        for (const entry of occ) {
-          const name = row.sources?.[pool.id]?.find((source: Data) => source.id === entry.src)?.name ?? entry.src;
-          seen.set(entry.src, { name, dates: [...seen.get(entry.src)?.dates ?? [], row.date] });
-        }
-        const fill = occ.reduce((sum: number, entry: Data) => sum + entry.pct, 0);
-        const tip = occ.map((entry: Data) => `${itemOf(seen.get(entry.src)!.name)} ${entry.pct}%`).join('、');
-        return { fill: Math.min(100, fill), tip: line?.unavailable ? '不在' : tip || '空着', away: !!line?.unavailable };
-      });
-      const byItem = new Map<string, { phase: string; dates: string[] }[]>();
-      for (const { name, dates: on } of seen.values()) byItem.set(itemOf(name), [...byItem.get(itemOf(name)) ?? [], { phase: name.split(' · ')[1] ?? '', dates: on }]);
-      const tail = [...byItem].map(([item, phases]) => phases.length > 1
-        ? `${item} ${phases.map(({ phase, dates: on }) => `${phase}${/^到/.test(windowRange(on, dates)) ? '' : ' '}${windowRange(on, dates)}`.trim()).join('，')}`
-        : `${item}${phases[0].phase && phases[0].phase !== pool.category ? ` ${phases[0].phase}` : ''}${windowRange(phases[0].dates, dates) ? `，${windowRange(phases[0].dates, dates)}` : ''}`);
-      if ((member.pct ?? 100) < 100) tail.push(`只投入 ${member.pct}%`);
-      grid.push({ name: member.name, cells, tail: tail.join('；') });
+    const rows: Rows = detail?.boarding ?? [];
+    const groups = openGroups(rows, byId);
+    const status: Part[] = !rows.length ? [{ text: '没有需求' }]
+      : groups.delayed.length ? [{ text: `${rows.length} 条 · ` }, { text: `延期 ${groups.delayed.length}`, tone: 'bad' }]
+      : groups.incomplete.length ? [{ text: `${rows.length} 条 · ` }, { text: `${groups.incomplete.length} 条依据不完整`, tone: 'warn' }]
+      : [{ text: `${rows.length} 条 · 都能上` }];
+    return { ...base, status };
+  });
+}
+
+/** 人力页的班次条：GET /capacity 的 windows 里每一班、每个池的 people 和 shortageDays；几个池超载的，extra 里放这一班的 GET /capacity?train= 数超载的日子。 */
+export function peopleBar(trains: Data[], capacity: Data, extra: Record<string, Data | undefined>, today: string): BarBlock[] {
+  const current = currentTrain(trains, today);
+  const pending = new Set(capacity.pools.filter((pool: Data) => pool.pending).map((pool: Data) => pool.id));
+  return trains.map((train) => {
+    const stage = trainStage(train, undefined, today);
+    const base = { train: train.train, current: train.train === current, date: blockDate(train, stage) };
+    if (stage === 'off') return { ...base, off: true, status: [{ text: '不发车' }], tip: `${train.train} 不发车` };
+    const window = capacity.windows.find((row: Data) => row.train === train.train);
+    if (!window) return { ...base, off: true, status: [{ text: '看不了人力' }], tip: '以前的班没有按池的占用' };
+    const pools = Object.entries(window.pools as Record<string, Data>).filter(([id]) => !pending.has(id)).map(([, pool]) => pool);
+    const over = pools.filter((pool) => pool.shortageDays > 0);
+    if (over.length) {
+      const days = over.length === 1 ? over[0].shortageDays
+        : new Set((extra[train.train]?.overloads ?? []).filter((row: Data) => !row.person).map((row: Data) => row.date)).size;
+      return { ...base, off: false, status: [{ text: `超载 ${days} 天`, tone: 'bad' }] };
     }
-    const loose = new Map<string, Data>();
-    for (const row of days) for (const source of row.sources?.[pool.id] ?? []) if ((source.unassigned ?? 0) > 0) loose.set(source.id, source);
-    const forced: string[] = [];
-    for (const [id, source] of loose) {
-      const on = days.filter((row) => row.sources?.[pool.id]?.some((entry: Data) => entry.id === id && entry.unassigned > 0)).map((row) => row.date);
-      const assignment = byId.get(id)?.row;
-      const share = assignment ? (assignment.people ?? 1) > 1 ? `${assignment.people} 人 × ${assignment.pct}%` : `${assignment.pct}%` : '';
-      const range = windowRange(on, dates);
-      if (assignment?.forced) forced.push(`${spaced(itemOf(source.name))}是${assignment.forcedBy}硬派的${assignment.forceReason ? `，原因“${assignment.forceReason}”` : ''}`);
-      grid.push({ name: itemOf(source.name), tail: [share, range].filter(Boolean).join('，') + (assignment?.forced ? ' · 硬派' : ''),
-        cells: days.map((row) => {
-          const amount = row.sources?.[pool.id]?.find((entry: Data) => entry.id === id)?.unassigned ?? 0;
-          return { fill: Math.min(100, amount), tip: amount ? `${itemOf(source.name)} ${amount}%` : '空着' };
-        }) });
-    }
-    const note = pool.source === '按人数' ? `按人数的池不分到人：一条承接一行，格子按比例填。${forced.map((text) => text + '。').join('')}` : forced.map((text) => text + '。').join('');
-    const intents = rows.filter(({ item, row }) => item.decision === '已接纳' && open(item) && !row.confirmed && row.poolId === pool.id)
-      .map(({ item, row }) => ({ tag: `${item.name} 意向`, href: href(item.id),
-        text: `${[row.people && `${row.people} 人`, row.personDays && `${people(row.personDays)} 人天`].filter(Boolean).join('、')}${row.people || row.personDays ? '，' : ''}${row.ownerName ?? person(pool.leader)?.name ?? '组长'}还没分配，不占人。` }));
-    return { id: pool.id, name: pool.name, source: poolSource(pool, members.length), value, change, mini: totals.occupied === 0 && !loose.size,
-      intents, bar, rows: grid, counts: series, note };
+    if (pools.some((pool) => pool.people === 0)) return { ...base, off: false, status: [{ text: '有排满的日子', tone: 'warn' }] };
+    return { ...base, off: false, status: [{ text: '人手够' }] };
+  });
+}
+
+/** 人力页的班次条上，有几个池超载、要再取一次 GET /capacity?train= 的班。 */
+export function overloadedTrains(capacity: Data): string[] {
+  const pending = new Set(capacity.pools.filter((pool: Data) => pool.pending).map((pool: Data) => pool.id));
+  return capacity.windows.filter((row: Data) => Object.entries(row.pools as Record<string, Data>)
+    .filter(([id, pool]) => !pending.has(id) && pool.shortageDays > 0).length > 1).map((row: Data) => row.train);
+}
+
+// ---- 班次页（D-159，说明书 5.2 节“班次页”“上车一块”“发车报告”）----
+
+export interface RideCell { text: string; tone?: Tone; sub?: string; subTone?: Tone }
+export interface RideRow { id: string; name: string; proposer: string; status: string; dot: string; over?: string; now: string; done: RideCell; board: RideCell; decide?: boolean }
+export interface RideGroup { title: string; rows: RideRow[]; folded: boolean; more: number }
+
+/** 下一行谁在做什么、做到哪天：开发 5 开发到 3/5，测试 2 3/8～3/10；没排的写“开发、测试还没排”，没有测试的写“不测试”。 */
+export function whoLine(item: Data, pools: Data[] = []): string {
+  const rows: Data[] = (item.assignments ?? []).filter((row: Data) => row.phase !== '配合测试');
+  const parts = rows.filter((row) => row.confirmed && row.forecast?.from && !row.forecast.finished).map((row) => {
+    const byCount = pools.find((pool) => pool.id === row.poolId)?.source === '按人数';
+    const who = byCount ? `${row.poolName} ${(row.people ?? 1) > 1 ? `${row.people} 人 × ` : ''}${row.pct}%` : compactNames(row.names?.length ? row.names : [row.ownerName ?? row.poolName]);
+    const phase = byCount ? '' : row.phase;
+    const begun = !!row.actualStart;
+    return begun ? `${who} ${phase}到 ${slash(row.forecast.to)}` : `${who}${!phase || who.startsWith(phase) ? '' : ` ${phase}`} ${slashSpan(row.forecast.from, row.forecast.to)}`;
+  });
+  const idle = [...new Set(rows.filter((row) => !row.confirmed).map((row) => row.phase as string))];
+  if (idle.length) parts.push(`${idle.join('、')}还没排`);
+  if (!rows.some((row) => row.phase === '测试')) parts.push('不测试');
+  return parts.join('，');
+}
+
+/** 测试做完的日子和报告编号：测试 2 测完 · 报告 YS-B1；不测试的写“不测试”。 */
+function testLine(assignments: Data[] = []): string {
+  const tests = assignments.filter((row) => row.phase === '测试');
+  if (!tests.length) return '不测试';
+  return tests.map((row) => {
+    const who = compactNames(row.names?.length ? row.names : [row.ownerName ?? row.poolName ?? '测试']);
+    if (row.reportNo) return `${who} 测完 · 报告 ${row.reportNo}`;
+    if (row.forecast?.finished || row.actualFinish) return `${who} 测完`;
+    return row.forecast?.from ? `${who} ${slashSpan(row.forecast.from, row.forecast.to)}` : `${who} 还没排`;
+  }).join('，');
+}
+
+/** 各侧截止和封版日：端侧 · 3 月 15 日封版；端侧 3 月 15 日、云侧 3 月 9 日封版。 */
+function sideLine(assignments: Data[] = [], train: Data): string {
+  const sides = new Map<string, string>();
+  for (const row of assignments) if (row.side) sides.set(row.side, row.side === '云侧' ? train.cloudSeal : train.seal);
+  const list = [...sides];
+  if (!list.length) return '';
+  return list.length === 1 ? `${list[0][0]} · ${day(list[0][1])}封版` : `${list.map(([side, date]) => `${side} ${day(date)}`).join('、')}封版`;
+}
+
+const quiet = ['能上', '已上车', '按时'];
+/** 没问题的组（能上、已上车、按时）一班超过 10 条默认收起；一组超过 10 条只露前 10 条；空组不列。 */
+export function foldGroups(groups: { title: string; rows: RideRow[] }[]): RideGroup[] {
+  const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  return groups.filter((group) => group.rows.length).map((group) => ({ ...group, folded: quiet.includes(group.title) && total > 10, more: Math.max(0, group.rows.length - 10) }));
+}
+
+const count = (parts: [string, number, Tone?][]) => parts.filter(([, n]) => n > 0).flatMap(([label, n, tone], i) =>
+  [...i > 0 ? [{ text: ' · ' }] : [], { text: `${label} ${n}`, tone: tone ?? '' }] as Part[]);
+/** 没封版的结论：上车 N 条：能上 N · 延期 N · 依据不完整 N（为 0 的类不写）。首页当前班次卡左边的链接是同一句。 */
+export function rideSummary(detail: Data | undefined, items: Data[]): Part[] {
+  const rows: Rows = detail?.boarding ?? [];
+  if (!rows.length) return [{ text: '没有需求。' }];
+  const groups = openGroups(rows, new Map(items.map((item) => [item.id, item])));
+  return [{ text: `上车 ${rows.length} 条：` }, ...count([['能上', groups.ok.length], ['延期', groups.delayed.length, 'bad'], ['依据不完整', groups.incomplete.length, 'warn']])];
+}
+
+/** 班次页选中的那一班：日子一行、结论一行、上车一块的标题、分组、每行四列、块下一行小字。
+ *  train 是 /overview 的这一班，detail 是 GET /trains/{班次}，report 是 GET /trains/{班次}/report，items 是 /board 的需求，
+ *  workdays 是从今天起的工作日，changes 是 GET /changes 的写入记录（取谁哪天记的上车），check 是封版检查的状态。 */
+export function ridePage({ train, detail, report, items, pools = [], today, workdays = [], changes = [], overloads = [], check = false }: {
+  train: Data; detail: Data; report?: Data; items: Data[]; pools?: Data[]; today: string; workdays?: string[]; changes?: Data[]; overloads?: Shortage[]; check?: boolean;
+}) {
+  const id: string = train.train;
+  const stage = trainStage(train, detail, today);
+  // 封版前也能做封版检查：检查时按封版以后的分组和写法列（还没定、已上车、本班未上车、没承诺本班）。
+  const mode = check && stage === 'open' ? 'sealed' : stage;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const after = (from: string, to: string) => workdays.filter((date) => date > from && date <= to).length;
+  const date: Part[] = [{ text: sealDay(train.seal) }, { text: '封版', term: true }];
+  if (stage === 'awaiting') date.push({ text: ` · ${day(train.release)}计划发布 · ` }, { text: '待确认发车', tone: 'warn' });
+  else date.push({ text: ` · ${day(stage === 'departed' ? detail.releasedOn : train.release)}发布 · ${stage === 'departed' ? '已发车'
+    : stage === 'sealed' ? today === train.seal ? '今天封版' : '已封版' : `还有 ${workdays.filter((date) => date >= today && date <= train.seal).length} 个工作日`}` });
+
+  const row = (entry: Data, board: RideCell, now?: string, done?: RideCell): RideRow => {
+    const item = byId.get(entry.id) ?? {};
+    const status = String(item.status ?? entry.status ?? entry.stage ?? '');
+    const incomplete = item.incomplete && !item.delayed;
+    const finish: RideCell = incomplete ? { text: '算不出', sub: `还有 ${Math.max(0, (item.assigned?.[1] ?? 0) - (item.assigned?.[0] ?? 0))} 组没排定`, subTone: 'warn' }
+      : !item.finish ? { text: '—' } : mode === 'open'
+        ? item.finish <= train.seal ? { text: day(item.finish), sub: `离封版 ${after(item.finish, train.seal)} 个工作日` }
+          : { text: day(item.finish), sub: `过封版 ${after(train.seal, item.finish)} 个工作日`, subTone: 'bad' }
+        : { text: day(item.finish), sub: testLine(entry.assignments ?? item.assignments) };
+    return { id: entry.id, name: entry.name ?? item.name, proposer: item.proposer ? `${item.proposer}提` : '', status, dot: statusTone(status),
+      over: stage !== 'departed' && item.overloaded ? overloadTip(item, overloads, workdays) || '超载' : undefined,
+      now: now ?? (mode === 'open' ? whoLine(item, pools) : sideLine(entry.assignments ?? item.assignments, train)), done: done ?? finish, board };
   };
 
-  const blocks = categories.map((category) => {
-    const pools: Data[] = capacity.pools.filter((pool: Data) => pool.category === category);
-    const real = pools.filter((pool) => !pool.pending);
-    const tight = (pool: Data) => spans.some((span) => span.pool === pool.id) || (window.pools[pool.id]?.people ?? 0) <= 0;
-    const views = [...real.filter(tight), ...real.filter((pool) => !tight(pool))].map(view);
-    const waiting = rows.filter(({ item, row }) => open(item) && pools.some((pool) => pool.pending && pool.id === row.poolId));
-    const named = [...new Map(waiting.map(({ item }) => [item.id, item])).values()]
-      .map((item) => `${item.name}的${waiting.filter((entry) => entry.item === item).map(({ row }) => row.phase).join('、')}`);
-    return { category, head: `${real.length} 个池 · 还剩 ${people(window.categories[category]?.people)} 人`, pools: views,
-      pending: waiting.length ? `${category}（待确认池）有 ${waiting.length} 条意向等认领：${named.join('；')}` : '' };
-  });
-
-  const bad = spans[0] ? `${daySpan(spans[0].from, spans[0].to)}${spans[0].from === spans[0].to ? '' : '每天'}超载 ${people(spans[0].shortage)} 人` : '';
-  const tightest = spans[0] ? `最紧的是${spans[0].name}：${bad}。` : (() => {
-    const pool = capacity.pools.filter((row: Data) => !row.pending).sort((a: Data, b: Data) => (window.pools[a.id]?.people ?? 0) - (window.pools[b.id]?.people ?? 0))[0];
-    return pool ? `最紧的是${pool.name}：还剩 ${people(window.pools[pool.id]?.people)} 人。` : '';
-  })();
-  const conclusion = `还剩 ${categories.map((category) => `${category} ${people(window.categories[category]?.people)} 人`).join('、')}。${tightest}`;
-
-  const previous = capacity.trains.filter((row: Data) => row.train < train.train && row.depart !== false).at(-1);
-  const skipped: string[] = previous?.fullTestDays?.filter((date: string) => dates.includes(date)) ?? [];
-  const fullTest = [train.fullTestDays?.length ? `封版以后 ${daySpan(train.fullTestDays[0], train.fullTestDays.at(-1))}是 ${train.train} 的全量测试，测试全员在测。` : '',
-    skipped.length ? `${daySpan(skipped[0], skipped.at(-1))}是 ${previous.train} 的全量测试，还剩几人不算这 ${skipped.length} 天。` : ''].filter(Boolean).join('');
-
-  const expected: Data[] = [...train.expectedBoarding ?? []].sort((a, b) => Number(!!a.incomplete) - Number(!!b.incomplete))
-    .map((row) => ({ ...items.find((item) => item.id === row.id), ...row }));
-  const latest = expected.filter((row) => !row.incomplete && row.finish).map((row) => row.finish as string).sort().at(-1);
-  const boarding = { names: expected.map((row) => ({ id: row.id, name: row.name, warn: !!row.incomplete })),
-    delayed: train.riskCount ?? 0,
-    sub: [latest && `最晚 ${day(latest)}做完，离封版还有 ${dates.filter((date) => date > latest).length} 个工作日`,
-      ...expected.filter((row) => row.incomplete).map((row) => `${spaced(row.name)}还有组没排定${row.committedTrain ? `，承诺的是 ${row.committedTrain}` : ''}`)].filter(Boolean).join(' · ') };
-  return { conclusion, bad, blocks, fullTest, boarding, dates };
+  let groups: { title: string; rows: RideRow[] }[];
+  let conclusion: Part[];
+  let rowsCount: number;
+  if (mode === 'open') {
+    const rows: Rows = detail.boarding ?? [];
+    const split = openGroups(rows, byId);
+    rowsCount = rows.length;
+    conclusion = rideSummary(detail, items);
+    groups = [
+      { title: '延期', rows: split.delayed.map((entry) => { const item = byId.get(entry.id) ?? entry;
+        return row(entry, { text: '预计延期', tone: 'bad', sub: `承诺 ${item.committedTrain} · 预计 ${item.train ?? '排不上'}` }); }) },
+      { title: '依据不完整', rows: split.incomplete.map((entry) => { const item = byId.get(entry.id) ?? entry;
+        return row(entry, { text: item.train && item.train !== id ? `预计至少 ${item.train}` : '预计至少本班', tone: 'warn', sub: `承诺 ${item.committedTrain} · 依据不完整` }); }) },
+      { title: '能上', rows: split.ok.map((entry) => { const committed = (byId.get(entry.id) ?? entry).committedTrain;
+        return row(entry, { text: '✓ 能上', tone: 'ok', sub: committed === id ? '和承诺一致' : committed ? `承诺 ${committed}` : '' }); }) }];
+  } else if (mode === 'departed') {
+    const split = departedGroups(detail, report);
+    const released = `${day(detail.releasedOn)}发布`;
+    rowsCount = Object.values(split).reduce((sum, rows) => sum + rows.length, 0);
+    groups = [
+      { title: '顺延', rows: split.deferred.map((entry) => { const next = byId.get(entry.id)?.train;
+        return row(entry, { text: '本班未上车', tone: 'bad', sub: `承诺 ${id} · 承诺未兑现` }, next ? `下一候选 ${next}` : ''); }) },
+      { title: '撤出', rows: split.withdrawn.map((entry) => row(entry, { text: '撤出', tone: 'faint', sub: entry.reason ? `“${entry.reason}”` : '' }, '')) },
+      { title: '按时', rows: split.onTime.map((entry) => row(entry, { text: '✓ 按时', tone: 'ok', sub: `承诺 ${id}` }, released)) },
+      { title: '提前', rows: split.early.map((entry) => row(entry, { text: '✓ 提前', tone: 'ok', sub: `上了 ${entry.boardedTrain} · 承诺 ${id}` }, entry.boardedTrain ? `${entry.boardedTrain} 上车` : '')) },
+      { title: '承诺以后的班', rows: split.later.map((entry) => row(entry, { text: `提前上车 · 承诺 ${byId.get(entry.id)?.committedTrain ?? '以后的班'}`, tone: 'ok' }, released)) }];
+    const tail: Part[] = [];
+    const ride = [['按时', split.onTime.length], ['提前', split.early.length]].filter(([, n]) => n).map(([label, n]) => `${label} ${n}`).join('、');
+    const segments: Part[][] = [...ride ? [[{ text: ride }]] : [], ...split.deferred.length ? [[{ text: `顺延 ${split.deferred.length}（承诺未兑现）`, tone: 'bad' as Tone }]] : [],
+      ...split.withdrawn.length ? [[{ text: `撤出 ${split.withdrawn.length}` }]] : []];
+    segments.forEach((segment, i) => tail.push(...i ? [{ text: '；' }] : [], ...segment));
+    conclusion = [{ text: `${day(detail.releasedOn)}发车：上了 ${detail.boarded?.length ?? 0} 条${segments.length ? '，' : ''}` }, ...tail, { text: '。' },
+      ...split.later.length ? [{ text: `另有 ${split.later.length} 条承诺以后的班，提前上了本班。` }] : []];
+  } else {
+    const split = sealedGroups(detail, id);
+    rowsCount = split.undecided.length + split.boarded.length + split.missed.length + split.other.length;
+    const recorded = (itemId: string) => {
+      const entry = [...changes].reverse().find((row) => row.kind === 'train.boarding' && row.target?.id === itemId && row.payload?.train === id && row.payload?.boardedTrain);
+      return entry ? `${entry.byName ?? ''} ${day(entry.at.slice(0, 10))} ${entry.at.slice(11, 16)} 记` : '';
+    };
+    groups = [
+      { title: '还没定', rows: split.undecided.map((entry) => ({ ...row(entry, { text: entry.ready ? '待上车' : '还没做完', tone: entry.ready ? '' : 'faint' }), decide: true })) },
+      { title: '已上车', rows: split.boarded.map((entry) => row(entry, { text: '✓ 已上车', tone: 'ok', sub: recorded(entry.id) })) },
+      { title: '本班未上车', rows: split.missed.map((entry) => row(entry, { text: `本班未上车 · 下一班 ${entry.missed.nextTrain}`, tone: 'bad', sub: entry.missed.reason ? `“${entry.missed.reason}”` : '' })) },
+      { title: '没承诺本班', rows: split.other.map((entry) => row(entry, { text: '没承诺本班，不用定', tone: 'faint', sub: entry.committedTrain ? `承诺 ${entry.committedTrain}` : '' })) }];
+    conclusion = stage === 'open' ? rideSummary(detail, items) : [{ text: `已记上车 ${split.boarded.length} 条，${split.missed.length ? `本班未上车 ${split.missed.length} 条，` : ''}${split.undecided.length ? `还有 ${split.undecided.length} 条没定。` : '都定了。'}` }];
+  }
+  if (!rowsCount) conclusion = [{ text: '没有需求。' }];
+  const undecided = mode === 'sealed' || mode === 'awaiting' ? sealedGroups(detail, id).undecided.length : 0;
+  return { stage, date, conclusion, groups: foldGroups(groups), count: rowsCount,
+    title: check ? `封版检查 · 还有 ${undecided} 条没定` : `上车 · ${rowsCount} 条`,
+    empty: '没有。承诺或预计这一班的需求，会出现在这里。',
+    note: check ? `上车要先勾“已按各侧截止合入主干”。没承诺本班、又不是待上车的只列出来，不用定；它提前做完了，照样能点“上车”。记完以后，这一块就是 ${id} 的上车清单。`
+      : stage === 'departed' ? '列承诺过本班或上了本班的需求，按上车分组，有问题的组在前。'
+      : '列承诺本班或预计本班的随火车需求，按上车分组，有问题的组在前。点一行看需求详情。' };
 }
 
-/** 班次页（5.2 节第二版）：接下来四个发车的班次，不发车的灰显夹在中间；每类还剩几人和瓶颈池。 */
-export function trainRows(trains: Data[], pools: Data[], today: string) {
-  let count = 0;
-  const shown = trains.filter((train) => {
-    if (train.seal < today || count >= 4) return false;
-    if (train.depart) count++;
-    return true;
-  });
-  const current = shown.find((train) => train.depart)?.train;
-  const keys = { SE: 'se', 开发: 'dev', 测试: 'test' } as const;
-  const rows = shown.map((train) => {
-    const columns = categories.map((category) => {
-      const value: number | undefined = train.capacity?.[keys[category]]?.people;
-      const after: number | undefined = train.hypothetical?.[keys[category]]?.people;
-      const ids = new Set(pools.filter((pool) => pool.category === category && !pool.pending).map((pool) => pool.id));
-      const span = shortageSpans((train.bottlenecks ?? []).filter((row: Data) => ids.has(row.poolId)), train.workdays ?? [])[0];
-      return { value, after: after !== undefined && after !== value ? after : undefined, bottleneck: span?.text ?? '',
-        tip: span ? `${people(value)} 是各${category}池加起来的；${span.name}自己不够，别的池的人不能顶` : '' };
-    });
-    const boarding: Data[] = [...train.expectedBoarding ?? []].sort((a, b) => Number(!!a.incomplete) - Number(!!b.incomplete));
-    return { train: train.train, depart: !!train.depart, current: train.train === current,
-      sub: `${day(train.seal)}封版${train.train === current && train.workdays ? ` · 还有 ${train.workdays.length} 个工作日` : !train.depart ? ` · ${day(train.release)}发布` : ''}`,
-      tip: `${day(train.release)}发布`, columns, boarding: boarding.map((row) => ({ id: row.id, name: row.name, incomplete: !!row.incomplete })), delayed: train.riskCount ?? 0 };
-  });
-  const empty = rows.find((row) => row.depart && !row.current && !row.boarding.length)?.train;
-  return { rows, note: `测试人数不算前一班全量测试的日子。${empty ? `${empty} 起还没有需求排进去，人数只是上限。` : ''}` };
+/** 发车报告一块：四类、顺延的原因、提出到上线、同时进行、实际发布日（谁哪天填的）、补填的三项。changes 是 GET /changes 的写入记录。 */
+export function releaseReport(report: Data, changes: Data[] = []) {
+  const n = (key: string) => report[key]?.length ?? 0;
+  const lead: Data[] = report.leadTimes ?? [];
+  const longest = [...lead].sort((a, b) => b.workdays - a.workdays)[0];
+  const average = lead.length ? lead.reduce((sum, row) => sum + row.workdays, 0) / lead.length : 0;
+  const fill = [...changes].reverse().find((entry) => entry.kind === 'report.fill' && entry.target?.id === report.train);
+  const value = report.fill ?? {};
+  const missing: Part = { text: '没填', tone: 'faint' };
+  const rows: { label: string; parts: Part[]; lines?: string[]; sub?: string }[] = [
+    { label: '四类', parts: [{ text: `按时 ${n('onTime')} · 提前 ${n('early')} · ` }, { text: `顺延 ${n('deferred')}`, tone: n('deferred') ? 'bad' : '' }, { text: ` · 撤出 ${n('withdrawn')}` }] },
+    ...n('deferred') ? [{ label: '顺延的原因', parts: [], lines: report.deferred.map((row: Data) => `${row.name}：“${row.reason ?? '没写原因'}”`) }] : [],
+    { label: '提出到上线', parts: [lead.length ? { text: `平均 ${people(Math.round(average * 10) / 10)} 个工作日 · 最长 ${longest.workdays} 个工作日（${longest.name}）` } : { text: '还没有上线的需求', tone: 'faint' }] },
+    { label: '同时进行', parts: [{ text: `最多 ${report.maximumConcurrent ?? 0} 条需求` }] },
+    { label: '实际发布日', parts: [report.releasedOn ? { text: day(report.releasedOn) } : missing], sub: fill ? `${fill.byName ?? ''} ${day(fill.at.slice(0, 10))}填` : '' },
+    { label: '补填的', parts: [{ text: '是否按时发车：' }, value.onTime == null ? missing : { text: value.onTime ? '是' : '否' },
+      { text: ' · 全量测试实际人天：' }, value.fullTestPersonDays == null ? missing : { text: people(value.fullTestPersonDays) },
+      { text: ' · 发布后缺陷：' }, value.defects == null ? missing : { text: String(value.defects) }] }];
+  return rows;
 }
+
+/** 待确认发车的班，发车报告一块只写这一行。 */
+export const awaitingLine = (train: Data) => `过了计划发布日 ${day(train.release)}，还没人填实际发布日。4 级的人点“补填”填上以后，这一班记了上车的需求一起进“已发布”。`;
+
+/** 本班的全量测试：封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。 */
+export const fullTestLine = (train: Data) => train.fullTestDays?.length
+  ? `封版以后 ${daySpan(train.fullTestDays[0], train.fullTestDays.at(-1))}是 ${train.train} 的全量测试，测试全员在测。` : '';
+
+/** 从今天起的工作日：/overview 每个发车班次的 workdays 接起来。 */
+export function upcomingWorkdays(trains: Data[]): string[] {
+  return [...new Set(trains.flatMap((train) => train.workdays ?? []) as string[])].sort();
+}
+
+// ---- 人力页顶部（D-159，说明书 5.17 节）----
+
+/** 总人力一行：全团队每天满额 SE 2.5、开发 13.5、测试 5 人 · 6 个池 · 名单上 22 人。list 是 GET /people。 */
+export function teamLine(list: Data[], pools: Data[]) {
+  const real = pools.filter((pool) => !pool.pending);
+  const full = (category: string) => round(real.filter((pool) => pool.category === category).reduce((sum, pool) => sum + (pool.source === '按人数'
+    ? (pool.tiers ?? []).reduce((n: number, tier: Data) => n + tier.people * tier.pct / 100, 0)
+    : list.filter((person) => person.poolId === pool.id).reduce((n, person) => n + (person.pct ?? 100) / 100, 0)), 0));
+  const members = list.filter((person) => real.some((pool) => pool.id === person.poolId)).length;
+  return { full: `全团队每天满额 ${categories.map((category) => `${category} ${people(full(category))}`).join('、')} 人`,
+    rest: ` · ${real.length} 个池 · 名单上 ${members} 人` };
+}
+
+/** 窗口一行：3 月 4～15 日（从今天算到封版）；3 月 16 日～4 月 13 日（27.03 封版第二天到 27.04 封版）。windows 是 GET /capacity 的 windows。 */
+export function windowLine(windows: Data[], train: string): string {
+  const index = windows.findIndex((row) => row.train === train);
+  const window = windows[index];
+  if (!window) return '';
+  const span = daySpan(window.days[0], window.days.at(-1));
+  return index === 0 ? `${span}（从今天算到封版）` : `${span}（${windows[index - 1].train} 封版第二天到 ${train} 封版）`;
+}
+
+/** 条上选中的不是当前班时，窗口一行下面的那句。 */
+export const laterNote = (train: string | undefined, current: string | undefined) =>
+  train && current && train !== current ? '以后的班还会排进新的事，还剩的人数只是上限。' : '';
 
 /** 超载悬停：接入组 3 月 4～9 日每天超载 0.1 人。只取这条需求的承接占着的超载日子。 */
 export function overloadTip(item: Data, overloads: Shortage[] = [], workdays: string[] = []): string {
@@ -636,7 +815,8 @@ export function mergeNames(names: string[]): string {
 
 export interface PersonBar { from: number; span: number; text: string; cut: boolean; over: boolean; tip: string }
 
-/** 人力页（5.17 节第二版）。capacity 是 /capacity?level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”）。 */
+/** 人力页（5.17 节第二版，D-159）。capacity 是 /capacity?…&level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”），
+ *  seal 是选中那一班的封版日（按日子看的不传）。测试类的池不算窗口里前一班全量测试的日子（D-95）。 */
 export function peopleView(capacity: Data, load: Data | undefined, items: Data[], label: string, today: string, seal?: string) {
   const days: Data[] = capacity.days;
   const dates: string[] = days.map((row) => row.date);
@@ -644,19 +824,42 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const series = (id: string) => days.map((row) => row.pools[id]?.remaining ?? 0);
   const spans = shortageSpans(capacity.overloads ?? [], dates);
   const name = (id: string) => capacity.people.find((row: Data) => row.id === id)?.name ?? '';
+  const person = (id: string) => capacity.people.find((row: Data) => row.id === id);
 
-  let lead: string; let bad = '';
-  if (spans[0]) { lead = `${spans[0].name}最紧：`; bad = `${daySpan(spans[0].from, spans[0].to)}${spans[0].from === spans[0].to ? '' : '每天'}超载 ${people(spans[0].shortage)} 人`; }
+  // D-95：窗口里有前一班的全量测试，测试类的池按每天剩余取最小值时不看那几天。
+  const fullTest = (capacity.trains ?? []).filter((train: Data) => train.depart !== false)
+    .map((train: Data) => ({ train: train.train as string, days: (train.fullTestDays ?? []).filter((date: string) => dates.includes(date)) as string[] }))
+    .find((train: Data) => train.days.length);
+  const skipped = new Set(fullTest?.days ?? []);
+  const counted = (category: string) => dates.map((date, i) => ({ date, i })).filter(({ date }) => category !== '测试' || !skipped.has(date)).map(({ i }) => i);
+  const lowest = (values: number[], category: string) => { const at = counted(category); return at.length ? round(Math.min(...at.map((i) => values[i]))) : 0; };
+  const minimum = (pool: Data) => lowest(series(pool.id), pool.category);
+  const sum = (ids: string[], key: 'remaining' | 'capacity') => days.map((row) => round(ids.reduce((n, id) => n + (row.pools[id]?.[key] ?? 0), 0)));
+  const categoryMinimum = (category: string) => lowest(sum(pools.filter((pool) => pool.category === category).map((pool) => pool.id), 'remaining'), category);
+  const skipTip = fullTest ? `不算 ${daySpan(fullTest.days[0], fullTest.days.at(-1))}的全量测试` : '';
+
+  // 池的顺序：有超载或还剩 0 的排这一类最前，其余按池管理里的顺序。
+  const tight = (pool: Data) => spans.some((span) => span.pool === pool.id) || minimum(pool) <= 0;
+  const ordered = (category: string) => { const list = pools.filter((pool) => pool.category === category); return [...list.filter(tight), ...list.filter((pool) => !tight(pool))]; };
+
+  // 结论句三种：有池超载；没有超载、有池某天还剩 0；都没有。
+  const verdict: Part[] = [];
+  if (spans[0]) verdict.push({ text: `${spans[0].name}最紧：` }, { text: `${daySpan(spans[0].from, spans[0].to)}${spans[0].from === spans[0].to ? '' : '每天'}超载 ${people(spans[0].shortage)} 人`, tone: 'bad' });
   else {
-    const pool = [...pools].sort((a, b) => (capacity.poolTotals[a.id]?.minimum ?? 0) - (capacity.poolTotals[b.id]?.minimum ?? 0))[0];
-    const min = capacity.poolTotals[pool?.id]?.minimum ?? 0;
-    const on = dates.filter((_, i) => series(pool?.id)[i] === min);
-    lead = pool ? `${pool.name}最紧：${daySpan(on[0], on.at(-1))}只剩 ${people(min)} 人` : '';
+    const full = categories.flatMap(ordered).map((pool) => {
+      const values = series(pool.id); const at = counted(pool.category);
+      const first = at.findIndex((i) => values[i] === 0);
+      if (first < 0) return undefined;
+      let last = first;
+      while (last + 1 < at.length && at[last + 1] === at[last] + 1 && values[at[last + 1]] === 0) last++;
+      return { pool, from: dates[at[first]], to: dates[at[last]] };
+    }).find(Boolean);
+    if (full) verdict.push({ text: `${full.pool.name}最紧：` }, { text: `${daySpan(full.from, full.to)}一个人都空不出来`, tone: 'warn' });
+    else verdict.push({ text: '人手够：没有池超载，也没有排满的日子' });
   }
-  const summary = `${label}每天至少还剩 ${categories.map((category) => `${category} ${people(capacity.categories[category]?.minimum)}`).join('、')} 人。`;
+  const summary = `${label}每天至少还剩 ${categories.map((category) => `${category} ${people(categoryMinimum(category))}`).join('、')} 人。`;
 
   const head = dates.map((date, i) => `${slash(date)}${date === today ? ' 今天' : i === dates.length - 1 && date === seal ? ' 封版' : ''}`);
-  const sum = (ids: string[], key: 'remaining' | 'capacity') => days.map((row) => round(ids.reduce((n, id) => n + (row.pools[id]?.[key] ?? 0), 0)));
   const chart = categories.flatMap((category) => {
     const ids = pools.filter((pool) => pool.category === category).map((pool) => pool.id);
     const row = { name: category, values: sum(ids, 'remaining'), full: Math.max(0, ...sum(ids, 'capacity')) };
@@ -664,23 +867,39 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       .map((pool) => ({ name: `其中${pool.name}`, values: series(pool.id), full: Math.max(0, ...sum([pool.id], 'capacity')) }));
     return [row, ...under].map((line) => ({ ...line, tail: `满额 ${people(line.full)} 人` }));
   });
+  const chartNote = fullTest ? `${daySpan(fullTest.days[0], fullTest.days.at(-1))}是 ${fullTest.train} 的全量测试，测试全员在测。` : '';
 
   const table = categories.map((category) => {
     const total = capacity.categories[category] ?? {};
-    return { category, tip: `产能 ${people(total.capacity)} · 已占 ${people(total.occupied)} · 剩余 ${people(total.remaining)} 人天 · 每天至少还剩 ${people(total.minimum)} 人`,
-      pools: pools.filter((pool) => pool.category === category)
-        .sort((a, b) => (capacity.poolTotals[a.id]?.minimum ?? 0) - (capacity.poolTotals[b.id]?.minimum ?? 0)).map((pool) => {
+    return { category, tip: `产能 ${people(total.capacity)} · 已占 ${people(total.occupied)} · 剩余 ${people(total.remaining)} 人天 · 每天至少还剩 ${people(categoryMinimum(category))} 人`,
+      pools: ordered(category).map((pool) => {
         const totals = capacity.poolTotals[pool.id] ?? {};
         const values = series(pool.id);
-        const on = dates.filter((_, i) => values[i] === totals.minimum);
+        const value = minimum(pool);
+        const on = counted(category).filter((i) => values[i] === value).map((i) => dates[i]);
         const members = capacity.people.filter((row: Data) => row.poolId === pool.id).length;
         const overdue = Math.max(0, ...days.map((row) => row.pools[pool.id]?.overdue ?? 0));
         const over = values.filter((n) => n < 0).length;
-        return { id: pool.id, name: pool.name, sub: `${poolSource(pool, members)} · 组长 ${name(pool.leader) || '未定'}`, value: totals.minimum ?? 0,
-          tight: totals.occupied ? slashSpan(on[0], on.at(-1)!) : '都空着', over: over ? `${over} 天` : '', byCount: pool.source === '按人数',
-          overdue: overdue ? `含 ${overdue} 条超期未完成，余量可能偏多` : '',
+        const intents = items.filter((item) => item.decision === '已接纳' && !ended.includes(item.status)
+          && (item.assignments ?? []).some((row: Data) => !row.confirmed && row.poolId === pool.id)).map((item) => `${item.name} 意向`);
+        return { id: pool.id, name: pool.name, sub: `${poolSource(pool, members)} · 组长 ${name(pool.leader) || '未定'}`, value,
+          tight: totals.occupied ? slashSpan(on[0], on.at(-1)!) : '都空着', over: over ? `${over} 天` : '', byCount: pool.source === '按人数', intents,
+          overdue: overdue ? `含 ${overdue} 条超期未完成，余量可能偏多` : '', skip: category === '测试' ? skipTip : '',
           tip: `每天产能 ${people(days[0]?.pools[pool.id]?.capacity)} 人 · 产能 ${people(totals.capacity)} · 已占 ${people(totals.occupied)} · 剩余 ${people(totals.remaining)} 人天` };
       }) };
+  });
+  // 默认展开：有超载或还剩 0 的池里，表里排第一个的。
+  const open = table.flatMap((group) => group.pools).find((row) => row.over || row.value <= 0)?.id;
+
+  // 待确认池：一个一行，“{类别}（待确认池）有 N 条意向等认领：{需求}的{阶段}”。
+  const rows = items.flatMap((item) => (item.assignments ?? []).map((row: Data) => ({ item, row })));
+  const pending = categories.flatMap((category) => {
+    const waiting = rows.filter(({ item, row }) => !ended.includes(item.status)
+      && capacity.pools.some((pool: Data) => pool.pending && pool.category === category && pool.id === row.poolId));
+    if (!waiting.length) return [];
+    const named = [...new Map(waiting.map(({ item }) => [item.id, item])).values()]
+      .map((item) => `${item.name}的${waiting.filter((entry) => entry.item === item).map(({ row }) => row.phase).join('、')}`);
+    return [`${category}（待确认池）有 ${waiting.length} 条意向等认领：${named.join('；')}。`];
   });
 
   const loadRows = (load?.pools ?? []).filter((row: Data) => row.load !== null && pools.some((pool) => pool.id === row.id));
@@ -694,30 +913,35 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const loads = { rows: [...busy, ...idle.length ? [{ name: idle.join('、'), load: '0%', amount: '', faint: true } as LoadRow] : []], people: overPeople,
     soon: soon.length ? `未来 10 个工作日会超载：${soon.join('、')}` : '' };
 
-  // 展开到人：一人一行，连续几天占用一样的合成一条；安排一样的人合成一行。
+  // 时间条：按成员的池一人一行，连续几天占用一样的合成一条，安排一样的人合成一行；没指定人的承接、按人数的池一条承接一行。
   const assignments = new Map<string, Data>(items.flatMap((item) => (item.assignments ?? []).map((row: Data) => [row.id, row] as [string, Data])));
-  const bars = (poolId: string) => {
-    if (capacity.pools.find((pool: Data) => pool.id === poolId)?.source === '按人数') {
-      const ids = [...new Set(days.flatMap((row) => (row.sources?.[poolId] ?? []).map((entry: Data) => entry.id as string)))];
-      return ids.map((id) => {
-        const segments: PersonBar[] = [];
-        days.forEach((row, i) => {
-          const source = (row.sources?.[poolId] ?? []).find((entry: Data) => entry.id === id);
-          if (!source?.amount) return;
-          const text = `${itemOf(source.name)} · ${people(source.amount / 100)} 人`;
-          const over = (row.pools[poolId]?.remaining ?? 0) < 0;
-          const last = segments.at(-1);
-          if (last && last.text === text && last.over === over && last.from + last.span === i) last.span++;
-          else segments.push({ from: i, span: 1, text, cut: false, over, tip: `${text}${over ? ' · 这天池超载' : ''}` });
-        });
-        const name = days.flatMap((row) => row.sources?.[poolId] ?? []).find((entry: Data) => entry.id === id)?.name ?? id;
-        const to = assignments.get(id)?.forecast?.to;
-        const end = segments.at(-1);
-        const tail = end && end.from + end.span < dates.length ? `${slash(dates[end.from + end.span])} 起空` : to && to > dates.at(-1)! ? `到 ${slash(to)}` : '';
-        if (end && tail.startsWith('到')) end.cut = true;
-        return { name: itemOf(name), segments, tail, over: segments.some((bar) => bar.over) };
+  const share = (row?: Data) => row ? `${(row.people ?? 1) > 1 ? `${row.people} 人 × ` : ''}${row.pct}%${row.forced ? ' · 硬派' : ''}` : '';
+  const looseLines = (poolId: string, all: boolean) => {
+    const ids = [...new Set(days.flatMap((row) => (row.sources?.[poolId] ?? []).filter((entry: Data) => all ? entry.amount : entry.unassigned > 0).map((entry: Data) => entry.id as string)))];
+    const named = (id: string) => days.flatMap((row) => row.sources?.[poolId] ?? []).find((entry: Data) => entry.id === id)?.name ?? id;
+    // 同一条需求在池里有两条整池承接（如开发、配合测试）时，行名带上阶段，免得两行同名。
+    const twice = (id: string) => ids.filter((other) => itemOf(named(other)) === itemOf(named(id))).length > 1;
+    return ids.map((id) => {
+      const segments: PersonBar[] = [];
+      const source = days.flatMap((row) => row.sources?.[poolId] ?? []).find((entry: Data) => entry.id === id);
+      const text = share(assignments.get(id)) || `${people((source?.amount ?? 0) / 100)} 人`;
+      days.forEach((row, i) => {
+        const entry = (row.sources?.[poolId] ?? []).find((line: Data) => line.id === id);
+        if (!(all ? entry?.amount : entry?.unassigned > 0)) return;
+        const over = false;   // 整池的承接不分到人，超载只在“每天还剩”那一行标红（原型 v2-people.html）
+        const last = segments.at(-1);
+        if (last && last.over === over && last.from + last.span === i) { last.span++; return; }
+        const next = !!last && last.from + last.span === i;
+        segments.push({ from: i, span: 1, text: next ? '' : text, cut: false, over, tip: `${itemOf(source?.name ?? id)} · ${text}` });
       });
-    }
+      const end = segments.at(-1);
+      const to = assignments.get(id)?.forecast?.to ?? (end ? dates[end.from + end.span - 1] : undefined);
+      if (end && to && to > dates.at(-1)!) end.cut = true;
+      return { name: twice(id) ? `${itemOf(named(id))} ${assignments.get(id)?.phase ?? ''}`.trim() : itemOf(named(id)), segments, tail: to ? `到 ${slash(to)}` : '', over: segments.some((bar) => bar.over) };
+    });
+  };
+  const bars = (poolId: string) => {
+    if (capacity.pools.find((pool: Data) => pool.id === poolId)?.source === '按人数') return looseLines(poolId, true);
     const lines: { name: string; segments: PersonBar[]; tail: string; over: boolean; sign: string }[] = capacity.people.filter((row: Data) => row.poolId === poolId).map((member: Data) => {
       const sources = (src: string) => days.flatMap((row) => row.sources?.[poolId] ?? []).find((entry: Data) => entry.id === src)?.name ?? src;
       const keyOf = (row: Data) => { const line = row.persons?.[member.id]; return line?.unavailable ? 'away' : (line?.occ ?? []).map((entry: Data) => `${entry.src}:${entry.pct}`).join('|'); };
@@ -737,14 +961,15 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         segments.push(Object.assign({ from: i, span: 1, text, cut: false, over: pct > (member.pct ?? 100), tip: `${member.name} · ${text}${pct > 100 ? ` · ${pct}%` : ''}` }, { key }));
       });
       const end = segments.at(-1);
-      let tail = '';
-      if (end && end.from + end.span < dates.length) tail = `${slash(dates[end.from + end.span])} 起空`;
+      const tail: string[] = [];
+      if (end && end.from + end.span < dates.length) tail.push(`${slash(dates[end.from + end.span])} 起空`);
       else if (end) {
         const to = (days.at(-1)!.persons?.[member.id]?.occ ?? []).map((entry: Data) => assignments.get(entry.src)?.forecast?.to).filter(Boolean).sort().at(-1);
-        if (to && to > dates.at(-1)!) { tail = `到 ${slash(to)}`; end.cut = true; }
+        if (to && to > dates.at(-1)!) { tail.push(`到 ${slash(to)}`); end.cut = true; }
       }
+      if ((member.pct ?? 100) < 100) tail.push(`只投入 ${member.pct}%`);
       const clean = segments.map(({ from, span, text, cut, over, tip }) => ({ from, span, text, cut, over, tip }));
-      return { name: member.name, segments: clean, tail, over: clean.some((bar) => bar.over), sign: JSON.stringify([clean.map(({ tip, ...rest }) => ({ ...rest, tip: tip.split(' · ').slice(1).join() })), tail]) };
+      return { name: member.name, segments: clean, tail: tail.join('，'), over: clean.some((bar) => bar.over), sign: JSON.stringify([clean.map(({ tip, ...rest }) => ({ ...rest, tip: tip.split(' · ').slice(1).join() })), tail]) };
     });
     type Line = (typeof lines)[number];
     const merged: Line[][] = [];
@@ -752,9 +977,56 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
       const group = merged.find((entry) => entry[0].sign === line.sign && entry.at(-1) === lines[lines.indexOf(line) - 1]);
       if (group) group.push(line); else merged.push([line]);
     }
-    return merged.map((group) => ({ name: mergeNames(group.map((line: Line) => line.name)), segments: group[0].segments, tail: group[0].tail, over: group[0].over }));
+    return [...merged.map((group) => ({ name: mergeNames(group.map((line: Line) => line.name)), segments: group[0].segments, tail: group[0].tail, over: group[0].over })),
+      ...looseLines(poolId, false)];
   };
-  return { lead, bad, summary, head, chart, table, loads, bars, dates };
+
+  // 点开一个池：变化点、容量条（人天在悬停）、每天还剩、意向、按人数的池和硬派的那句（原班次详情每个池那一段）。
+  const detail = (poolId: string) => {
+    const pool: Data = pools.find((row) => row.id === poolId) ?? {};
+    const values = series(poolId);
+    const value = minimum(pool);
+    const totals = capacity.poolTotals[poolId] ?? { capacity: 0, occupied: 0, remaining: 0 };
+    const at = counted(pool.category);
+    const last = at.findLast((i) => values[i] === value) ?? -1;
+    const runs: { from: string; to: string; value: number }[] = [];
+    for (let i = last + 1; i < values.length; i++) {
+      if (runs.at(-1)?.value === values[i]) runs.at(-1)!.to = dates[i];
+      else runs.push({ from: dates[i], to: dates[i], value: values[i] });
+    }
+    const verb = pool.category === 'SE' ? (row: Data) => `${row.name} 设计做完` : pool.category === '测试'
+      ? (row: Data) => `${row.name} 测完${row.item}` : (row: Data) => `${row.name} 忙完${row.item}`;
+    const freed = (from: string) => (capacity.freeSoon ?? []).filter((row: Data) => row.from === from && person(row.id)?.poolId === poolId).map(verb).join('、');
+    const loose = days.some((row) => (row.sources?.[poolId] ?? []).some((entry: Data) => entry.unassigned > 0));
+    const change = !totals.occupied && !loose ? seal ? '到封版前都空着' : '这段日子都空着'
+      : runs.map((run, i) => i === runs.length - 1 && run.to === dates.at(-1)
+        ? `${day(run.from)}起 ${people(run.value)} 人${freed(run.from) ? `：${freed(run.from)}` : ''}` : `${daySpan(run.from, run.to)} ${people(run.value)} 人`).join('，');
+    // 容量条：按事务合并，人天从多到少，最多四段，多的合成“其他”。
+    const parts = new Map<string, { name: string; personDays: number; phases: Map<string, number> }>();
+    for (const row of days) for (const source of row.sources?.[poolId] ?? []) {
+      const key = source.itemId ?? source.name;
+      const part = parts.get(key) ?? { name: itemOf(source.name), personDays: 0, phases: new Map() };
+      const phase = source.name.split(' · ')[1] ?? '';
+      part.personDays += source.amount / 100;
+      part.phases.set(phase, (part.phases.get(phase) ?? 0) + source.amount / 100);
+      parts.set(key, part);
+    }
+    const sorted = [...parts.values()].filter((part) => part.personDays > 0).sort((a, b) => b.personDays - a.personDays);
+    const shown = sorted.length <= 4 ? sorted : [...sorted.slice(0, 3), { name: '其他', personDays: sorted.slice(3).reduce((n, part) => n + part.personDays, 0), phases: new Map() }];
+    const bar = { total: totals.capacity, remaining: totals.remaining, tip: `已占 ${people(totals.occupied)} / 共 ${people(totals.capacity)} · 空 ${people(totals.remaining)} 人天`,
+      parts: shown.map((part) => ({ name: part.name, personDays: round(part.personDays),
+        tip: `${part.name}：${people(part.personDays)} 人天${part.phases.size > 1 ? `（${[...part.phases].map(([phase, n]) => `${phase} ${people(n)}`).join('，')}）` : ''}` })) };
+    const forced = [...new Set(days.flatMap((row) => (row.sources?.[poolId] ?? []).map((entry: Data) => entry.id as string)))]
+      .map((id) => ({ id, row: assignments.get(id), item: items.find((entry) => (entry.assignments ?? []).some((row: Data) => row.id === id)) }))
+      .filter(({ row }) => row?.forced).map(({ row, item }) => `${spaced(item?.name ?? '')}是${row!.forcedBy}硬派的${row!.forceReason ? `，原因“${row!.forceReason}”` : ''}。`);
+    const note = (pool.source === '按人数' ? '按人数的池不分到人：一条承接一行。' : '') + forced.join('');
+    const intents = rows.filter(({ item, row }) => item.decision === '已接纳' && !ended.includes(item.status) && !row.confirmed && row.poolId === poolId)
+      .map(({ item, row }) => ({ tag: `${item.name} 意向`, href: href(item.id),
+        text: `${[row.people && `${row.people} 人`, row.personDays && `${people(row.personDays)} 人天`].filter(Boolean).join('、') || '人数和人天没写'}，${row.ownerName ?? (name(pool.leader) || '组长')}还没分配，不占人。` }));
+    return { change, bar, note, intents, counts: values, lines: bars(poolId) };
+  };
+  return { verdict, lead: verdict[0]?.text ?? '', bad: verdict.find((part) => part.tone === 'bad')?.text ?? '', summary, head, chart, chartNote,
+    table, open, pending, loads, bars, detail, dates };
 }
 
 /** 选身份框的候选（5.10 节）：按姓名或工号就地筛，按池分组，不占池的放最后。 */
