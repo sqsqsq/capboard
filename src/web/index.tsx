@@ -3047,7 +3047,7 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
       <div class="hero-tools">{!env.asOf && !view.past && <label class="check"><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>显示<Term name="试算"/></label>}</div></div>
       {!view.none && <div class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}`}>{text}</span>)}<span/>
         {shown.chart.map((row) => <Fragment key={row.name}><span class="lab">{row.name.startsWith('其中') ? <>　{row.name}</> : row.name}</span>
-          {row.cells.map((cell, i) => cell === null ? <span key={i}/> : <span key={i} class={`col ${cell.state}${view.gone[i] ? ' past' : ''}`} data-help={cell.help}>
+          {row.cells.map((cell, i) => cell === null ? <span key={i}/> : <span key={i} class={`col bar-${cell.state}${view.gone[i] ? ' past' : ''}`} data-help={cell.help}>
             <b>{amount(cell.n)}</b><i style={{ '--h': `${cell.h}%` }}/></span>)}<span class="tail">{row.tail}</span></Fragment>)}</div>}
       {!view.none && view.chartNote && <p class="cnote num">{view.chartNote}</p>}</div>
     {!view.none && <><Block title="全团队 → 池 → 人" right={<span class="faint">点一个池展开到人</span>}><div class="card pools-table">

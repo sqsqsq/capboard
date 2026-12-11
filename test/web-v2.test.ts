@@ -1049,3 +1049,10 @@ test('F-08 人力页柱子画已占，按状态上色（D-163）：四种状态�
   assert.deepEqual(view.chart.filter((row) => !row.name.startsWith('其中')).map((row) => `${row.name} ${row.cells[at]!.state}`), ['SE none', '开发 full', '测试 ok']);
   assert.equal(view.chart.find((row) => row.name === '测试')!.cells[at]!.h, 0);   // 那天满额 3、已占 0：只有浅底
 });
+
+test('F-08 柱子的状态类带 bar- 前缀，不撞全局的 .ok、.none（D-163）', source, () => {
+  assert.match(readFileSync(join(web, 'index.tsx'), 'utf8'), /class=\{`col bar-\$\{cell\.state\}/);
+  const css = readFileSync(join(web, 'style.css'), 'utf8');
+  assert.doesNotMatch(css, /\.col\.(ok|full|over|none)\b/);
+  for (const state of ['full', 'over', 'none']) assert.match(css, new RegExp(`\\.col\\.bar-${state} `));
+});
