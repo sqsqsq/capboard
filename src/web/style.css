@@ -619,11 +619,14 @@ button.text.bad { color: var(--bad); }
 .chart { margin-top: 22px; row-gap: 10px; }
 .col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .col b { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-.col i { position: relative; display: block; width: 100%; height: 30px; border-radius: 4px; background: #efeeea; overflow: hidden; }
-.col i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: var(--h); background: #b9c5da; }
-.col.neg b { color: var(--bad); }
-.col.neg i { background: #f8dcd8; }
-.col.neg i::after { display: none; }
+/* 人力页柱子画已占，按状态上色（D-163）：绿色占用正常，琥珀排满，淡红加红线超载；那天没有人只画浅底 */
+.col i { position: relative; display: block; width: 100%; height: 30px; border-radius: 4px; background: #f4f3f0; overflow: hidden; }
+.col i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: var(--h); background: #9fd0ae; transition: height .35s cubic-bezier(.2,.8,.2,1); }
+.col.full b { color: #9a5800; }
+.col.full i { background: #ecc98c; }
+.col.over b { color: var(--bad); }
+.col.over i { background: #f3c9c3; box-shadow: inset 0 2px 0 #b42318; }
+.col.none b { color: var(--ink-3); }
 .pools-table { padding: 0; }
 .pr { display: grid; grid-template-columns: minmax(0, 1fr) 110px 130px 90px 24px; align-items: center; gap: 12px; padding: 14px 20px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; width: 100%; text-align: left; font: inherit; color: inherit; min-height: 0; }
 button.pr { cursor: pointer; }
@@ -767,7 +770,7 @@ a.row { color: inherit; text-decoration: none; }
 .sec .card .pd p.intent { margin-top: 12px; }
 /* 人力页：今天以前的柱子是“已发生”的浅色（D-160）；每天还剩、容量条能点开看来源（D-162） */
 .col.past b { color: var(--ink-3); }
-.col.past i::after { background: #d7dee9; }
+.col.past i::after { background: #cfe7d7; }
 .hero .sub.earlier { margin: 0 0 6px; }
 .pd button.rv { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .pd button.rv.bad { color: var(--bad); }

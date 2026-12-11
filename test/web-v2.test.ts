@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -1019,4 +1019,29 @@ test('F-08 / K-02 正式占用和试算混在一段：正式的在前，“｜�
   assert.equal(bar.tip, '开发 7 · 正式值班 · 50%、结算核对（试算） · 20%、消息核对（试算） · 20%');
   assert.deepEqual(segmentSources(overlay, 'P-001', bar.pick!).map((row) => `${row.name} ${row.personDays}${row.trial ? ' 试算' : ''}`),
     ['正式值班 0.5', '结算核对 · 开发 0.2 试算', '消息核对 · 开发 0.2 试算']);
+});
+
+test('F-08 人力页柱子画已占，按状态上色（D-163）：四种状态的判定，悬停一个句式', async (t) => {
+  // 有人还剩 > 0 填绿，高度是已占的比例；排满；超载；那天没有人（满额 0）不算排满。
+  assert.deepEqual(barCell(1.5, 2, 2, '3 月 4 日 开发'), { n: 1.5, state: 'ok', h: 25, help: '3 月 4 日 开发满额 2 人，已占 0.5 人，还剩 1.5 人' });
+  assert.deepEqual(barCell(2, 2, 2, '3 月 4 日 开发'), { n: 2, state: 'ok', h: 0, help: '3 月 4 日 开发满额 2 人，已占 0 人，还剩 2 人' });
+  assert.deepEqual(barCell(0, 3, 3, '3 月 4 日 SE'), { n: 0, state: 'full', h: 0, help: '3 月 4 日 SE满额 3 人，已占 3 人，还剩 0 人' });
+  assert.deepEqual(barCell(-0.1, 8, 8, '3 月 4 日 接入组'), { n: -0.1, state: 'over', h: 0, help: '3 月 4 日 接入组满额 8 人，已占 8.1 人，还剩 −0.1 人' });
+  assert.deepEqual(barCell(0, 0, 4, '3 月 3 日 测试'), { n: 0, state: 'none', h: 0, help: '3 月 3 日 测试满额 0 人，已占 0 人，还剩 0 人' });
+  // D1 今天 3 月 4 日，按日子 · 本月：3 月 3 日的快照里还没建的池不算人，不当排满。
+  const { get } = await live(t);
+  const calendar = await get('/calendar');
+  const days = new Workdays(calendar.config).between('2027-03-01', '2027-03-31');
+  const { view, capacity } = await peopleAt(get, days[0], days.at(-1)!, '本月', '2027-03-04');
+  const at = view.dates.indexOf('2027-03-03');
+  const snap = capacity.days.find((row: any) => row.date === '2027-03-03');
+  for (const row of view.chart) {
+    const cell = row.cells[at];
+    if (!cell) continue;   // 池那天还没建：柱子空着
+    const ids = capacity.pools.filter((pool: any) => (row.name.startsWith('其中') ? `其中${pool.name}` : pool.category) === row.name).map((pool: any) => pool.id);
+    const cap = ids.reduce((n: number, id: string) => n + (snap.pools[id]?.capacity ?? 0), 0);
+    assert.equal(cell.state, cell.n < 0 ? 'over' : cap <= 0 ? 'none' : cell.n === 0 ? 'full' : 'ok', row.name);
+  }
+  // SE 那天还没建池：满额 0，只画浅底；开发甲组那天 8 人全占：真排满。
+  assert.deepEqual(view.chart.filter((row) => !row.name.startsWith('其中')).map((row) => `${row.name} ${row.cells[at]!.state}`), ['SE none', '开发 full', '测试 ok']);
 });

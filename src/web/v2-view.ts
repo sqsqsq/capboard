@@ -868,6 +868,14 @@ export interface PersonBar { from: number; span: number; text: string; cut: bool
 /** 人力页（5.17 节第二版，D-159、D-160、D-161）。capacity 是 /capacity?…&level=person，load 是 /capacity/load，label 是窗口的叫法（如“27.03 窗口”），
  *  seal 是选中那一班的封版日（按日子看的不传），workdays 是窗口里的工作日（今天以前的日子取每天的快照，days 里没有的就是没有记录，D-160）。
  *  全量测试日（D-161）：超载照算；还剩几人、排满、最紧的日子不算；柱图照实画；一天能算的都没有时测试不写人数。 */
+/** 人力页每天一根柱子（D-163）：画已占。那天有没有人看那天的满额（快照里还没建的池不算人），不看窗口里最大的满额。
+ *  ok 绿色填已占；full 那天有人、还剩 0，琥珀；over 还剩 < 0，淡红加红线；none 那天这一类没有人，只画浅底。 */
+export function barCell(n: number, cap: number, full: number, name: string) {
+  const state = n < 0 ? 'over' : cap <= 0 ? 'none' : n === 0 ? 'full' : 'ok';
+  return { n, state, h: state === 'ok' && full ? Math.min(100, Math.max(0, (1 - n / full) * 100)) : 0,
+    help: `${name}满额 ${people(cap)} 人，已占 ${people(round(cap - n))} 人，还剩 ${people(n)} 人` };
+}
+
 export function peopleView(capacity: Data, load: Data | undefined, items: Data[], label: string, today: string, seal?: string, workdays?: readonly string[]) {
   const byDate = new Map<string, Data>((capacity.days as Data[]).filter((row) => Object.keys(row.pools ?? {}).length).map((row) => [row.date, row]));
   const dates: string[] = workdays?.length ? [...workdays] : [...byDate.keys()];
@@ -969,10 +977,11 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const chart = categories.flatMap((category) => {
     const ids = ofCategory(category);
     const full = (list: string[]) => Math.max(0, ...sum(list, 'capacity').filter((n): n is number => n !== null));
-    const row = { name: category, values: sum(ids, 'remaining'), full: full(ids) };
+    const row = { name: category, values: sum(ids, 'remaining'), full: full(ids), caps: sum(ids, 'capacity') };
     const under = pools.filter((pool) => pool.category === category && overDays(pool) > 0)
-      .map((pool) => ({ name: `其中${pool.name}`, values: series(pool.id), full: full([pool.id]) }));
-    return [row, ...under].map((line) => ({ ...line, tail: `满额 ${people(line.full)} 人` }));
+      .map((pool) => ({ name: `其中${pool.name}`, values: series(pool.id), full: full([pool.id]), caps: sum([pool.id], 'capacity') }));
+    return [row, ...under].map(({ caps, ...line }) => ({ ...line, tail: `满额 ${people(line.full)} 人`,
+      cells: line.values.map((n, i) => n === null ? null : barCell(n, caps[i] ?? 0, line.full, `${day(dates[i])} ${line.name.replace('其中', '')}`)) }));
   });
   const first = all[0] === undefined ? undefined : dates[all[0]];
   const chartNote = (first && first > dates[0] ? `${day(first)}以前没有记录。` : '')

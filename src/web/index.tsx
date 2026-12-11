@@ -3047,8 +3047,8 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
       <div class="hero-tools">{!env.asOf && !view.past && <label class="check"><input type="checkbox" checked={overlay} onChange={(event) => setOverlay(event.currentTarget.checked)}/>显示<Term name="试算"/></label>}</div></div>
       {!view.none && <div class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}`}>{text}</span>)}<span/>
         {shown.chart.map((row) => <Fragment key={row.name}><span class="lab">{row.name.startsWith('其中') ? <>　{row.name}</> : row.name}</span>
-          {row.values.map((n, i) => n === null ? <span key={i}/> : <span key={i} class={`col${n < 0 ? ' neg' : ''}${view.gone[i] ? ' past' : ''}`} data-help={`${day(view.dates[i])} ${row.name.replace('其中', '')}还剩 ${amount(n)} 人`}>
-            <b>{amount(n)}</b><i style={{ '--h': `${Math.max(0, row.full ? n / row.full * 100 : 0)}%` }}/></span>)}<span class="tail">{row.tail}</span></Fragment>)}</div>}
+          {row.cells.map((cell, i) => cell === null ? <span key={i}/> : <span key={i} class={`col ${cell.state}${view.gone[i] ? ' past' : ''}`} data-help={cell.help}>
+            <b>{amount(cell.n)}</b><i style={{ '--h': `${cell.h}%` }}/></span>)}<span class="tail">{row.tail}</span></Fragment>)}</div>}
       {!view.none && view.chartNote && <p class="cnote num">{view.chartNote}</p>}</div>
     {!view.none && <><Block title="全团队 → 池 → 人" right={<span class="faint">点一个池展开到人</span>}><div class="card pools-table">
       <div class="pr h"><span>池</span><span class="r">还剩</span><span>最紧的日子</span><span class="r">超载</span><span/></div>
