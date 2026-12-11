@@ -1023,11 +1023,14 @@ test('F-08 / K-02 正式占用和试算混在一段：正式的在前，“｜�
 
 test('F-08 人力页柱子画已占，按状态上色（D-163）：四种状态的判定，悬停一个句式', async (t) => {
   // 有人还剩 > 0 填绿，高度是已占的比例；排满；超载；那天没有人（满额 0）不算排满。
-  assert.deepEqual(barCell(1.5, 2, 2, '3 月 4 日 开发'), { n: 1.5, state: 'ok', h: 25, help: '3 月 4 日 开发满额 2 人，已占 0.5 人，还剩 1.5 人' });
-  assert.deepEqual(barCell(2, 2, 2, '3 月 4 日 开发'), { n: 2, state: 'ok', h: 0, help: '3 月 4 日 开发满额 2 人，已占 0 人，还剩 2 人' });
-  assert.deepEqual(barCell(0, 3, 3, '3 月 4 日 SE'), { n: 0, state: 'full', h: 0, help: '3 月 4 日 SE满额 3 人，已占 3 人，还剩 0 人' });
-  assert.deepEqual(barCell(-0.1, 8, 8, '3 月 4 日 接入组'), { n: -0.1, state: 'over', h: 0, help: '3 月 4 日 接入组满额 8 人，已占 8.1 人，还剩 −0.1 人' });
-  assert.deepEqual(barCell(0, 0, 4, '3 月 3 日 测试'), { n: 0, state: 'none', h: 0, help: '3 月 3 日 测试满额 0 人，已占 0 人，还剩 0 人' });
+  assert.deepEqual(barCell(1.5, 2, '3 月 4 日 开发'), { n: 1.5, state: 'ok', h: 25, help: '3 月 4 日 开发满额 2 人，已占 0.5 人，还剩 1.5 人' });
+  assert.deepEqual(barCell(2, 2, '3 月 4 日 开发'), { n: 2, state: 'ok', h: 0, help: '3 月 4 日 开发满额 2 人，已占 0 人，还剩 2 人' });
+  assert.deepEqual(barCell(0, 3, '3 月 4 日 SE'), { n: 0, state: 'full', h: 0, help: '3 月 4 日 SE满额 3 人，已占 3 人，还剩 0 人' });
+  assert.deepEqual(barCell(-0.1, 8, '3 月 4 日 接入组'), { n: -0.1, state: 'over', h: 0, help: '3 月 4 日 接入组满额 8 人，已占 8.1 人，还剩 −0.1 人' });
+  assert.deepEqual(barCell(0, 0, '3 月 3 日 测试'), { n: 0, state: 'none', h: 0, help: '3 月 3 日 测试满额 0 人，已占 0 人，还剩 0 人' });
+  // 高度按那天的满额算，不按窗口里最大的满额：那天满额 3、还剩 3 只有浅底；那天满额 4、还剩 3 是 25%。
+  assert.equal(barCell(3, 3, '3 月 3 日 测试').h, 0);
+  assert.equal(barCell(3, 4, '3 月 4 日 测试').h, 25);
   // D1 今天 3 月 4 日，按日子 · 本月：3 月 3 日的快照里还没建的池不算人，不当排满。
   const { get } = await live(t);
   const calendar = await get('/calendar');
@@ -1044,4 +1047,5 @@ test('F-08 人力页柱子画已占，按状态上色（D-163）：四种状态�
   }
   // SE 那天还没建池：满额 0，只画浅底；开发甲组那天 8 人全占：真排满。
   assert.deepEqual(view.chart.filter((row) => !row.name.startsWith('其中')).map((row) => `${row.name} ${row.cells[at]!.state}`), ['SE none', '开发 full', '测试 ok']);
+  assert.equal(view.chart.find((row) => row.name === '测试')!.cells[at]!.h, 0);   // 那天满额 3、已占 0：只有浅底
 });
