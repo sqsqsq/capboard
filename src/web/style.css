@@ -875,3 +875,10 @@ a.row { color: inherit; text-decoration: none; }
 /* 长窗口横向滚动时，算式、池展开的变化点和容量条、下面的说明固定在看得见的宽度里 */
 .chart-scroll { container-type: inline-size; }
 .chart .why, .chart .pd.in .pd-head, .chart .pd.in > p { position: sticky; left: 0; justify-self: start; box-sizing: border-box; width: min(100%, 100cqw); }
+/* 试算结论固定在抽屉顶上（5.15 节，D-164）：往下滚、改数时都看得见；改了任何一格先写灰字“正在重算……” */
+.assign-drawer .verdbar { position: sticky; top: -28px; z-index: 3; margin-top: 16px; padding: 12px 0; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 14px; }
+.assign-drawer .verdbar .vb-line { display: flex; gap: 12px; align-items: baseline; }
+.assign-drawer .verdbar p { margin: 6px 0 0; font-size: 13px; }
+.assign-drawer .verdbar + .change { margin-top: 0; border-top: 0; }
+.queue-top { align-items: center; }
+.queue-top h1 { margin: 0; }

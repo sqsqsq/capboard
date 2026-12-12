@@ -1179,10 +1179,48 @@ export function trialBlock(response: Data | undefined, rows: Data[], capacity: D
   const done = trial.feasible && trial.finish
     ? { text: `${day(trial.finish)}做完 · ${estimate(trial.train)}${gap ? ` · ${gap.text}` : ''}`, warn: trial.train && trial.margin === 0 ? '晚一天就赶不上' : '' }
     : { text: trial.feasible ? '还没有确认的承接，不占人' : (trial.problems ?? []).map((entry: Data) => readable(entry.message)).join('；'), warn: '' };
-  return { cells, done, bad: !trial.feasible,
+  // 抽屉顶上固定的那条（5.15 节“结果”，D-164）：试算　预计 27.03　3 月 15 日做完 · 离封版 0 个工作日：晚一天就赶不上。
+  const head = trial.feasible && trial.finish ? { estimate: estimate(trial.train), rest: `${day(trial.finish)}做完${gap ? ` · ${gap.text}` : ''}`, warn: done.warn }
+    : { estimate: '', rest: done.text, warn: '' };
+  return { cells, done, head, bad: !trial.feasible,
     incomplete: idle.count ? `依据不完整：还有 ${idle.count} 条承接没分配` : '',
     delay: words.delay, idle: idle.count,
     train: trial.train as string | undefined, variants: ((response.variants ?? []) as Data[]).map((row) => `${row.label}：${day(row.finish)}做完，${estimate(row.train)}`) };
+}
+
+/** 抽屉顶上的试算结论（5.15 节，D-164）：改了任何一格、新的试算还没回来时写灰字“正在重算……”。 */
+export function trialHead(block: ReturnType<typeof trialBlock>, pending: boolean) {
+  if (pending || !block) return { pending: true, estimate: '', rest: '正在重算……', warn: '', bad: false, text: '试算　正在重算……' };
+  const { estimate, rest, warn } = block.head;
+  return { pending: false, estimate, rest, warn, bad: block.bad, text: `试算　${estimate ? `${estimate}　` : ''}${rest}${warn ? `：${warn}` : ''}` };
+}
+
+/** 排序会“本周要处理”（5.6 节，D-164）：变更、超载（只看当前班的窗口，一个池一行，个人超载一个人一行）、预计延期。 */
+export function queueWork({ changes = [], items, capacity }: { changes?: Data[]; items: Data[]; capacity?: Data }) {
+  const rows: { key: string; kind: string; tone: Tone; text: string; href?: string; link?: string }[] = [];
+  if (changes.length) rows.push({ key: 'changes', kind: '变更', tone: '', text: changes.map((row) => `${row.name} ${row.from} → ${row.to || '—'}`).join('；') });
+  const window = capacity?.windows?.[0];
+  const days: string[] = window?.days ?? [];
+  const inside: Data[] = (capacity?.overloads ?? []).filter((row: Data) => days.includes(row.date));
+  const owner = new Map<string, string>(items.flatMap((item) => (item.assignments ?? []).map((row: Data) => [row.id, item.name] as [string, string])));
+  // 涉及的需求：那几天超载里占着的承接所属的需求；并行任务不是承接，不列。
+  const involved = (list: Data[]) => { const names = [...new Set(list.flatMap((row) => row.assignments ?? []).map((id: string) => owner.get(id)).filter(Boolean))];
+    return names.length ? `，涉及${names.join('、')}` : ''; };
+  const text = (span: { from: string; to: string; shortage: number }) => `${daySpan(span.from, span.to)}${span.from === span.to ? '' : '每天'}超载 ${people(span.shortage)} 人`;
+  const to = (pool: string, person?: string) => `#people?${new URLSearchParams({ ...window ? { train: window.train } : {}, pool, ...person ? { person } : {} })}`;
+  for (const pool of [...new Set(inside.filter((row) => !row.person).map((row) => row.pool as string))]) {
+    const list = inside.filter((row) => !row.person && row.pool === pool);
+    const spans = shortageSpans(list as Shortage[], days);
+    rows.push({ key: `pool:${pool}`, kind: '超载', tone: 'bad', text: `${spans[0].name} ${spans.map(text).join('、')}${involved(list)}`, href: to(pool), link: '看人力 →' });
+  }
+  for (const person of [...new Set(inside.filter((row) => row.person).map((row) => row.person as string))]) {
+    const list = inside.filter((row) => row.person === person);
+    const spans = shortageSpans(list.map((row) => ({ date: row.date, shortage: row.shortage, pool: person, poolName: row.personName ?? person })), days);
+    rows.push({ key: `person:${person}`, kind: '超载', tone: 'bad', text: `${spans[0].name} ${spans.map(text).join('、')}${involved(list)}`, href: to(list[0].pool, person), link: '看人力 →' });
+  }
+  const delayed = items.filter((item) => item.delayed);
+  if (delayed.length) rows.push({ key: 'delayed', kind: '预计延期', tone: 'bad', text: delayed.map(delayLine).join('；') });
+  return rows;
 }
 
 /** 排序会排队的一行（5.6 节）：下一行各段的估计，试算那格两行。trains 是发车的班次号，按先后。 */
@@ -1225,6 +1263,13 @@ export function barCell(n: number, cap: number, name: string) {
   const state = n < 0 ? 'over' : cap <= 0 ? 'none' : n === 0 ? 'full' : 'ok';
   return { n, state, h: state === 'ok' ? Math.min(100, Math.max(0, (1 - n / cap) * 100)) : 0,
     help: `${name}满额 ${people(cap)} 人，已占 ${people(round(cap - n))} 人，还剩 ${people(n)} 人` };
+}
+
+/** 池展开里人多时（5.17 节“大池、长窗口”）：先露超载的人和前 limit 行，其余收起，“还有 N 人”按人数算（合成一行的几个人照人数，承接一行算 1）。 */
+export function foldLines<T extends { over: boolean; count?: number }>(lines: readonly T[], all = false, limit = 8) {
+  const shown = all ? [...lines] : lines.filter((line, i) => line.over || i < limit);
+  const hidden = lines.filter((line) => !shown.includes(line)).reduce((n, line) => n + (line.count ?? 1), 0);
+  return { shown, hidden, more: hidden ? `还有 ${hidden} 人 ▾` : '' };
 }
 
 /** 柱格区的一格：行的 key（类别 cat:开发，池是池编号）和第几列。 */

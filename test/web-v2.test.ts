@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -417,6 +417,9 @@ test('F-36 / K-02 接纳框的试算：每行结果、结果块、做完那一�
     ['接纳以后 27.03 开发甲组还剩', 3, 0, 'warn', '3 月 11 日起 1 人'], ['测试还剩', 2, 2, '', '3 月 11～15 日占 1 人']]);
   assert.deepEqual(block.done, { text: '3 月 15 日做完 · 预计 27.03 · 离封版 0 个工作日', warn: '晚一天就赶不上' });
   assert.deepEqual([block.incomplete, block.delay], ['', '']);
+  // F-36 / V-22 试算结论：固定在抽屉顶上的那条；改了一格、新的试算没回来时写“正在重算……”。
+  assert.equal(trialHead(block, false).text, '试算　预计 27.03　3 月 15 日做完 · 离封版 0 个工作日：晚一天就赶不上');
+  assert.deepEqual([trialHead(block, true).text, trialHead(undefined, false).pending], ['试算　正在重算……', true]);
 });
 
 test('F-37 / V-08 分配以后马上提示预计延期，仍标依据不完整', async (t) => {
@@ -573,6 +576,17 @@ test('F-42 / V-20 默认选中：超载的池选第一个超载日，带人不�
   assert.deepEqual(defaultCell(v.chartFor(dev.id), dev.id, { date: v.dates[0], dates: v.dates }), { key: id('开发甲组'), i: 0 });
 });
 
+test('F-42 / V-20 大池：先露超载的和前 8 行，其余收进“还有 N 人”，N 按人数算', () => {
+  const lines = Array.from({ length: 10 }, (_, i) => ({ name: `开发 ${i + 1}`, over: false, count: 1 }));
+  lines[8] = { name: '开发 9～11', over: false, count: 3 };
+  const fold = foldLines(lines);
+  assert.deepEqual([fold.shown.map((line) => line.name), fold.hidden, fold.more], [lines.slice(0, 8).map((line) => line.name), 4, '还有 4 人 ▾']);
+  // 超载的人排在后面也露出来。
+  lines[9] = { ...lines[9], over: true };
+  assert.deepEqual([foldLines(lines).shown.at(-1)!.name, foldLines(lines).more], ['开发 10', '还有 3 人 ▾']);
+  assert.deepEqual([foldLines(lines, true).shown.length, foldLines(lines, true).more], [10, '']);
+});
+
 test('F-42 / V-20 键盘：Tab 落在选中的格或第一格有柱子的格，方向键跳过空格、到边不动', () => {
   const rows = [{ key: 'cat:SE', cells: [null, null, 1, 2] }, { key: 'cat:开发', cells: [null, 3, null, 4] }, { key: 'P-1', cells: [null, null, 5, 6] }];
   assert.deepEqual(tabCell(rows), { key: 'cat:SE', i: 2 });
@@ -584,6 +598,35 @@ test('F-42 / V-20 键盘：Tab 落在选中的格或第一格有柱子的格，�
   assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 2 }, 'ArrowDown'), { key: 'P-1', i: 2 });
   assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 2 }, 'ArrowUp'), { key: 'cat:SE', i: 2 });
   assert.deepEqual(moveCell(rows, { key: 'P-1', i: 3 }, 'ArrowUp'), { key: 'cat:开发', i: 3 });
+});
+
+test('F-12 / V-22 排序会顶部、本周要处理：当前班次卡开发 7.4；超载一个池一行；待分配按状态取', async (t) => {
+  const { get } = await live(t);
+  const [capacity, detail, board, queue] = await Promise.all([get('/capacity'), get('/trains/27.03'), get('/board?types=需求,专项,穿刺'), get('/queue')]);
+  const card = summaryCard(capacity, detail, board.items, '2027-03-04');
+  assert.deepEqual(card.cells.map((cell) => `${cell.label} ${cell.value}`), ['班次 27.03', 'SE 1.5', '开发 7.4', '测试 4']);
+  assert.deepEqual(queueWork({ changes: queue.changes, items: board.items, capacity }).map((row) => [row.kind, row.text, row.href]), [
+    ['超载', '接入组 3 月 4～9 日每天超载 0.1 人，涉及配置 E、需求 F', '#people?train=27.03&pool=P-007']]);
+  assert.deepEqual(queue.unassigned, []);
+  // 手造：一个池两段合一行，只有一天的不写“每天”；并行任务（不是承接）不列。
+  const made = { windows: [{ train: '27.03', days: ['2027-03-04', '2027-03-05', '2027-03-08', '2027-03-09', '2027-03-10'] }], overloads: [
+    { date: '2027-03-04', pool: 'P', poolName: '甲池', shortage: 0.1, assignments: ['a', 'par-1'] }, { date: '2027-03-05', pool: 'P', poolName: '甲池', shortage: 0.1, assignments: ['a'] },
+    { date: '2027-03-10', pool: 'P', poolName: '甲池', shortage: 0.2, assignments: ['b'] }, { date: '2027-03-16', pool: 'P', poolName: '甲池', shortage: 1, assignments: ['c'] }] };
+  const items = [{ name: '需求 X', assignments: [{ id: 'a' }] }, { name: '需求 Y', assignments: [{ id: 'b' }] }, { name: '需求 Z', assignments: [{ id: 'c' }] }];
+  assert.deepEqual(queueWork({ items, capacity: made }).map((row) => row.text), ['甲池 3 月 4～5 日每天超载 0.1 人、3 月 10 日超载 0.2 人，涉及需求 X、需求 Y']);
+});
+
+test('F-12 / H-09 本周要处理：个人超载一个人一行，涉及的只列需求，去云组带上人', async (t) => {
+  const { call, get } = await live(t);
+  assert.equal((await call('/pool/parallel', 'POST', { baseVersion: 73, type: '公共事务', personId: '姓名:小王', pct: 60, from: '2027-03-04', to: '2027-05-31' })).status, 200);
+  const id = (await (await call('/items', 'POST', { baseVersion: 74, name: '长期超载算例', totalPersonDays: 30 }, '产品甲')).json()).item.id;
+  const plan = { phase: '开发', pool: 'P-006', people: 1, pct: 50, personDays: 30, named: ['姓名:小王'], manualStart: '2027-03-04' };
+  assert.equal((await call(`/items/${id}/accept`, 'POST', { baseVersion: 75, committedTrain: '27.03', reason: '观察负载', assignments: [plan] })).status, 200);
+  assert.equal((await call(`/items/${id}/assignments/force`, 'POST', { baseVersion: 76, assignments: [{ ...plan, id: `${id}-1`, confirmed: true }], reason: '观察硬派' })).status, 200);
+  const [capacity, board] = await Promise.all([get('/capacity'), get('/board?types=需求,专项,穿刺')]);
+  const rows = queueWork({ items: board.items, capacity }).filter((row) => row.key.startsWith('person:'));
+  assert.deepEqual(rows.map((row) => row.text), ['小王 3 月 4～15 日每天超载 0.1 人，涉及长期超载算例']);
+  assert.match(rows[0].href!, /^#people\?train=27\.03&pool=P-006&person=/);
 });
 
 test('F-42 悬停一律用深色浮层：网页上的元素不用 title 提示，第二版不再用 .v2-* 样式', source, () => {
@@ -1380,6 +1423,8 @@ test('F-37 / V-08 分配抽屉：预计至少、离云侧封版、如果……�
   assert.deepEqual(response.variants.filter((row: any) => row.label === '少一个人').map((row: any) => [row.finish, row.train]), [['2027-03-15', '27.04']]);
   const block = trialBlock(response, rows, undefined, { verb: '分配以后', committed: '27.03', pools: seal.pools, seal: { request: [rows[0]], saved: item.assignments, ...seal } })!;
   assert.deepEqual([block.done.text, block.delay, block.incomplete], ['3 月 10 日做完 · 预计至少 27.04 · 离云侧封版 19 个工作日', '预计延期：承诺 27.03，预计至少 27.04', '依据不完整：还有 1 条承接没分配']);
+  // F-37 / V-08 顶上的试算结论。
+  assert.equal(trialHead(block, false).text, '试算　预计至少 27.04　3 月 10 日做完 · 离云侧封版 19 个工作日');
   assert.ok(block.variants.includes('少一个人：3 月 15 日做完，预计至少 27.04'), block.variants.join('；'));
   // 标题下一行不跟试算变。
   assert.equal(drawerFacts(item), '待分配 · 承诺 27.03');
