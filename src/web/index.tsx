@@ -3134,7 +3134,12 @@ function V2CapacityBody({ env, train, current, scope, mode, range, setRange, ove
       <div class="hero-tools">{!view.none && <span class="lgd" data-help="柱子画已占：绿色从底往上长，越高越忙；整格琥珀是排满，整格淡红是超载。格子上的数是那天还剩几人">
           <span><i class="ok"/>已占</span><span><i class="full"/>排满</span><span><i class="over"/>超载</span><span>数字是还剩几人</span></span>}
         {!env.asOf && !view.past && <label class="check"><input type="checkbox" checked={overlay} onChange={(event) => { setOverlay(event.currentTarget.checked); clear(); }}/>显示<Term name="试算"/></label>}</div></div>
-      {!view.none && <div class="chart-scroll"><div ref={chartRef} class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}${picked?.i === i ? ' pk' : ''}`}>{text}</span>)}<span/>
+      {!view.none && <div class="chart-scroll" onKeyDown={(event) => {
+        // 焦点在算式那行（看当天来源、池名）或展开的明细里时，Esc 也清掉选中；焦点回到柱格区当前那格，再 Tab 能离开（V-20 ④）。
+        if (event.key !== 'Escape' || (event.target as HTMLElement).dataset.k) return;
+        event.preventDefault(); clear();
+        if (cursor) chartRef.current?.querySelector<HTMLElement>(`.col[data-k="${cursor.key}"][data-i="${cursor.i}"]`)?.focus();
+      }}><div ref={chartRef} class="days chart num" style={columns}><span/>{view.head.map((text, i) => <span key={i} class={`ax${text.endsWith('封版') ? ' seal' : ''}${picked?.i === i ? ' pk' : ''}`}>{text}</span>)}<span/>
         {rows.map((row) => <Fragment key={row.key}><span class="lab">{row.pool ? <>　{row.name}</> : row.name}</span>
           {row.cells.map((cell, i) => { if (cell === null) return <span key={i}/>;
             const at = { key: row.key, i }; const me = picked?.key === row.key && picked.i === i;
