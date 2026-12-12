@@ -1835,3 +1835,41 @@ export function wrapFocus(at: number, count: number, back: boolean): number | un
   if (!back && at === count - 1) return 0;
   return undefined;
 }
+
+/** 提需求、改需求卡的表（5.14 节，D-164）：按紧急程度定露哪些项；改需求卡时“更多”里有一项有旧值，“更多”就展开。 */
+const moreFields = ['expectedRelease', 'earliestStart', 'dependency', 'dependencyReady', 'note'];
+export function cardForm(urgency: string, item?: Data) {
+  const fixed = urgency === '固定日期';
+  return { fixed, reason: urgency === '紧急' || fixed, reasonHint: fixed ? '为什么必须在这天上线' : '为什么急',
+    more: `最早可开工、依赖和就绪日期、备注${fixed ? '' : '、期望上线日'}`,
+    open: moreFields.some((key) => !(fixed && key === 'expectedRelease') && item?.[key] != null && item[key] !== '') };
+}
+
+/** 提交带哪些：藏着的理由不带（PATCH 只改带了的字段，原来的理由照旧留着）；期望上线日不管在哪都带。 */
+export function cardBody(values: Data, urgency: string): Data {
+  const { urgencyReason, ...rest } = values;
+  return { ...rest, urgency, ...cardForm(urgency).reason ? { urgencyReason } : {} };
+}
+
+/** 接口回的校验错误落在哪一项：展开它、滚过去。 */
+export function cardErrorField(message: string): string | undefined {
+  const keys: [string, RegExp][] = [['expectedRelease', /期望上线|expectedRelease/], ['earliestStart', /最早|earliestStart/], ['dependencyReady', /就绪|dependencyReady/],
+    ['urgencyReason', /理由/], ['totalPersonDays', /总工作量/], ['name', /名称/], ['dependency', /依赖|dependency/], ['note', /备注|note/]];
+  return keys.find(([, pattern]) => pattern.test(message))?.[0];
+}
+export const cardMoreField = (field?: string) => !!field && moreFields.includes(field);
+
+/** 需求看板的筛选和地址互转（5.14 节“回看板”）：marked=预计延期 从首页来、接口按它筛；flagged=1 是“只看有标记的”，两个分开。 */
+export type BoardFilters = { pool: string; owner: string; train: string; marked: string; flagged: boolean; extras: boolean; ended: boolean; q: string };
+export function boardFilters(query: string): BoardFilters {
+  const p = new URLSearchParams(query);
+  return { pool: p.get('pool') ?? '', owner: p.get('owner') ?? '', train: p.get('train') ?? '', marked: p.get('marked') ?? '',
+    flagged: p.get('flagged') === '1', extras: p.get('extras') === '1', ended: p.get('ended') === '1', q: p.get('q') ?? '' };
+}
+export function boardQuery(filters: BoardFilters): string {
+  return new URLSearchParams(Object.entries(filters).filter(([, value]) => value).map(([key, value]) => [key, value === true ? '1' : String(value)])).toString();
+}
+/** 卡片留不留：搜索、只看有标记的；承诺班次只留承诺是这一班的（/board?train= 回的是承诺或预计本班的并集）。 */
+export const boardMatch = (item: Data, filters: BoardFilters, marked: boolean) =>
+  (!filters.q || item.name.includes(filters.q) || item.id.includes(filters.q)) && (!filters.flagged || marked)
+  && (!filters.train || item.committedTrain === filters.train);

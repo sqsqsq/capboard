@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -627,6 +627,60 @@ test('F-12 / H-09 本周要处理：个人超载一个人一行，涉及的只�
   const rows = queueWork({ items: board.items, capacity }).filter((row) => row.key.startsWith('person:'));
   assert.deepEqual(rows.map((row) => row.text), ['小王 3 月 4～15 日每天超载 0.1 人，涉及长期超载算例']);
   assert.match(rows[0].href!, /^#people\?train=27\.03&pool=P-006&person=/);
+});
+
+test('F-35 / V-22 提需求：按紧急程度出字段；理由藏着不带，期望上线日一个值照常带', () => {
+  assert.deepEqual([cardForm('普通').reason, cardForm('普通').fixed, cardForm('普通').more], [false, false, '最早可开工、依赖和就绪日期、备注、期望上线日']);
+  assert.deepEqual([cardForm('紧急').reason, cardForm('紧急').reasonHint, cardForm('紧急').fixed], [true, '为什么急', false]);
+  assert.deepEqual([cardForm('固定日期').reason, cardForm('固定日期').reasonHint, cardForm('固定日期').more], [true, '为什么必须在这天上线', '最早可开工、依赖和就绪日期、备注']);
+  // 理由、期望上线日都填了，再在固定日期、紧急、普通之间切几次：值留在框里，提交按最后选的带。
+  const values = { name: '切换算例', type: '需求', totalPersonDays: 10, urgencyReason: '客户要', expectedRelease: '2027-04-30', earliestStart: '', dependencyReady: '', dependency: '', note: '' };
+  const last = ['固定日期', '紧急', '普通', '固定日期', '普通'].map((urgency) => cardBody(values, urgency));
+  assert.deepEqual(last.map((body) => [body.urgency, body.urgencyReason, body.expectedRelease]), [
+    ['固定日期', '客户要', '2027-04-30'], ['紧急', '客户要', '2027-04-30'], ['普通', undefined, '2027-04-30'], ['固定日期', '客户要', '2027-04-30'], ['普通', undefined, '2027-04-30']]);
+  assert.equal('urgencyReason' in last.at(-1)!, false);
+  // 接口的校验错误落在哪一项。
+  assert.deepEqual(['固定日期的需求须填期望上线日期', '请填写紧急或固定日期的理由', 'earliestStart 日期格式不对', '需求名称不能重名', '总工作量必须大于 0'].map(cardErrorField),
+    ['expectedRelease', 'urgencyReason', 'earliestStart', 'name', 'totalPersonDays']);
+  assert.deepEqual(['expectedRelease', 'earliestStart', 'urgencyReason'].map(cardMoreField), [true, true, false]);
+});
+
+test('F-35 / V-22 改需求卡：“更多”里有旧值就展开；改成普通不带理由，原来的理由和期望上线日照旧', async (t) => {
+  const { call, get } = await live(t);
+  const board = await get('/board?types=需求,专项,穿刺');
+  const c = [...board.columns.flatMap((col: any) => col.items), ...board.tracking].find((item: any) => item.name === '需求 C');
+  assert.ok(c.earliestStart);
+  assert.equal(cardForm(c.urgency, c).open, true);
+  assert.equal(cardForm('普通', { name: '手造', urgency: '普通' }).open, false);
+  // 固定日期时期望上线日在上面，不算“更多”里的旧值。
+  assert.equal(cardForm('固定日期', { urgency: '固定日期', expectedRelease: '2027-04-30' }).open, false);
+  const posted = cardBody({ name: '固定日期算例', type: '需求', totalPersonDays: 10, urgencyReason: '发布会定在这天', expectedRelease: '2027-04-30',
+    earliestStart: '', dependencyReady: '', dependency: '', note: '' }, '固定日期');
+  const created = await call('/items', 'POST', { ...posted, baseVersion: 73 }, '产品甲');
+  assert.equal(created.status, 200);
+  const item = (await created.json()).item;
+  const body = cardBody({ name: item.name, type: item.type, totalPersonDays: item.totalPersonDays, urgencyReason: item.urgencyReason, expectedRelease: item.expectedRelease,
+    earliestStart: '', dependencyReady: '', dependency: '', note: '' }, '普通');
+  assert.equal('urgencyReason' in body, false);
+  assert.equal((await call(`/items/${item.id}`, 'PATCH', { ...body, baseVersion: 74 }, '产品甲')).status, 200);
+  const after = (await get(`/items/${item.id}`)).item;
+  assert.deepEqual([after.urgency, after.urgencyReason, after.expectedRelease], ['普通', '发布会定在这天', '2027-04-30']);
+});
+
+test('F-35 / V-22 回看板：筛选和地址来回转一致；承诺班次只留承诺是这一班的', async (t) => {
+  const all = { pool: 'P-001', owner: 'U-1', train: '27.03', marked: '预计延期', flagged: true, extras: true, ended: true, q: '需求' };
+  assert.deepEqual(boardFilters(boardQuery(all)), all);
+  assert.equal(boardQuery(boardFilters('')), '');
+  // marked 和“只看有标记的”各自来回，不混。
+  assert.deepEqual([boardFilters('marked=预计延期').marked, boardFilters('marked=预计延期').flagged], ['预计延期', false]);
+  assert.deepEqual([boardFilters('flagged=1').marked, boardFilters('flagged=1').flagged], ['', true]);
+  assert.equal(boardQuery({ ...boardFilters(''), flagged: true }), 'flagged=1');
+  const { get } = await live(t);
+  const board = await get('/board?types=需求&train=27.03');
+  const items = [...board.columns.flatMap((col: any) => col.items), ...board.tracking];
+  assert.deepEqual(items.map((item: any) => item.name).sort(), ['需求 B', '需求 C', '需求 F']);
+  assert.deepEqual(items.filter((item: any) => boardMatch(item, boardFilters('train=27.03'), false)).map((item: any) => item.name).sort(), ['需求 B', '需求 F']);
+  assert.deepEqual(items.filter((item: any) => boardMatch(item, boardFilters('q=C'), false)).map((item: any) => item.name), ['需求 C']);
 });
 
 test('F-42 悬停一律用深色浮层：网页上的元素不用 title 提示，第二版不再用 .v2-* 样式', source, () => {

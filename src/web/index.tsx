@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { boardRange, itemRedBar, foldLines, queueWork, trialHead, defaultCell, tabCell, moveCell, type CellAt, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
+import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, type BoardFilters, defaultCell, tabCell, moveCell, type CellAt, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
@@ -1100,7 +1100,7 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
   return { ...formatted, text: formatted.text + tail };
 }
 
-function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false }: {
+function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError }: {
   env: Env; path: string; method?: string; fields: (form: FormData) => Data; title?: string;
   disabled?: boolean; children: ComponentChildren; preview?: boolean;
   subject?: Data;
@@ -1109,6 +1109,7 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
   previewDetails?: (result: Data, body: Data) => ComponentChildren;
   cancel?: boolean;
   validateAfterFields?: boolean;
+  onError?: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1124,7 +1125,7 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
         afterSave?.(value, body);
         env.refresh(receipt ? await receipt(value, body) : await writeReceipt(path, method, value, body, subject, env.actor), value.impact);
       }
-    } catch (error) { setError(errorString(error)); }
+    } catch (error) { setError(errorString(error)); onError?.(errorString(error)); }
     finally { setBusy(false); }
   };
   return <form noValidate={validateAfterFields} onSubmit={(event) => {
@@ -2233,26 +2234,42 @@ function V2Promise({ item }: { item: Data }) {
 }
 
 function V2CardForm({ env, item }: { env: Env; item?: Data }) {
-  return <><h2>{item ? '改需求卡' : '提需求'}</h2><EditForm env={env} path={item ? `/items/${item.id}` : '/items'} method={item ? 'PATCH' : 'POST'}
-    fields={(form) => ({ name: str(form, 'name'), type: str(form, 'type'), urgency: str(form, 'urgency'),
-      totalPersonDays: number(form, 'totalPersonDays'), urgencyReason: str(form, 'urgencyReason'), expectedRelease: str(form, 'expectedRelease'),
-      earliestStart: str(form, 'earliestStart'), dependencyReady: str(form, 'dependencyReady'), dependency: str(form, 'dependency'), note: str(form, 'note') })}
+  // 提需求、改需求卡同一张表（5.14 节，D-164）：藏起来的项只藏不卸载，值留着；期望上线日只有一个框、一个值，固定日期时挪到理由下面。
+  const [urgency, setUrgency] = useState<string>(item?.urgency ?? '普通');
+  const [expected, setExpected] = useState<string>(item?.expectedRelease ?? '');
+  const [open, setOpen] = useState(() => cardForm(item?.urgency ?? '普通', item).open);
+  const shape = cardForm(urgency);
+  const expectedField = <label class="card-expected"><span class={shape.fixed ? 'req' : ''}>期望上线日</span>
+    <input name="expectedRelease" type="date" value={expected} required={shape.fixed} onInput={(event) => setExpected(event.currentTarget.value)}/></label>;
+  const showError = (message: string) => {
+    const field = cardErrorField(message);
+    if (cardMoreField(field) && !(field === 'expectedRelease' && shape.fixed)) setOpen(true);
+    requestAnimationFrame(() => { const input = document.querySelector<HTMLInputElement>(`.card-form [name="${field}"]`); input?.scrollIntoView({ block: 'center' }); input?.focus({ preventScroll: true }); });
+  };
+  return <div class="card-form"><h2>{item ? '改需求卡' : '提需求'}</h2><EditForm env={env} path={item ? `/items/${item.id}` : '/items'} method={item ? 'PATCH' : 'POST'} onError={showError}
+    fields={(form) => cardBody({ name: str(form, 'name'), type: str(form, 'type'), totalPersonDays: number(form, 'totalPersonDays'), urgencyReason: str(form, 'urgencyReason'),
+      expectedRelease: str(form, 'expectedRelease'), earliestStart: str(form, 'earliestStart'), dependencyReady: str(form, 'dependencyReady'), dependency: str(form, 'dependency'), note: str(form, 'note') }, str(form, 'urgency'))}
     receipt={async (value) => {
       if (item) return poolReceipt(`已改 ${item.name} 的需求卡${item.decision === '退回' && env.actor?.roles.includes('产品') ? '。开发经理会决定要不要改回排队' : ''}`, value, { item: item.id, name: item.name });
       const queue = await request('/queue').catch(() => undefined);
       const rank = (queue?.waiting ?? []).findIndex((row: Data) => row.id === value.item?.id);
       return { text: `已提交${rank >= 0 ? `，排在第 ${rank + 1}` : ''}。排序会上定接不接。`, href: '#queue', destination: '看排序会' };
-    }} cancel>
-    <label>名称<input name="name" defaultValue={item?.name} required/></label>
-    <label>类型<Select name="type" initial={item?.type ?? '需求'}>{['需求', '专项', '穿刺'].map((type) => <option key={type}>{type}</option>)}</Select></label>
-    <label>总工作量（人天）<input name="totalPersonDays" type="number" min="0.01" step="0.01" defaultValue={item?.totalPersonDays} required/></label>
-    <label>紧急程度<Select name="urgency" initial={item?.urgency ?? '普通'}>{['普通', '紧急', '固定日期', '技术改进'].map((type) => <option key={type}>{type}</option>)}</Select></label>
-    <label>紧急或固定日期的理由<input name="urgencyReason" defaultValue={item?.urgencyReason}/></label>
-    <label>期望上线日<input name="expectedRelease" type="date" defaultValue={item?.expectedRelease}/></label>
-    <label>最早可开工<input name="earliestStart" type="date" defaultValue={item?.earliestStart}/></label>
-    <label>依赖就绪日期<input name="dependencyReady" type="date" defaultValue={item?.dependencyReady}/></label>
-    <label>依赖<input name="dependency" defaultValue={item?.dependency}/></label><label>备注<input name="note" defaultValue={item?.note}/></label>
-  </EditForm></>;
+    }} cancel title={item ? '保存' : '提交'}>
+    <label><span class="req">名称</span><input name="name" defaultValue={item?.name} placeholder="一句话说清楚要什么" required/></label>
+    <label><span class="req">总工作量（人天）</span><input name="totalPersonDays" class="num w160" type="number" min="0.01" step="0.01" placeholder="如 20" defaultValue={item?.totalPersonDays} required/>
+      <span class="faint field-hint">填预计总人天。哪个组接、投入几个人，接纳时或之后再定。</span></label>
+    <div class="two auto"><Choice label="类型" name="type" values={['需求', '专项', '穿刺']} value={item?.type ?? '需求'}/>
+      <Choice label="紧急程度" name="urgency" values={['普通', '紧急', '固定日期', '技术改进']} value={urgency} onChange={setUrgency}/></div>
+    <label hidden={!shape.reason}><span class="req">理由</span><input name="urgencyReason" defaultValue={item?.urgencyReason} placeholder={shape.reasonHint} required={shape.reason}/></label>
+    {shape.fixed && expectedField}
+    <button type="button" class="link fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起 ▴' : '更多 ▾'}　{shape.more}</button>
+    <div class="card-more" hidden={!open}>
+      <div class="two">{!shape.fixed && expectedField}
+        <label>最早可开工<input name="earliestStart" type="date" defaultValue={item?.earliestStart}/><span class="faint field-hint">不填就是今天</span></label></div>
+      <div class="two"><label>依赖<input name="dependency" defaultValue={item?.dependency} placeholder="依赖哪个团队、哪件事"/></label>
+        <label>依赖就绪日期<input name="dependencyReady" type="date" defaultValue={item?.dependencyReady}/></label></div>
+      <label>备注<input name="note" defaultValue={item?.note}/></label></div>
+  </EditForm></div>;
 }
 
 function V2Estimate({ env }: { env: Env }) {
@@ -2614,16 +2631,14 @@ function V2ItemActions({ env, item }: { env: Env; item: Data }) {
   return <More>{items}</More>;
 }
 
+const boardKey = 'capboard.board', returnKey = 'capboard.board-return';
 function V2Board({ env, initial }: { env: Env; initial: string }) {
-  const query = new URLSearchParams(initial);
-  const [extras, setExtras] = useState(false);
-  const [pool, setPool] = useState('');
-  const [owner, setOwner] = useState('');
-  const [train, setTrain] = useState(query.get('train') ?? '');
-  const [marked, setMarked] = useState(query.get('marked') ?? '');
-  const [onlyMarked, setOnlyMarked] = useState(false);
-  const [ended, setEnded] = useState(false);
-  const [search, setSearch] = useState('');
+  // 筛选和搜索写进地址（5.14 节“回看板”，D-164）：回来时照地址恢复。
+  const [filters, setFilters] = useState<BoardFilters>(() => boardFilters(initial));
+  const { pool, owner, train, marked, flagged: onlyMarked, extras, ended, q: search } = filters;
+  const set = (patch: Partial<BoardFilters>) => setFilters((old) => ({ ...old, ...patch }));
+  const address = `#items${boardQuery(filters) ? `?${boardQuery(filters)}` : ''}`;
+  useEffect(() => { if (location.hash !== address) history.replaceState(history.state, '', address); sessionStorage.setItem(boardKey, address); }, [address]);
   const [opened, setOpened] = useState<string[]>([]);
   const [tracking, setTracking] = useState(false);
   const data = useResource(`/board?${new URLSearchParams({ types: extras ? '需求,专项,穿刺' : '需求', pool, owner, train, marked })}`, env);
@@ -2634,10 +2649,24 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
   const overview = useResource('/overview', env, true);
   const poolList: Data[] = pools.value?.pools ?? [];
   const view = (item: Data) => boardCard(item, poolList, overloadTip(item, capacity.value?.overloads, capacity.value?.windows));
-  const shown = (item: Data) => (!search || item.name.includes(search) || item.id.includes(search)) && (!onlyMarked || view(item).marks.length > 0);
+  const shown = (item: Data) => boardMatch(item, filters, view(item).marks.length > 0);
+  // 点卡片前记下卡片和滚动位置；从需求详情回来（“← 需求看板”或后退）时滚回去、焦点给那张卡。
+  // ponytail: 只按地址认“回来”，从导航进同样筛选的看板也会滚回去；要分清再记来源页。
+  const remember = (item: Data) => sessionStorage.setItem(returnKey, JSON.stringify({ id: item.id, y: scrollY, address }));
+  useEffect(() => {
+    const saved = JSON.parse(sessionStorage.getItem(returnKey) ?? 'null');
+    if (!data.value || !saved || saved.address !== address) return;
+    sessionStorage.removeItem(returnKey);
+    if (data.value.tracking.some((row: Data) => row.id === saved.id)) setTracking(true);
+    requestAnimationFrame(() => {
+      scrollTo(0, saved.y);
+      const card = document.querySelector<HTMLElement>(`[data-card="${saved.id}"]`);
+      (card?.matches('a') ? card : card?.querySelector('a'))?.focus({ preventScroll: true });
+    });
+  }, [data.value]);
   function card(item: Data) {
     const card = view(item);
-    const body = <>{card.accept ? <a class="k1" href={itemLinkV2(item.id)}><span class="title">{item.name}</span><span class="id num">{item.id}</span></a>
+    const body = <>{card.accept ? <a class="k1" href={itemLinkV2(item.id)} onClick={() => remember(item)}><span class="title">{item.name}</span><span class="id num">{item.id}</span></a>
       : <div class="k1"><span class="title">{item.name}{card.kind && <span class="tg intent"> {card.kind}</span>}</span><span class="id num">{item.id}</span></div>}
       <div class="k2">{card.dot !== undefined && !card.accept ? <Dot text={card.status} tone={card.dot}/> : <span>{card.status}</span>}
         {card.marks.map((mark) => <span key={mark.text} class={`tg ${mark.tone}`} data-help={mark.tip}>{mark.text}</span>)}</div>
@@ -2647,7 +2676,8 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
       <div class="k4"><span class={`num ${card.train.tone}`}>{card.train.text}</span>
         {card.accept ? <LevelButton env={env} level={3} action={(active) => active.drawer(<V2AssignDrawer env={active} item={item} accept/>)}>接纳</LevelButton>
           : <span class="g num">{card.groups}</span>}</div></>;
-    return card.accept ? <div class="kard" key={item.id}>{body}</div> : <a class="kard" key={item.id} href={itemLinkV2(item.id)}>{body}</a>;
+    return card.accept ? <div class="kard" key={item.id} data-card={item.id}>{body}</div>
+      : <a class="kard" key={item.id} data-card={item.id} href={itemLinkV2(item.id)} onClick={() => remember(item)}>{body}</a>;
   }
   const value = data.value;
   const columns: { name: string; items: Data[] }[] = value ? [
@@ -2660,18 +2690,18 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
   return <><h1>需求看板</h1><p class="kicker">每条需求走到哪一步、谁负责、能不能赶上<Term name="承诺"/>的那一班。点卡片看详情。</p>
     <div class="bar"><div class="acts"><LevelButton env={env} level={1} primary action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton>
       <button type="button" onClick={() => env.drawer(<V2Estimate env={env}/>)}>先算一下</button></div>
-      <div class="acts"><input class="search" type="search" placeholder="搜名称、编号" value={search} onInput={(event) => setSearch(event.currentTarget.value.trim())}/>
+      <div class="acts"><input class="search" type="search" placeholder="搜名称、编号" value={search} onInput={(event) => set({ q: event.currentTarget.value.trim() })}/>
         <details class="menu filter-menu"><summary class="button">筛选</summary><div class="menu-content filters">
-          <select class="filter" aria-label="池" value={pool} onChange={(event) => setPool(event.currentTarget.value)}><option value="">池：全部</option>
+          <select class="filter" aria-label="池" value={pool} onChange={(event) => set({ pool: event.currentTarget.value })}><option value="">池：全部</option>
             {poolList.map((row) => <option key={row.id} value={row.id}>池：{row.name}</option>)}</select>
-          <select class="filter" aria-label="负责人" value={owner} onChange={(event) => setOwner(event.currentTarget.value)}><option value="">负责人：全部</option>
+          <select class="filter" aria-label="负责人" value={owner} onChange={(event) => set({ owner: event.currentTarget.value })}><option value="">负责人：全部</option>
             {people.value?.people.map((row: Data) => <option key={row.id} value={row.id}>负责人：{row.name}</option>)}</select>
-          <select class="filter" aria-label="承诺班次" value={train} onChange={(event) => setTrain(event.currentTarget.value)}><option value="">承诺班次：全部</option>
+          <select class="filter" aria-label="承诺班次" value={train} onChange={(event) => set({ train: event.currentTarget.value })}><option value="">承诺班次：全部</option>
             {[...new Set([train, ...trains].filter(Boolean))].map((code) => <option key={code} value={code}>承诺班次：{code}</option>)}</select>
-          {marked && <label><input type="checkbox" checked onChange={() => setMarked('')}/>只看{marked}</label>}
-          <label><input type="checkbox" checked={onlyMarked} onChange={(event) => setOnlyMarked(event.currentTarget.checked)}/>只看有标记的</label>
-          <label><input type="checkbox" checked={extras} onChange={(event) => setExtras(event.currentTarget.checked)}/>含专项和穿刺</label>
-          <label><input type="checkbox" checked={ended} onChange={(event) => setEnded(event.currentTarget.checked)}/>看已结束的</label></div></details>
+          {marked && <label><input type="checkbox" checked onChange={() => set({ marked: '' })}/>只看{marked}</label>}
+          <label><input type="checkbox" checked={onlyMarked} onChange={(event) => set({ flagged: event.currentTarget.checked })}/>只看有标记的</label>
+          <label><input type="checkbox" checked={extras} onChange={(event) => set({ extras: event.currentTarget.checked })}/>含专项和穿刺</label>
+          <label><input type="checkbox" checked={ended} onChange={(event) => set({ ended: event.currentTarget.checked })}/>看已结束的</label></div></details>
         {canLevel(env, 4) && <More><LevelButton env={env} level={4} action={(active) => active.drawer(<V2AssignDrawer env={active} item={{}} legacy/>)}>录老工作</LevelButton></More>}</div></div>
     {!value ? <Loading error={data.error}/> : <>
       {following.length ? <details class="band" open={tracking} onToggle={(event) => setTracking(event.currentTarget.open)}><summary>跟踪中 {following.length} 条 ▾</summary>
@@ -2731,7 +2761,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   const seal = overview.value.trains.find((train: Data) => train.seal === dates.at(-1));
   const toggle = (key: string) => setOpen(open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key]);
   const execute = (active: Env, row: Data, action: string, label: string) => active.drawer(<V2AssignmentExecution env={active} row={row} item={item} action={action} label={label}/>);
-  return <><a class="link" href="#items">← 需求看板</a>
+  return <><a class="link" href={sessionStorage.getItem(boardKey) ?? '#items'}>← 需求看板</a>
     <div class="detail-top"><h1>{item.name}</h1><V2ItemActions env={env} item={item}/></div>
     <p class="kicker num">{view.head}</p>
     <div class="card item-card"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : view.tone === 'ok' ? ' positive' : ''}`}>{view.verdict}
