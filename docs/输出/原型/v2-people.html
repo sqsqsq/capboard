@@ -210,11 +210,11 @@ function longTerm() {
 // —— 点一格选中那一天，算式紧贴所选行；池的明细展开在图里，和柱子共用日期列；池表只当索引（体验改版） ——
 // 每个池的满额和每天被谁占着（列号从 1 起，同时间条），给算式用
 const OCC = {
-  se: [2.5, [['需求 C 设计', 1, 3, 1]]],
+  se: [2.5, [['需求 C', 1, 3, 1]]],
   acc: [1, [['配置 E', 1, 5, 0.6], ['需求 F', 1, 4, 0.5]]],
   dev: [8, [['大需求 A', 1, 8, 3], ['年度专项', 1, 8, 1], ['需求 B', 1, 5, 1]]],
   cloud: [4.5, []],
-  test: [3, [['需求 B 测试', 3, 3, 1]]],
+  test: [3, [['需求 B', 3, 3, 1]]],
   test2: [2, []],
 };
 const OCC_P = { acc: [1, [['配置 E', 13, 8, 0.6], ['需求 F', 13, 8, 0.5]]] };
@@ -254,10 +254,11 @@ function why(t, r, i) {
     const at = (j) => o[1].filter(([, from, n]) => j + 1 >= from && j + 1 < from + n);
     const on = at(i);
     eq = on.length ? `满额 ${o[0]} − ${on.map(([nm, , , p]) => `${nm} ${p}`).join(' − ')} ＝ ${res(v)}` : `满额 ${o[0]}，这天没人占 ＝ ${left(v)}`;
-    // 下一个工作日谁结束、谁开始
-    if (i + 1 < r.vals.length && r.vals[i + 1] != null) {
+    // 下一个工作日还剩变了才写一句：先写谁做完，再写谁开始（按需求比，几条用“、”连）；都没有的只写“{日子}起还剩 N 人。”
+    if (i + 1 < r.vals.length && r.vals[i + 1] != null && r.vals[i + 1] !== v) {
       const nx = at(i + 1), end = on.filter((x) => !nx.includes(x)), beg = nx.filter((x) => !on.includes(x));
-      if (end.length || beg.length) sub = [...end.map((x) => `${x[0]} ${day(t.ax[i])}做完`), ...beg.map((x) => `${x[0]} ${day(t.ax[i + 1])}开始`)].join('，') + `，${day(t.ax[i + 1])}起${left(r.vals[i + 1])}。`;
+      const nm = (xs) => xs.map((x) => x[0]).join('、');
+      sub = [...end.length ? [`${nm(end)} ${day(t.ax[i])}做完，`] : [], ...beg.length ? [`${nm(beg)} ${day(t.ax[i + 1])}开始，`] : []].join('') + `${day(t.ax[i + 1])}起${left(r.vals[i + 1])}。`;
     }
   }
   return `<div class="why"><div><div class="eq num">${day(t.ax[i])} · ${r.nm}　${eq}</div>${sub ? `<div class="sub2 num">${sub}</div>` : ''}</div>`
