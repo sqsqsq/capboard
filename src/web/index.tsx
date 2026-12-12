@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
+import { boardRange, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
@@ -2624,7 +2624,8 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
   const data = useResource(`/board?${new URLSearchParams({ types: extras ? '需求,专项,穿刺' : '需求', pool, owner, train, marked })}`, env);
   const pools = useResource('/pools', env);
   const people = useResource('/people', env);
-  const capacity = useResource('/capacity', env, true);
+  // 超载悬停要看到以后的班：从今天取到看板上承接做完的最后一天（默认的 /capacity 只有当前班的窗口）。
+  const capacity = useResource(data.value ? `/capacity?${new URLSearchParams(boardRange(data.value.items, env.today ?? ''))}` : undefined, env, true);
   const overview = useResource('/overview', env, true);
   const poolList: Data[] = pools.value?.pools ?? [];
   const view = (item: Data) => boardCard(item, poolList, overloadTip(item, capacity.value?.overloads, capacity.value?.windows));
@@ -3378,8 +3379,8 @@ function Block({ title, right, children, note }: { title: ComponentChildren; rig
     {children}{note && <div class="sec-note">{note}</div>}</section>;
 }
 
-function Row({ title, sub, children }: { title: ComponentChildren; sub?: ComponentChildren; children?: ComponentChildren }) {
-  return <div class="row"><div><div class="title">{title}</div>{sub && <div class="sub">{sub}</div>}</div>{children && <div class="acts">{children}</div>}</div>;
+function Row({ title, sub, aside, children }: { title: ComponentChildren; sub?: ComponentChildren; aside?: ComponentChildren; children?: ComponentChildren }) {
+  return <div class="row"><div><div class="title">{title}</div>{sub && <div class="sub">{sub}</div>}</div>{aside}{children && <div class="acts">{children}</div>}</div>;
 }
 
 function Dot({ text, tone = statusTone(typeof text === 'string' ? text : undefined) }: { text: ComponentChildren; tone?: string }) {
@@ -3388,6 +3389,21 @@ function Dot({ text, tone = statusTone(typeof text === 'string' ? text : undefin
 
 function More({ children, label = '更多' }: { children: ComponentChildren; label?: string }) {
   return <details class="menu more-menu"><summary>{label}</summary><div class="menu-content">{children}</div></details>;
+}
+
+/** 概况卡（5.12 节，D-164）：一格一件事，标签、主数、补充；可以有浅灰卡脚（左边条数和小胶囊，右边链接）。只管画。 */
+function SummaryCard({ cells, cols, foot, small = false }: { cells: SummaryCell[]; cols?: string; small?: boolean;
+  foot?: { text: ComponentChildren; chips?: { text: string; tone: string }[]; href?: string; right?: ComponentChildren } }) {
+  const left = foot && <>{foot.text}{foot.chips?.map((chip) => <span key={chip.text} class={`chip2 ${chip.tone}`}>{chip.text}</span>)}{foot.href && '→'}</>;
+  return <div class={`kc num${small ? ' sm' : ''}`}>
+    <div class="kc-row" style={cols ? { '--cols': cols } : undefined}>{cells.map((cell, index) => <div key={index}>
+      <div class="lb">{cell.label}</div>
+      <div class={`vl ${cell.tone ?? ''}`}>{cell.value}{cell.unit && <small>{cell.unit}</small>}</div>
+      {cell.sub && (cell.href ? <a class={`mt ${cell.subTone ?? ''}`} href={cell.href} data-help={cell.tip}>{cell.sub}</a>
+        : <div class={`mt ${cell.subTone ?? ''}`} data-help={cell.tip}>{cell.sub}{cell.bold && <b>{cell.bold}</b>}{cell.after}</div>)}
+    </div>)}</div>
+    {foot && <div class="kc-foot">{foot.href ? <a class="l link" href={foot.href}>{left}</a> : <span class="l">{left}</span>}<span class="r">{foot.right}</span></div>}
+  </div>;
 }
 
 /** 当前班次卡：卡外一行，卡里三栏大数字，卡下两个链接（5.2 节，D-159）。 */
@@ -3399,12 +3415,19 @@ function TrainCard({ kicker, columns, links }: { kicker: ComponentChildren; colu
     <p class="card-links num">{links}</p></section>;
 }
 
-function V2TrainCard({ env, capacity, items }: { env: Env; capacity?: Data; items?: Data[] }) {
+function V2TrainCard({ env, capacity, items, summary = false }: { env: Env; capacity?: Data; items?: Data[]; summary?: boolean }) {
   const window = capacity?.windows[0];
   const detail = useResource(window ? `/trains/${encodeURIComponent(window.train)}` : undefined, env, true);
   const board = useResource(items ? undefined : '/board?types=需求,专项,穿刺', env, true);
   if (!window) return null;
   const train: string = window.train;
+  if (summary) {
+    // 概况卡版（5.2 节“当前班次卡（概况卡）”）：开发、SE、测试、产品的首页放在主块下面。
+    const view = summaryCard(capacity, detail.value, items ?? board.value?.items ?? [], env.today ?? '');
+    return <Block title={<>当前班次 · 到<Term name="封版"/>前每天至少<Term name="还剩"/></>}>
+      <SummaryCard cells={view.cells} cols="1.35fr 1fr 1fr 1fr" foot={{ text: view.foot.text, chips: detail.value ? view.foot.chips : [], href: view.foot.href,
+        right: <a class="link" href={view.link.href}>{view.link.text}</a> }}/></Block>;
+  }
   const card = trainCard(window, capacity.pools, capacity.overloads, capacity.trains.find((row: Data) => row.train === train)?.seal);
   const list = items ?? board.value?.items;
   return <TrainCard kicker={<>{card.kicker.split('封版')[0]}<Term name="封版"/>{card.kicker.split('封版')[1]}</>}
@@ -3419,14 +3442,16 @@ function V2TrainCard({ env, capacity, items }: { env: Env; capacity?: Data; item
 function MineList({ env, rows, items, primary }: { env: Env; rows: Data[]; items: Data[]; primary: boolean }) {
   let first = primary;
   const open = (active: Env, row: Data, action: string, label: string) => active.drawer(<V2AssignmentExecution env={active} row={row} item={{ name: row.itemName }} action={action} label={label}/>);
-  return <div class="list">{mineRows(rows, items).map(({ row, view }) => {
+  return <div class="list mine-list">{mineRows(rows, items, env.today ?? '').map(({ row, view }) => {
     const level = env.actor?.id === row.owner || !env.actor ? 2 : 3;
     const label = view.action === 'start' ? '开始' : view.action === 'finish' ? '完成' : view.action === 'actual' ? '确认实际人天' : '';
     const isPrimary = !!label && canLevel(env, level) && first;
     if (isPrimary) first = false;
-    const more = [!row.forecast?.finished && row.actualStart && row.phase !== '配合测试' && <LevelButton key="r" env={env} level={level} action={(active) => open(active, row, 'remaining', '改剩余天数')}>改剩余天数</LevelButton>,
-      (row.actualStart || row.actualFinish) && <LevelButton key="c" env={env} level={5} action={(active) => open(active, row, 'correct', '更正实际日期')}>更正</LevelButton>].filter(Boolean);
-    return <Row key={row.id} title={<a href={itemLinkV2(row.itemId)}>{view.title}</a>} sub={view.sub}>
+    // 先按等级滤，再看空不空（5.18 节）：一项都没有不出“更多 ▾”。
+    const more = mineMenu(row, level, (need) => canLevel(env, need)).map((entry) =>
+      <LevelButton key={entry.action} env={env} level={entry.level} action={(active) => open(active, row, entry.action, entry.title ?? entry.label)}>{entry.label}</LevelButton>);
+    return <Row key={row.id} title={<a href={itemLinkV2(row.itemId)}>{view.title}</a>} sub={view.sub}
+      aside={<div class="key num"><b>{view.key.main}</b>{view.key.sub && <span>{view.key.sub}</span>}</div>}>
       <Dot text={view.status} tone={view.tone}/>{view.tags.map((tag) => <span key={tag.text} class={`tg ${tag.tone}`}>{tag.text}</span>)}
       {more.length > 0 && <More>{more}</More>}
       {label && <LevelButton env={env} level={level} primary={isPrimary} action={(active) => open(active, row, view.action!, label)}>{label}</LevelButton>}</Row>;
@@ -3455,17 +3480,25 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const board = useResource(env.actor ? '/board?types=需求,专项,穿刺' : undefined, env);
   const queue = useResource(roles.includes('开发经理') ? '/queue' : undefined, env);
   const capacity = useResource('/capacity', env);
+  // 产品“我提的”的超载悬停要看到以后的班，同看板（取到承接做完的最后一天）。
+  const wide = useResource(roles.includes('产品') && board.value ? `/capacity?${new URLSearchParams(boardRange(board.value.items, env.today ?? ''))}` : undefined, env, true);
   const load = useResource(roles.some((name) => ['开发经理', '开发组长', 'SE 组长', '测试组长', '测试经理'].includes(name)) ? '/capacity/load?days=10' : undefined, env);
   const mine = useResource(env.actor ? '/me/assignments' : undefined, env);
   if (!people) return <Loading/>;
   if (!people.length) return <Section title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Section>;
-  const card = <V2TrainCard env={env} capacity={capacity.value} items={board.value?.items}/>;
+  // 开发、SE、测试、产品用概况卡那张，放在主块下面；其余照旧顶部三栏（5.11 节）。
+  const summary = homeLayout(roles, { todo: false, mine: false, product: false }).blocks.includes('card');
+  const card = <V2TrainCard key="card" env={env} capacity={capacity.value} items={board.value?.items} summary={summary}/>;
   if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title="选身份后，这里显示要你处理的事">
     <button type="button" class="primary" onClick={env.choose}>选身份</button></Row></div></Block></>;
-  if (!board.value || !mine.value || !capacity.value) return <>{card}<Loading error={board.error || mine.error || capacity.error}/></>;
+  if (!board.value || !mine.value || !capacity.value) return <>{!summary && card}<Loading error={board.error || mine.error || capacity.error}/></>;
   const items: Data[] = board.value.items;
   const todo = todoRows({ roles, actor: env.actor, pools: capacity.value.pools, items, queue: queue.value, load: load.value });
-  let primaryUsed = false;
+  const mineRowsData: Data[] = mine.value.assignments;
+  const actionable = (row: Data) => canLevel(env, env.actor?.id === row.owner ? 2 : 3);
+  const layout = homeLayout(roles, { todo: !!todo?.rows.some((row) => !row.assign || canLevel(env, 3)),
+    mine: showsMine(roles, mineRowsData.length) && mineRows(mineRowsData, items).some(({ row, view }) => view.action && actionable(row)), product: canLevel(env, 1) });
+  let primaryUsed = layout.primary !== 'todo';
   const todoBlock = todo && <Block key="todo" title={`要你处理的${todo.rows.length ? ` · ${todo.rows.length}` : ''}`}
     note={todo.rows.length ? '其余没有要处理的。' : roles.length === 1 && roles[0] === '管理员' ? <><a class="link" href="#settings">设置 →</a></> : undefined}>
     {todo.rows.length ? <div class="list">{todo.rows.map((row) => {
@@ -3476,29 +3509,31 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
         action={(active) => active.drawer(<V2AssignDrawer env={active} item={item}/>)}>{row.label}</LevelButton>
         : <a class={`button${isPrimary ? ' primary' : ''}`} href={row.href}>{row.label}</a>}</Row>;
     })}</div> : <p class="sec-note">{todo.empty}</p>}</Block>;
-  const mineRowsData: Data[] = mine.value.assignments;
-  const worker = roles.some((name) => ['开发', 'SE', '测试'].includes(name));
-  const mineBlock = showsMine(roles, mineRowsData.length) && <V2Mine key="mine" env={env} primary={worker || !primaryUsed}/>;
+  const mineBlock = showsMine(roles, mineRowsData.length) && <V2Mine key="mine" env={env} primary={layout.primary === 'mine'}/>;
   let productBlock: ComponentChildren = null;
   if (roles.includes('产品')) {
     const own = (item: Data) => item.proposer === env.actor?.name || item.proposer === env.actor?.id;
     const ordered: Data[] = board.value.columns.flatMap((column: Data) => column.items).filter((item: Data) => own(item) && item.type === '需求');
     const side = items.filter((item) => own(item) && item.type !== '需求' && !['已完成', '已取消'].includes(item.status));
     const waiting: Data[] = queue.value?.waiting ?? [];
-    productBlock = <Block key="product" title={`我提的 · ${ordered.length}`} right={<>
+    // 产品没有要处理的事时不出那一块，写在“我提的”标题旁边（5.11 节，D-164）。
+    const quiet = !layout.blocks.includes('todo');
+    productBlock = <Block key="product" title={<>我提的 · {ordered.length}{quiet && <span class="sec-aside">要你处理的：没有</span>}</>} right={<>
       <button type="button" onClick={() => env.drawer(<V2Estimate env={env}/>)}>先算一下</button>
-      <LevelButton env={env} level={1} primary={!todo?.rows.length} action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton></>}
+      <LevelButton env={env} level={1} primary={layout.primary === 'product'} action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton></>}
       note={side.length > 0 && <>另有{[...new Set(side.map((item) => item.type))].join('、')} {side.length} 条：{side.map((item) => item.name).join('、')}，不上车。<a class="link" href="#items">看全部 →</a></>}>
       <div class="card grid-rows home-items"><div class="gr gh"><span>需求</span><span>现在</span><span>上车</span></div>
         {ordered.map((item) => {
-          const view = productRow(item, waiting.findIndex((row) => row.id === item.id) + 1 || undefined);
-          return <a class="gr" key={item.id} href={itemLinkV2(item.id)}><div><div class="title">{item.name}</div>{view.who && <div class="sub">{view.who}</div>}</div>
-            <span><Dot text={view.now} tone={view.tone}/>{view.tags.map((tag) => <span key={tag.text} class={`tg ${tag.tone}`} data-help={tag.tip}>{tag.text}</span>)}</span>
+          const view = productRow(item, waiting.findIndex((row) => row.id === item.id) + 1 || undefined,
+            item.overloaded ? productOverload(item, wide.value?.overloads, wide.value?.windows, items) : '');
+          return <a class="gr" key={item.id} href={view.href}><div><div class="title">{item.name}</div>{view.who && <div class="sub">{view.who}</div>}</div>
+            <span><Dot text={view.now} tone={view.tone}/>{view.tags.map((tag) => <span key={tag.text} class={`tg ${tag.tone}`} data-help={tag.tip || undefined}>{tag.text}</span>)}</span>
             <div><span class={view.board.tone === 'ok' ? 'positive' : view.board.tone === 'bad' ? 'negative' : view.board.tone === 'faint' ? 'faint' : ''}>{view.board.text}</span>
               {view.board.sub && <div class="sub">{view.board.sub}</div>}</div></a>;
         })}</div></Block>;
   }
-  return <>{card}{worker ? <>{mineBlock}{todoBlock}</> : <>{todoBlock}{mineBlock}</>}{productBlock}</>;
+  const blocks: Record<string, ComponentChildren> = { train: card, todo: todoBlock, mine: mineBlock, product: productBlock, card };
+  return <div class="home">{layout.blocks.map((name) => blocks[name])}</div>;
 }
 
 function Notices({ env, onRead }: { env: Env; onRead: (close: boolean) => void }) {

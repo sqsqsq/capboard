@@ -75,6 +75,32 @@ export function shortageSpans(rows: readonly Shortage[] = [], workdays: readonly
   return spans;
 }
 
+/** 超载红字的悬停（D-164 ⑦）：7.4 人是三个开发池的合计，别的池不能替接入组接活。 */
+export const poolTip = (value: number | null, count: number, category: string, pool: string) =>
+  `${people(value)} 人是${chineseCount[count] ?? count}个${category}池的合计，别的池不能替${pool}接活。`;
+
+/** 一类每天还剩几人，按 dates 对齐：这一类各池（待确认池不算）的 remaining 相加；没有记录的日子、测试类的全量测试日是 null（7.4 节）。
+ *  人力页的“每天至少还剩”和当前班次卡的“最紧的日子”共用。capacity 是 GET /capacity。 */
+export function categoryLeft(capacity: Data, category: string, dates: readonly string[]): (number | null)[] {
+  const byDate = new Map<string, Data>((capacity.days as Data[]).filter((row) => Object.keys(row.pools ?? {}).length).map((row) => [row.date, row]));
+  const skipped = new Set<string>(category === '测试' ? (capacity.trains ?? []).filter((row: Data) => row.depart !== false).flatMap((row: Data) => row.fullTestDays ?? []) : []);
+  const ids = (capacity.pools as Data[]).filter((pool) => !pool.pending && pool.category === category).map((pool) => pool.id);
+  return dates.map((date) => { const row = byDate.get(date);
+    return !row || skipped.has(date) ? null : round(ids.reduce((n, id) => n + (row.pools[id]?.remaining ?? 0), 0)); });
+}
+
+/** 最紧的日子（5.2 节）：还剩最少的那几天，相邻的连成段，写第一段；每天一样写“到封版前每天一样”；一天能算的都没有写空。 */
+export function tightest(values: readonly (number | null)[], dates: readonly string[]): string {
+  const known = values.map((value, i) => ({ value, i })).filter((row): row is { value: number; i: number } => row.value !== null);
+  if (!known.length) return '';
+  const least = Math.min(...known.map((row) => row.value));
+  if (known.every((row) => row.value === least)) return '到封版前每天一样';
+  const first = known.find((row) => row.value === least)!.i;
+  let last = first;
+  while (last + 1 < values.length && values[last + 1] === least) last++;
+  return `${daySpan(dates[first], dates[last])}最紧`;
+}
+
 export interface TrainColumn { label: string; value: number | null; tone: '' | 'zero' | 'neg'; note: string; bad: boolean; tip?: string; pool?: string }
 /** 首页当前班次卡：卡外一行、三栏的数和每栏下面那句（5.2 节）。 */
 export function trainCard(window: Data, pools: Data[], overloads: Shortage[], seal?: string) {
@@ -85,9 +111,32 @@ export function trainCard(window: Data, pools: Data[], overloads: Shortage[], se
     const note = span ? span.text : value == null ? '没有可比较的工作日' : value > 0 ? '到封版前每天都有'
       : value === 0 ? '有的日子一个都不剩' : `有的日子缺 ${people(-value)} 人`;
     return { label: `${category}还剩`.replace('SE还', 'SE 还'), value, tone: value == null ? '' : value < 0 ? 'neg' : value === 0 ? 'zero' : '', note, bad: !!span, pool: span?.pool,
-      tip: span && `${people(value)} 是${chineseCount[ids.size] ?? ids.size}个${category}池加起来的。${span.name}自己不够，别的池的人不能顶。` };
+      tip: span && poolTip(value, ids.size, category, span.name) };
   });
   return { kicker: `${window.train} 班 · ${sealDay(seal)}封版 · 还有 ${window.days.length} 个工作日`, columns, link: `看 ${window.train} 的人力 →` };
+}
+
+export interface SummaryCell { label: string; value: string; unit?: string; tone?: '' | 'warn' | 'bad'; sub: string; bold?: string; after?: string; subTone?: '' | 'bad'; href?: string; tip?: string }
+/** 当前班次卡（概况卡，5.2 节）：四格和卡脚。capacity 是默认的 GET /capacity（当前班），detail 是 GET /trains/{当前班}，items 是 /board 的需求。 */
+export function summaryCard(capacity: Data, detail: Data | undefined, items: Data[], today: string) {
+  const window = capacity.windows[0];
+  const train: string = window.train;
+  const seal: string | undefined = capacity.trains?.find((row: Data) => row.train === train)?.seal;
+  const card = trainCard(window, capacity.pools, capacity.overloads, seal);
+  const to = (pool?: string) => `#people?${new URLSearchParams({ train, ...pool ? { pool } : {} })}`;
+  const first: SummaryCell = seal === today ? { label: '班次', value: train, sub: `${sealDay(seal)}封版 · 今天封版` }
+    : { label: '班次', value: train, sub: `${sealDay(seal)}封版 · 还有 `, bold: String(window.days.length), after: ' 个工作日' };
+  const cells: SummaryCell[] = [first, ...card.columns.map((column, i) => ({
+    label: categories[i], value: column.value == null ? '—' : people(column.value), unit: column.value == null ? undefined : '人',
+    tone: column.tone === 'neg' ? 'bad' as const : column.tone === 'zero' ? 'warn' as const : '' as const,
+    ...column.pool ? { sub: `${column.note} →`, subTone: 'bad' as const, href: to(column.pool), tip: column.tip }
+      : { sub: tightest(categoryLeft(capacity, categories[i], window.days), window.days) } }))];
+  const rows: Data[] = detail?.boarding ?? [];
+  const groups = openGroups(rows, new Map(items.map((item) => [item.id, item])));
+  const chips = ([['能上', groups.ok.length, 'ok'], ['延期', groups.delayed.length, 'bad'], ['依据不完整', groups.incomplete.length, 'warn']] as const)
+    .filter(([, n]) => n > 0).map(([text, n, tone]) => ({ text: `${text} ${n}`, tone }));
+  return { title: '当前班次 · 到封版前每天至少还剩', cells, foot: { text: `上车 ${rows.length} 条`, chips, href: `#overview/${encodeURIComponent(train)}` },
+    link: { text: card.link, href: to() } };
 }
 
 export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string }
@@ -183,6 +232,21 @@ export function todoRows({ roles, actor, pools, items, queue, load }: {
   return { rows, empty: product && !manager && !leader ? '没有。你提的需求要延期、超期或被退回时，会出现在这里。' : '没有要你处理的。' };
 }
 
+export type HomeBlock = 'train' | 'todo' | 'mine' | 'product' | 'card';
+/** 首页从上到下（5.11 节“各角色首页从上到下”）：train 是三栏大数字的当前班次卡，card 是概况卡那张。
+ *  can 是各块有没有能点的动作（todo 有行、mine 有能点的按钮、product 能提需求），主按钮给从上到下第一个能点的块。 */
+export function homeLayout(roles: readonly string[], can: { todo: boolean; mine: boolean; product: boolean }) {
+  const leader = hasRole(roles, '开发经理', '测试经理', '开发组长', 'SE 组长', '测试组长');
+  const worker = hasRole(roles, '开发', 'SE', '测试');
+  const product = roles.includes('产品');
+  let blocks: HomeBlock[];
+  if (leader) blocks = ['train', 'todo', 'mine', ...product ? ['product' as const] : []];
+  else if (worker || product) blocks = [...product && can.todo ? ['todo' as const] : [], ...worker ? ['mine' as const] : [], ...product ? ['product' as const] : [], 'card'];
+  else blocks = ['train', 'todo'];
+  const primary = blocks.find((block) => block !== 'train' && block !== 'card' && can[block]);
+  return { blocks, primary };
+}
+
 /** 首页“我的承接”给不给（5.11 节）：开发、SE、测试总给；组长、经理有承接才给。 */
 export function showsMine(roles: readonly string[], count: number): boolean {
   return hasRole(roles, '开发', 'SE', '测试') || count > 0 && hasRole(roles, '开发组长', 'SE 组长', '测试组长', '开发经理', '测试经理');
@@ -195,29 +259,38 @@ const compactNames = (names: string[]) => {
 };
 
 /** 我的承接一行：两行字、状态、标记、该出哪个按钮（5.18 节）。 */
-export function mineRow(row: Data, items: Data[] = []) {
+export function mineRow(row: Data, items: Data[] = [], today = '') {
   const forecast = row.forecast ?? {};
   const followed = row.phase === '配合测试';
   const test = followed && items.flatMap((item) => item.assignments ?? []).find((entry: Data) => row.follows?.includes(entry.id));
   const left = row.remaining != null ? row.remaining * (row.people ?? 1) * (row.pct ?? 100) / 100 : row.personDays;
   const sub = followed
-    ? `跟${spaced(test?.names?.length ? compactNames(test.names) : '测试')}测${row.itemName} · ${daySpan(forecast.from, forecast.to)} · 测试结束它就结束，不用单独点`
-    : [row.poolName, row.people != null && `${row.people} 人 × ${row.pct}%`,
-      row.actualStart ? `${day(row.actualStart)}开始` : '', row.actualStart ? `计划 ${day(forecast.to)}做完` : `计划 ${day(forecast.from)}开始、${day(forecast.to)}做完`,
-      row.actualStart && left != null && !forecast.finished ? `还剩 ${people(left)} 人天` : ''].filter(Boolean).join(' · ');
+    ? `跟${spaced(test?.names?.length ? compactNames(test.names) : '测试')}测${row.itemName}，测试结束后自动结束，不用单独点`
+    : [row.poolName, row.people != null && `${row.people} 人 × ${row.pct}%`, row.actualStart ? `${day(row.actualStart)}开始` : ''].filter(Boolean).join(' · ');
+  // 右边单列（D-164）：做完日一行，下一行进行中写还剩、没开始写几号开始；配合测试写日子。
+  const key = followed ? { main: daySpan(forecast.from, forecast.to), sub: '' }
+    : { main: `计划 ${day(forecast.to)}做完`, sub: forecast.finished ? '' : row.actualStart ? left != null ? `还剩 ${people(left)} 人天` : '' : `${day(forecast.from)}开始` };
   const pendingActual = followed && forecast.finished && row.actualPersonDays == null;
-  const status = forecast.finished ? '已完成' : followed ? `${day(forecast.from)}开始` : row.actualStart ? '进行中' : '未开始';
+  const status = forecast.finished ? '已完成' : followed ? (today && forecast.from && today >= forecast.from ? '进行中' : '还没开始') : row.actualStart ? '进行中' : '未开始';
   const tags: { text: string; tone: 'warn' | 'bad' }[] = [
     ...forecast.overdue ? [{ text: '超期', tone: 'bad' as const }] : [], ...forecast.late ? [{ text: '晚开工', tone: 'warn' as const }] : [],
     ...pendingActual ? [{ text: '待确认', tone: 'warn' as const }] : []];
   const action = pendingActual ? 'actual' : followed || forecast.finished ? undefined : row.actualStart ? 'finish' : 'start';
-  return { title: `${row.itemName} · ${row.phase}`, sub, status, tone: status === '进行中' ? 'run' : '', tags, action,
+  return { title: `${row.itemName} · ${row.phase}`, sub, key, status, tone: status === '进行中' ? 'run' : '', tags, action,
     first: forecast.overdue || forecast.late || pendingActual ? 0 : 1, start: forecast.from ?? '' };
 }
 
-export function mineRows(rows: Data[], items: Data[] = []) {
-  return rows.map((row) => ({ row, view: mineRow(row, items) }))
+export function mineRows(rows: Data[], items: Data[] = [], today = '') {
+  return rows.map((row) => ({ row, view: mineRow(row, items, today) }))
     .sort((a, b) => a.view.first - b.view.first || a.view.start.localeCompare(b.view.start));
+}
+
+/** 我的承接一行的“更多 ▾”（5.18 节）：先按等级滤，一项都没有不出。level 是这一行要的等级（本人 2 级，代别人 3 级），can 判断够不够。 */
+export function mineMenu(row: Data, level: number, can: (level: number) => boolean) {
+  return [
+    { action: 'remaining', label: '改剩余天数', level, show: !row.forecast?.finished && !!row.actualStart && row.phase !== '配合测试' },
+    { action: 'correct', label: '更正', title: '更正实际日期', level: 5, show: !!(row.actualStart || row.actualFinish) },
+  ].filter((entry) => entry.show && can(entry.level)).map(({ show, ...entry }) => entry);
 }
 
 // ---- 预计写法（D-165，说明书 7.6 节“依据不完整的写法”）和离封版写法（7.6 节“离封版的写法”）----
@@ -294,7 +367,7 @@ export function sealText(gap: { n: number; cloud: boolean } | undefined, label =
 }
 
 /** 产品“我提的”一行：需求下一行、现在、上车两行（5.11 节）。 */
-export function productRow(item: Data, rank?: number) {
+export function productRow(item: Data, rank?: number, overload = '') {
   const rows: Data[] = item.assignments ?? [];
   const pending = (row: Data) => !row.confirmed;
   let who: string;
@@ -317,8 +390,10 @@ export function productRow(item: Data, rank?: number) {
   else if (!item.withTrain) board = { text: '不随火车', tone: 'faint', sub: item.finish ? `${day(item.finish)}做完` : '' };
   else board = forecastWords(forecastInput(item)).product;
   // “依据不完整”不写在上车下一行，是“现在”一列的琥珀标签（画在 2.6）。
-  const tags = item.decision === '已接纳' && item.withTrain && item.incomplete ? [{ text: '依据不完整', tone: 'warn' as const, tip: `还有 ${forecastInput(item).unassigned} 条承接没分配` }] : [];
-  return { who, now, tone: statusTone(item.status), board, tags };
+  const tags: { text: string; tone: 'warn' | 'bad'; tip: string }[] = item.decision === '已接纳' && item.withTrain && item.incomplete ? [{ text: '依据不完整', tone: 'warn', tip: `还有 ${forecastInput(item).unassigned} 条承接没分配` }] : [];
+  // 超载按看板的 overloaded 标（5.11 节，D-164 ⑥），悬停是 productOverload 的字。
+  if (item.overloaded) tags.push({ text: '超载', tone: 'bad', tip: overload });
+  return { who, now, tone: statusTone(item.status), board, tags, href: item.decision === '待接纳' ? '#queue' : `#items/${encodeURIComponent(item.id)}` };
 }
 
 /** 状态圆点：设计中、开发中、测试中、进行中深蓝；晚开工、依据不完整琥珀；超期、预计延期红；其余灰。 */
@@ -748,6 +823,26 @@ export function itemOverload(ids: readonly string[], overloads: Data[] = [], win
     assignments: [...new Set(kept.flatMap((row) => row.assignments as string[]))] };
 }
 
+/** 产品首页“超载”标签的悬停（5.11 节）：池超载写那一段加叠在一起的需求和比例，个人超载只写人。
+ *  overloads、windows 是 GET /capacity 的（取到看板上最晚的做完日，同看板），items 是 /board 的需求。 */
+export function productOverload(item: Data, overloads: Data[] = [], windows: Data[] = [], items: Data[] = []): string {
+  const over = itemOverload((item.assignments ?? []).map((row: Data) => row.id), overloads, windows);
+  if (!over) return '';
+  const rows = new Map<string, { item: Data; row: Data }>(items.flatMap((entry) => (entry.assignments ?? []).map((row: Data) => [row.id as string, { item: entry, row }])));
+  return over.spans.map((span) => {
+    if (span.person) return span.text;
+    const ids = [...new Set(overloads.filter((row) => !row.person && row.pool === span.pool && row.date >= span.from && row.date <= span.to).flatMap((row) => row.assignments as string[]))];
+    const parts = ids.map((id) => rows.get(id)).filter(Boolean).map((part) => `${part!.item.name} ${part!.row.pct}%`);
+    return parts.length > 1 ? `${span.text}：${parts.join('、')} 叠在一起` : span.text;
+  }).join('；');
+}
+
+/** 看板取超载的日子：今天到看板上承接 forecast.to 的最大值。 */
+export function boardRange(items: Data[], today: string): { from: string; to: string } {
+  const last = items.flatMap((item) => (item.assignments ?? []).map((row: Data) => row.forecast?.to as string | undefined)).filter(Boolean).sort().at(-1);
+  return { from: today, to: last && last > today ? last : today };
+}
+
 /** 超载悬停：需求的超载怎么写的那几段。overloads、windows 是 GET /capacity 的。 */
 export function overloadTip(item: Data, overloads: Data[] = [], windows: Data[] = [], workdays: readonly string[] = []): string {
   return itemOverload((item.assignments ?? []).map((row: Data) => row.id), overloads, windows, workdays)?.text ?? '';
@@ -1057,7 +1152,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   const minimum = (pool: Data, at = all) => lowest(series(pool.id), counted(pool.category, at));
   const sum = (ids: string[], key: 'remaining' | 'capacity') => rec.map((row) => row ? round(ids.reduce((n, id) => n + (row.pools[id]?.[key] ?? 0), 0)) : null);
   const ofCategory = (category: string) => pools.filter((pool) => pool.category === category).map((pool) => pool.id);
-  const categoryMinimum = (category: string, at = all) => lowest(sum(ofCategory(category), 'remaining'), counted(category, at));
+  const categoryMinimum = (category: string, at = all) => lowest(categoryLeft(capacity, category, dates), at);
   const fullNames = fullTests.map((row) => row.train).join('、');
   const skipTip = fullTests.length ? `不算 ${fullTests.map((row) => daySpan(row.days[0], row.days.at(-1))).join('、')}的全量测试` : '';
   const skipAll = `这几天都是 ${fullNames} 的全量测试，不算`;

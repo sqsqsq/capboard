@@ -800,3 +800,44 @@ a.row { color: inherit; text-decoration: none; }
 .pd .tlx .b.trial .tm { flex: none; }
 @container (max-width: 47.9px) { .pd .tlx .b.trial .tf { display: none; } .pd .tlx .b.trial .ts { display: inline; } }
 @container (max-width: 11.9px) { .pd .tlx .b.trial .ts { display: none; } }
+
+/* 概况卡（体验改版，5.12 节，D-164）：一格一件事，上面 13 号标签、中间 26 号主数、下面 12 号一句补充，格子之间竖线分开；
+   需要时卡底一条浅灰的脚，放条数和去处。小号的（.kc.sm）主数 18 号。列宽用 --cols 给。照原型 style.css 那一组。 */
+.kc { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kc-row { display: grid; grid-template-columns: var(--cols, repeat(4, minmax(0, 1fr))); }
+.kc-row > div { padding: 16px 20px; min-width: 0; }
+.kc-row > div + div { border-left: 1px solid var(--line); }
+.kc .lb { font-size: 13px; color: var(--ink-2); }
+.kc .vl { font-size: 26px; font-weight: 600; line-height: 1.2; margin-top: 4px; white-space: nowrap; }
+.kc .vl small { font-size: 14px; font-weight: 400; margin-left: 3px; color: var(--ink-2); }
+.kc .mt { display: block; font-size: 12px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; }
+.kc .mt b { color: var(--ink); font-weight: 600; }
+.kc .mt.bad, .kc .vl.bad { color: var(--bad); }
+.kc .mt.warn, .kc .vl.warn { color: var(--warn); }
+.kc .vl.ok { color: var(--ok); }
+.kc .vl.faint { color: var(--ink-3); }
+.kc-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 20px; border-top: 1px solid var(--line); background: #fafaf8; font-size: 13px; }
+.kc-foot .l { display: flex; gap: 8px; align-items: center; color: var(--ink-2); }
+.kc-foot .r { display: flex; gap: 18px; }
+.kc.sm { border-radius: 10px; }
+.kc.sm .kc-row > div { padding: 12px 16px; }
+.kc.sm .vl { font-size: 18px; }
+/* 卡脚小胶囊：能上（绿）、依据不完整（琥珀）、延期（红） */
+.chip2 { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; white-space: nowrap; }
+.chip2.ok { color: var(--ok); background: #eaf4ed; }
+.chip2.warn { color: var(--warn); background: #fdf3e1; }
+.chip2.bad { color: var(--bad); background: #fdf0ee; }
+/* 我的承接：做完日单独一列（5.18 节，D-164） */
+.mine-list .row > div:first-child { flex: 1; }
+.row .key { width: 150px; flex: none; text-align: right; }
+.row .key b { display: block; font-size: 15px; font-weight: 600; }
+.row .key span { font-size: 12px; color: var(--ink-3); }
+.mine-list .row .acts { width: 230px; justify-content: flex-end; }
+/* 块标题旁边的小字：产品首页“要你处理的：没有” */
+.sec-h .sec-aside { margin-left: 12px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+/* 首页第一块顶上不留空（原型里首页第一块没有块间距） */
+.home > .sec:first-child { margin-top: 0; }
+.home-items .tg { margin-left: 6px; }
+/* 身份菜单打开的抽屉只有 560 宽：做完日一列和右边按钮不定宽 */
+.drawer .row .key { width: auto; }
+.drawer .mine-list .row .acts { width: auto; }
