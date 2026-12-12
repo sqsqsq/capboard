@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, poolTip, categoryLeft, tightest, summaryCard, homeLayout, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, fullTestLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -183,7 +183,9 @@ test('F-08 / F-42 班次条块上的状态：班次页数上车，人力页看�
   assert.ok(people.slice(3).every((block) => partsText(block.status) === '人手够'));
 });
 
-test('F-08 / K-07 班次页：日子一行、结论、上车一块按上车分组，27.03、27.04、27.05', async (t) => {
+const overview = (view: { overview?: { label: string; value: string; unit?: string; sub: string; bold?: string; after?: string; tone?: string }[] }) => view.overview?.map((cell) => `${cell.label}｜${cell.value}${cell.unit ? ' ' + cell.unit : ''}${cell.tone ? `(${cell.tone})` : ''}｜${cell.sub}${cell.bold ?? ''}${cell.after ?? ''}`);
+
+test('F-08 / K-07 / V-21 班次概况、上车一块按上车分组，27.03、27.04、27.05（没封版的班不出日子一行和结论一行）', async (t) => {
   const get = await d1(t);
   const { items, details, train, workdays } = await rideData(get);
   const page = async (id: string) => {
@@ -193,8 +195,8 @@ test('F-08 / K-07 班次页：日子一行、结论、上车一块按上车分�
   const rows = (view: Awaited<ReturnType<typeof page>>) => view.groups.map((group) => [`${group.title} · ${group.rows.length}`,
     ...group.rows.map((row) => `${row.name}｜${row.status}${row.over ? ' 超载' : ''}｜${row.now}｜${row.done.text} ${row.done.sub ?? ''}｜${row.board.text} ${row.board.sub ?? ''}`)]);
   const march = await page('27.03');
-  assert.equal(partsText(march.date), '3 月 15 日（周一）封版 · 3 月 25 日发布 · 还有 8 个工作日');
-  assert.equal(partsText(march.conclusion), '上车 3 条：能上 2 · 依据不完整 1');
+  assert.deepEqual([march.date, march.conclusion], [[], []]);
+  assert.deepEqual(overview(march), ['封版｜3 月 15 日 周一｜还有 8 个工作日', '发布｜3 月 25 日 周四｜封版后 3 月 16～18 日全量测试', '上车 3 条｜1 条依据不完整(warn)｜能上 2 条']);
   assert.equal(partsText(rideSummary(details['27.03'], items)), '上车 3 条：能上 2 · 依据不完整 1');
   assert.equal(march.title, '上车 · 3 条');
   assert.deepEqual(rows(march), [
@@ -204,13 +206,13 @@ test('F-08 / K-07 班次页：日子一行、结论、上车一块按上车分�
   assert.equal(march.groups[1].rows[1].over, '接入组 3 月 4～9 日每天超载 0.1 人');
   assert.equal(fullTestLine(train('27.03')), '封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。');
   const april = await page('27.04');
-  assert.equal(partsText(april.conclusion), '上车 2 条：能上 1 · 依据不完整 1');
+  assert.equal(overview(april)![2], '上车 2 条｜1 条依据不完整(warn)｜能上 1 条');
   assert.deepEqual(rows(april).map((group) => group[0]), ['依据不完整 · 1', '能上 · 1']);
   assert.equal(april.groups[1].rows[0].name, '大需求 A');
   const capacity = await get('/capacity');
   assert.deepEqual(trainCard(capacity.windows[1], capacity.pools, []).columns.map((column) => column.value), [2.5, 9.5, 4]);
   const may = await page('27.05');
-  assert.deepEqual([partsText(may.conclusion), may.count, may.empty], ['没有需求。', 0, '没有。承诺或预计这一班的需求，会出现在这里。']);
+  assert.deepEqual([overview(may)![2], may.count, may.empty], ['上车 0 条｜没有需求(faint)｜', 0, '没有。承诺或预计这一班的需求，会出现在这里。']);
 });
 
 test('F-08 班次页需求多的时候：有问题的组在前，没问题的组收起，一组只露 10 条', async (t) => {
@@ -219,7 +221,7 @@ test('F-08 班次页需求多的时候：有问题的组在前，没问题的组
   const boarding = Array.from({ length: 40 }, (_, i) => ({ id: `SW-1${String(i).padStart(3, '0')}`, name: `需求 ${i + 1}` }));
   const items = boarding.map((row, i) => ({ ...row, status: '开发中', committedTrain: '27.03', train: i < 2 ? '27.04' : '27.03', finish: '2027-03-10', delayed: i < 2, incomplete: i >= 2 && i < 5 }));
   const view = ridePage({ train: train('27.03'), detail: { boarding }, items, today: '2027-03-04' });
-  assert.equal(partsText(view.conclusion), '上车 40 条：能上 35 · 延期 2 · 依据不完整 3');
+  assert.equal(overview(view)![2], '上车 40 条｜2 条预计延期(bad)｜能上 35 条 · 依据不完整 3 条');
   assert.deepEqual(view.groups.map((group) => [group.title, group.rows.length, group.folded, group.more]), [['延期', 2, false, 0], ['依据不完整', 3, false, 0], ['能上', 35, true, 25]]);
   assert.deepEqual(view.groups[0].rows[0].board, { text: '预计延期', tone: 'bad', sub: '承诺 27.03 · 预计 27.04' });
   assert.deepEqual(foldGroups([{ title: '能上', rows: view.groups[2].rows.slice(0, 10) }, { title: '延期', rows: [] }]).map((group) => [group.title, group.folded]), [['能上', false]]);
@@ -235,8 +237,12 @@ test('F-14 / F-47 封版检查在上车一块里做：3 月 15 日需求 F 已�
   const page = (check: boolean) => ridePage({ train: train('27.03'), detail, items, today: '2027-03-15', workdays: [], changes, check });
   const view = page(true);
   assert.equal(view.stage, 'sealed');
-  assert.equal(partsText(view.date), '3 月 15 日（周一）封版 · 3 月 25 日发布 · 今天封版');
-  assert.equal(partsText(view.conclusion), '已记上车 1 条，还有 1 条没定。');
+  // 封版日当天：班次概况，不出日子一行和结论一行（D-164）。
+  assert.deepEqual([view.date, view.conclusion], [[], []]);
+  assert.deepEqual(overview(view), ['封版｜3 月 15 日 周一｜今天封版', '发布｜3 月 25 日 周四｜封版后 3 月 16～18 日全量测试', '上车 3 条｜1 条还没定(warn)｜已上车 1 条 · 没承诺本班 1 条']);
+  // 次日回到日子一行和结论一行。
+  const next = ridePage({ train: train('27.03'), detail, items, today: '2027-03-16', workdays: [], changes });
+  assert.deepEqual([next.overview, partsText(next.date), partsText(next.conclusion)], [undefined, '3 月 15 日（周一）封版 · 3 月 25 日发布 · 已封版', '已记上车 1 条，还有 1 条没定。']);
   assert.equal(view.title, '封版检查 · 还有 1 条没定');
   assert.deepEqual(view.groups.map((group) => [`${group.title} · ${group.rows.length}`, ...group.rows.map((row) => `${row.name}｜${row.now}｜${row.done.sub}｜${row.board.text} ${row.board.sub ?? ''}${row.decide ? '｜要定' : ''}`)]), [
     ['还没定 · 1', '需求 B｜端侧 · 3 月 15 日封版｜测试 2 3/8～3/10｜待上车 ｜要定'],
@@ -245,7 +251,7 @@ test('F-14 / F-47 封版检查在上车一块里做：3 月 15 日需求 F 已�
   assert.equal(page(false).title, '上车 · 3 条');
   assert.deepEqual(page(false).groups.map((group) => group.title), ['还没定', '已上车', '没承诺本班']);
   const open = ridePage({ train: train('27.03'), detail: before, items, today: '2027-03-04', check: true });
-  assert.deepEqual([open.title, partsText(open.conclusion), open.groups.map((group) => group.title).join('、')], ['封版检查 · 还有 2 条没定', '上车 3 条：能上 2 · 依据不完整 1', '还没定、没承诺本班']);
+  assert.deepEqual([open.title, overview(open)![2], open.groups.map((group) => group.title).join('、')], ['封版检查 · 还有 2 条没定', '上车 3 条｜1 条依据不完整(warn)｜能上 2 条', '还没定、没承诺本班']);
 });
 
 test('F-47 / H-12 / H-13 已发车的班：分组、结论、发车报告；D1 的 27.02 待确认发车', async (t) => {
@@ -1135,6 +1141,8 @@ test('F-41 / V-18 需求 R 两步：看板卡片、产品首页、班次页、�
   assert.deepEqual([card.status, card.dot, card.marks, card.train, card.groups], ['待分配', '', [{ text: '依据不完整', tone: 'warn', tip: '还有 2 条承接没分配' }], { text: '承诺 27.03 · 依据不完整', tone: '' }, '0/2 组']);
   assert.deepEqual(productRow(v.r).board, { text: '还没排定', tone: '', sub: '承诺 27.03' });
   assert.equal(v.ride.groups.find((group) => group.title === '依据不完整')?.rows.length, 2);
+  // F-08 / V-18 班次概况的上车一格。
+  assert.equal(overview(v.ride)![2], '上车 4 条｜2 条依据不完整(warn)｜能上 2 条');
   assert.deepEqual([v.line('依据不完整')!.done, v.line('依据不完整')!.board], [{ text: '算不出', sub: '还有 2 条承接没分配', subTone: 'warn' }, { text: '还没排定', tone: 'warn', sub: '承诺 27.03 · 依据不完整' }]);
   assert.deepEqual([v.detail.verdict, v.detail.gap], ['还有 2 条承接没分配，说不准能不能赶上 27.03', '还有 2 条承接没分配——开发甲组、测试']);
   clean([card, productRow(v.r), v.line('依据不完整'), v.detail.verdict]);
@@ -1153,6 +1161,7 @@ test('F-41 / V-18 需求 R 两步：看板卡片、产品首页、班次页、�
   assert.equal(v.line('依据不完整'), undefined);
   assert.deepEqual([v.line('延期')!.done, v.line('延期')!.board], [{ text: '算不出', sub: '测试还没分配', subTone: 'warn' }, { text: '预计延期', tone: 'bad', sub: '承诺 27.03 · 预计至少 27.04' }]);
   assert.equal(partsText(v.bar.status), '4 条 · 延期 1');
+  assert.equal(overview(v.ride)![2], '上车 4 条｜1 条预计延期(bad)｜能上 2 条 · 依据不完整 1 条');
   assert.deepEqual([v.detail.verdict, v.detail.tone], ['预计延期：承诺 27.03，预计至少 27.04', 'bad']);
   assert.deepEqual(promiseLine(v.r), { heading: '预计延期 · 承诺 27.03 · 预计至少 27.04', bad: true, gap: '依据不完整：还有 1 条承接没分配' });
   // 首页要你处理的：开发经理乙、产品甲；排序会“本周要处理”的预计延期一行（delayLine）。
@@ -1426,6 +1435,9 @@ test('F-40 / V-19 我的承接：右边单列做完日，配合测试的写法�
   const dev = (await get('/me/assignments', '开发 5')).assignments.find((row: any) => row.phase === '开发');
   assert.deepEqual(mineMenu(dev, 2, (level) => level <= 2).map((entry) => entry.label), ['改剩余天数']);
   assert.deepEqual(mineMenu(dev, 2, (level) => level <= 5).map((entry) => entry.label), ['改剩余天数', '更正']);
+  // 已做完的行：右列写实际做完的日子，没有第二行；取不到实际日子写“已做完”。
+  assert.deepEqual(mineRow({ ...dev, actualFinish: '2027-03-04', forecast: { ...dev.forecast, finished: true } }, board.items).key, { main: '3 月 4 日做完', sub: '' });
+  assert.deepEqual(mineRow({ ...dev, actualFinish: undefined, forecast: { ...dev.forecast, finished: true } }, board.items).key, { main: '已做完', sub: '' });
   const idle = (await get('/me/assignments', '测试 1')).assignments[0];
   assert.deepEqual(mineMenu(idle, 2, () => true), []);
 });
@@ -1438,7 +1450,7 @@ test('F-43 / V-19 产品首页：依据不完整、超载两种标签，悬停�
     const view = productRow(item, undefined, item.overloaded ? productOverload(item, capacity.overloads, capacity.windows, board.items) : '');
     return `${item.name}｜${view.href}｜${view.tags.map((tag) => `${tag.text}(${tag.tone}):${tag.tip}`).join('、')}`;
   });
-  const over = '超载(bad):接入组 3 月 4～9 日每天超载 0.1 人：配置 E 60%、需求 F 50% 叠在一起';
+  const over = '超载(bad):接入组 3 月 4～9 日每天超载 0.1 人：配置 E 60%、需求 F 50% 叠在一起（需求 F 是硬派的）';
   assert.deepEqual(rows.sort(), ['15 人天的新事务｜#queue｜', '大需求 A｜#items/SW-0001｜', '需求 B｜#items/SW-0003｜',
     '需求 C｜#items/SW-0007｜依据不完整(warn):还有 3 条承接没分配', `需求 F｜#items/SW-0009｜${over}`, `配置 E｜#items/SW-0008｜${over}`].sort());
 });
@@ -1464,4 +1476,25 @@ test('F-43 / V-19 超载红字的悬停：三栏版和概况卡版同一句（D-
   const three = trainCard(capacity.windows[0], capacity.pools, capacity.overloads).columns[1];
   const summary = summaryCard(capacity, undefined, [], '2027-03-04').cells[2];
   assert.deepEqual([three.tip, summary.tip, summary.href], [poolTip(7.4, 3, '开发', '接入组'), three.tip, '#people?train=27.03&pool=P-007']);
+});
+
+// ---- v2-ux-refine 第 3 批：班次页（D-164 ②⑪）----
+
+test('F-08 班次条变矮：选中的块高 76、班次号 20 号，日子和状态 12 号（D-164 ⑪）', source, () => {
+  const css = readFileSync(join(web, 'style.css'), 'utf8');
+  assert.match(css, /\.tbar \.tb \{[^}]*width: 200px; height: 76px;/);
+  assert.match(css, /\.tbar \.tb \.n \{[^}]*font-size: 20px;[^}]*\* 18px\)\)/);
+  assert.match(css, /\.tbar \.tb \.d, \.tbar \.tb \.s \{ font-size: 12px;/);
+});
+
+test('F-08 / V-21 人力卡：D1 的 27.03、27.04 三格，最紧的日子或超载红字', async (t) => {
+  const get = await d1(t);
+  const cells = async (id: string) => {
+    const capacity = await get(`/capacity?train=${id}`);
+    return peopleCells(capacity, capacity.windows.find((row: any) => row.train === id)).map((cell) => `${cell.label}｜${cell.value}${cell.unit ?? ''}｜${cell.sub}｜${cell.href ?? ''}`);
+  };
+  assert.deepEqual(await cells('27.03'), ['SE｜1.5人｜3 月 4～8 日最紧｜', '开发｜7.4人｜接入组 3 月 4～9 日超载 0.1 人 →｜#people?train=27.03&pool=P-007', '测试｜4人｜3 月 8～10 日最紧｜']);
+  const april = await cells('27.04');
+  assert.deepEqual(april.map((cell) => cell.split('｜').slice(0, 2).join('｜')), ['SE｜2.5人', '开发｜9.5人', '测试｜4人']);
+  for (const cell of april) assert.match(cell.split('｜')[2], /^(.+最紧|到封版前每天一样|.+超载 .+ 人 →)$/);
 });

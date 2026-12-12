@@ -6,8 +6,8 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { boardRange, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
-  awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
+import { boardRange, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
+  awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
@@ -3247,10 +3247,8 @@ function V2TrainRide({ env, train, detail, report, items, trains }: { env: Env; 
     return <a key={row.id} class="gr" href={itemLinkV2(row.id)}>{body}{cell(row.board, true)}</a>;
   };
   const window = capacity.value?.windows?.find((row: Data) => row.train === id);
-  const card = window ? trainCard(window, capacity.value!.pools, capacity.value!.overloads, train.seal) : undefined;
-  const tone = (value: number | null) => value == null ? '' : value < 0 ? 'negative' : value === 0 ? 'warn' : '';
-  return <><p class="kicker num train-date"><Parts parts={view.date}/></p>
-    <p class="concl num"><Parts parts={view.conclusion}/></p>
+  return <>{view.overview ? <div class="train-overview"><SummaryCard cells={view.overview} cols="repeat(3, minmax(0, 1fr))"/></div>
+    : <><p class="kicker num train-date"><Parts parts={view.date}/></p><p class="concl num"><Parts parts={view.conclusion}/></p></>}
     <Block title={view.title} right={right} note={view.count ? view.note : undefined}>
       {view.count ? <div class="card grid-rows ride"><div class="gr gh"><span>需求</span><span>现在</span><span>做完</span><span class="r">上车</span></div>
         {view.groups.map((group) => {
@@ -3261,11 +3259,9 @@ function V2TrainRide({ env, train, detail, report, items, trains }: { env: Env; 
             {open && (all ? group.rows : group.rows.slice(0, 10)).map(line)}
             {open && !all && group.more > 0 && <button type="button" class="grp" onClick={() => setShown((value) => ({ ...value, [`${group.title}:all`]: true }))}>还有 {group.more} 条 ▾</button>}</Fragment>;
         })}</div> : <div class="card pad"><p class="muted">{view.empty}</p></div>}</Block>
-    {card && <Block title={<>人力 · 到封版前每天至少<Term name="还剩"/></>} note={fullTestLine(train) || undefined}>
-      <div class="card mini num">{card.columns.map((column, i) => <div key={i}><div class="muted">{['SE', '开发', '测试'][i]}</div>
-        <div class={`v ${tone(column.value)}`}>{amount(column.value) || '—'}<small>人</small></div>
-        {column.bad && <a class="bad num" href={`#people?train=${encodeURIComponent(id)}&pool=${encodeURIComponent(column.pool ?? '')}`} data-help={column.tip}>{column.note}</a>}</div>)}
-        <a class="link" href={`#people?train=${encodeURIComponent(id)}`}>{card.link}</a></div></Block>}
+    {window && <Block title={<>人力 · 到封版前每天至少<Term name="还剩"/></>}
+      right={<a class="link" href={`#people?train=${encodeURIComponent(id)}`}>看 {id} 的人力 →</a>}>
+      <SummaryCard cells={peopleCells(capacity.value!, window)} cols="repeat(3, minmax(0, 1fr))"/></Block>}
     {(stage === 'awaiting' || stage === 'departed') && <Block title="发车报告" right={<LevelButton env={env} level={4} action={fill}>补填</LevelButton>}
       note={stage === 'departed' ? '各类是哪几条，看上面的分组。' : undefined}>
       {stage === 'awaiting' ? <div class="card pad"><p class="muted">{awaitingLine(train)}</p></div>

@@ -682,14 +682,14 @@ a.row { color: inherit; text-decoration: none; }
 .tbar-sc:focus-visible .tb.sel { outline: 3px solid rgba(20, 40, 75, .2); outline-offset: 3px; }
 /* 块：每块套一个 198 宽的格子（不缩放，吸附到正中），块本身 200 宽、两边各探出 1px。--c 是“在中线上”的程度（深色边、阴影），--kd 是日子和状态字露多少，--kn 是班次号还在顶上的程度 */
 .tslot { flex: 0 0 198px; scroll-snap-align: center; }
-.tbar .tb { position: relative; width: 200px; height: 110px; margin: 0 -1px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+.tbar .tb { position: relative; width: 200px; height: 76px; margin: 0 -1px; padding: 8px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   cursor: pointer; transform-origin: 50% 50%; will-change: transform, opacity;
   box-shadow: 0 calc(var(--c, 0) * 6px) calc(var(--c, 0) * 18px) rgba(20, 40, 75, calc(var(--c, 0) * .2)); }
 .tbar .tb::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 12px; opacity: var(--c, 0); pointer-events: none; }
 .tbar .tb:hover { border-color: var(--line-2); }
-.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; line-height: 28px; transform: translateY(calc((1 - var(--kn, 1)) * 27px)); }
+.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 24px; margin-bottom: 2px; transform: translateY(calc((1 - var(--kn, 1)) * 18px)); }
 .tbar .tb .n .tag { font-size: 12px; font-weight: 400; }
-.tbar .tb .d, .tbar .tb .s { font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
+.tbar .tb .d, .tbar .tb .s { font-size: 12px; line-height: 17px; margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
 .tbar .tb.off { cursor: default; }
 .tbar .tb.off:hover { border-color: var(--line); }
 .tbar .tb.off .n { color: var(--ink-3); }
@@ -841,3 +841,6 @@ a.row { color: inherit; text-decoration: none; }
 /* 身份菜单打开的抽屉只有 560 宽：做完日一列和右边按钮不定宽 */
 .drawer .row .key { width: auto; }
 .drawer .mine-list .row .acts { width: auto; }
+/* 班次页的班次概况（5.2 节，D-164）：班次条下面，取代日子一行和结论一行 */
+.train-overview { margin-top: 18px; }
+.sec-h .acts a.link { font-weight: 400; }
