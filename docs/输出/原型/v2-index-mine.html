@@ -2,52 +2,54 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>首页（开发 5） · 产能看板第二版原型</title><link rel="stylesheet" href="style.css">
 <style>
-.pair.three { grid-template-columns: repeat(3, 1fr); }
 .row .acts { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .row .st { font-size: 13px; color: var(--ink-2); margin-right: 8px; }
+/* 我的承接：做完日单独一列，一眼看到“哪天做完、还剩多少” */
+.row .key { width: 150px; flex: none; text-align: right; }
+.row .key b { display: block; font-size: 15px; font-weight: 600; }
+.row .key span { font-size: 12px; color: var(--ink-3); }
+.row > div:first-child { flex: 1; min-width: 0; }
+.row .acts { width: 230px; justify-content: flex-end; }
 </style></head>
 <body data-page="home" data-nav="v2" data-who="开发 5" data-bell="0" data-asof="3 月 4 日 09:30">
 <main class="main">
-  <div class="kicker num">27.03 班 · 3 月 15 日（周一）<span class="term">封版</span> · 还有 8 个工作日</div>
-
-  <div class="card pair three" style="margin-top:16px">
-    <div>
-      <div class="muted">SE 还剩</div>
-      <div class="big num" style="margin-top:6px">1.5<small>人</small></div>
-      <div class="muted" style="margin-top:6px">到封版前每天都有</div>
-    </div>
-    <div>
-      <div class="muted">开发还剩</div>
-      <div class="big num" style="margin-top:6px">7.4<small>人</small></div>
-      <div class="bad num" style="margin-top:6px" data-tip="7.4 是三个开发池加起来的。接入组自己不够，别的池的人不能顶。">接入组 3 月 4～9 日超载 0.1 人</div>
-    </div>
-    <div>
-      <div class="muted">测试还剩</div>
-      <div class="big num" style="margin-top:6px">4<small>人</small></div>
-      <div class="muted" style="margin-top:6px">到封版前每天都有</div>
-    </div>
-  </div>
-  <div class="num" style="margin-top:10px;display:flex;justify-content:space-between"><a class="link" href="v2-train.html?train=27.03">上车 3 条：能上 2 · <span class="warn">依据不完整 1</span> →</a><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a></div>
-
-  <section class="sec">
+  <!-- 开发、SE、测试打开首页先看“我的承接”，下面是当前班次卡（体验改版，推翻 D-158 的“所有人顶部三栏”）。“更多”只列本人等级够得着的 -->
+  <section>
     <div class="sec-h"><span>我的<span class="term">承接</span> · 2</span></div>
     <div class="list">
       <div class="row" id="dev">
         <div>
           <div class="title">需求 B · 开发</div>
-          <div class="sub num">开发甲组 · 1 人 × 100% · 2 月 22 日开始 · 计划 3 月 5 日做完 · 还剩 2 人天</div>
+          <div class="sub num">开发甲组 · 1 人 × 100% · 2 月 22 日开始</div>
         </div>
-        <div class="acts"><span class="st"><span class="dot run"></span>进行中</span><a class="btn text" href="#" data-tip="改剩余天数、更正">更多 ▾</a><a class="btn primary" href="#" id="done">完成</a></div>
+        <div class="key num"><b>计划 3 月 5 日做完</b><span>还剩 2 人天</span></div>
+        <div class="acts"><span class="st"><span class="dot run"></span>进行中</span><a class="btn text" href="#" data-tip="改剩余天数（更正要 5 级，开发看不到）">更多 ▾</a><a class="btn primary" href="#" id="done">完成</a></div>
       </div>
       <div class="row">
         <div>
           <div class="title">需求 B · <span class="term">配合测试</span></div>
-          <div class="sub num">跟测试 2 测需求 B · 3 月 8～10 日 · 测试结束它就结束，不用单独点</div>
+          <div class="sub num">跟测试 2 测需求 B，测试结束后自动结束，不用单独点</div>
         </div>
-        <div class="acts"><span class="st"><span class="dot"></span>3 月 8 日开始</span></div>
+        <div class="key num"><b>3 月 8～10 日</b></div>
+        <div class="acts"><span class="st"><span class="dot"></span>还没开始</span></div>
       </div>
     </div>
     <div class="faint" style="font-size:13px;margin-top:10px">只列你名下的。<a class="link" href="v2-people.html?train=27.03#dev" data-tip="去人力页，选中 27.03，展开你所在的开发甲组">看全组的安排 →</a></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><span>当前班次 · 到<span class="term">封版</span>前每天至少<span class="term">还剩</span></span></div>
+    <!-- 当前班次卡：第一格是哪一班、哪天封版、还有几天；后三格各类最少还剩几人，补充句写最紧的日子，超载的写红字、能点；脚上是上车条数和去处 -->
+    <div class="kc num">
+      <div class="kc-row" style="--cols:1.35fr 1fr 1fr 1fr">
+        <div><div class="lb">班次</div><div class="vl">27.03</div><div class="mt">3 月 15 日（周一）封版 · 还有 <b>8</b> 个工作日</div></div>
+        <div><div class="lb">SE</div><div class="vl">1.5<small>人</small></div><div class="mt">3 月 4～8 日最紧</div></div>
+        <div><div class="lb">开发</div><div class="vl">7.4<small>人</small></div><a class="mt bad" style="display:block" href="v2-people.html?train=27.03#acc" data-tip="7.4 人是三个开发池的合计，别的池不能替接入组接活。点了看接入组">接入组 3 月 4～9 日超载 0.1 人 →</a></div>
+        <div><div class="lb">测试</div><div class="vl">4<small>人</small></div><div class="mt">3 月 8～10 日最紧</div></div>
+      </div>
+      <div class="kc-foot"><a class="l link" href="v2-train.html?train=27.03">上车 3 条<span class="chip2 ok">能上 2</span><span class="chip2 warn">依据不完整 1</span>→</a>
+        <span class="r"><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a></span></div>
+    </div>
   </section>
 </main>
 <script src="shell.js"></script>

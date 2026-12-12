@@ -8,13 +8,7 @@
 .ride .id { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
 .mk { display: inline-block; height: 20px; line-height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; border: 1px solid; vertical-align: 1px; }
 .mk.bad { color: var(--bad); border-color: #f8dcd8; background: #f8dcd8; }
-.concl { font-size: 15px; margin-top: 14px; }
 .acts { display: flex; gap: 8px; align-items: center; }
-/* 人力小卡：摘要，22 号字 */
-.mini { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 24px; align-items: start; padding: 18px 24px; }
-.mini > a.link { align-self: center; }
-.mini .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
-.mini .v small { font-size: 14px; font-weight: 400; margin-left: 2px; }
 .chk { display: flex; gap: 6px; align-items: center; justify-content: flex-end; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
 .rep .gr { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; }
 .rep .k { color: var(--ink-2); }
@@ -39,8 +33,14 @@
     <div class="tb" data-t="27.12"><div class="n num">27.12</div><div class="d num">12 月 14 日封版</div><div class="s num">没有需求</div></div>
     <div class="tb off" data-t="28.01" data-why="日历没配全" data-tip="日历范围不够（到 2027-12-31）"><div class="n num">28.01</div><div class="d num">日历没配全</div><div class="s num"></div></div>
   </nav>
-  <div class="kicker num" style="margin-top:18px">3 月 15 日（周一）<span class="term">封版</span> · 3 月 25 日发布 · 今天封版</div>
-  <div class="concl num">已记上车 1 条，还有 1 条没定。</div>
+  <!-- 班次概况，同 v2-train.html。今天是封版日：封版一格写“今天封版”；上车一格按封版检查的分组，主行写还没定的（琥珀），补充写其余几组 -->
+  <div class="kc num" style="margin-top:18px">
+    <div class="kc-row" style="--cols:repeat(3, minmax(0, 1fr))">
+      <div><div class="lb"><span class="term">封版</span></div><div class="vl">3 月 15 日<small>周一</small></div><div class="mt">今天封版</div></div>
+      <div><div class="lb">发布</div><div class="vl">3 月 25 日<small>周四</small></div><div class="mt">封版后 3 月 16～18 日全量测试</div></div>
+      <div><div class="lb">上车 3 条</div><div class="vl warn">1 条还没定</div><div class="mt">已上车 1 条 · 没承诺本班 1 条</div></div>
+    </div>
+  </div>
 
   <section class="sec">
     <div class="sec-h" style="align-items:center"><span>封版检查 · 还有 1 条没定</span><span class="acts"><a class="btn" href="v2-train.html">退出检查</a></span></div>
@@ -64,7 +64,7 @@
       <div class="gr">
         <div><div class="title">需求 C<span class="id num">SW-0007</span></div><div class="sub">产品甲提</div></div>
         <div><div><span class="dot"></span>待分配</div><div class="sub num">端侧 3 月 15 日、云侧 3 月 9 日封版</div></div>
-        <div class="num"><div>算不出</div><div class="sub"><span class="warn">还有 3 组没排定</span></div></div>
+        <div class="num"><div>算不出</div><div class="sub"><span class="warn">还有 3 条承接没分配</span></div></div>
         <div class="r num"><span class="faint">没承诺本班，不用定</span><div class="sub">承诺 27.04</div></div>
       </div>
     </div>
@@ -72,14 +72,15 @@
   </section>
 
   <section class="sec">
-    <div class="sec-h"><span>人力 · 到封版前每天至少<span class="term">还剩</span></span></div>
-    <div class="card mini num">
-      <div><div class="muted">SE</div><div class="v">2.5<small>人</small></div></div>
-      <div><div class="muted">开发</div><div class="v">9.5<small>人</small></div></div>
-      <div><div class="muted">测试</div><div class="v">5<small>人</small></div></div>
-      <a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a>
+    <div class="sec-h"><span>人力 · 到封版前每天至少<span class="term">还剩</span></span><a class="link" style="font-weight:400" href="v2-people.html?train=27.03">看 27.03 的人力 →</a></div>
+    <!-- 人力卡，同 v2-train.html。窗口只剩今天一天，每天都一样，补充写“到封版前每天一样”（5.2 节“最紧的日子”） -->
+    <div class="kc num">
+      <div class="kc-row" style="--cols:repeat(3, minmax(0, 1fr))">
+        <div><div class="lb">SE</div><div class="vl">2.5<small>人</small></div><div class="mt">到封版前每天一样</div></div>
+        <div><div class="lb">开发</div><div class="vl">9.5<small>人</small></div><div class="mt">到封版前每天一样</div></div>
+        <div><div class="lb">测试</div><div class="vl">5<small>人</small></div><div class="mt">到封版前每天一样</div></div>
+      </div>
     </div>
-    <div class="faint" style="font-size:13px;margin-top:10px">封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。</div>
   </section>
 </main>
 <script src="shell.js"></script>

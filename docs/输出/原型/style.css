@@ -182,22 +182,22 @@ a { color: inherit; text-decoration: none; }
    大小、透明度、往中间靠都由 shell.js 在滚动时算（transform、opacity），这里只放静态的样子 */
 .tbar { position: relative; margin-top: 20px; }
 .tbar-sc { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; user-select: none;
-  padding: 16px calc(50% - 99px) 26px; outline: none;
+  padding: 12px calc(50% - 99px) 18px; outline: none;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
 .tbar-sc::-webkit-scrollbar { display: none; }
 .tbar-sc.drag { scroll-snap-type: none; cursor: grabbing; }
 .tbar-sc:focus-visible .tb.sel { outline: 3px solid rgba(20, 40, 75, .2); outline-offset: 3px; }
-/* 块：每块套一个 198 宽的格子（不缩放，吸附到正中），块本身 200 宽、两边各探出 1px。--c 是“在中线上”的程度（深色边、阴影），--kd 是日子和状态字露多少，--kn 是班次号还在顶上的程度 */
+/* 块：每块套一个 198 宽的格子（不缩放，吸附到正中），块本身 200 宽、两边各探出 1px；高 76，三行压紧（班次号 20 号，封版日和状态 12 号；体验改版前是 110）。--c 是“在中线上”的程度（深色边、阴影），--kd 是日子和状态字露多少，--kn 是班次号还在顶上的程度 */
 .tslot { flex: 0 0 198px; scroll-snap-align: center; }
-.tbar .tb { position: relative; width: 200px; height: 110px; margin: 0 -1px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+.tbar .tb { position: relative; width: 200px; height: 76px; margin: 0 -1px; padding: 8px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   cursor: pointer; transform-origin: 50% 50%; will-change: transform, opacity;
   box-shadow: 0 calc(var(--c, 0) * 6px) calc(var(--c, 0) * 18px) rgba(20, 40, 75, calc(var(--c, 0) * .2)); }
 .tbar .tb::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 12px; opacity: var(--c, 0); pointer-events: none; }
 .tbar .tb:hover { border-color: var(--line-2); }
-.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; line-height: 28px; transform: translateY(calc((1 - var(--kn, 1)) * 27px)); }
+.tbar .tb .n { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 24px; margin-bottom: 2px; transform: translateY(calc((1 - var(--kn, 1)) * 18px)); }
 .tbar .tb .n .tag { font-size: 12px; font-weight: 400; }
-.tbar .tb .d, .tbar .tb .s { font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
+.tbar .tb .d, .tbar .tb .s { font-size: 12px; line-height: 17px; margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); opacity: var(--kd, 1); }
 .tbar .tb.off { cursor: default; }   /* 不发车的班；人力页上以前的班 */
 .tbar .tb.off:hover { border-color: var(--line); }
 .tbar .tb.off .n { color: var(--ink-3); }
@@ -221,3 +221,31 @@ a { color: inherit; text-decoration: none; }
 /* 上车一块按上车分组：组的小标题带条数 */
 .grid-rows .grp { display: flex; justify-content: space-between; align-items: center; padding: 9px 20px; font-size: 13px; font-weight: 600; background: #fafaf8; border-top: 1px solid var(--line); }
 .grid-rows .grp a { font-weight: 400; }
+
+/* 概况卡（体验改版）：一格一件事，上面 13 号标签、中间 26 号主数、下面 12 号一句补充，格子之间竖线分开；需要时卡底一条浅灰的脚，放条数和去处。
+   用在：执行人和产品首页、排序会顶部的“当前班次”，班次页的班次概况和人力，需求详情结论下面（小一号的 .kc.sm）。列宽用 --cols 给 */
+.kc { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kc-row { display: grid; grid-template-columns: var(--cols, repeat(4, minmax(0, 1fr))); }
+.kc-row > div { padding: 16px 20px; min-width: 0; }
+.kc-row > div + div { border-left: 1px solid var(--line); }
+.kc .lb { font-size: 13px; color: var(--ink-2); }
+.kc .vl { font-size: 26px; font-weight: 600; line-height: 1.2; margin-top: 4px; white-space: nowrap; }
+.kc .vl small { font-size: 14px; font-weight: 400; margin-left: 3px; color: var(--ink-2); }
+.kc .mt { font-size: 12px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; }
+.kc .mt b { color: var(--ink); font-weight: 600; }
+.kc .mt.bad, .kc .vl.bad { color: var(--bad); }
+.kc .mt.warn, .kc .vl.warn { color: var(--warn); }
+.kc .vl.ok { color: var(--ok); }
+.kc .vl.faint { color: var(--ink-3); }
+.kc-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 20px; border-top: 1px solid var(--line); background: #fafaf8; font-size: 13px; }
+.kc-foot .l { display: flex; gap: 8px; align-items: center; color: var(--ink-2); }
+.kc-foot .r { display: flex; gap: 18px; }
+/* 小一号的：嵌在别的卡里（需求详情结论下面），主数 18 号 */
+.kc.sm { border-radius: 10px; }
+.kc.sm .kc-row > div { padding: 12px 16px; }
+.kc.sm .vl { font-size: 18px; }
+/* 状态小胶囊：能上（绿）、依据不完整（琥珀）、超载（红） */
+.chip2 { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; white-space: nowrap; }
+.chip2.ok { color: var(--ok); background: #eaf4ed; }
+.chip2.warn { color: var(--warn); background: #fdf3e1; }
+.chip2.bad { color: var(--bad); background: #fdf0ee; }
