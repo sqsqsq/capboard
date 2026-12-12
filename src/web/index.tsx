@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { day, daySpan, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
+import { day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, fullTestLine, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
@@ -2228,10 +2228,8 @@ function LevelButton({ env, level, action, children, primary = false }: {
 
 function V2Promise({ item }: { item: Data }) {
   if (!item.withTrain || item.committedTrain === '双月版本') return <span>{item.committedTrain ?? '不随火车发布'}</span>;
-  const heading = [item.delayed && '预计延期', item.committedTrain && `承诺 ${item.committedTrain}`,
-    item.train && `预计${item.incomplete ? '至少' : ''} ${item.train}`].filter(Boolean).join(' · ');
-  return <><span class={item.delayed ? 'negative' : ''}>{heading}</span>{item.incomplete &&
-    <span class="warn">{heading && ' · '}依据不完整：还有 {item.assigned[1] - item.assigned[0]} 条承接没分配</span>}</>;
+  const line = promiseLine(item);
+  return <><span class={line.bad ? 'negative' : ''}>{line.heading}</span>{line.gap && <span class="warn">{line.heading && ' · '}{line.gap}</span>}</>;
 }
 
 function V2CardForm({ env, item }: { env: Env; item?: Data }) {
@@ -2328,10 +2326,13 @@ function V2AssignDrawer({ env, item, accept = false, legacy = false }: { env: En
   const capacity = useResource(trial?.train ? `/capacity?train=${encodeURIComponent(trial.train)}&level=pool` : undefined, env, true);
   const poolList: Data[] = pools.value?.pools ?? [];
   const trainOptions: Data[] = (calendar.value?.trains ?? []).filter((train: Data) => train.depart && !train.problem && train.seal >= (env.today ?? ''));
-  const incomplete = rows.filter((row) => row.phase !== '配合测试' && !row.confirmed).length;
-  const suggested = accept && withTrain && trial?.feasible && !incomplete && trainOptions.some((train) => train.train === trial.train) ? trial.train : '';
-  const committedTrain = chosenTrain ?? suggested;
-  const block = trialBlock(result, rows, capacity.value, { verb: accept ? '接纳以后' : '分配以后', committed: withTrain ? committedTrain || item.committedTrain : undefined });
+  // 预填、提示、顶上的结论用同一个计数（trialIdle）：配合测试、截止侧不限、已取消的不算。
+  const idle = trialIdle(rows, poolList);
+  const hint = promiseHint(trial, idle.count, trainOptions.map((train) => train.train), accept && withTrain);
+  const committedTrain = chosenTrain ?? hint.suggested;
+  const calendarDays = calendar.value ? new Workdays(calendar.value.config).days : [];
+  const block = trialBlock(result, rows, capacity.value, { verb: accept ? '接纳以后' : '分配以后', committed: withTrain ? committedTrain || item.committedTrain : undefined,
+    pools: poolList, seal: { request: payload('trial').assignments, saved: item.assignments, removed, pools: poolList, trains: calendar.value?.trains, workdays: calendarDays } });
   const mine = (saved.value?.trials ?? []).filter((entry: Data) => entry.owner === env.actor?.id && entry.input?.itemId === item.id);
   const savedAt = (id: string) => stamp(history.value?.history.find((entry: Data) => entry.kind === 'trial.save' && entry.payload?.trialId === id)?.at);
   const invalidate = () => { revision.current++; };
@@ -2435,7 +2436,7 @@ function V2AssignDrawer({ env, item, accept = false, legacy = false }: { env: En
     const split = ['设计', '开发', '测试'].map((phase) => [phase, rows.filter((row) => row.phase === phase).reduce((sum, row) => sum + (row.personDays ?? 0), 0)] as const).filter(([, n]) => n > 0);
     return split.length ? `：${split.map(([phase, n]) => `${phase} ${amount(n)}`).join('、')}` : '';
   })()}`, item.earliestStart && `${day(item.earliestStart)}起可开工`, item.withTrain === false ? '不随火车' : '随火车发布'].filter(Boolean).join(' · ')
-    : [item.status, item.committedTrain && `承诺 ${item.committedTrain}`, item.train && `预计${item.incomplete ? '至少' : ''} ${item.train}`].filter(Boolean).join(' · ');
+    : drawerFacts(item);
   const footer = legacy ? <span class="acts">{canLevel(env, 4) && <button class="primary" disabled={busy}>录入</button>}</span> : <>
     <span class="acts">{accept && canLevel(env, 3) && <>
       <button type="button" class="text" onClick={() => env.drawer(<V2Disposition env={env} item={item} action="reject" label="退回"/>)}>退回</button>
@@ -2528,8 +2529,7 @@ function V2AssignDrawer({ env, item, accept = false, legacy = false }: { env: En
       {accept && <>{(!item.withTrain || item.decision === '待接纳') && <label><input type="checkbox" checked={withTrain} onChange={(event) => { setWithTrain(event.currentTarget.checked); invalidate(); }}/>随火车发布</label>}
         {withTrain && <div class="field"><span class="field-name"><Term name="承诺"/>班次</span><span class="seg">{trainOptions.slice(0, 3).concat(trainOptions.slice(3).filter((train) => train.train === committedTrain)).map((train) =>
           <button key={train.train} type="button" class={committedTrain === train.train ? 'on' : ''} onClick={() => setChosenTrain(train.train)}>{train.train}</button>)}</span>
-          {trial?.train && <p class="faint">{block?.incomplete ? `依据不完整，试算至少 ${trial.train}；要自己选承诺班次` : `试算能上 ${trial.train}${trainOptions.find((train) => train.train > trial.train) ? `；想留余量就承诺 ${trainOptions.find((train) => train.train > trial.train)!.train}` : ''}`}</p>}
-          {committedTrain && trial?.train && trial.train > committedTrain && <p class="bad">预计延期：承诺 {committedTrain}，预计 {trial.train}</p>}</div>}
+          {hint.hint && <p class="faint">{hint.hint}</p>}</div>}
         <label>承诺的前提<input value={preconditions} onInput={(event) => setConditions(event.currentTarget.value)}/></label></>}
       <label>原因<input ref={reasonBox} value={reason} onInput={(event) => { setReason(event.currentTarget.value); setReasonError(''); }}/></label>
       {reasonError && <p class="alert error" role="alert">{reasonError}</p>}
@@ -2627,7 +2627,7 @@ function V2Board({ env, initial }: { env: Env; initial: string }) {
   const capacity = useResource('/capacity', env, true);
   const overview = useResource('/overview', env, true);
   const poolList: Data[] = pools.value?.pools ?? [];
-  const view = (item: Data) => boardCard(item, poolList, overloadTip(item, capacity.value?.overloads, capacity.value?.windows[0]?.days));
+  const view = (item: Data) => boardCard(item, poolList, overloadTip(item, capacity.value?.overloads, capacity.value?.windows));
   const shown = (item: Data) => (!search || item.name.includes(search) || item.id.includes(search)) && (!onlyMarked || view(item).marks.length > 0);
   function card(item: Data) {
     const card = view(item);
@@ -2704,6 +2704,7 @@ function V2ItemReview({ env, id }: { env: Env; id: string }) {
 function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: boolean }) {
   const data = useResource(`/items/${encodeURIComponent(id)}`, env);
   const overview = useResource('/overview', env, true);
+  const calendar = useResource('/calendar', env, true);
   const [opened, setOpened] = useState(false);
   const [open, setOpen] = useState<string[]>([]);
   const [all, setAll] = useState(false);
@@ -2713,7 +2714,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   }, [item, openTrial, opened]);
   if (!item || !overview.value) return <Loading error={data.error || overview.error}/>;
   const dates = itemDates(item, overview.value.trains, env.today ?? '');
-  const view = itemDetail(item, data.value!.history, dates);
+  const view = itemDetail(item, data.value!.history, dates, { trains: calendar.value?.trains, workdays: calendar.value ? new Workdays(calendar.value.config).days : [] });
   const ended = ['已完成', '已取消', '已发布', '待发布'].includes(item.status);
   const assign = (primary: boolean) => <LevelButton env={env} level={3} primary={primary} action={(active) => active.drawer(<V2AssignDrawer env={active} item={item}/>)}>分配</LevelButton>;
   const seal = overview.value.trains.find((train: Data) => train.seal === dates.at(-1));
@@ -2722,7 +2723,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   return <><a class="link" href="#items">← 需求看板</a>
     <div class="detail-top"><h1>{item.name}</h1><V2ItemActions env={env} item={item}/></div>
     <p class="kicker num">{view.head}</p>
-    <div class="card item-card"><div class="part"><div class="verdict num">{view.verdict}</div>{view.reason && <div class="muted num">{view.reason}</div>}
+    <div class="card item-card"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : ''}`}>{view.verdict}</div>{view.reason && <div class="muted num">{view.reason}</div>}
       {item.decision === '待接纳' && !env.asOf && <div class="gap"><span>排序会上定接不接。</span>
         <LevelButton env={env} level={3} primary action={(active) => active.drawer(<V2AssignDrawer env={active} item={item} accept/>)}>接纳</LevelButton></div>}
       {view.gap && <div class="gap"><span class="warn"><Term name="依据不完整"/>：{view.gap}</span>{!env.asOf && !ended && assign(true)}</div>}</div>
@@ -3191,14 +3192,16 @@ function V2TrainRide({ env, train, detail, report, items, trains }: { env: Env; 
   const changes = useResource(stage === 'open' ? undefined : '/changes', env, true);
   const filled = useResource(stage === 'awaiting' || stage === 'departed' ? `/trains/${encodeURIComponent(id)}/report` : undefined, env, true);
   // 以前的班（过了封版日的）的人力一行，数取那一班日子里每天的快照（D-160）。
-  const calendar = useResource(upcoming ? undefined : '/calendar', env, true);
-  const span = calendar.value ? pastWindow(trains, id, new Workdays(calendar.value.config).days, calendar.value.config.scheduleFrom) : undefined;
+  // 离封版按完整的工作日日历数（不是从今天起的格子）。
+  const calendar = useResource('/calendar', env, true);
+  const calendarDays = calendar.value ? new Workdays(calendar.value.config).days : [];
+  const span = calendar.value && !upcoming ? pastWindow(trains, id, calendarDays, calendar.value.config.scheduleFrom) : undefined;
   const pastCapacity = useResource(span ? `/capacity?from=${span.from}&to=${span.to}` : undefined, env, true);
   const pastLoad = useResource(span ? `/capacity/load?from=${span.from}&to=${span.to}` : undefined, env, true);
-  if ((upcoming && !capacity.value) || (stage !== 'open' && !changes.value)) return <Loading error={capacity.error || changes.error}/>;
+  if ((upcoming && !capacity.value) || (stage !== 'open' && !changes.value) || !calendar.value) return <Loading error={capacity.error || changes.error || calendar.error}/>;
   const workdays = upcomingWorkdays(trains);
-  const view = ridePage({ train, detail, report: report ?? filled.value, items, pools: capacity.value?.pools, today, workdays,
-    changes: changes.value?.entries, overloads: capacity.value?.overloads, check: check && (stage === 'open' || stage === 'sealed' || stage === 'awaiting') });
+  const view = ridePage({ train, detail, report: report ?? filled.value, items, pools: capacity.value?.pools, today, workdays, calendarDays,
+    changes: changes.value?.entries, overloads: capacity.value?.overloads, windows: capacity.value?.windows, check: check && (stage === 'open' || stage === 'sealed' || stage === 'awaiting') });
   const boarded: Data[] = detail.boarded ?? [];
   const manifest = () => boarded.map((row) => `${row.id}\t${row.name}${row.marks?.length ? `\t${row.marks.join(' · ')}` : ''}`).join('\n');
   const record = (active: Env, row: Data, boarding: boolean) => active.drawer(<><h2>{boarding ? '上车' : '本班未上车'} · {row.name}</h2>
@@ -3322,7 +3325,7 @@ function V2Queue({ env }: { env: Env }) {
   const delayed = (items.value.items as Data[]).filter((row) => row.delayed);
   const overloaded = (items.value.items as Data[]).filter((row) => row.overloaded);
   const work = [[changes.length, `预计班次变了 ${changes.length} 条`, changes.map((row: Data) => `${row.name} ${row.from} → ${blank(row.to)}`).join('；')],
-    [delayed.length, `预计延期 ${delayed.length} 条`, delayed.map((row) => `${row.name} 承诺 ${row.committedTrain}，预计 ${row.train ?? '排不上'}`).join('；')],
+    [delayed.length, `预计延期 ${delayed.length} 条`, delayed.map(delayLine).join('；')],
     [overloaded.length, `超载 ${overloaded.length} 条`, overloaded.map((row) => row.name).join('、')]].filter(([count]) => count);
   const text = conclusions.join('\n');
   return <><div class="queue-top"><div><p class="kicker num">{capacity?.train} 班 · {day(seal)}<Term name="封版"/></p>
@@ -3490,9 +3493,9 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
         {ordered.map((item) => {
           const view = productRow(item, waiting.findIndex((row) => row.id === item.id) + 1 || undefined);
           return <a class="gr" key={item.id} href={itemLinkV2(item.id)}><div><div class="title">{item.name}</div>{view.who && <div class="sub">{view.who}</div>}</div>
-            <span><Dot text={view.now} tone={view.tone}/></span>
+            <span><Dot text={view.now} tone={view.tone}/>{view.tags.map((tag) => <span key={tag.text} class={`tg ${tag.tone}`} data-help={tag.tip}>{tag.text}</span>)}</span>
             <div><span class={view.board.tone === 'ok' ? 'positive' : view.board.tone === 'bad' ? 'negative' : view.board.tone === 'faint' ? 'faint' : ''}>{view.board.text}</span>
-              {(view.board.sub || view.board.warn) && <div class="sub">{view.board.sub}{view.board.warn && <span class="warn"><Term name="依据不完整"/></span>}</div>}</div></a>;
+              {view.board.sub && <div class="sub">{view.board.sub}</div>}</div></a>;
         })}</div></Block>;
   }
   return <>{card}{worker ? <>{mineBlock}{todoBlock}</> : <>{todoBlock}{mineBlock}</>}{productBlock}</>;

@@ -115,6 +115,9 @@ function overloadRow(key: string, scope: Data[], load: Data, items: Data[]): Tod
   return { key, title: `${soon.length} 个池未来 10 个工作日会超载`, sub: spans.map((span) => `${span.name} ${daySpan(span.from, span.to)}`).join('；'), label: '看人力', href: '#people' };
 }
 
+/** 预计延期一条的细节：需求 R 承诺 27.03，预计至少 27.04（首页开发经理那行、排序会“本周要处理”共用）。 */
+export const delayLine = (item: Data) => `${item.name} ${forecastWords(forecastInput(item)).late}`;
+
 /** 首页“要你处理的”有哪几行（5.11 节）。返回 undefined 表示这个人没有这一块。 */
 export function todoRows({ roles, actor, pools, items, queue, load }: {
   roles: readonly string[]; actor: Data; pools: Data[]; items: Data[]; queue?: Data; load?: Data;
@@ -141,7 +144,7 @@ export function todoRows({ roles, actor, pools, items, queue, load }: {
       sub: unassigned.slice(0, 5).map((row) => `${row.name}：${(row.marks ?? []).join('、')}`).join('；') });
     const delayed = items.filter((item) => item.delayed);
     if (delayed.length) add({ key: 'delayed', title: `${delayed.length} 条预计延期`, label: '去需求看板', href: '#items?marked=预计延期',
-      sub: delayed.slice(0, 5).map((item) => `${item.name} 承诺 ${item.committedTrain}，预计 ${item.train ?? '排不上'}`).join('；') });
+      sub: delayed.slice(0, 5).map(delayLine).join('；') });
     if (load) add(overloadRow('overload', pools, load, items));
     const longTerm = load?.longTerm;
     if (longTerm && (longTerm.people.length || longTerm.pools.length)) add({ key: 'long', title: `长期超载：${longTerm.people.length} 人、${longTerm.pools.length} 个池`,
@@ -169,7 +172,9 @@ export function todoRows({ roles, actor, pools, items, queue, load }: {
     const own = items.filter((item) => item.proposer === actor.name || item.proposer === actor.id);
     for (const item of own) {
       const href = `#items/${encodeURIComponent(item.id)}`;
-      if (item.delayed) add({ key: `late:${item.id}`, title: `${item.name}：预计延期，承诺 ${item.committedTrain}，预计 ${item.train ?? '排不上'}`, sub: item.finish ? `预计 ${day(item.finish)}做完` : undefined, label: '看详情', href });
+      if (item.delayed) { const words = forecastWords(forecastInput(item));
+        add({ key: `late:${item.id}`, title: `${item.name}：预计延期，${words.late}`, label: '看详情', href,
+          sub: item.incomplete ? `${words.missing}，可能更晚` : item.finish ? `预计 ${day(item.finish)}做完` : undefined }); }
       for (const row of item.assignments) if (row.forecast?.overdue) add({ key: `over:${row.id}`, title: `${item.name}：${row.phase}超期`,
         sub: `计划 ${day(row.forecast.planEnd ?? row.forecast.to)}做完，还没点完成`, label: '看详情', href });
       if (item.decision === '退回') add({ key: `back:${item.id}`, title: `${item.name}：被退回`, sub: item.returnReason ?? item.reason, label: '改需求卡', href });
@@ -215,6 +220,79 @@ export function mineRows(rows: Data[], items: Data[] = []) {
     .sort((a, b) => a.view.first - b.view.first || a.view.start.localeCompare(b.view.start));
 }
 
+// ---- 预计写法（D-165，说明书 7.6 节“依据不完整的写法”）和离封版写法（7.6 节“离封版的写法”）----
+
+export const OUTSIDE = '超出日历范围';   // 同 src/core/calendar.ts 的 OUTSIDE_CALENDAR
+const stageOrder = ['设计', '开发', '测试'];
+/** 上车承接：随火车的需求上，配合测试、截止侧不限、已取消的不算（同 boardingRows）。 */
+export const boards = (row: Data) => row.phase !== '配合测试' && row.side !== '不限' && !row.cancelledOn;
+/** 没分配的上车承接的阶段：按设计、开发、测试排，去重。 */
+export const idlePhases = (rows: Data[]) => stageOrder.filter((phase) => rows.some((row) => boards(row) && !row.confirmed && row.phase === phase));
+
+export interface ForecastInput { committed?: string; train?: string; delayed: boolean; incomplete: boolean; unassigned: number; phases: string[] }
+export type ForecastCase = 'floor' | 'intents' | 'lateFloor' | 'delayed' | 'outside' | 'ok' | 'early' | 'none';
+/** /board 的一条随火车、已接纳的需求，取预计写法要的几项。 */
+export function forecastInput(item: Data): ForecastInput {
+  return { committed: item.committedTrain ?? undefined, train: item.train ?? undefined, delayed: !!item.delayed, incomplete: !!item.incomplete,
+    unassigned: Math.max(0, (item.assigned?.[1] ?? 0) - (item.assigned?.[0] ?? 0)), phases: idlePhases(item.assignments ?? []) };
+}
+/** 预计写法：属于哪种情况、下限班次、各处要的字。不随火车、待接纳的不进来；“本班”由班次页自己比。 */
+export function forecastWords({ committed = '', train, delayed, incomplete, unassigned, phases }: ForecastInput) {
+  const kind: ForecastCase = train === OUTSIDE ? 'outside' : incomplete ? !train ? 'intents' : delayed ? 'lateFloor' : 'floor'
+    : delayed ? 'delayed' : !train ? 'none' : !committed || train === committed ? 'ok' : 'early';
+  const floor = train && train !== OUTSIDE ? train : '';
+  const missing = `${phases.join('、') || '承接'}还没分配`;
+  const gap = `还有 ${unassigned} 条承接没分配`;
+  const estimate = { floor: `预计至少 ${floor}`, lateFloor: `预计至少 ${floor}`, delayed: `预计 ${floor}`, outside: `预计${OUTSIDE}`,
+    ok: `预计 ${floor}`, early: `预计 ${floor}`, intents: '', none: '' }[kind];
+  const late = committed && ['lateFloor', 'delayed', 'outside'].includes(kind) ? `承诺 ${committed}，${estimate}` : '';
+  const promise = committed ? `承诺 ${committed}` : '';
+  const detail = { floor: `${gap}，说不准能不能赶上 ${committed}`, intents: `${gap}，说不准能不能赶上 ${committed}`, lateFloor: `预计延期：${late}`,
+    delayed: `预计延期：${late}`, outside: `预计延期：${late}`, ok: `能上 ${floor}，和承诺一致`, early: `预计 ${floor}，承诺 ${committed}`, none: `还没排到班次${committed ? `，承诺 ${committed}` : ''}` }[kind];
+  const card = { floor: { text: `承诺 ${committed} · 预计至少 ${floor}`, tone: '' }, intents: { text: `承诺 ${committed} · 依据不完整`, tone: '' },
+    lateFloor: { text: `承诺 ${committed} · 预计至少 ${floor}`, tone: 'bad' }, delayed: { text: `承诺 ${committed} · 预计 ${floor}`, tone: 'bad' },
+    outside: { text: `承诺 ${committed} · 预计${OUTSIDE}`, tone: 'bad' }, ok: { text: `✓ ${floor}`, tone: 'ok' },
+    early: { text: `承诺 ${committed} · 预计 ${floor}`, tone: '' }, none: { text: promise, tone: '' } }[kind];
+  const product = { floor: { text: `预计至少 ${floor}`, tone: '', sub: promise }, intents: { text: '还没排定', tone: '', sub: promise },
+    lateFloor: { text: `预计至少 ${floor}`, tone: 'bad', sub: `${promise} · 预计延期` }, delayed: { text: `预计 ${floor}`, tone: 'bad', sub: `${promise} · 预计延期` },
+    outside: { text: OUTSIDE, tone: 'bad', sub: `${promise} · 预计延期` }, ok: { text: `✓ 能上 ${floor}`, tone: 'ok', sub: '和承诺一致' },
+    early: { text: `能上 ${floor}`, tone: '', sub: promise }, none: { text: '还没排到班次', tone: '', sub: promise } }[kind] as { text: string; tone: '' | 'ok' | 'bad'; sub: string };
+  // 班次页上车一块：“预计至少 {下限}”里的下限和本班一样的，由班次页换成“本班”。
+  const ride = { floor: { text: `预计至少 ${floor}`, tone: 'warn', sub: `${promise} · 依据不完整` }, intents: { text: '还没排定', tone: 'warn', sub: `${promise} · 依据不完整` },
+    lateFloor: { text: '预计延期', tone: 'bad', sub: `${promise} · 预计至少 ${floor}` }, delayed: { text: '预计延期', tone: 'bad', sub: `${promise} · 预计 ${floor}` },
+    outside: { text: '预计延期', tone: 'bad', sub: `${promise} · ${OUTSIDE}` }, ok: { text: '✓ 能上', tone: 'ok', sub: '和承诺一致' },
+    early: { text: '✓ 能上', tone: 'ok', sub: promise }, none: { text: '还没排到班次', tone: '', sub: promise } }[kind] as { text: string; tone: Tone; sub: string };
+  const done = kind === 'floor' || kind === 'intents' ? { text: '算不出', sub: gap, subTone: 'warn' as Tone }
+    : kind === 'lateFloor' ? { text: '算不出', sub: missing, subTone: 'warn' as Tone } : undefined;
+  return { kind, floor, unassigned, phases, missing, estimate, late, delay: late && `预计延期：${late}`, detail, card, product, ride, done,
+    gap: incomplete ? gap : '' };
+}
+
+/** /board 一条需求的承接写成离封版写法要的表：结束日取 forecast.to。 */
+export const sealRows = (rows: Data[] = []): SealRow[] => rows.map((row) => ({ side: row.side, to: row.forecast?.to, confirmed: row.confirmed, phase: row.phase, cancelledOn: row.cancelledOn }));
+export interface SealRow { side?: string; to?: string; confirmed?: boolean; phase?: string; cancelledOn?: string }
+/** 离封版写法：已确认的上车承接里最紧的那条，各比自己截止侧的封版日（云侧比 cloudSeal，端侧比 seal）；一样紧的按端侧。
+ *  workdays 是完整的工作日日历（Workdays），不是从今天起的格子。没有已确认的上车承接返回 undefined。 */
+export function sealGap(rows: SealRow[], train: { seal?: string; cloudSeal?: string } | undefined, workdays: readonly string[]) {
+  if (!train?.seal) return undefined;
+  const between = (from: string, to: string) => workdays.filter((date) => date > from && date <= to).length;
+  let best: { n: number; cloud: boolean } | undefined;
+  for (const row of rows) {
+    if (!row.confirmed || !boards(row) || !row.to) continue;
+    const cloud = row.side === '云侧';
+    const seal = (cloud ? train.cloudSeal : train.seal) ?? train.seal;
+    const n = row.to <= seal ? between(row.to, seal) : -between(seal, row.to);
+    if (!best || n < best.n || n === best.n && !cloud) best = { n, cloud };
+  }
+  return best;
+}
+/** 离封版那句：离云侧封版 1 个工作日；过了的“过封版 N 个工作日”（bad）。label 是需求详情带的班次。 */
+export function sealText(gap: { n: number; cloud: boolean } | undefined, label = '') {
+  if (!gap) return undefined;
+  const where = `${label ? ` ${label} ` : ''}${gap.cloud ? '云侧' : ''}封版`;
+  return gap.n >= 0 ? { text: `离${where} ${gap.n} 个工作日`, bad: false } : { text: `过${where} ${-gap.n} 个工作日`, bad: true };
+}
+
 /** 产品“我提的”一行：需求下一行、现在、上车两行（5.11 节）。 */
 export function productRow(item: Data, rank?: number) {
   const rows: Data[] = item.assignments ?? [];
@@ -233,15 +311,14 @@ export function productRow(item: Data, rank?: number) {
       : phases.map(named).join(' · ');
   }
   const now = item.decision === '待接纳' ? `排第 ${rank ?? item.queueOrder}，等接纳` : item.status;
-  let board: { text: string; tone: '' | 'ok' | 'bad' | 'faint'; sub: string; warn?: boolean };
+  let board: { text: string; tone: '' | 'ok' | 'bad' | 'faint'; sub: string };
   const pendingPool = rows.length > 0 && rows.every((row) => pending(row) && /待确认/.test(row.poolName ?? ''));
   if (item.decision === '待接纳') board = { text: '接纳时定', tone: '', sub: pendingPool ? '还没定哪个组接' : '' };
   else if (!item.withTrain) board = { text: '不随火车', tone: 'faint', sub: item.finish ? `${day(item.finish)}做完` : '' };
-  else if (item.delayed) board = { text: `预计 ${item.train ?? '排不上'}`, tone: 'bad', sub: `承诺 ${item.committedTrain} · 预计延期` };
-  else if (item.incomplete) board = { text: `预计至少 ${item.train}`, tone: '', sub: `承诺 ${item.committedTrain} · `, warn: true };
-  else if (item.train && item.train === item.committedTrain) board = { text: `✓ 能上 ${item.train}`, tone: 'ok', sub: '和承诺一致' };
-  else board = { text: item.train ? `能上 ${item.train}` : '还没排到班次', tone: '', sub: item.committedTrain ? `承诺 ${item.committedTrain}` : '' };
-  return { who, now, tone: statusTone(item.status), board };
+  else board = forecastWords(forecastInput(item)).product;
+  // “依据不完整”不写在上车下一行，是“现在”一列的琥珀标签（画在 2.6）。
+  const tags = item.decision === '已接纳' && item.withTrain && item.incomplete ? [{ text: '依据不完整', tone: 'warn' as const, tip: `还有 ${forecastInput(item).unassigned} 条承接没分配` }] : [];
+  return { who, now, tone: statusTone(item.status), board, tags };
 }
 
 /** 状态圆点：设计中、开发中、测试中、进行中深蓝；晚开工、依据不完整琥珀；超期、预计延期红；其余灰。 */
@@ -505,15 +582,14 @@ export function rideSummary(detail: Data | undefined, items: Data[]): Part[] {
 /** 班次页选中的那一班：日子一行、结论一行、上车一块的标题、分组、每行四列、块下一行小字。
  *  train 是 /overview 的这一班，detail 是 GET /trains/{班次}，report 是 GET /trains/{班次}/report，items 是 /board 的需求，
  *  workdays 是从今天起的工作日，changes 是 GET /changes 的写入记录（取谁哪天记的上车），check 是封版检查的状态。 */
-export function ridePage({ train, detail, report, items, pools = [], today, workdays = [], changes = [], overloads = [], check = false }: {
-  train: Data; detail: Data; report?: Data; items: Data[]; pools?: Data[]; today: string; workdays?: string[]; changes?: Data[]; overloads?: Shortage[]; check?: boolean;
+export function ridePage({ train, detail, report, items, pools = [], today, workdays = [], calendarDays = workdays, changes = [], overloads = [], windows = [], check = false }: {
+  train: Data; detail: Data; report?: Data; items: Data[]; pools?: Data[]; today: string; workdays?: string[]; calendarDays?: readonly string[]; changes?: Data[]; overloads?: Data[]; windows?: Data[]; check?: boolean;
 }) {
   const id: string = train.train;
   const stage = trainStage(train, detail, today);
   // 封版前也能做封版检查：检查时按封版以后的分组和写法列（还没定、已上车、本班未上车、没承诺本班）。
   const mode = check && stage === 'open' ? 'sealed' : stage;
   const byId = new Map(items.map((item) => [item.id, item]));
-  const after = (from: string, to: string) => workdays.filter((date) => date > from && date <= to).length;
   const date: Part[] = [{ text: sealDay(train.seal) }, { text: '封版', term: true }];
   if (stage === 'awaiting') date.push({ text: ` · ${day(train.release)}计划发布 · ` }, { text: '待确认发车', tone: 'warn' });
   else date.push({ text: ` · ${day(stage === 'departed' ? detail.releasedOn : train.release)}发布 · ${stage === 'departed' ? '已发车'
@@ -522,14 +598,14 @@ export function ridePage({ train, detail, report, items, pools = [], today, work
   const row = (entry: Data, board: RideCell, now?: string, done?: RideCell): RideRow => {
     const item = byId.get(entry.id) ?? {};
     const status = String(item.status ?? entry.status ?? entry.stage ?? '');
-    const incomplete = item.incomplete && !item.delayed;
-    const finish: RideCell = incomplete ? { text: '算不出', sub: `还有 ${Math.max(0, (item.assigned?.[1] ?? 0) - (item.assigned?.[0] ?? 0))} 组没排定`, subTone: 'warn' }
-      : !item.finish ? { text: '—' } : mode === 'open'
-        ? item.finish <= train.seal ? { text: day(item.finish), sub: `离封版 ${after(item.finish, train.seal)} 个工作日` }
-          : { text: day(item.finish), sub: `过封版 ${after(train.seal, item.finish)} 个工作日`, subTone: 'bad' }
-        : { text: day(item.finish), sub: testLine(entry.assignments ?? item.assignments) };
+    // 依据不完整的写“算不出”（预计写法）；能算的主数写完成日，下一行按截止侧写离封版（离封版写法，比本班）。
+    const words = item.withTrain && item.decision === '已接纳' ? forecastWords(forecastInput(item)) : undefined;
+    const gap = sealText(sealGap(sealRows(item.assignments), train, calendarDays));
+    const finish: RideCell = words?.done ?? (!item.finish ? { text: '—' } : mode === 'open'
+      ? { text: day(item.finish), sub: gap?.text ?? '', subTone: gap?.bad ? 'bad' : undefined }
+      : { text: day(item.finish), sub: testLine(entry.assignments ?? item.assignments) });
     return { id: entry.id, name: entry.name ?? item.name, proposer: item.proposer ? `${item.proposer}提` : '', status, dot: statusTone(status),
-      over: stage !== 'departed' && item.overloaded ? overloadTip(item, overloads, workdays) || '超载' : undefined,
+      over: stage !== 'departed' && item.overloaded ? overloadTip(item, overloads, windows, workdays) || '超载' : undefined,
       now: now ?? (mode === 'open' ? whoLine(item, pools) : sideLine(entry.assignments ?? item.assignments, train)), done: done ?? finish, board };
   };
 
@@ -542,10 +618,10 @@ export function ridePage({ train, detail, report, items, pools = [], today, work
     rowsCount = rows.length;
     conclusion = rideSummary(detail, items);
     groups = [
-      { title: '延期', rows: split.delayed.map((entry) => { const item = byId.get(entry.id) ?? entry;
-        return row(entry, { text: '预计延期', tone: 'bad', sub: `承诺 ${item.committedTrain} · 预计 ${item.train ?? '排不上'}` }); }) },
-      { title: '依据不完整', rows: split.incomplete.map((entry) => { const item = byId.get(entry.id) ?? entry;
-        return row(entry, { text: item.train && item.train !== id ? `预计至少 ${item.train}` : '预计至少本班', tone: 'warn', sub: `承诺 ${item.committedTrain} · 依据不完整` }); }) },
+      { title: '延期', rows: split.delayed.map((entry) => row(entry, forecastWords(forecastInput(byId.get(entry.id) ?? entry)).ride)) },
+      { title: '依据不完整', rows: split.incomplete.map((entry) => { const words = forecastWords(forecastInput(byId.get(entry.id) ?? entry));
+        // 下限就是选中的这一班写“预计至少本班”，不是的写班次号。
+        return row(entry, words.kind === 'floor' && words.floor === id ? { ...words.ride, text: '预计至少本班' } : words.ride); }) },
       { title: '能上', rows: split.ok.map((entry) => { const committed = (byId.get(entry.id) ?? entry).committedTrain;
         return row(entry, { text: '✓ 能上', tone: 'ok', sub: committed === id ? '和承诺一致' : committed ? `承诺 ${committed}` : '' }); }) }];
   } else if (mode === 'departed') {
@@ -651,11 +727,30 @@ export function windowLine(windows: Data[], train: string): string {
 export const laterNote = (train: string | undefined, current: string | undefined) =>
   train && current && train !== current ? '以后的班还会排进新的事，还剩的人数只是上限。' : '';
 
-/** 超载悬停：接入组 3 月 4～9 日每天超载 0.1 人。只取这条需求的承接占着的超载日子。 */
-export function overloadTip(item: Data, overloads: Shortage[] = [], workdays: string[] = []): string {
-  const ids = new Set((item.assignments ?? []).map((row: Data) => row.id));
-  const rows = overloads.filter((row: Data) => !row.person && (row.assignments ?? []).some((id: string) => ids.has(id)));
-  return shortageSpans(rows, workdays).map((span) => `${span.name} ${daySpan(span.from, span.to)}${span.from === span.to ? '' : '每天'}超载 ${people(span.shortage)} 人`).join('；');
+/** 需求的超载怎么写（5.14 节，D-164）：只取这条需求的承接占着的超载行；先按第一个相关的日子定是哪一班的窗口，只留那一班的日子再合段。
+ *  池超载（没有 person）按池合段：“接入组 3 月 4～9 日每天超载 0.1 人”；个人超载按人合段：“小王 3 月 4～15 日每天超载 0.1 人”。
+ *  返回超载段的字、那一班、去处（池超载展开那个池；个人超载展开那个人所在的池，带上人）、相关的承接编号。叠在一起、谁硬派由调用处补。 */
+export function itemOverload(ids: readonly string[], overloads: Data[] = [], windows: Data[] = [], workdays: readonly string[] = []) {
+  const own = new Set(ids);
+  const rows = overloads.filter((row) => (row.assignments ?? []).some((id: string) => own.has(id)));
+  if (!rows.length) return undefined;
+  const first = rows.map((row) => row.date as string).sort()[0];
+  const window = windows.find((row) => (row.days ?? []).includes(first));
+  const days: readonly string[] = window?.days ?? workdays;
+  const kept = rows.filter((row) => days.includes(row.date));
+  const pools = shortageSpans(kept.filter((row) => !row.person) as Shortage[], days).map((span) => ({ ...span, pool: span.pool, person: '' }));
+  const persons = shortageSpans(kept.filter((row) => row.person).map((row) => ({ date: row.date, shortage: row.shortage, pool: row.person, poolName: row.personName ?? row.person })), days)
+    .map((span) => ({ ...span, person: span.pool, pool: kept.find((row) => row.person === span.pool)?.pool ?? '' }));
+  const spans = [...pools, ...persons].map((span) => ({ ...span, text: `${span.name} ${daySpan(span.from, span.to)}${span.from === span.to ? '' : '每天'}超载 ${people(span.shortage)} 人` }));
+  const lead = spans[0];
+  const href = lead && `#people?${new URLSearchParams({ ...window ? { train: window.train } : {}, pool: lead.pool, ...lead.person ? { person: lead.person } : {} })}`;
+  return { text: spans.map((span) => span.text).join('；'), spans, train: window?.train as string | undefined, href,
+    assignments: [...new Set(kept.flatMap((row) => row.assignments as string[]))] };
+}
+
+/** 超载悬停：需求的超载怎么写的那几段。overloads、windows 是 GET /capacity 的。 */
+export function overloadTip(item: Data, overloads: Data[] = [], windows: Data[] = [], workdays: readonly string[] = []): string {
+  return itemOverload((item.assignments ?? []).map((row: Data) => row.id), overloads, windows, workdays)?.text ?? '';
 }
 
 /** 需求看板的一张卡，固定四层（5.14 节）。pools 是 /pools 的池，用来认按人数的池和待确认池。 */
@@ -668,11 +763,11 @@ export function boardCard(item: Data, pools: Data[], overload = '') {
     ...rows.some((row) => row.forecast?.late) ? [{ text: '晚开工', tone: 'warn' as const }] : [],
     ...rows.some((row) => row.forecast?.overdue) ? [{ text: '超期', tone: 'bad' as const }] : [],
     ...item.delayed ? [{ text: '预计延期', tone: 'bad' as const }] : [],
-    ...item.incomplete && !waiting ? [{ text: '依据不完整', tone: 'warn' as const, tip: `还有 ${unconfirmed.length} 条承接没分配` }] : [],
+    ...item.incomplete && !waiting ? [{ text: '依据不完整', tone: 'warn' as const, tip: `还有 ${forecastInput(item).unassigned} 条承接没分配` }] : [],
     ...(item.marks ?? []).filter((mark: string) => mark.includes('配置未完成')).map((text: string) => ({ text, tone: 'warn' as const })),
     ...item.overloaded ? [{ text: '超载', tone: 'bad' as const, tip: overload || undefined }] : []];
   const status = waiting ? `排第 ${item.queueOrder ?? '—'} · ${item.proposer ?? ''} ${day(item.proposedOn)}提`
-    : String(item.status ?? '').split(' · ').filter((part) => !part.includes('待分配')).join(' · ');
+    : String(item.status ?? '').split(' · ').filter((part, _, all) => all.length === 1 || !part.includes('待分配')).join(' · ');
   // 排了日子的承接一条一小行，配合测试跟在它跟的测试后面。
   const scheduled = rows.filter((row) => row.confirmed && row.forecast?.from);
   const ordered = scheduled.filter((row) => row.phase !== '配合测试').flatMap((row) => [row,
@@ -694,10 +789,7 @@ export function boardCard(item: Data, pools: Data[], overload = '') {
     return pending ? `${row.phase} · 池未定` : `${row.poolName} 意向`;
   });
   const train = waiting ? { text: '接纳时定班次', tone: 'muted' } : !item.withTrain ? { text: '不随火车', tone: 'faint' }
-    : item.delayed ? { text: `承诺 ${item.committedTrain} · 预计 ${item.train ?? '排不上'}`, tone: 'bad' }
-    : item.incomplete ? { text: `承诺 ${item.committedTrain} · 预计至少 ${item.train}`, tone: '' }
-    : item.train && item.train === item.committedTrain ? { text: `✓ ${item.train}`, tone: 'ok' }
-    : { text: [item.committedTrain && `承诺 ${item.committedTrain}`, item.train && `预计 ${item.train}`].filter(Boolean).join(' · '), tone: '' };
+    : forecastWords(forecastInput(item)).card;
   return { kind: item.type !== '需求' ? item.type as string : '', status, dot: waiting ? '' : statusTone(item.status), marks,
     lines: lines.slice(0, 4), more: Math.max(0, lines.length - 4), intents, train,
     groups: waiting ? '' : `${item.assigned?.[0] ?? 0}/${item.assigned?.[1] ?? 0} 组`, accept: waiting };
@@ -718,24 +810,28 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
 }
 
 /** 需求详情（5.14 节）：顶部一行、结论两句和琥珀行、格子、承接一行一条、这条需求、变更记录。dates 是从今天到预计班次封版日的工作日。 */
-export function itemDetail(item: Data, history: Data[], dates: string[]) {
+export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [] }: { trains?: Data[]; workdays?: readonly string[] } = {}) {
   const rows: Data[] = item.assignments ?? [];
   const confirmed = rows.filter((row) => row.confirmed);
   const intents = rows.filter((row) => !row.confirmed);
   const known = (row: Data) => row.poolId && !/待确认/.test(row.poolName ?? '');
   const waiting = item.decision === '待接纳';
-  const verdict = waiting ? `还没接纳，排第 ${item.queueOrder ?? '—'}` : !item.withTrain ? `不随火车，预计 ${day(item.finish)}做完`
-    : item.incomplete ? `预计至少 ${item.train}，承诺 ${item.committedTrain}`
-    : item.delayed ? `预计 ${item.train ?? '排不上'}，承诺 ${item.committedTrain}，预计延期`
-    : item.train === item.committedTrain ? `能上 ${item.train}，和承诺一致` : `预计 ${item.train ?? '还没排'}，承诺 ${item.committedTrain ?? '还没定'}`;
+  // 第一句用预计写法（7.6 节“依据不完整的写法”）。
+  const words = !waiting && item.withTrain ? forecastWords(forecastInput(item)) : undefined;
+  const verdict = waiting ? `还没接纳，排第 ${item.queueOrder ?? '—'}` : !words ? `不随火车，预计 ${day(item.finish)}做完` : words.detail;
+  // 做完一格、预计一格的离封版（离封版写法，比预计班次）；版式在 4.1。
+  const target = trains.find((train) => train.train === item.train);
+  const seal = item.withTrain && target ? sealText(sealGap(sealRows(rows), target, workdays), item.train) : undefined;
   const last = confirmed.filter((row) => row.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
   const who = (row: Data) => (row.names ?? []).join('、');
-  const missing = [...new Set(intents.map((row) => row.phase))].join('、');
+  const missing = idlePhases(rows).join('、');
   const reason = waiting ? '接纳以后才排日子。' : item.incomplete && last
     ? `现在只排了${[...new Set(confirmed.map((row) => row.phase))].join('、')}：${spaced(who(last) || last.poolName)}${day(last.forecast.to)}做完。${missing}排定以后，预计才算得准。`
     : item.finish ? `预计 ${day(item.finish)}做完。` : '';
-  const gap = !waiting && intents.length && item.decision === '已接纳'
-    ? `还有 ${intents.length} 条承接没分配——${intents.map((row) => known(row) ? row.poolName : row.phase).join('、')}` : '';
+  // 只数上车承接（配合测试、截止侧不限、已取消的不算），同看板卡片的“1/4 组”。
+  const idle = intents.filter(boards);
+  const gap = !waiting && idle.length && item.decision === '已接纳'
+    ? `还有 ${idle.length} 条承接没分配——${[...new Set(idle.map((row) => known(row) ? row.poolName : row.phase))].join('、')}` : '';
   const grid: GridRow[] = rows.map((row) => {
     if (!row.confirmed) return { name: known(row) ? row.poolName : row.phase, cells: dates.map(() => ({ fill: -1, tip: '意向，还没排' })),
       tail: known(row) ? `意向${row.people ? ` ${row.people} 人` : ''}，还没排` : '意向，池未定' };
@@ -763,7 +859,8 @@ export function itemDetail(item: Data, history: Data[], dates: string[]) {
   const card = [item.urgency, item.earliestStart && `${day(item.earliestStart)}起可开工`, item.withTrain ? '随火车发布' : '不随火车',
     item.totalPersonDays != null && `估 ${people(item.totalPersonDays)} 人天`].filter(Boolean).join(' · ');
   const commitment = item.committedTrain ? `${item.committedTrain}${promise ? ` · ${promise.byName} ${stamp(promise.at)} ${promise.kind === 'item.accept' ? '接纳时定' : '改承诺时定'}` : ''}` : '还没定';
-  return { head: `${item.id} · ${item.type} · ${item.proposer ?? ''} ${day(item.proposedOn)}提`, verdict, reason, gap, grid, lines, card, commitment,
+  return { head: `${item.id} · ${item.type} · ${item.proposer ?? ''} ${day(item.proposedOn)}提`, verdict, tone: words && ['lateFloor', 'delayed', 'outside'].includes(words.kind) ? 'bad' : '',
+    seal, reason, gap, grid, lines, card, commitment,
     history: history.map((entry) => ({ entry, text: historyLine(entry, rows) })).reverse() };
 }
 
@@ -793,7 +890,58 @@ export function trialCell(row: Data, response?: Data): { text: string; bad: bool
 }
 
 /** 接纳框、分配抽屉的结果块（5.15 节）：变了的池各一格，下一行，再下面做完那一句。capacity 是 /capacity?train=…（这一班的每天还剩）。 */
-export function trialBlock(response: Data | undefined, rows: Data[], capacity: Data | undefined, { verb, committed }: { verb: string; committed?: string }) {
+/** 分配抽屉标题下一行：沿用已保存的需求（不跟试算变），待分配 · 承诺 27.03 · 预计至少 27.04。 */
+export function drawerFacts(item: Data): string {
+  const estimate = item.withTrain && item.decision === '已接纳' ? forecastWords(forecastInput(item)).estimate : item.train ? `预计 ${item.train}` : '';
+  return [item.status, item.committedTrain && `承诺 ${item.committedTrain}`, estimate].filter(Boolean).join(' · ');
+}
+
+/** 改承诺框顶上那句：预计延期 · 承诺 27.03 · 预计至少 27.04；依据不完整的接“依据不完整：还有 N 条承接没分配”。 */
+export function promiseLine(item: Data) {
+  const words = forecastWords(forecastInput(item));
+  const late = ['lateFloor', 'delayed', 'outside'].includes(words.kind);
+  return { heading: [late && '预计延期', item.committedTrain && `承诺 ${item.committedTrain}`, words.estimate].filter(Boolean).join(' · '), bad: late,
+    gap: item.incomplete ? `依据不完整：还有 ${words.unassigned} 条承接没分配` : '' };
+}
+
+/** 接纳框、分配抽屉里还没分配的上车承接：抽屉里现在的行（删掉的不在里面），配合测试、截止侧不限、已取消的不算；
+ *  确认了但池、人数、人天没填全的，试算照意向算（同网页发的请求）。截止侧没写的取池的默认侧。 */
+export function trialIdle(rows: Data[], pools: Data[] = []) {
+  const side = (row: Data) => row.side ?? pools.find((pool) => pool.id === row.pool)?.side;
+  const ready = (row: Data) => !!row.confirmed && !!row.pool && !!row.people && row.personDays > 0;
+  const idle = rows.filter((row) => boards({ ...row, side: side(row) }) && !ready(row));
+  return { count: idle.length, phases: stageOrder.filter((phase) => idle.some((row) => row.phase === phase)) };
+}
+
+/** 承诺选择器的预填和下面那行提示（5.15 节“随火车、承诺”）：没分配的上车承接为 0 才预填。options 是能选的发车班次号。 */
+export function promiseHint(trial: Data | undefined, idle: number, options: string[], prefill: boolean) {
+  const train: string | undefined = trial?.train;
+  const suggested = prefill && trial?.feasible && !idle && train && options.includes(train) ? train : '';
+  const next = train && options.find((option) => option > train);
+  const hint = !train ? '' : train === OUTSIDE ? `试算${OUTSIDE}` : idle ? `依据不完整，试算至少 ${train}；要自己选承诺班次`
+    : `试算能上 ${train}${next ? `；想留余量就承诺 ${next}` : ''}`;
+  return { suggested, hint };
+}
+
+/** 试算结论的离封版定侧（7.6 节“试算结论怎么定侧”）：请求里已确认的行按 key ?? id 对返回的那条取 to，侧取请求的 side，
+ *  没写的取同池旧行的侧，再取池默认侧；没在请求里、没删掉的已确认上车承接取 /board 的 forecast.to、side。对着返回的 train 那一班算；
+ *  算出来的最小值和 margin 对不上的不写侧。 */
+export interface TrialSeal { request: Data[]; saved?: Data[]; removed?: string[]; pools?: Data[]; trains?: Data[]; workdays?: readonly string[] }
+export function trialCloud(trial: Data, { request, saved = [], removed = [], pools = [], trains = [], workdays = [] }: TrialSeal): boolean {
+  const sent = new Set(request.map((row) => row.key ?? row.id));
+  const table: SealRow[] = request.filter((row) => row.confirmed).map((row) => {
+    const spot = trial.assignments?.find((entry: Data) => (entry.key ?? entry.id) === (row.key ?? row.id));
+    const old = saved.find((entry) => entry.id && entry.id === row.id && entry.poolId === row.pool);
+    return { side: row.side ?? old?.side ?? pools.find((pool) => pool.id === row.pool)?.side, to: spot?.to, confirmed: true, phase: row.phase };
+  });
+  table.push(...sealRows(saved.filter((row) => !sent.has(row.id) && !removed.includes(row.id))));
+  const gap = sealGap(table, trains.find((train) => train.train === trial.train), workdays);
+  return !!gap && gap.n === trial.margin && gap.cloud;
+}
+
+/** 接纳框、分配抽屉的结果块（5.15 节）：变了的池各一格，下一行，再下面做完那一句。capacity 是 /capacity?train=…（这一班的每天还剩）。
+ *  预计、预计延期用预计写法，依据不完整取这次试算（trialIdle），不取已保存的需求；seal 给了的按截止侧写离封版。 */
+export function trialBlock(response: Data | undefined, rows: Data[], capacity: Data | undefined, { verb, committed, pools, seal }: { verb: string; committed?: string; pools?: Data[]; seal?: TrialSeal }) {
   const trial = response?.result ?? response?.trial;
   if (!response || !trial) return undefined;
   const impact = response.ifAccepted ?? response.impact;
@@ -824,14 +972,19 @@ export function trialBlock(response: Data | undefined, rows: Data[], capacity: D
     return { label: index === 0 ? `${verb} ${train.train} ${pool.name}还剩` : `${pool.name}还剩`, before: pool.people[0], after: pool.people[1],
       tone: pool.people[1] < 0 ? 'bad' : pool.people[1] === 0 ? 'warn' : '', note, tip: `余量 ${people(pool.remaining[0])} → ${people(pool.remaining[1])} 人天` };
   });
-  const incomplete = rows.filter((row) => row.phase !== '配合测试' && !row.confirmed).length;
+  const idle = trialIdle(rows, pools ?? seal?.pools);
+  const late = (to?: string) => !!committed && !!to && (to === OUTSIDE || to > committed);
+  const words = forecastWords({ committed, train: trial.train, delayed: late(trial.train), incomplete: idle.count > 0, unassigned: idle.count, phases: idle.phases });
+  const estimate = (to?: string) => !to ? '预计 排不上' : to === OUTSIDE ? OUTSIDE : `预计${idle.count ? '至少' : ''} ${to}`;
+  const gap = trial.train && trial.train !== OUTSIDE && trial.margin != null
+    ? sealText({ n: trial.margin, cloud: seal ? trialCloud(trial, seal) : false }) : undefined;
   const done = trial.feasible && trial.finish
-    ? { text: `${day(trial.finish)}做完 · 预计${incomplete ? '至少' : ''} ${trial.train ?? '排不上'}${trial.train ? ` · 离封版 ${trial.margin} 个工作日` : ''}`, warn: trial.train && trial.margin === 0 ? '晚一天就赶不上' : '' }
+    ? { text: `${day(trial.finish)}做完 · ${estimate(trial.train)}${gap ? ` · ${gap.text}` : ''}`, warn: trial.train && trial.margin === 0 ? '晚一天就赶不上' : '' }
     : { text: trial.feasible ? '还没有确认的承接，不占人' : (trial.problems ?? []).map((entry: Data) => readable(entry.message)).join('；'), warn: '' };
   return { cells, done, bad: !trial.feasible,
-    incomplete: incomplete ? `依据不完整：还有 ${incomplete} 条承接没分配` : '',
-    delay: committed && trial.train && trial.train > committed ? `预计延期：承诺 ${committed}，预计 ${trial.train}` : '',
-    train: trial.train as string | undefined, variants: ((response.variants ?? []) as Data[]).map((row) => `${row.label}：${day(row.finish)}做完，预计 ${row.train ?? '排不上'}`) };
+    incomplete: idle.count ? `依据不完整：还有 ${idle.count} 条承接没分配` : '',
+    delay: words.delay, idle: idle.count,
+    train: trial.train as string | undefined, variants: ((response.variants ?? []) as Data[]).map((row) => `${row.label}：${day(row.finish)}做完，${estimate(row.train)}`) };
 }
 
 /** 排序会排队的一行（5.6 节）：下一行各段的估计，试算那格两行。trains 是发车的班次号，按先后。 */
