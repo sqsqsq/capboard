@@ -848,3 +848,30 @@ a.row { color: inherit; text-decoration: none; }
 .verdict .tg { margin-left: 8px; vertical-align: 4px; }
 .item-cells { margin-top: 16px; }
 .gap.bad { background: #fdf0ee; }
+/* 人力页查因（体验改版 D-164 ⑤）：图例、点一格选中、算式紧贴所选行、池的明细展开在柱图里、长窗口图自己横向滚动 */
+.lgd { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.lgd i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.lgd i.ok { background: #9fd0ae; }
+.lgd i.full { background: #ecc98c; }
+.lgd i.over { background: #f3c9c3; box-shadow: inset 0 2px 0 #b42318; }
+.hero-tools { gap: 16px; }
+.chart-scroll { overflow-x: auto; padding: 3px; margin: -3px; }
+.chart .col { cursor: pointer; border-radius: 6px; padding: 3px 2px 2px; outline: none; }
+.chart .col.pk { background: var(--accent-soft); }
+.chart .col.sel { box-shadow: 0 0 0 2px var(--accent); }
+.chart .col:focus-visible { box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px rgba(20, 40, 75, .18); }
+.chart .ax.pk { color: var(--ink); font-weight: 600; }
+.chart .why { grid-column: 1 / -1; position: sticky; left: 0; display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 0 0 4px;
+  padding: 10px 14px; border-radius: var(--r); background: #fafaf8; border: 1px solid #e7e6e2; font-size: 14px; }
+.chart .why .eq { font-weight: 600; }
+.chart .why .sub2 { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+.chart .why button.link, .chart .why .sub2 button.link { font: inherit; font-size: 13px; white-space: nowrap; }
+.chart .pd.in { grid-column: 1 / -1; padding: 0; border-top: 0; background: #fafaf8; box-shadow: 0 0 0 12px #fafaf8; border-radius: 1px; margin: 12px 0 14px; }
+.chart .pd.in .pd-head { margin-bottom: 12px; position: sticky; left: 0; }
+.chart .pd.in .more-people { grid-column: 1 / -1; justify-self: start; font-size: 13px; }
+.pools-table .pr.on { background: #fafaf8; }
+.pools-table .accent { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .col i::after { transition: none; } }
+/* 长窗口横向滚动时，算式、池展开的变化点和容量条、下面的说明固定在看得见的宽度里 */
+.chart-scroll { container-type: inline-size; }
+.chart .why, .chart .pd.in .pd-head, .chart .pd.in > p { position: sticky; left: 0; justify-self: start; box-sizing: border-box; width: min(100%, 100cqw); }

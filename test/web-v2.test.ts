@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -378,6 +378,8 @@ test('F-35 / H-13 延期原因：需求 F 27.03 记了本班未上车，预计�
   const view = itemDetail(item, history, [], { trains: seal.trains, workdays: seal.workdays });
   assert.deepEqual([view.verdict, view.tone], ['预计延期：承诺 27.03，预计 27.04', 'bad']);
   assert.equal(cellsText(view.cells)[1], '预计｜27.04(bad)｜27.03 记了本班未上车：接入组配置没合入；下一候选 27.04');
+  // 变更记录里记上车结论的写法（同延期原因）。
+  assert.match(view.history[0].text, / 开发经理乙 记了 27\.03 本班未上车：接入组配置没合入；下一候选 27\.04$/);
 });
 
 test('F-35 / F-40 / V-01 / V-21 需求 C 的需求详情：结论卡、琥珀条、格子、承接、这条需求、变更记录', async (t) => {
@@ -493,6 +495,95 @@ test('F-35 第二版的样式不用 rem、Canvas、半透明灰，页面上不�
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   const v2 = tsx.split(/\n(?=function )/).filter((part) => /^function V2/.test(part));
   for (const part of v2) assert.doesNotMatch(part, /<Table (?![^>]*empty=)/, part.slice(0, part.indexOf('(')));
+});
+
+/** 人力页查因（D-164 ⑤）：D1 的 27.03、27.04 窗口，按池名找编号。 */
+async function why(get: (path: string) => Promise<any>) {
+  const march = await peopleAt(get, '2027-03-04', '2027-03-15', '27.03 窗口', '2027-03-04', '2027-03-15');
+  const april = await peopleAt(get, '2027-03-16', '2027-04-13', '27.04 窗口', '2027-03-04', '2027-04-13');
+  const id = (name: string) => march.capacity.pools.find((pool: any) => pool.name === name).id as string;
+  const at = (view: typeof march.view, key: string, date: string) => view.formula(key, view.dates.indexOf(date))!;
+  return { march, april, id, at };
+}
+
+test('F-42 / V-20 池展开 / K-01：同一时间展开一个池，图里没有的插在这一类最后', async (t) => {
+  const { get } = await live(t);
+  const { march, id } = await why(get);
+  const { view } = march;
+  assert.equal(view.open, id('接入组'));
+  assert.deepEqual(view.chartFor(view.open).map((row) => row.name), ['SE', '开发', '其中接入组', '测试']);
+  const dev = view.chartFor(id('开发甲组'));
+  assert.deepEqual(dev.map((row) => `${row.key === id('开发甲组') ? '*' : ''}${row.name}`), ['SE', '开发', '其中接入组', '*其中开发甲组', '测试']);
+  assert.deepEqual(dev[3].values, [3, 3, 3, 3, 3, 4, 4, 4]);
+  // 换池：插的行去掉。
+  assert.deepEqual(view.chartFor(id('测试')).map((row) => row.name), ['SE', '开发', '其中接入组', '测试', '其中测试']);
+  assert.deepEqual(view.chartFor(id('测试'))[4].values, [3, 3, 2, 2, 2, 3, 3, 3]);
+});
+
+test('F-42 / V-20 算式 / 下一天：池按来源顺序减，类别列各池；下一天按 itemId 比做完、开始', async (t) => {
+  const { get } = await live(t);
+  const { march, april, id, at } = await why(get);
+  const v = march.view;
+  const text = (row: { text: string; next: string } | undefined) => [row?.text, row?.next];
+  assert.deepEqual(text(at(v, id('接入组'), '2027-03-04')), ['3 月 4 日 · 接入组　满额 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超载 0.1 人', '']);
+  assert.equal(at(v, id('接入组'), '2027-03-04').result.tone, 'bad');
+  assert.deepEqual(text(at(v, id('接入组'), '2027-03-05')), ['3 月 5 日 · 接入组　满额 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超载 0.1 人', '']);
+  assert.equal(at(v, id('接入组'), '2027-03-09').next, '需求 F 3 月 9 日做完，3 月 10 日起还剩 0.4 人。');
+  const dev = at(v, 'cat:开发', '2027-03-04');
+  assert.equal(dev.text, '3 月 4 日 · 开发　满额 13.5 − 已占 6.1 ＝ 还剩 7.4 人');
+  assert.deepEqual(dev.pools!.map((row) => `${row.name} ${people(row.value)}`), ['开发甲组 3', '云组 4.5', '接入组 −0.1']);
+  assert.equal(at(v, id('开发甲组'), '2027-03-04').text, '3 月 4 日 · 开发甲组　满额 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还剩 3 人');
+  assert.deepEqual(text(at(v, id('开发甲组'), '2027-03-10')), ['3 月 10 日 · 开发甲组　满额 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还剩 3 人', '需求 B 3 月 10 日做完，3 月 11 日起还剩 4 人。']);
+  // 需求 B 从开发换成配合测试：同一条需求换段，不写。
+  assert.equal(at(v, id('开发甲组'), '2027-03-05').next, '');
+  assert.deepEqual(text(at(v, id('测试'), '2027-03-05')), ['3 月 5 日 · 测试　满额 3，这天没人占 ＝ 还剩 3 人', '需求 B 3 月 8 日开始，3 月 8 日起还剩 2 人。']);
+  assert.equal(at(v, id('测试'), '2027-03-10').next, '需求 B 3 月 10 日做完，3 月 11 日起还剩 3 人。');
+  // 窗口最后一天不写下一天。
+  assert.equal(at(v, id('接入组'), '2027-03-15').next, '');
+  // 27.04 测试 3 月 16 日：全量测试没有 itemId，按来源单列；3 月 17 日还是 0，不写。
+  assert.deepEqual(text(at(april.view, id('测试'), '2027-03-16')), ['3 月 16 日 · 测试　满额 3 − 27.03 全量测试 3 ＝ 还剩 0 人', '']);
+  // 手造：同一天一条做完、一条开始。
+  const day1 = { date: '2027-03-04', pools: { X: { capacity: 2, remaining: 1 } }, sources: { X: [{ id: 'a', itemId: 'I1', name: '需求 A · 开发', amount: 100 }] } };
+  const day2 = { date: '2027-03-05', pools: { X: { capacity: 2, remaining: 0.5 } }, sources: { X: [{ id: 'b', itemId: 'I2', name: '需求 B · 开发', amount: 150 }] } };
+  const made = peopleView({ days: [day1, day2], pools: [{ id: 'X', name: '甲池', category: '开发' }], people: [], poolTotals: {}, categories: {}, trains: [], overloads: [] },
+    undefined, [], '自定义', '2027-03-04', undefined, ['2027-03-04', '2027-03-05']);
+  assert.equal(made.formula('X', 0)!.next, '需求 A 3 月 4 日做完，需求 B 3 月 5 日开始，3 月 5 日起还剩 0.5 人。');
+  clean([dev.text]);
+});
+
+test('F-42 / V-20 当天来源：池的行查这个池，类别的行逐池查同一天', async (t) => {
+  const { get } = await live(t);
+  const { march, id } = await why(get);
+  const day = (pool: string, date: string) => poolSources(march.capacity, id(pool), { date }).map((row) => `${row.name} ${row.personDays}`);
+  assert.deepEqual(day('开发甲组', '2027-03-10'), ['大需求 A · 开发 3', '年度专项 · 开发 1', '需求 B · 配合测试 1']);
+  assert.deepEqual(['开发甲组', '云组', '接入组'].map((pool) => day(pool, '2027-03-04')), [
+    ['大需求 A · 开发 3', '年度专项 · 开发 1', '需求 B · 开发 1'], [], ['配置 E · 开发 0.6', '需求 F · 开发 0.5']]);
+});
+
+test('F-42 / V-20 默认选中：超载的池选第一个超载日，带人不选，没超载不选，带日子选那天', async (t) => {
+  const { get } = await live(t);
+  const { march, id } = await why(get);
+  const v = march.view;
+  assert.deepEqual(defaultCell(v.chartFor(v.open), v.open), { key: id('接入组'), i: 0 });
+  assert.equal(defaultCell(v.chartFor(id('云组')), id('云组'), { person: '姓名:小王' }), undefined);
+  assert.equal(defaultCell(v.chartFor(id('开发甲组')), id('开发甲组')), undefined);
+  assert.deepEqual(defaultCell(v.chartFor(id('开发甲组')), id('开发甲组'), { date: '2027-03-10', dates: v.dates }), { key: id('开发甲组'), i: 4 });
+  // 点类别下一行的池名：展开那个池、选中同一天。
+  const dev = v.formula('cat:开发', 0)!.pools!.find((row) => row.name === '开发甲组')!;
+  assert.deepEqual(defaultCell(v.chartFor(dev.id), dev.id, { date: v.dates[0], dates: v.dates }), { key: id('开发甲组'), i: 0 });
+});
+
+test('F-42 / V-20 键盘：Tab 落在选中的格或第一格有柱子的格，方向键跳过空格、到边不动', () => {
+  const rows = [{ key: 'cat:SE', cells: [null, null, 1, 2] }, { key: 'cat:开发', cells: [null, 3, null, 4] }, { key: 'P-1', cells: [null, null, 5, 6] }];
+  assert.deepEqual(tabCell(rows), { key: 'cat:SE', i: 2 });
+  assert.deepEqual(tabCell(rows, { key: 'P-1', i: 3 }), { key: 'P-1', i: 3 });
+  assert.deepEqual(tabCell(rows, { key: 'P-1', i: 0 }), { key: 'cat:SE', i: 2 });
+  assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 2 }, 'ArrowLeft'), { key: 'cat:SE', i: 2 });
+  assert.deepEqual(moveCell(rows, { key: 'cat:开发', i: 3 }, 'ArrowLeft'), { key: 'cat:开发', i: 1 });
+  assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 3 }, 'ArrowRight'), { key: 'cat:SE', i: 3 });
+  assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 2 }, 'ArrowDown'), { key: 'P-1', i: 2 });
+  assert.deepEqual(moveCell(rows, { key: 'cat:SE', i: 2 }, 'ArrowUp'), { key: 'cat:SE', i: 2 });
+  assert.deepEqual(moveCell(rows, { key: 'P-1', i: 3 }, 'ArrowUp'), { key: 'cat:开发', i: 3 });
 });
 
 test('F-42 悬停一律用深色浮层：网页上的元素不用 title 提示，第二版不再用 .v2-* 样式', source, () => {

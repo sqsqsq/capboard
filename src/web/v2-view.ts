@@ -923,6 +923,15 @@ export function boardCard(item: Data, pools: Data[], overload = '') {
     groups: waiting ? '' : `${item.assigned?.[0] ?? 0}/${item.assigned?.[1] ?? 0} 组`, accept: waiting };
 }
 
+/** 记上车结论的一句（变更记录、预计一格的延期原因同一种说法）：记了 27.03 本班未上车：原因；下一候选 27.04。 */
+function boardingLine(entry: Data, lead = '记了 ') {
+  const p = entry.payload ?? {};
+  if (p.boardedTrain) return `${lead}${p.boardedTrain} 上车`;
+  const reason = p.reason ?? entry.reason;
+  const next = p.nextTrain ? `下一候选 ${p.nextTrain}` : `下一候选${OUTSIDE}`;
+  return `${lead}${p.train} 本班未上车${reason ? `：${reason}；` : '，'}${next}`;
+}
+
 /** 一条变更记录写成一句：3 月 4 日 09:23 SE 1 点了开始设计。 */
 export function historyLine(entry: Data, rows: Data[] = []): string {
   const phase = rows.find((row) => row.id === entry.target?.id)?.phase ?? '';
@@ -932,6 +941,7 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
     'item.accept': `接纳${after('committedTrain') ? `，承诺 ${after('committedTrain')}` : ''}`,
     // 只有改承诺的 committedTrain 是 [前, 后]；记上车结论的是一个班次，这里整张表都会算一遍。
     'item.recommit': `改承诺 ${[entry.payload?.committedTrain ?? []].flat().filter(Boolean).join(' → ')}`,
+    'train.boarding': boardingLine(entry),
     'assign.save': '分配了承接', 'assign.force': '硬派了承接', 'assign.start': `点了开始${phase}`, 'assign.finish': `点了完成${phase}`,
     'assign.remaining': `改了${phase}的剩余天数`, 'item.update': '改了需求卡', 'item.reject': '退回', 'item.cancel': '取消了这条需求',
   };
@@ -1041,9 +1051,7 @@ function delayReason(item: Data, history: Data[], sure: Data[], trains: Data[], 
   }
   const missed = history.filter((entry) => entry.kind === 'train.boarding').at(-1);
   if (missed && missed.payload?.train === item.committedTrain && !missed.payload?.boardedTrain) {
-    const reason = missed.payload?.reason ?? missed.reason;
-    const next = missed.payload?.nextTrain || OUTSIDE;
-    return reason ? `${item.committedTrain} 记了本班未上车：${reason}；下一候选 ${next}` : `${item.committedTrain} 记了本班未上车，下一候选 ${next}`;
+    return boardingLine(missed, '').replace(' 本班未上车', ' 记了本班未上车');
   }
   return '';
 }
@@ -1219,6 +1227,43 @@ export function barCell(n: number, cap: number, name: string) {
     help: `${name}满额 ${people(cap)} 人，已占 ${people(round(cap - n))} 人，还剩 ${people(n)} 人` };
 }
 
+/** 柱格区的一格：行的 key（类别 cat:开发，池是池编号）和第几列。 */
+export type CellAt = { key: string; i: number };
+type CellRows = readonly { key: string; cells: readonly unknown[] }[];
+const has = (rows: CellRows, at?: CellAt) => !!at && rows.some((row) => row.key === at.key && row.cells[at.i] != null);
+
+/** 默认选中（5.17 节）：展开的池有超载的，选中它第一个超载的日子；从个人超载过来的（带人）不选；地址带了日子的选那一天。 */
+export function defaultCell(rows: readonly { key: string; values: readonly (number | null)[] }[], open?: string, { person, date, dates = [] }: { person?: string; date?: string; dates?: readonly string[] } = {}): CellAt | undefined {
+  const row = open && !person ? rows.find((line) => line.key === open) : undefined;
+  if (!row) return undefined;
+  if (date) { const i = dates.indexOf(date); return i >= 0 && row.values[i] != null ? { key: row.key, i } : undefined; }
+  const i = row.values.findIndex((n) => n !== null && n < 0);
+  return i >= 0 ? { key: row.key, i } : undefined;
+}
+
+/** Tab 进柱格区落在哪一格：选中的格；没有的落在第一行第一格有柱子的格（前面没记录的跳过）。 */
+export function tabCell(rows: CellRows, selected?: CellAt): CellAt | undefined {
+  if (has(rows, selected)) return selected;
+  for (const row of rows) { const i = row.cells.findIndex((cell) => cell != null); if (i >= 0) return { key: row.key, i }; }
+  return undefined;
+}
+
+/** 方向键在柱格区里走：←→ 换日子、↑↓ 换行，跳过没画柱子的格，到边不动。 */
+export function moveCell(rows: CellRows, at: CellAt, key: string): CellAt {
+  const r = rows.findIndex((row) => row.key === at.key);
+  if (r < 0) return at;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const step = key === 'ArrowLeft' ? -1 : 1;
+    for (let i = at.i + step; i >= 0 && i < rows[r].cells.length; i += step) if (rows[r].cells[i] != null) return { key: at.key, i };
+    return at;
+  }
+  if (key === 'ArrowUp' || key === 'ArrowDown') {
+    const step = key === 'ArrowUp' ? -1 : 1;
+    for (let j = r + step; j >= 0 && j < rows.length; j += step) if (rows[j].cells[at.i] != null) return { key: rows[j].key, i: at.i };
+  }
+  return at;
+}
+
 export function peopleView(capacity: Data, load: Data | undefined, items: Data[], label: string, today: string, seal?: string, workdays?: readonly string[]) {
   const byDate = new Map<string, Data>((capacity.days as Data[]).filter((row) => Object.keys(row.pools ?? {}).length).map((row) => [row.date, row]));
   const dates: string[] = workdays?.length ? [...workdays] : [...byDate.keys()];
@@ -1317,15 +1362,60 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
 
   const head = dates.map((date, i) => `${slash(date)}${date === today ? ' 今天' : i === dates.length - 1 && date === seal ? ' 封版' : ''}`);
   const gone = dates.map((date) => date < today);
-  const chart = categories.flatMap((category) => {
+  // 柱图的行：类别一行，有超载的池在它那一类下面“其中{池}”一行；展开的池图里本来没有的，插在这一类最后（5.17 节“池展开”，D-164）。
+  const chartFor = (open?: string) => categories.flatMap((category) => {
     const ids = ofCategory(category);
     const full = (list: string[]) => Math.max(0, ...sum(list, 'capacity').filter((n): n is number => n !== null));
-    const row = { name: category, values: sum(ids, 'remaining'), full: full(ids), caps: sum(ids, 'capacity') };
-    const under = pools.filter((pool) => pool.category === category && overDays(pool) > 0)
-      .map((pool) => ({ name: `其中${pool.name}`, values: series(pool.id), full: full([pool.id]), caps: sum([pool.id], 'capacity') }));
+    const row = { key: `cat:${category}`, id: category as string, pool: false, name: category as string, values: sum(ids, 'remaining'), full: full(ids), caps: sum(ids, 'capacity') };
+    const shown = pools.filter((pool) => pool.category === category && overDays(pool) > 0);
+    const extra = pools.find((pool) => pool.id === open && pool.category === category && !shown.includes(pool));
+    const under = [...shown, ...extra ? [extra] : []]
+      .map((pool) => ({ key: pool.id as string, id: pool.id as string, pool: true, name: `其中${pool.name}`, values: series(pool.id), full: full([pool.id]), caps: sum([pool.id], 'capacity') }));
     return [row, ...under].map(({ caps, ...line }) => ({ ...line, tail: `满额 ${people(line.full)} 人`,
       cells: line.values.map((n, i) => n === null ? null : barCell(n, caps[i] ?? 0, `${day(dates[i])} ${line.name.replace('其中', '')}`)) }));
   });
+  const chart = chartFor();
+
+  /** 点一格看那天怎么算（5.17 节，D-164）：算式、类别下一行各池的数、下一天那句。数取那天的 pools 和 sources。 */
+  const formula = (key: string, i: number) => {
+    const row = rec[i];
+    if (!row) return undefined;
+    const date = dates[i];
+    const left = (n: number): Part => n < 0 ? { text: `超载 ${people(-n)} 人`, tone: 'bad' } : { text: `还剩 ${people(n)} 人` };
+    if (key.startsWith('cat:')) {
+      const category = key.slice(4);
+      const list = pools.filter((pool) => pool.category === category && row.pools[pool.id]);
+      const full = round(list.reduce((n, pool) => n + row.pools[pool.id].capacity, 0));
+      const rest = round(list.reduce((n, pool) => n + row.pools[pool.id].remaining, 0));
+      const lead = `${day(date)} · ${category}　满额 ${people(full)} − 已占 ${people(round(full - rest))} ＝ `;
+      return { lead, result: left(rest), text: lead + left(rest).text, next: '',
+        pools: list.map((pool) => ({ id: pool.id as string, name: pool.name as string, value: row.pools[pool.id].remaining as number })) };
+    }
+    const pool = pools.find((entry) => entry.id === key);
+    const at = row.pools[key];
+    if (!pool || !at) return undefined;
+    // 减项按那天 sources 的顺序；同一条需求合成一项，放在第一次出现的位置；没有需求的（全量测试）按来源各列一项。
+    const terms = new Map<string, { name: string; n: number }>();
+    for (const source of (row.sources?.[key] ?? []) as Data[]) {
+      if (!source.amount) continue;
+      const id = source.itemId ? `item:${source.itemId}` : `src:${source.id}`;
+      const term = terms.get(id) ?? { name: source.itemId ? itemOf(source.name) : source.name, n: 0 };
+      term.n += source.amount / 100;
+      terms.set(id, term);
+    }
+    const lead = `${day(date)} · ${pool.name}　满额 ${people(at.capacity)}${terms.size ? [...terms.values()].map((term) => ` − ${term.name} ${people(round(term.n))}`).join('') : '，这天没人占'} ＝ `;
+    // 下一天那句：下一个工作日的还剩不一样才写；按 itemId 比做完、开始，换段不算，没有 itemId 的不算。
+    const next = rec[i + 1]?.pools[key];
+    let line = '';
+    if (next && round(next.remaining) !== round(at.remaining)) {
+      const ids = (day: Data) => new Map<string, string>(((day.sources?.[key] ?? []) as Data[]).filter((source) => source.amount && source.itemId).map((source) => [source.itemId, itemOf(source.name)]));
+      const now = ids(row); const then = ids(rec[i + 1]!);
+      const done = [...now].filter(([id]) => !then.has(id)).map(([, name]) => name);
+      const start = [...then].filter(([id]) => !now.has(id)).map(([, name]) => name);
+      line = `${done.length ? `${done.join('、')} ${day(date)}做完，` : ''}${start.length ? `${start.join('、')} ${day(dates[i + 1])}开始，` : ''}${day(dates[i + 1])}起还剩 ${people(next.remaining)} 人。`;
+    }
+    return { lead, result: left(at.remaining), text: lead + left(at.remaining).text, next: line, pools: undefined };
+  };
   const first = all[0] === undefined ? undefined : dates[all[0]];
   const chartNote = (first && first > dates[0] ? `${day(first)}以前没有记录。` : '')
     + fullTests.map((row) => `${daySpan(row.days[0], row.days.at(-1))}是 ${row.train} 的全量测试，测试全员在测。`).join('');
@@ -1472,7 +1562,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
     // 合成一行的几个人，点开一段列每个人的那一份。
     // 悬停那句写合成以后的名字（“开发 1～3 · 大需求 A · 100%”），不只写第一个人。
     return [...merged.map((group) => { const name = mergeNames(group.map((line: Line) => line.name));
-      return { name, tail: group[0].tail, over: group[0].over, segments: group[0].segments.map((bar) => ({ ...bar,
+      return { name, count: group.length, tail: group[0].tail, over: group[0].over, segments: group[0].segments.map((bar) => ({ ...bar,
         tip: group.length > 1 ? `${name}${bar.tip.slice(group[0].name.length)}` : bar.tip,
         pick: bar.pick && { ...bar.pick, persons: group.map((line: Line) => line.person) } })) }; }),
       ...looseLines(poolId, false)];
@@ -1529,7 +1619,7 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
         text: `${[row.people && `${row.people} 人`, row.personDays && `${people(row.personDays)} 人天`].filter(Boolean).join('、') || '人数和人天没写'}，${row.ownerName ?? (name(pool.leader) || '组长')}还没分配，不占人。` }));
     return { change, bar, note, intents, counts: values, lines: bars(poolId) };
   };
-  return { verdict, earlier, lead: verdict[0]?.text ?? '', bad: verdict.find((part) => part.tone === 'bad')?.text ?? '', summary, head, gone, chart, chartNote,
+  return { verdict, earlier, lead: verdict[0]?.text ?? '', bad: verdict.find((part) => part.tone === 'bad')?.text ?? '', summary, head, gone, chart, chartFor, formula, chartNote,
     table, open, pending, loads, bars, detail, dates, past, none, brief, rec, use: { dev: used('开发'), test: used('测试') } };
 }
 
