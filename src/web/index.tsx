@@ -6,7 +6,7 @@ import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, Toast, type Receipt } from './feedback.tsx';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
-import { boardRange, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
+import { boardRange, itemRedBar, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
@@ -2710,6 +2710,10 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   const [open, setOpen] = useState<string[]>([]);
   const [all, setAll] = useState(false);
   const item = data.value?.item;
+  // 红条（5.14 节“需求的超载怎么写”）：看板标了超载的才取 /capacity，从今天取到这条需求承接的最后一天。
+  const board = useResource(item ? '/board?types=需求,专项,穿刺' : undefined, env, true);
+  const overloaded = !!board.value?.items.find((row: Data) => row.id === id)?.overloaded;
+  const wide = useResource(item && overloaded ? `/capacity?${new URLSearchParams(boardRange([item], env.today ?? ''))}` : undefined, env, true);
   useEffect(() => {
     if (openTrial && item && !opened && !env.asOf) { env.drawer(<V2AssignDrawer env={env} item={item}/>); setOpened(true); }
   }, [item, openTrial, opened]);
@@ -2717,6 +2721,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   const dates = itemDates(item, overview.value.trains, env.today ?? '');
   const view = itemDetail(item, data.value!.history, dates, { trains: calendar.value?.trains, workdays: calendar.value ? new Workdays(calendar.value.config).days : [] });
   const ended = ['已完成', '已取消', '已发布', '待发布'].includes(item.status);
+  const red = overloaded && wide.value ? itemRedBar(item, wide.value.overloads, wide.value.windows, board.value?.items) : undefined;
   const assign = (primary: boolean) => <LevelButton env={env} level={3} primary={primary} action={(active) => active.drawer(<V2AssignDrawer env={active} item={item}/>)}>分配</LevelButton>;
   const seal = overview.value.trains.find((train: Data) => train.seal === dates.at(-1));
   const toggle = (key: string) => setOpen(open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key]);
@@ -2724,10 +2729,13 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   return <><a class="link" href="#items">← 需求看板</a>
     <div class="detail-top"><h1>{item.name}</h1><V2ItemActions env={env} item={item}/></div>
     <p class="kicker num">{view.head}</p>
-    <div class="card item-card"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : ''}`}>{view.verdict}</div>{view.reason && <div class="muted num">{view.reason}</div>}
+    <div class="card item-card"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : view.tone === 'ok' ? ' positive' : ''}`}>{view.verdict}
+        {view.tag && <span class="tg warn"><Term name="依据不完整"/></span>}</div>
+      {view.cells.length > 0 && <div class="item-cells"><SummaryCard cells={view.cells} cols={`repeat(${view.cells.length}, minmax(0, 1fr))`} small/></div>}
       {item.decision === '待接纳' && !env.asOf && <div class="gap"><span>排序会上定接不接。</span>
         <LevelButton env={env} level={3} primary action={(active) => active.drawer(<V2AssignDrawer env={active} item={item} accept/>)}>接纳</LevelButton></div>}
-      {view.gap && <div class="gap"><span class="warn"><Term name="依据不完整"/>：{view.gap}</span>{!env.asOf && !ended && assign(true)}</div>}</div>
+      {view.gap && <div class="gap"><span class="warn">{view.gap}</span>{!env.asOf && !ended && assign(true)}</div>}
+      {red && <div class="gap bad"><span class="bad">{red.text}</span><a class="button" href={red.href}>看人力</a></div>}</div>
       {dates.length > 0 && <div class="part"><SeatRows label={`${item.name}的承接`} rows={view.grid} dates={dates} labelWidth={80}/>
         <p class="faint grid-note">灰色是排定的日子；虚线是还没排日子的<Term name="意向"/>；最后一列 {slash(dates.at(-1)!)} {seal ? `是 ${seal.train} 封版日` : '是预计做完那天'}。</p></div>}</div>
     <Block title={`承接 · ${view.lines.length}`} right={!view.gap && !ended && !env.asOf && item.decision === '已接纳' ? assign(false) : undefined}>

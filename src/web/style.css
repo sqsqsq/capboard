@@ -844,3 +844,7 @@ a.row { color: inherit; text-decoration: none; }
 /* 班次页的班次概况（5.2 节，D-164）：班次条下面，取代日子一行和结论一行 */
 .train-overview { margin-top: 18px; }
 .sec-h .acts a.link { font-weight: 400; }
+/* 需求详情结论卡（5.14 节，D-164 ③）：第一句后面的标签、下面小号概况卡、超载的红条 */
+.verdict .tg { margin-left: 8px; vertical-align: 4px; }
+.item-cells { margin-top: 16px; }
+.gap.bad { background: #fdf0ee; }

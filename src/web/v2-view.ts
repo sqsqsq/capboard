@@ -801,10 +801,6 @@ export function releaseReport(report: Data, changes: Data[] = []) {
 /** 待确认发车的班，发车报告一块只写这一行。 */
 export const awaitingLine = (train: Data) => `过了计划发布日 ${day(train.release)}，还没人填实际发布日。4 级的人点“补填”填上以后，这一班记了上车的需求一起进“已发布”。`;
 
-/** 本班的全量测试：封版以后 3 月 16～18 日是 27.03 的全量测试，测试全员在测。 */
-export const fullTestLine = (train: Data) => train.fullTestDays?.length
-  ? `封版以后 ${daySpan(train.fullTestDays[0], train.fullTestDays.at(-1))}是 ${train.train} 的全量测试，测试全员在测。` : '';
-
 /** 从今天起的工作日：/overview 每个发车班次的 workdays 接起来。 */
 export function upcomingWorkdays(trains: Data[]): string[] {
   return [...new Set(trains.flatMap((train) => train.workdays ?? []) as string[])].sort();
@@ -934,7 +930,8 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
   const what: Record<string, string> = {
     'item.create': entry.byName === '初始导入' ? '导入了这条需求' : '提了这条需求',
     'item.accept': `接纳${after('committedTrain') ? `，承诺 ${after('committedTrain')}` : ''}`,
-    'item.recommit': `改承诺 ${(entry.payload?.committedTrain ?? []).filter(Boolean).join(' → ')}`,
+    // 只有改承诺的 committedTrain 是 [前, 后]；记上车结论的是一个班次，这里整张表都会算一遍。
+    'item.recommit': `改承诺 ${[entry.payload?.committedTrain ?? []].flat().filter(Boolean).join(' → ')}`,
     'assign.save': '分配了承接', 'assign.force': '硬派了承接', 'assign.start': `点了开始${phase}`, 'assign.finish': `点了完成${phase}`,
     'assign.remaining': `改了${phase}的剩余天数`, 'item.update': '改了需求卡', 'item.reject': '退回', 'item.cancel': '取消了这条需求',
   };
@@ -944,26 +941,26 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
 /** 需求详情（5.14 节）：顶部一行、结论两句和琥珀行、格子、承接一行一条、这条需求、变更记录。dates 是从今天到预计班次封版日的工作日。 */
 export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [] }: { trains?: Data[]; workdays?: readonly string[] } = {}) {
   const rows: Data[] = item.assignments ?? [];
-  const confirmed = rows.filter((row) => row.confirmed);
-  const intents = rows.filter((row) => !row.confirmed);
   const known = (row: Data) => row.poolId && !/待确认/.test(row.poolName ?? '');
   const waiting = item.decision === '待接纳';
   // 第一句用预计写法（7.6 节“依据不完整的写法”）。
   const words = !waiting && item.withTrain ? forecastWords(forecastInput(item)) : undefined;
   const verdict = waiting ? `还没接纳，排第 ${item.queueOrder ?? '—'}` : !words ? `不随火车，预计 ${day(item.finish)}做完` : words.detail;
-  // 做完一格、预计一格的离封版（离封版写法，比预计班次）；版式在 4.1。
+  // 做完一格、预计一格的离封版（离封版写法，比预计班次）。
   const target = trains.find((train) => train.train === item.train);
-  const seal = item.withTrain && target ? sealText(sealGap(sealRows(rows), target, workdays), item.train) : undefined;
-  const last = confirmed.filter((row) => row.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
+  const gapToSeal = item.withTrain && target ? sealGap(sealRows(rows), target, workdays) : undefined;
+  const seal = gapToSeal && sealText(gapToSeal, item.train);
   const who = (row: Data) => (row.names ?? []).join('、');
-  const missing = idlePhases(rows).join('、');
-  const reason = waiting ? '接纳以后才排日子。' : item.incomplete && last
-    ? `现在只排了${[...new Set(confirmed.map((row) => row.phase))].join('、')}：${spaced(who(last) || last.poolName)}${day(last.forecast.to)}做完。${missing}排定以后，预计才算得准。`
-    : item.finish ? `预计 ${day(item.finish)}做完。` : '';
-  // 只数上车承接（配合测试、截止侧不限、已取消的不算），同看板卡片的“1/4 组”。
-  const idle = intents.filter(boards);
-  const gap = !waiting && idle.length && item.decision === '已接纳'
-    ? `还有 ${idle.length} 条承接没分配——${[...new Set(idle.map((row) => known(row) ? row.poolName : row.phase))].join('、')}` : '';
+  // 已分配一格只数上车承接（boards），同看板卡片的“1/4 组”（7.15 节）；不随火车的数配合测试以外没取消的。
+  const counted = item.withTrain ? rows.filter(boards) : rows.filter((row) => !row.cancelledOn && row.phase !== '配合测试');
+  const idle = counted.filter((row) => !row.confirmed);
+  const sure = counted.filter((row) => row.confirmed);
+  const last = sure.filter((row) => row.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
+  // 琥珀条（5.14 节“结论卡（2026-12-12）”）：第一句已写“还有 N 条承接没分配”的只列池，第一句是预计延期的连条数一起写。
+  const pools = [...new Set(idle.map((row) => known(row) ? row.poolName : `${row.phase}（池未定）`))].join('、');
+  const gap = !waiting && idle.length && item.decision === '已接纳' && item.withTrain
+    ? words && ['floor', 'intents'].includes(words.kind) ? `没分配：${pools}` : `还有 ${idle.length} 条承接没分配：${pools}` : '';
+  const cells = waiting ? [] : conclusionCells(item, history, { words, rows, sure, idle, last, seal, gapToSeal, trains, workdays });
   const grid: GridRow[] = rows.map((row) => {
     if (!row.confirmed) return { name: known(row) ? row.poolName : row.phase, cells: dates.map(() => ({ fill: -1, tip: '意向，还没排' })),
       tail: known(row) ? `意向${row.people ? ` ${row.people} 人` : ''}，还没排` : '意向，池未定' };
@@ -991,9 +988,70 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
   const card = [item.urgency, item.earliestStart && `${day(item.earliestStart)}起可开工`, item.withTrain ? '随火车发布' : '不随火车',
     item.totalPersonDays != null && `估 ${people(item.totalPersonDays)} 人天`].filter(Boolean).join(' · ');
   const commitment = item.committedTrain ? `${item.committedTrain}${promise ? ` · ${promise.byName} ${stamp(promise.at)} ${promise.kind === 'item.accept' ? '接纳时定' : '改承诺时定'}` : ''}` : '还没定';
-  return { head: `${item.id} · ${item.type} · ${item.proposer ?? ''} ${day(item.proposedOn)}提`, verdict, tone: words && ['lateFloor', 'delayed', 'outside'].includes(words.kind) ? 'bad' : '',
-    seal, reason, gap, grid, lines, card, commitment,
+  return { head: `${item.id} · ${item.type} · ${item.proposer ?? ''} ${day(item.proposedOn)}提`, verdict,
+    tone: words && ['lateFloor', 'delayed', 'outside'].includes(words.kind) ? 'bad' : words?.kind === 'ok' ? 'ok' : '',
+    tag: words && item.incomplete && item.decision === '已接纳' ? '依据不完整' : '', seal, cells, gap, grid, lines, card, commitment,
     history: history.map((entry) => ({ entry, text: historyLine(entry, rows) })).reverse() };
+}
+
+/** 结论卡的小号概况卡（5.14 节“结论卡（2026-12-12）”）：随火车、已接纳的三格 承诺｜预计｜已分配；能上的、不随火车的两格 做完｜已分配。 */
+function conclusionCells(item: Data, history: Data[], { words, rows, sure, idle, last, seal, gapToSeal, trains, workdays }: {
+  words?: ReturnType<typeof forecastWords>; rows: Data[]; sure: Data[]; idle: Data[]; last?: Data; seal?: { text: string; bad: boolean }; gapToSeal?: { n: number; cloud: boolean };
+  trains: Data[]; workdays: readonly string[];
+}): SummaryCell[] {
+  const takers = () => {
+    const names = [...new Set(sure.map((row) => row.names?.length ? row.names.join('、') : `${row.poolName} ${row.pct}%`))].join('、');
+    const forced = [...new Set(sure.filter((row) => row.forced).map((row) => `${row.forcedBy ?? ''}硬派`))];
+    return [names, ...forced].join('，');
+  };
+  const sub = !idle.length ? takers()
+    : words?.kind === 'lateFloor' ? `${words.missing}，可能更晚`
+    : !sure.length ? rows.some((row) => row.phase === '配合测试' && !row.cancelledOn) ? '配合测试不算，它跟着测试走' : ''
+    : last ? `${last.names?.length ? last.names.join('、') : last.poolName} ${last.phase}，${day(last.forecast.to)}做完` : '';
+  const assigned: SummaryCell = { label: '已分配', value: String(sure.length), unit: `/ ${sure.length + idle.length} 条`, sub };
+  const done: SummaryCell = { label: '做完', value: item.finish ? day(item.finish) : '—', sub: item.withTrain ? seal?.text ?? '' : '', subTone: seal?.bad ? 'bad' : '' };
+  if (!words || words.kind === 'ok') return [done, assigned];
+  const promise = history.filter((entry) => entry.kind === 'item.accept' || entry.kind === 'item.recommit').at(-1);
+  const commit: SummaryCell = { label: '承诺', value: item.committedTrain ?? '—', sub: promise?.kind === 'item.recommit' ? '改承诺时定的' : '排序会接纳时定的' };
+  const late = () => delayReason(item, history, sure, trains, workdays);
+  const estimate: SummaryCell = {
+    floor: { label: '预计', value: `至少 ${words.floor}`, tone: 'warn' as const, sub: `只按排定的${stageOrder.filter((phase) => sure.some((row) => row.phase === phase)).join('、')}算` },
+    intents: { label: '预计', value: '—', sub: '还没有已确认的上车承接' },
+    lateFloor: { label: '预计', value: `至少 ${words.floor}`, tone: 'bad' as const, sub: late() },
+    delayed: { label: '预计', value: words.floor, tone: 'bad' as const, sub: late() },
+    outside: { label: '预计', value: OUTSIDE, tone: 'bad' as const, sub: late() },
+    early: { label: '预计', value: words.floor, sub: sealText(gapToSeal)?.text ?? '' },
+    none: { label: '预计', value: '—', sub: '' },
+    ok: { label: '预计', value: words.floor, sub: '' } }[words.kind];
+  return [commit, estimate, assigned];
+}
+
+/** 预计一格的延期原因（5.14 节“延期原因”）：① 已确认的上车承接过了承诺那一班自己截止侧的封版日，取过得最多的（一样多取端侧）；
+ *  ② 承诺那一班记了本班未上车（history 里最后一条 train.boarding）；③ 不写。 */
+function delayReason(item: Data, history: Data[], sure: Data[], trains: Data[], workdays: readonly string[]): string {
+  const committed = trains.find((train) => train.train === item.committedTrain);
+  if (committed) {
+    const late = sure.map((row) => {
+      const cloud = row.side === '云侧';
+      const seal: string | undefined = cloud ? committed.cloudSeal ?? committed.seal : committed.seal;
+      const to: string | undefined = row.forecast?.to;
+      return seal && to && to > seal ? { row, cloud, seal, to, n: workdays.filter((date) => date > seal && date <= to).length } : undefined;
+    }).filter((entry): entry is { row: Data; cloud: boolean; seal: string; to: string; n: number } => !!entry).sort((a, b) => b.n - a.n || Number(a.cloud) - Number(b.cloud))[0];
+    if (late) return `${late.cloud ? '云侧' : '端侧'} ${day(late.seal)}封版，${late.row.poolName}${late.row.phase} ${day(late.to)}才做完`;
+  }
+  const missed = history.filter((entry) => entry.kind === 'train.boarding').at(-1);
+  if (missed && missed.payload?.train === item.committedTrain && !missed.payload?.boardedTrain) {
+    const reason = missed.payload?.reason ?? missed.reason;
+    const next = missed.payload?.nextTrain || OUTSIDE;
+    return reason ? `${item.committedTrain} 记了本班未上车：${reason}；下一候选 ${next}` : `${item.committedTrain} 记了本班未上车，下一候选 ${next}`;
+  }
+  return '';
+}
+
+/** 需求详情的红条（5.14 节“需求的超载怎么写”）：字同产品首页的悬停，去处是超载那一班的人力页。 */
+export function itemRedBar(item: Data, overloads: Data[] = [], windows: Data[] = [], items: Data[] = []) {
+  const over = itemOverload((item.assignments ?? []).map((row: Data) => row.id), overloads, windows);
+  return over ? { text: productOverload(item, overloads, windows, items), href: over.href } : undefined;
 }
 
 /** 需求详情格子的日子：从今天画到预计班次的封版日；不随火车的画到做完那天。trains 是 /overview 的班次。 */
