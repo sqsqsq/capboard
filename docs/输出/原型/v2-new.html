@@ -67,7 +67,7 @@
       <div class="kc-row" style="--cols:1.35fr 1fr 1fr 1fr">
         <div><div class="lb">班次</div><div class="vl">27.03</div><div class="mt">3 月 15 日（周一）封版 · 还有 <b>8</b> 个工作日</div></div>
         <div><div class="lb">SE</div><div class="vl">1.5<small>人</small></div><div class="mt">3 月 4～8 日最紧</div></div>
-        <div><div class="lb">开发</div><div class="vl">7.4<small>人</small></div><a class="mt bad" style="display:block" href="v2-people.html?train=27.03#acc" data-tip="7.4 人是三个开发池的合计，别的池不能替接入组接活。点了看接入组">接入组 3 月 4～9 日超载 0.1 人 →</a></div>
+        <div><div class="lb">开发</div><div class="vl">7.4<small>人</small></div><a class="mt bad" style="display:block" href="v2-people.html?train=27.03#acc" data-tip="7.4 人是三个开发池的合计，别的池不能替接入组接活。">接入组 3 月 4～9 日超载 0.1 人 →</a></div>
         <div><div class="lb">测试</div><div class="vl">4<small>人</small></div><div class="mt">3 月 8～10 日最紧</div></div>
       </div>
       <div class="kc-foot"><a class="l link" href="v2-train.html?train=27.03">上车 3 条<span class="chip2 ok">能上 2</span><span class="chip2 warn">依据不完整 1</span>→</a>
@@ -91,7 +91,6 @@
     </div>
     <div id="cond">
       <div class="field" id="whyF"><label class="req">理由</label><input id="whyI" placeholder="为什么急"></div>
-      <div class="field" id="dateF"><label class="req">期望上线日</label><input type="date" style="width:200px"></div>
     </div>
     <div class="fold"><a href="#" id="more">更多 ▾　最早可开工、依赖和就绪日期、备注<span id="moreExp">、期望上线日</span></a></div>
     <div id="extra" style="display:none">
@@ -110,14 +109,16 @@
 </aside>
 <script src="shell.js"></script>
 <script>
+const cond = document.getElementById('cond'), exp = document.getElementById('expField'), expAt = exp.nextElementSibling;
 function urg(v) {
-  // 紧急：要理由；固定日期：要理由和期望上线日（这时“更多”里不再放期望上线日）
+  // 紧急：要理由；固定日期：要理由和期望上线日。期望上线日只有一个框、一个值：固定日期时挪到理由下面、变必填，别的时候放回“更多”里
   const fixed = v === '固定日期';
   // 只藏不删：切走再切回来，已填的值还在
   document.getElementById('whyF').style.display = v === '紧急' || fixed ? '' : 'none';
-  document.getElementById('dateF').style.display = fixed ? '' : 'none';
   document.getElementById('whyI').placeholder = fixed ? '为什么必须在这天上线' : '为什么急';
-  document.getElementById('expField').style.display = fixed ? 'none' : '';
+  if (fixed) cond.append(exp); else expAt.before(exp);
+  exp.querySelector('label').classList.toggle('req', fixed);
+  exp.querySelector('input').style.width = fixed ? '200px' : '';
   document.getElementById('moreExp').style.display = fixed ? 'none' : '';
 }
 document.querySelectorAll('.choice').forEach((c) => c.addEventListener('click', (e) => {

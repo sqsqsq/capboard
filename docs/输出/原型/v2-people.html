@@ -248,7 +248,7 @@ function why(t, r, i) {
   if (!o) {
     eq = `满额 ${f} − 已占 ${+(f - v).toFixed(1)} ＝ ${res(v)}`;
     const ps = CATP[r.nm];
-    if (ps && t.expand && !(PAST && shown === '27.03')) sub = '各池：' + ps.map((k) => `<a class="link" href="#${k}">${NAME[k]}</a> ${left(POOLS[k].left[i]).replace('还剩 ', '').replace(' 人', '')}`).join(' · ')
+    if (ps && t.expand && !(PAST && shown === '27.03')) sub = '各池：' + ps.map((k) => `<a class="link" href="#${k}" data-i="${i}">${NAME[k]}</a> ${left(POOLS[k].left[i]).replace('还剩 ', '').replace(' 人', '')}`).join(' · ')
       + ' 人。一个池不够，别的池的人不能顶；点池名展开。';
   } else {
     const at = (j) => o[1].filter(([, from, n]) => j + 1 >= from && j + 1 < from + n);
@@ -283,7 +283,8 @@ function chart(t, focus) {
   let h = '<span></span>' + t.ax.map((d, i) => `<span class="ax${i === n - 1 ? ' seal' : ''}${sel && sel.i === i ? ' pk' : ''}">${d}</span>`).join('') + '<span></span>';
   // 柱子画“已占”，按状态上色（D-163）：有人还剩 > 0 填绿（高 = 1 − 还剩 ÷ 满额，今天以前浅一档）；排满整格琥珀；超载整格淡红、顶上红线；
   // 那天这一类没有人（满额 0）只画浅底、灰“0”。满额可以按天给（以前的班 3 月 3 日只有开发甲组、测试两个池）。
-  // 悬停照旧；点一格（或键盘回车、空格）选中：整列浅底、这一格描边、日期加粗。整张图只有一格在 Tab 顺序里（选中的那格，没选中时是第一格）
+  // 悬停照旧；点一格（或键盘回车、空格）选中：整列浅底、这一格描边、日期加粗。柱格区只有一格在 Tab 顺序里（选中的那格，没选中时是第一格）；
+  // 图里的“看当天来源 →”、各池的池名照常是链接，能 Tab 到；容量条和时间条的段同 detailIn 里写的
   let tab = false;
   for (const r of chartRows(t)) {
     h += `<span class="lab">${r.name}</span>`;
@@ -375,6 +376,7 @@ function strips(rows, n) {
 }
 // 选中哪班由班次条定（shell.js，地址里的 ?train= 或 #27.04）；原型只有 27.02、27.03、27.04 的数（假设今天 3 月 26 日时只有 27.02、27.03），点别的班只播动画、下面不换
 let shown = '27.03';
+let keep = null;   // 点了类别行“各池：……”里的池名：展开那个池时选中同一天（列号）
 const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
 function render(e) {
   const h = location.hash.slice(1);
@@ -395,12 +397,21 @@ function render(e) {
   sel = i >= 0 ? { key: open, i } : null;
   const pk = new URLSearchParams(location.search).get('pick');   // 地址带 ?pick=dev.4：打开时选中开发甲组第 5 列（3 月 10 日），截图 v2-people-dev 用
   if (pk && (!e || e.type === 'hashchange')) { const [k, j] = pk.split('.'); sel = { key: k, i: +j }; }
-  chart(t); plist(t, open); load(t, name);
+  const kept = keep != null && open && e && e.type === 'hashchange';
+  if (kept) sel = { key: open, i: keep };
+  keep = null;
+  chart(t, kept ? sel : null); plist(t, open); load(t, name);
   if (e && e.type === 'hashchange' && open) document.querySelector(`#chart .col[data-k="${open}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
-// 点格子选中；键盘：Tab 进图一次，←→ 换日子，↑↓ 换行，回车或空格选中，Esc 清掉
+// 点格子选中；键盘：Tab 进柱格区一次，←→ 换日子，↑↓ 换行，回车或空格选中，Esc 清掉
 const chartEl = document.getElementById('chart');
 chartEl.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-i]');
+  if (a) {   // 池名：照常改地址展开那个池，带上这一天；地址已经是这个池的，不会触发 hashchange，直接重画
+    keep = +a.dataset.i;
+    if (a.hash === location.hash) { e.preventDefault(); render({ type: 'hashchange' }); }
+    return;
+  }
   const c = e.target.closest('.col');
   if (!c) return;
   sel = { key: c.dataset.k, i: +c.dataset.i };
