@@ -1,0 +1,174 @@
+这份任务清单写给 Codex。开发由 Codex 做，提交由 Codex 自己做，只提交自己改的；不推送（推送只由用户手工做）。怎么干活：
+
+- 先读：`CLAUDE.md`；说明书 D-166（15.1 节）和它改过的 2.2、2.3、5.8、5.10、5.11、5.22、6.2、6.4、6.6、8.1、8.2、10.2、10.4、10.5、11.2、11.4、11.5 节；13.6 节 O-09～O-11，13.9 节 H-18～H-28（开头一段写了这些用例的设定：`admins` 是 `["V900"]`，模拟账号“V900 管理员甲”，H-18 从空库起，H-19～H-26 灌 D1）；本变更的 `proposal.md`、`design.md`、`specs/`；《二次开发说明书》4.3～4.5、7.2 节（内网插件怎么写，示例插件要和它对得上）。
+- 按批次顺序做，做完一批再做下一批；同一批里的条目可以一起提交。行号会挪，以函数名为准。
+- 选人模式（不配插件、体验实例、外网本机）MUST 一切照旧：现有的测试除了下面点名要改的，都不改断言。
+- 计算规则、库结构版本不改，不加表；不加依赖，要加先问用户。不改说明书、`openspec/specs/`、`docs/`；说明书和本变更对不上、或者拿不准的，问架构师会话，不自己定。
+- 每批做完跑 `npm test`、`npm run typecheck`、`npm run build`，都要过；最后一批再跑 `npm run check:acceptance`。
+- 测试名写功能编号和第 13 章的用例编号（如“F-01 / H-20 …”），`npm run check:acceptance` 按测试名里的编号对第 13 章。H-18～H-27 照 O-09 的做法：用正式配置起临时实例（`:memory:` 库），插件由测试写到临时目录再加载；模拟的账号用请求头 `x-mock-emp-no`、`x-mock-name` 带。各条互相独立，各起一个实例。
+
+## 1. 第 1 批：插件契约、配置和身份
+
+依据：说明书 2.2、2.3、8.2、10.2、11.2、11.5 节；D-166 ①②③；本变更 identity-and-permissions 的“身份来源”“统一账号模式的三种状态和管理员”“不选身份只能看”，ops-cli-and-deploy 的“配置和两个实例”“自检”“日志”“内网二次开发的对接点”“发布包”，http-api 的“错误格式和状态码”“统一账号模式的接口”（`GET /session` 一行）；`design.md` 第 1、2、8 条。
+
+- [ ] 1.1 契约第 2 版的加载
+  - 文件：`src/server/providers.ts` 的 `loadPlugin`、`PluginInfo`；`src/server/auth.ts` 的 `IdentityProvider`。
+  - 做法：`apiVersion` 要求 2，不是就报“apiVersion 是 {值}，这一版要求 2”；`PluginInfo.apiVersion` 写 2。插件身份的类型改成 `resolve(request): { empNo: string; name?: string } | undefined`（可以是 Promise）、`callback?(request, response)`；选人的 `selfDeclared` 不走插件契约，照旧在名单里按工号或姓名找人，可以另起一个内部类型，不必跟着改。其余检查（找不到文件、`.cjs`、加载报错、不是函数、缺 `resolve`/`loginMode`/`send`、`callback` 不是函数）不变。
+  - 验收：O-10 第二种（`apiVersion` 写成 1 的插件）报“apiVersion 是 1，这一版要求 2”；其余三种照旧。
+  - 测试：`test/ops.test.ts` 的 O-10 改成写 `apiVersion: 1` 的插件、期望新原因；O-10 的“不是函数”那几条和 O-11 的测试插件改成 `apiVersion: 2`；O-09 的 `health.plugin` 断言改成 `apiVersion: 2`。正式配置里提供身份的几种另配 `admins`（1.4 做完以后不配会拒绝启动）。
+  - 功能：F-17。
+
+- [ ] 1.2 按工号找人，三种状态
+  - 文件：`src/server/http.ts` 调 `identity.resolve` 那一段（约 484～501 行）、`GET /session`（约 214 行）、`requireIdentity` 的调用处；`src/server/auth.ts`；`src/server/permissions.ts`。
+  - 做法：插件身份时调 `resolve(request)`，不再传名单。返回 `undefined` 是没登录；返回的不是 `{ empNo: 非空字符串 }`、或 `resolve` 抛错，记 `identity-error`（抛错的带调用栈），按没登录处理；`name` 是空的当没给。拿 `empNo` 在当天的名单里按工号原样比较找人（不按姓名、不按 id）：找到了就是这个人，等级按工具角色；找不到是“登录了，不在名单里”，0 级，不记 `identity-error`（原来的“服务端插件返回的人不在名单里”那条日志删掉）。写接口：没登录 401，message“请先登录”（选人模式照旧“请先选身份”）；不在名单里 403，message“你还没加入看板。请先在首页点“加入看板”。”（`/join` 一组除外，第 2 批）。`GET /session` 加字段 `account`（统一账号模式下是 `{ empNo, name? }`，没登录或选人模式 null）、`person`（名单里的人，不在名单里 null）、`level`、`admin`、`request`（第 2 批前先给 null）、`approveFromLevel`；`loginMode` 保留；旧字段 `user` 去掉，网页和 CLI 改读 `person`（design Open Questions 第 5 条）。
+  - 验收：H-18 ①（只看 `GET /session` 那一半）、H-20 ①、H-19 的登录一半（第 3 批做完导入以后再整条过）。
+  - 测试：新加测试“F-01 / H-20 ①”；没登录、不在名单里、在名单里三种 `GET /session` 各断言一次。
+  - 功能：F-01、F-02。
+
+- [ ] 1.3 正式配置的 `admins` 和 `join.approveFromLevel`
+  - 文件：`src/server/config.ts`（`FileConfig`、`readConfig`）；加载插件以后的启动检查放在 `serve`、`selfcheck`、`verify` 第 2 步共用的地方（`src/server/ops/commands.ts`、`src/server/index.ts` 里现在检查插件的地方）。
+  - 做法：读 `admins`（字符串数组）和 `join.approveFromLevel`（默认 3）。检查：插件提供了身份却没配 `admins` 或是空数组，报“接了统一账号必须配 admins（管理员的工号）”；配了 `admins` 却没有插件提供身份（没配 `plugin`，或插件没有 `identity`），报“配了 admins，却没有服务端插件提供身份。admins 只在接了统一账号时用，选人模式的管理员取人员表的工具角色”；`admins` 有空字符串或重复的工号，拒绝，原因写明；`join.approveFromLevel` 不是 1～5 的整数，报“join.approveFromLevel 要是 1～5 的整数”。拒绝的写法同 D-77：`serve` 不监听端口，`selfcheck`、`verify` 不过，退出码非 0，不退回选人。
+  - 验收：H-27 ①～⑤。
+  - 测试：新加“F-17 / H-27”，照 O-10 跑 `serve` 和 `selfcheck` 两条命令，③ 用 O-11 那个只提供 `notify` 的测试插件。
+  - 功能：F-17。
+
+- [ ] 1.4 `admins` 给 5 级，名单里没有的自动加一行
+  - 文件：`src/server/http.ts` 找人那一段；`src/core/role-levels.ts`、`src/server/permissions.ts` 算等级的地方；`src/server/write.ts`（写 `person.upsert`）。
+  - 做法：统一账号模式下，工号在 `admins` 里的人等级是 5，`admin` 是 true；人员表里存着的“管理员”角色不算（算等级时去掉），对应表里管理员以外的角色写了 5 的按 4 算。`admins` 里的人调到任何接口、名单里没有他的工号时，先自动写一条 `person.upsert`：人员 id 是工号，姓名取账号（没给写工号；和名单里已有的人同名的写“{姓名}（{工号}）”），不占池，工具角色空着，可投入比例 100%，写入人是他自己，level 5，原因“按配置 admins 自动加入名单”；之后照常处理这个请求。同时到的两个请求只加一行。“至少一个 5 级和一个 4 级”的检查在统一账号模式下跳过（网页改工具角色、改对应表、填离池日期、导入都不再因它拒绝）。
+  - 验收：H-18 ②、H-26 ③（`admins` 改成 `["V901"]` 重启：V900 是 4 级、`admin` false；V901 自动加一行、5 级）、O-09（开发经理乙已在名单里，不自动加行，数据版本号不变）。
+  - 测试：“F-01 / H-18”的 ② 一半、“F-01 / H-26 ③”、O-09 改断言：配置加 `admins: ["V001"]`，`account` 是 `{ "empNo": "V001" }`、`person` 是开发经理乙、`level` 5、`admin` true。
+  - 功能：F-01、F-02。
+
+- [ ] 1.5 自检、`/health`、启动日志
+  - 文件：`src/server/ops/commands.ts`（`selfcheck` 打印插件那一行）；`/health` 的返回；启动日志 `startup`。
+  - 做法：插件提供了身份的，`selfcheck` 在“服务端插件：…，契约版本 2，身份：有，通知：有”下一行打印“管理员（admins）：N 个”；`/health` 的 `plugin` 旁边写 `admins` 的个数，启动日志同样；都不写工号本身。
+  - 验收：H-27 ⑥；O-09 的 `selfcheck`、`/health`。
+  - 测试：“F-17 / H-27”的 ⑥ 一半；断言输出里没有“V900”。
+  - 功能：F-17。
+
+- [ ] 1.6 示例服务端插件升到第 2 版
+  - 文件：`plugins/gateway-header.cjs`。
+  - 做法：`apiVersion: 2`；`resolve(request)` 按 `options.header` 读工号，返回 `{ empNo }`，没有或空的返回 `undefined`；可选的 `options.nameHeader`（小写，同样 `validateHeaderName`）：有这个请求头就 `decodeURIComponent`，解开了且不空的一起返回 `{ empNo, name }`，解不开的不给 `name`，用 `ctx.log` 记一条（不记请求头原值以外的东西）。`loginMode`、`notify` 不变；不再用 `people`。只用 Node 自带模块。
+  - 验收：O-09；H-28 的 `GET /session` 三处（加入那几步在第 2 批）。
+  - 测试：“F-17 / H-28”先断言三次 `GET /session` 的 `account`；示例插件是构建时内嵌的那份，测试照 O-09 取。
+  - 功能：F-17。
+
+- [ ] 1.7 模拟公司账号的插件
+  - 文件：新加 `test/plugins/mock-account.cjs`；`src/assets.ts` 的 `sourcePaths` 和 `scripts/build.mjs` 的内嵌资源各加一项（照 `gatewayPlugin`）；测试里的取用工具放 `test/support/`。
+  - 做法：契约第 2 版，只用 Node 自带模块。身份：先看请求头 `x-mock-emp-no`、`x-mock-name`（姓名 `decodeURIComponent`），没有就看它自己设的 Cookie（名字自定，如 `capboard_mock`，带 `Path=/`、`HttpOnly`、`SameSite=Lax`），都没有返回 `undefined`；不带姓名就不给 `name`。`loginMode` 返回 `{ kind: 'redirect', url: 'api/v1/auth/callback' }`。`callback(request, response)`：不带参数时返回一张小表单（工号、姓名两个输入框，加一个“清掉登录”），带了参数就设 Cookie、302 跳回首页（`./` 相对回去），清掉就把 Cookie 设成过期。`notify` 的 `send` 把收到的通知记进一个数组，测试能读出来（同 O-11 的测试插件）。内嵌的那份只给测试写到临时目录再加载，`scripts/build.mjs` MUST NOT 把它写到发布目录。
+  - 验收：本机走查能用浏览器登录、换人、清掉；发布目录里没有它（ops-cli-and-deploy 的“发布包”新场景）。
+  - 测试：`scripts/build.test.mjs` 加一条：构建以后发布目录里没有 `mock-account.cjs`、没有 `test/` 目录；`node dist/capboard-server.cjs test` 能跑到 H-18～H-27。
+  - 功能：F-17。
+
+## 2. 第 2 批：加入、审批、重名和通知
+
+依据：说明书 2.3 节“统一账号模式的加入、审批和工号”、5.10、5.22、6.2、6.4、8.2、11.4 节；D-166 ⑥⑦⑧⑨⑪⑮；本变更 identity-and-permissions 的“加入看板和申请角色”“加入申请的审批和重名”，http-api 的“统一账号模式的接口”，data-store-and-audit 的“录入记录”“重放得到当前数据”，change-impact-and-notification 的两条；`design.md` 第 3、4 条。
+
+- [ ] 2.1 `join.*` 记录和重放
+  - 文件：`src/data/replay.ts`；`src/core/model.ts`（JoinRequest 类型）；`src/data/store.ts` 的记录类型。
+  - 做法：加 `join.request`、`join.approve`、`join.reject`、`join.withdraw`，target `{type: 'join', id: 'J-0001'}`（`J-` 加四位流水号，不复用）。重放出 JoinRequest：id、empNo、name、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。不建表，库结构版本不变。还不在名单里的人写入时，`by` 记工号，`byName` 记公司账号的姓名（没给的记本人填的）。
+  - 验收：data-store-and-audit 的“重启后待批的申请还在”。
+  - 测试：重放的单元测试；重启后 `GET /join` 不变。
+  - 功能：F-15、F-01。
+
+- [ ] 2.2 `POST /join` 和撤回
+  - 文件：新加 `src/server/routes/join.ts`，在 `src/server/http.ts` 挂上；`src/server/permissions.ts` 加“本人 0 级”的第四处。
+  - 做法：选人模式下 `/join` 这一组都 404。要登录（没登录 401），不在名单里也能调。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 只能是九个角色（有“管理员”422），去掉已有的；账号没给姓名、本人不在名单里时 `name` 必填，没填 422“公司账号没有给出姓名，请填写姓名”；已有待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请”。按当前对应表和 `join.approveFromLevel` 分 `granted`、`pending`。名单里有同名的人（那人没工号或工号不同；申请人已在名单里的不算）：整条进待批，`sameName` 记那人的 id，什么都不先生效。有 `granted` 的同一次写入另记 `person.upsert`：不在名单里的加一行（人员 id 是工号，不占池，可投入比例 100%，工具角色是 `granted`），在名单里的加上这些角色。`reason` 写进记录的原因，不必填。`POST /join/{id}/withdraw`：只能撤回自己待批的，不填原因，写 `join.withdraw`，不通知。
+  - 验收：H-20 ②③、H-22（再提交 422 那一半）、H-23、H-28 ①②。
+  - 测试：“F-01 / H-20”“F-01 / H-22”“F-01 / H-23”“F-17 / H-28”。
+  - 功能：F-01。
+
+- [ ] 2.3 `GET /join`、批和驳回
+  - 文件：同 2.2。
+  - 做法：都要 5 级。`GET /join?status=pending|done`（默认 pending；done 是最近 30 天已批、已驳回、已撤回的），每条带申请人、工号、申请的角色、`granted`、`pending`、重名的人、提交时间，处理过的另带谁处理、什么时候、原因。`POST /join/{id}/approve` `{ baseVersion, reason?, resolution? }`：不是待批的 422；整条批；批的时候按当时的名单再查一遍（申请人已在名单里的加角色；查出重名的必须带 `resolution`）。`resolution` 是 `{ personId }`（那人已有工号的 422；补上工号，人员 id 不变，再给角色）或 `{ name }`（和名单里重名的 422；另加一行，人员 id 是工号）。同一次写入记 `join.approve` 和 `person.upsert`。`POST /join/{id}/reject`：原因必填（没填 422），写 `join.reject`，名单不变。`GET /session` 的 `request` 给本人待批的申请，或最近一条被驳回的。
+  - 验收：H-21、H-22 批和驳回、H-24、H-26 ③ 的 403。
+  - 测试：“F-01 / H-21”“F-01 / H-24”；H-26 ③ 补断言 `GET /join`、`POST /join/{id}/approve` 403。
+  - 功能：F-01。
+
+- [ ] 2.4 两种新通知
+  - 文件：`src/server/providers.ts` 的 `NoticeKind`、`createNotifier`；`src/server/notifications.ts`；`/notifications` 的路由（`http.ts` 约 506 行）。
+  - 做法：`NoticeKind` 加 `join-request`、`join-result`。有 `pending` 的提交（含重名整条转来的）给 `admins` 里、已在名单里的人发 `join-request`，标题和内容照说明书 5.10 节“第二版的通知”表里的例子；批、驳回给申请人发 `join-result`（“{角色}已批”“你现在是 N 级”；“{角色}的申请被驳回”，内容是原因）；撤回不发。申请人不在名单里的，站内通知的收件人记工号；交给插件 `send` 的 `to` 只放名单里的人，`to` 空了就不调 `send`。`GET /notifications`、`POST /notifications/{id}/read`：统一账号模式下登录了就能调，不在名单里的按工号取。
+  - 验收：H-21 的通知部分（插件收到 `join-request`，`to` 是管理员甲；驳回开发戊的不交给插件、`GET /notifications` 取得到）。
+  - 测试：并进“F-13 / H-21”或“F-01 / H-21”的断言，读模拟插件记下的通知。
+  - 功能：F-13。
+
+## 3. 第 3 批：管理员和工号的保护、导入
+
+依据：说明书 2.3、5.8、6.6、8.2 节；D-166 ③④⑤⑩；本变更 identity-and-permissions 的“角色和等级的对应表”“统一账号模式下工号受保护、管理员不能给”，excel-import-export 的四条，people-view-and-pool 的“人力池维护”；`design.md` 第 2、5 条。
+
+- [ ] 3.1 对应表里的管理员
+  - 文件：`src/server/routes/role-levels.ts`；`src/core/role-levels.ts`。
+  - 做法：统一账号模式下 `PUT /role-levels` 改“管理员”422“管理员由配置 admins 给，固定 5 级”，别的角色填 5 返回 422“管理员以外的角色最高 4 级”；`GET /role-levels` 另返回 `admins`（工号，在名单里的带姓名）。选人模式不变（H-03 照旧）。
+  - 验收：H-26 ②。
+  - 测试：“F-02 / H-26”。
+  - 功能：F-02。
+
+- [ ] 3.2 网页给不了管理员，改工号要 5 级
+  - 文件：`src/server/routes/pool.ts`（`roleList`、`/pool/people`）。
+  - 做法：统一账号模式下工具角色给“管理员”422“管理员只由配置 admins 给”；改已有人员的工号要 5 级，不到返回 403，message 照 2.3 节的写法“改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）”；新加一个带工号的人照旧 3 级。选人模式不变。
+  - 验收：H-25 ①③、H-26 ①。
+  - 测试：“F-07 / H-25”“F-02 / H-26”。
+  - 功能：F-07、F-02。
+
+- [ ] 3.3 导入：所在池空着、管理员、工号、第一次导入
+  - 文件：`src/server/routes/imports.ts`；`src/io/diff.ts`、`src/io/dedupe.ts`、`src/io/validate.ts`。
+  - 做法：① 两种模式都改：人员表新加的人所在池空着，按不占池导入，所在组不看，问题清单给这一行提醒“所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池”；已有的人空着照旧不改；不占池的新人照旧要填工具角色。原来“新加的人不填所在池是错误”的测试按这条改。② 统一账号模式：确认导入要登录、不低于 4 级，空库也一样（D-59 的空库例外只在选人模式），写入人记导入的人；工具角色里的“管理员”谁导都不采用，进问题清单“管理员只由配置 admins 给”，同一格其余角色照常；改已有人员的工号（含按姓名补工号，D-104）要 5 级，不到的这一行照样认成这个人，工号这一格不采用，进问题清单“改工号要 5 级”，其余格子照常；不查“至少一个 5 级和 4 级”。只校验的预览按当前身份标出这几格不会采用。
+  - 验收：H-18 ①③④、H-19、H-25 ②；选人模式的 E-19、E-27、E-28、H-11 照旧。
+  - 测试：“F-04 / H-18”“F-04 / H-19”“F-04 / H-25”；H-18 ③ 断言只校验错误 0、提醒 12、人员新增 16，正式导入写 seq 2～39 共 38 条、写入人管理员甲、开发经理乙 4 级。
+  - 功能：F-04、F-44。
+
+## 4. 第 4 批：网页
+
+依据：说明书 5.1、5.8、5.10、5.11、5.12、5.22 节；D-166 ②⑥⑦⑧⑨⑪；本变更 web-shell 的三条 ADDED，people-view-and-pool 的“人力池维护”。网页这一层没有原型，照说明书各节的字写，样式复用现有部件（右侧抽屉、琥珀小标签、回执、“要你处理的”一行）。
+
+- [ ] 4.1 顶栏和身份菜单
+  - 文件：`src/web/index.tsx`（顶栏身份、身份菜单），需要时拆出 `src/web/*.ts` 的纯函数。
+  - 做法：按 `GET /session` 的 `loginMode`、`account`、`person`、`level`、`admin`、`request` 写三种状态：“登录”（点了跳 `loginMode.url`）；“{姓名} · 还没加入”（点开是工号和“加入看板”）；名单里的人写姓名，点开是工具角色和等级（`admins` 里的人多一个“管理员”），下面“申请角色”（5 级没有），有待批的换成“待批：{角色} · {日子}提交”和“撤回”。统一账号模式下不出选身份框、没有“换身份”。写操作按钮：没登录的跳登录，不在名单里的打开加入看板框，加入以后回到原来的操作。
+  - 验收：web-shell“统一账号模式的顶栏、加入看板和申请角色”的三个场景。
+  - 测试：把三种状态的字抽成纯函数测；测试名写“F-01 / H-20”“F-01 / H-23”。
+  - 功能：F-01、F-40。
+
+- [ ] 4.2 加入看板框、申请角色框和回执
+  - 文件：`src/web/index.tsx`；回执的字放 `src/web/receipt-caption.ts` 或新的纯函数。
+  - 做法：照 5.10 节“加入看板框”“申请角色框”：工号、姓名只读（没给姓名的是必填输入框）；九个角色复选框，后面写“N 级”，达到门槛的加琥珀“要管理员批”；附言一行；同名时框顶琥珀行；至少勾一个才能提交；申请角色框里已有的勾着、灰显、写“已有”。回执照 5.12 节“第二版写操作的回执”里加入那一行的五种写法和撤回“已撤回申请：{角色}。”。
+  - 验收：H-20 ②、H-22、H-23、H-24 ① 的回执字一字不差。
+  - 测试：回执纯函数逐种断言。
+  - 功能：F-01。
+
+- [ ] 4.3 首页
+  - 文件：`src/web/index.tsx` 的首页；`src/web/v2-view.ts` 的“要你处理的”。
+  - 做法：照 5.11 节“统一账号模式下另有三种”：没登录的提示和“登录”；不在名单里的“加入看板”一块（等批、被驳回的写法）；名单里只有 `admins` 的人时管理员只看到“先导入人员表”和导入入口（取代选人模式“空库”一行）。管理员的“要你处理的”加加入申请一行（1 条、多条两种写法，最多列 5 条，重名的写“{姓名}：重名，等你确认”，去处是“待批的申请”）。
+  - 验收：web-shell“统一账号模式的首页”的两个场景；H-19 V199 的首页。
+  - 测试：“要你处理的”那一行用纯函数测，测试名写“F-43 / H-21”。
+  - 功能：F-43。
+
+- [ ] 4.4 设置 · 角色和等级的“待批的申请”
+  - 文件：`src/web/index.tsx` 的设置页“角色和等级”页签。
+  - 做法：照 5.22 节：只在统一账号模式、只给 5 级；块标题、每行的写法、“重名”标签；点一行开抽屉，“批”“驳回”（原因必填）；重名的三选一（那人有工号的灰显，写“他已有工号 {工号}”；另起显示名要填）；空的那句；“看已处理的 ▾”。块 1 的“管理员”一行写“5 · 由配置 admins 给”，不能改，下一行列 `admins` 里的人；其余角色只能选 0～4。
+  - 验收：web-shell“设置页的待批的申请”的两个场景；H-24 ②④ 网页上走一遍。
+  - 测试：行的字用纯函数测，测试名写“F-01 / H-24”。
+  - 功能：F-01、F-02。
+
+- [ ] 4.5 人力 · 名单的抽屉
+  - 文件：`src/web/index.tsx`（或 `src/web/people-board.tsx`）的名单抽屉。
+  - 做法：统一账号模式下不到 5 级的人工号只读；工具角色里没有“管理员”；`admins` 里的人工具角色一格后面标“管理员（配置）”，改不了，悬停写“由配置 admins 给”。自己加入的人在“不占池”一组。
+  - 验收：H-25 ① 的网页一半。
+  - 测试：抽屉里可编辑项的纯函数测，测试名写“F-07 / H-25”。
+  - 功能：F-07。
+
+## 5. 第 5 批：模板资源、验收脚本和走查
+
+- [ ] 5.1 服务端的模板资源
+  - 依据：proposal 的 Impact“模板”一行；《模板说明》第 5、12 节。
+  - 做法：架构师会话用 `docs/输出/生成输入模板.py` 重新生成 `docs/输出/输入模板.xlsx` 以后，把它拷成 `assets/template.xlsx`，两份逐字节相同。表、列、表头、下拉、公式都没变，只有人员表批注和填写说明的文字变了，读模板的代码不用改。
+  - 验收：`GET /downloads/template` 下载的文件和 `docs/输出/输入模板.xlsx` 一样；拿它只校验，结果同改之前。
+  - 测试：`scripts/build.test.mjs` 照旧过。
+
+- [ ] 5.2 验收脚本的用例数
+  - 文件：`scripts/check-acceptance.mjs`。
+  - 做法：只改两个写死的数：第 13 章的用例总数 160 → 171、有效数 149 → 160（第 21、24 行附近）；取消的 11 条那个集合不变，校验的做法不变。
+  - 验收：`npm run check:acceptance` 通过，H-18～H-28、O-09、O-10 都在测试名里找得到。
+
+- [ ] 5.3 全量检查和本机走查
+  - 做法：跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`，都要过；`node dist/capboard-server.cjs verify --config local-prod.json --trial-config local-trial.json` 照旧通过（`local-prod.json` 没配插件，是选人）。另起一份外网本机的正式配置（不提交），配模拟账号插件的源码路径和 `admins: ["V900"]`，空库启动，用浏览器走一遍：V900 登录 → 导入 d1.xlsx → 另一个工号登录加入“开发” → 再一个工号申请“开发组长” → V900 在“待批的申请”里批 → 申请人刷新是 4 级。
+  - 提交：提交说明写改了哪几批、改了验收脚本的两个数、换了 `assets/template.xlsx`。不推送。

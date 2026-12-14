@@ -248,7 +248,9 @@ def guide_table(section, header):
     lines = iter(section.splitlines())
     title = next(line for line in lines if line.startswith(header))
     next(lines)  # Markdown 分隔行
-    split = lambda line: tuple(cell.strip() for cell in line.strip("|").split("|"))
+    # 说明里的修订注（如“（2026-12-14 改，D-166；原为必填）”）只留在说明里，不进表
+    split = lambda line: tuple(re.sub(r"（[^（）]*\d{4}-\d{2}-\d{2} ?[改加][^（）]*D-\d+[^（）]*）", "", cell).strip()
+                               for cell in line.strip("|").split("|"))
     rows = [split(title)]
     for line in lines:
         if not line.startswith("|"):
