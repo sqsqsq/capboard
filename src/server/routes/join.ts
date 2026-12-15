@@ -81,9 +81,10 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
     if (status === 'done') rows.reverse();
     return {
       requests: rows.map((row) => {
-        const same = row.status === '待批' && !people.some((person) => person.empNo === row.empNo)
-          ? people.find((person) => person.name === row.name) : undefined;
-        return { ...row, sameAs: same ? { id: same.id, name: same.name, empNo: same.empNo ?? null } : null };
+        const listed = people.some((person) => person.empNo === row.empNo);
+        const same = row.status === '待批' && !listed ? people.find((person) => person.name === row.name) : undefined;
+        // listed：申请人已在名单里（网页写“申请角色”，否则“申请加入”）
+        return { ...row, listed, sameAs: same ? { id: same.id, name: same.name, empNo: same.empNo ?? null } : null };
       }),
       approveFromLevel: rules.approveFromLevel,
     };

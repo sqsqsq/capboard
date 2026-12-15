@@ -10,6 +10,8 @@ import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, card
   awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
+import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
+  rosterFields, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
@@ -29,6 +31,8 @@ interface Env {
   runLevel: (level: number, action: (env: Env) => void) => void;
   /** 回看：把顶栏日子设成这一天，全站只读（人力页以前的班“回看封版那天的全站”，D-160）。 */
   rewind?: (date: string) => void;
+  /** GET /session 的返回；统一账号模式靠它（D-166）。 */
+  session?: Data;
 }
 
 const nav = [['home', '首页'], ['overview', '班次'], ['items', '需求'], ['people', '人力'],
@@ -2195,7 +2199,10 @@ function RoleLevelsPage({ env }: { env: Env }) {
   if (!value) return <Loading error={error}/>;
   const editable = !env.asOf && env.actor?.level === 5;
   const rows = roleLevelRows({ ...value.roleLevels, ...levels });
-  return <Panel title="角色和等级"><form key={value.dataVersion} class="role-levels" onSubmit={async (event) => {
+  // 统一账号模式：管理员一行固定 5，下面列 admins；其余只能选 0～4；5 级另有“待批的申请”（5.22 节，D-166）
+  const accounts = unified(env.session);
+  const fixed = (role: string) => accounts && role === '管理员';
+  return <><Panel title="角色和等级"><form key={value.dataVersion} class="role-levels" onSubmit={async (event) => {
     event.preventDefault();
     const data = record(event.currentTarget);
     const roleLevels = Object.fromEntries(rows.map(({ role, level }) => [role, level]));
@@ -2207,14 +2214,16 @@ function RoleLevelsPage({ env }: { env: Env }) {
     } catch (error) { setFailure(errorString(error)); }
     finally { setSaving(false); }
   }}><table><thead><tr><th scope="col">工具角色</th><th scope="col">等级</th></tr></thead><tbody>
-    {rows.map(({ role, level, text }) => <tr key={role}><td>{role}</td><td>{editable
-      ? <select name={role} aria-label={`${role}的等级`} value={String(level)}
+    {rows.map(({ role, level, text }) => <tr key={role}><td>{role}</td><td>{fixed(role)
+      ? <>5 · 由配置 admins 给{value.admins?.length > 0 && <div class="sub">{adminsLine(value.admins)}</div>}</>
+      : editable ? <select name={role} aria-label={`${role}的等级`} value={String(level)}
         onChange={(event) => setLevels((current) => ({ ...value.roleLevels, ...current, [role]: Number(event.currentTarget.value) }))}>
-        {[0, 1, 2, 3, 4, 5].map((option) => <option key={option} value={option}>{option} 级</option>)}
+        {(accounts ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5]).map((option) => <option key={option} value={option}>{option} 级</option>)}
       </select> : text}</td></tr>)}
   </tbody></table>{editable && <div class="toolbar"><label>原因<input name="reason" required/></label>
     <button class="primary" disabled={saving}>保存</button></div>}
-  {failure && <p class="alert error" role="alert">{failure}</p>}</form></Panel>;
+  {failure && <p class="alert error" role="alert">{failure}</p>}</form></Panel>
+  {accounts && env.session?.admin && !env.asOf && <JoinRequests env={env} levels={value.roleLevels} threshold={env.session.approveFromLevel}/>}</>;
 }
 
 const humanNumber = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value);
@@ -2847,12 +2856,13 @@ function V2PoolSettings({ env }: { env: Env }) {
       : <p class="sec-note">还没有人力池。点右上“建池”建一个。</p>}</Block>;
 }
 
-function V2RosterEditor({ env, target, row, pools, people }: { env: Env; target: 'people' | 'leaves' | 'parallel'; row?: Data; pools: Data[]; people: Data[] }) {
+function V2RosterEditor({ env, target, row, pools, people, admins = [] }: { env: Env; target: 'people' | 'leaves' | 'parallel'; row?: Data; pools: Data[]; people: Data[]; admins?: string[] }) {
   const [personMode, setPersonMode] = useState(!!row?.personId);
   const [deleting, setDeleting] = useState(false);
   const title = target === 'people' ? '人员' : target === 'leaves' ? '请假和借调' : '并行任务';
   const path = `/pool/${target}${row ? `/${encodeURIComponent(row.id)}` : ''}`;
-  const editRoles = env.actor?.level === 5;
+  const fieldsOf = rosterFields({ session: env.session, level: env.actor?.level ?? 0, person: row, admins });
+  const editRoles = fieldsOf.rolesEditable;
   const field = (form: FormData) => {
     const reason = str(form, 'reason');
     if (deleting) return { reason };
@@ -2881,11 +2891,11 @@ function V2RosterEditor({ env, target, row, pools, people }: { env: Env; target:
         return { ...receipt, ...(receipt.href === '#people/availability' ? busy : {}) };
       }}>
       {!deleting && (target === 'people' ? <>
-        <label>姓名<input name="name" defaultValue={row?.name} required/></label><label>工号<input name="empNo" defaultValue={row?.empNo}/></label>
+        <label>姓名<input name="name" defaultValue={row?.name} required/></label><label>工号<input name="empNo" defaultValue={row?.empNo} readOnly={fieldsOf.empNoReadOnly}/>{fieldsOf.empNoReadOnly && <small>改已有人员的工号要 5 级。</small>}</label>
         <label>所在池<Select name="poolId" initial={row?.poolId ?? ''}><option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</Select></label>
         <label>可投入比例（%）<input type="number" name="pct" min="10" max="100" step="10" defaultValue={row?.pct ?? 100} required/></label>
         <label>入池日<input name="joinDate" type="date" defaultValue={row?.joinDate}/></label><label>离池日<input name="leaveDate" type="date" defaultValue={row?.leaveDate}/></label>
-        {editRoles && <label>工具角色（多项用、隔开）<input name="roles" defaultValue={row?.roles.join('、')}/></label>}
+        {editRoles && <label>工具角色（多项用、隔开）<input name="roles" defaultValue={fieldsOf.roles}/>{fieldsOf.adminTag && <span class="tg" tabIndex={0} data-help={fieldsOf.adminTag.help}>{fieldsOf.adminTag.text}</span>}</label>}
       </> : <>
         {target === 'leaves' ? <label>人员<Select name="person" initial={row?.person} required><option value="">选择人员</option>
           {people.filter((person) => person.poolId).map((person) => <option key={person.id}>{person.name}</option>)}</Select></label> : <>
@@ -2906,6 +2916,8 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
   const [month, setMonth] = useState(env.today?.slice(0, 7) ?? '');
   const data = useResource(`/pool${month ? `?month=${month}` : ''}`, env);
   const pools = useResource('/pools', env);
+  const accounts = useResource(unified(env.session) ? '/role-levels' : undefined, env, true);
+  const admins: string[] = (accounts.value?.admins ?? []).map((admin: Data) => admin.empNo);
   const start = month === env.today?.slice(0, 7) ? env.today : `${month}-01`;
   const after = month.endsWith('-12') ? `${Number(month.slice(0, 4)) + 1}-01-01`
     : `${month.slice(0, 4)}-${String(Number(month.slice(5, 7)) + 1).padStart(2, '0')}-01`;
@@ -2915,7 +2927,7 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
   const people: Data[] = data.value.people;
   const poolName = (id: string) => allPools.find((pool) => pool.id === id)?.name ?? '';
   const open = (active: Env, target: 'people' | 'leaves' | 'parallel', row?: Data) => active.drawer(
-    <V2RosterEditor env={active} target={target} row={row} pools={allPools} people={people}/>);
+    <V2RosterEditor env={active} target={target} row={row} pools={allPools} people={people} admins={admins}/>);
   const rowLink = (text: string, target: 'people' | 'leaves' | 'parallel', row: Data, level = 3) => canLevel(env, level)
     ? <button class="link" type="button" onClick={() => env.runLevel(level, (active) => open(active, target, row))}>{text}</button> : text;
   const totals = (poolId: string) => (days.value?.days ?? []).reduce((sum: number[], day: Data) => {
@@ -2931,7 +2943,10 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
       <div class="group-h num">{pool ? `${pool.name} · ${rows.length} 人 · 组长 ${pool.leaderName ?? '未定'}` : `不占池 · ${rows.length} 人`}</div>
       <Table empty="这个池还没有人。" headings={['姓名', '工号', '可投入比例', '入池日', '离池日', '工具角色']}
         rows={rows.map((row) => [rowLink(row.name, 'people', row), row.empNo ?? '', (row.pct ?? 100) === 100 ? '' : `${row.pct}%`,
-          row.joinDate ? day(row.joinDate) : '', row.leaveDate ? day(row.leaveDate) : '', row.roles.join('、')])}/></div>)
+          row.joinDate ? day(row.joinDate) : '', row.leaveDate ? day(row.leaveDate) : '', (() => {
+            const view = rosterFields({ session: env.session, level: env.actor?.level ?? 0, person: row, admins });
+            return <>{view.roles}{view.adminTag && <span class="tg" tabIndex={0} data-help={view.adminTag.help}>{view.adminTag.text}</span>}</>;
+          })()])}/></div>)
       : <p class="sec-note">还没有人。导入人员表或点“加人”以后，会按池列在这里。</p>}</Block>
     <Section title="请假和借调"><LevelButton env={env} level={3} action={(active) => open(active, 'leaves')}>加请假借调</LevelButton>
       <Table empty="没有登记请假借调。登记以后，人力和班次的余量会跟着扣。" headings={['人员', '起止', '说明', '标记']} rows={data.value.leaves.map((row: Data) => [rowLink(row.person, 'leaves', row), daySpan(row.from, row.to),
@@ -3581,16 +3596,25 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const wide = useResource(roles.includes('产品') && board.value ? `/capacity?${new URLSearchParams(boardRange(board.value.items, env.today ?? ''))}` : undefined, env, true);
   const load = useResource(roles.some((name) => ['开发经理', '开发组长', 'SE 组长', '测试组长', '测试经理'].includes(name)) ? '/capacity/load?days=10' : undefined, env);
   const mine = useResource(env.actor ? '/me/assignments' : undefined, env);
+  const accounts = unified(env.session);
+  const joins = useResource(accounts && env.session?.admin ? '/join' : undefined, env);
   if (!people) return <Loading/>;
-  if (!people.length) return <Section title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Section>;
+  // 统一账号模式：名单里只有 admins 里的人（5 级）时，管理员看“先导入人员表”；选人模式照旧看空库（5.11 节，D-166）
+  if (accounts ? env.session!.admin && people.every((person) => person.level === 5) : !people.length) {
+    return <Section title="先导入人员表"><a class="button primary" href="#settings/transfer">打开导入页</a></Section>;
+  }
   // 开发、SE、测试、产品用概况卡那张，放在主块下面；其余照旧顶部三栏（5.11 节）。
   const summary = homeLayout(roles, { todo: false, mine: false, product: false }).blocks.includes('card');
   const card = <V2TrainCard key="card" env={env} capacity={capacity.value} items={board.value?.items} summary={summary}/>;
-  if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title="选身份后，这里显示要你处理的事">
-    <button type="button" class="primary" onClick={env.choose}>选身份</button></Row></div></Block></>;
+  if (accounts && !env.actor && env.session?.account) return <><HomeJoin env={env} people={people}/>{card}</>;
+  if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title={accounts ? '登录后，这里显示要你处理的事' : '选身份后，这里显示要你处理的事'}>
+    <button type="button" class="primary" onClick={env.choose}>{accounts ? '登录' : '选身份'}</button></Row></div></Block></>;
   if (!board.value || !mine.value || !capacity.value) return <>{!summary && card}<Loading error={board.error || mine.error || capacity.error}/></>;
   const items: Data[] = board.value.items;
-  const todo = todoRows({ roles, actor: env.actor, pools: capacity.value.pools, items, queue: queue.value, load: load.value });
+  let todo = todoRows({ roles, actor: env.actor, pools: capacity.value.pools, items, queue: queue.value, load: load.value });
+  // 管理员的加入申请合成一行，放最前（5.11 节，D-166）
+  const joinRow = joinTodo(joins.value?.requests ?? []);
+  if (joinRow) todo = { rows: [joinRow, ...todo?.rows ?? []], empty: todo?.empty ?? '' };
   const mineRowsData: Data[] = mine.value.assignments;
   const actionable = (row: Data) => canLevel(env, env.actor?.id === row.owner ? 2 : 3);
   const layout = homeLayout(roles, { todo: !!todo?.rows.some((row) => !row.assign || canLevel(env, 3)),
@@ -3685,6 +3709,119 @@ function Notices({ env, onRead }: { env: Env; onRead: (close: boolean) => void }
   </>;
 }
 
+/** 加入看板框、申请角色框（5.10 节，D-166）。apply 是名单里的人申请角色。 */
+function JoinDrawer({ env, session, people, onDone }: { env: Env; session: Data; people: Data[]; onDone: (text: string) => void }) {
+  const levels = useResource('/role-levels', { asOf: '', stamp: env.stamp }, true);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!levels.value) return <Loading error={levels.error}/>;
+  const apply = !!session.person;
+  const threshold: number = session.approveFromLevel;
+  const name: string | undefined = session.person?.name ?? session.account?.name;
+  const same = !apply && !!name && people.some((person) => person.name === name);
+  const rows = joinRoleRows(levels.value.roleLevels, threshold, session.person?.roles ?? []);
+  return <><h2>{apply ? '申请角色' : '加入看板'}</h2>
+    <p class="muted">{joinIntro(threshold)}</p>
+    {same && <p class="alert warn">{sameNameLine(name!)}</p>}
+    <form class="join-form" onSubmit={async (event) => {
+      event.preventDefault();
+      const data = record(event.currentTarget);
+      setBusy(true);
+      setError('');
+      try {
+        const result = await send('/join', { roles: checked, reason: str(data, 'note') || undefined,
+          ...(name ? {} : { name: str(data, 'name') }), baseVersion: env.version });
+        onDone(joinReceipt(result, levels.value!.roleLevels, apply));
+      } catch (failure) { setError(errorString(failure)); }
+      finally { setBusy(false); }
+    }}>
+      <label>工号<input value={session.account?.empNo} readOnly/></label>
+      <label>姓名{name ? <input value={name} readOnly/> : <input name="name" required/>}</label>
+      <fieldset class="choice-field"><legend>角色</legend><div class="join-roles">{rows.map((row) =>
+        <label key={row.role} class={row.owned ? 'faint' : undefined}><input type="checkbox" checked={row.owned || checked.includes(row.role)} disabled={row.owned}
+          onChange={(event) => { const on = event.currentTarget.checked; setChecked((list) => on ? [...list, row.role] : list.filter((role) => role !== row.role)); }}/>
+          <span>{row.role}</span><span class="faint">{row.level} 级</span>
+          {row.owned ? <span class="faint">已有</span> : row.approval && <span class="tg warn">要管理员批</span>}</label>)}</div></fieldset>
+      <label>附言（给管理员看）<input name="note"/></label>
+      <div class="toolbar"><button class="primary" disabled={!checked.length || busy}>提交</button></div>
+    </form>{error && <p class="alert error" role="alert">{error}</p>}</>;
+}
+
+async function withdrawJoin(env: Env, request: Data) {
+  try {
+    await send(`/join/${encodeURIComponent(request.id)}/withdraw`, { baseVersion: env.version });
+    env.refresh({ text: withdrawReceipt(request.pending) });
+  } catch (failure) { alert(errorString(failure)); }
+}
+
+/** 首页最上面的“加入看板”一块（5.11 节）：登录了、不在名单里的人。 */
+function HomeJoin({ env, people }: { env: Env; people: Data[] }) {
+  const session = env.session!;
+  const block = homeJoin(session, people.some((person) => person.name === session.account?.name));
+  return <Block key="join" title="加入看板"><div class="list"><Row title={block.text}
+    sub={<>{block.lines.map((line) => <div key={line}>{line}</div>)}{block.amber && <div class="warn">{block.amber}</div>}</>}>
+    {block.join ? <button type="button" class="primary" onClick={env.choose}>加入看板</button>
+      : <button type="button" onClick={() => void withdrawJoin(env, session.request)}>撤回</button>}</Row></div></Block>;
+}
+
+/** 设置 · 角色和等级的“待批的申请”（5.22 节）。 */
+function JoinRequests({ env, levels, threshold }: { env: Env; levels: Record<string, number>; threshold: number }) {
+  const pending = useResource('/join', env);
+  const [showDone, setShowDone] = useState(false);
+  const done = useResource(showDone ? '/join?status=done' : undefined, env);
+  if (!pending.value) return <Loading error={pending.error}/>;
+  const rows: Data[] = pending.value.requests;
+  const open = (row: Data) => env.drawer(<JoinDecision env={env} row={row} levels={levels}/>);
+  return <Block title={`待批的申请 · ${rows.length}`} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
+    {rows.length ? <div class="list">{rows.map((row) => {
+      const view = pendingRow(row, levels);
+      return <div key={row.id} class="row clickable" role="button" tabIndex={0} onClick={() => open(row)} onKeyDown={(event) => { if (event.key === 'Enter') open(row); }}>
+        <div><div class="title">{view.title}{view.sameName && <span class="tg warn">重名</span>}</div>
+          <div class="sub">{view.sub}</div>{view.granted && <div class="sub">{view.granted}</div>}{view.note && <div class="sub">{view.note}</div>}</div></div>;
+    })}</div> : <p class="sec-note">没有待批的申请。名单外的人加入、或有人申请 {threshold} 级以上的角色时，会列在这里。</p>}
+    {showDone && (done.value ? done.value.requests.length ? <div class="list">{done.value.requests.map((row: Data) => {
+      const view = doneRow(row);
+      return <Row key={row.id} title={view.title} sub={view.sub}/>;
+    })}</div> : <p class="sec-note">最近 30 天没有处理过的申请。</p> : <Loading error={done.error}/>)}
+  </Block>;
+}
+
+/** 点“待批的申请”一行打开的抽屉：批、驳回；重名的三选一（5.22 节）。 */
+function JoinDecision({ env, row, levels }: { env: Env; row: Data; levels: Record<string, number> }) {
+  const choice = row.sameAs ? sameChoice(row.sameAs) : undefined;
+  const [mode, setMode] = useState<'approve' | 'same' | 'rename' | 'reject'>(choice ? (choice.disabled ? 'rename' : 'same') : 'approve');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const view = pendingRow(row, levels);
+  async function decide(form: FormData) {
+    const action = mode === 'reject' ? 'reject' : 'approve';
+    const resolution = mode === 'same' ? { personId: row.sameAs.id } : mode === 'rename' ? { name: str(form, 'displayName') } : undefined;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await send(`/join/${encodeURIComponent(row.id)}/${action}`, { baseVersion: env.version, reason: str(form, 'reason') || undefined,
+        ...(resolution ? { resolution } : {}) });
+      env.refresh({ text: decisionReceipt(row, action, result, resolution, row.sameAs?.name) });
+    } catch (failure) { setError(errorString(failure)); }
+    finally { setBusy(false); }
+  }
+  return <><h2>{view.title}</h2><p>{view.sub}</p>{view.granted && <p class="sub">{view.granted}</p>}{view.note && <p class="sub">附言：{view.note}</p>}
+    <form onSubmit={(event) => { event.preventDefault(); void decide(record(event.currentTarget)); }}>
+      {choice ? <><p class="warn">{choice.head}</p><fieldset class="choice-field"><div class="choice">
+        <label class={choice.disabled ? 'faint' : undefined}><input type="radio" name="mode" checked={mode === 'same'} disabled={choice.disabled} onChange={() => setMode('same')}/>
+          <span>{choice.label}</span>{choice.hint && <small>{choice.hint}</small>}</label>
+        <label><input type="radio" name="mode" checked={mode === 'rename'} onChange={() => setMode('rename')}/><span>用另一个显示名加入</span></label>
+        <label><input type="radio" name="mode" checked={mode === 'reject'} onChange={() => setMode('reject')}/><span>驳回</span></label></div></fieldset>
+        {mode === 'rename' && <label>显示名<input name="displayName" required/><small>不能和名单里的人重名。</small></label>}
+        {mode === 'reject' && <label>原因<input name="reason" required/></label>}
+        <div class="toolbar"><button class="primary" disabled={busy}>确定</button></div></>
+        : mode === 'reject' ? <><label>原因<input name="reason" required/></label>
+          <div class="toolbar"><button class="primary" disabled={busy}>驳回</button><button type="button" onClick={() => setMode('approve')}>取消</button></div></>
+          : <div class="toolbar"><button class="primary" disabled={busy}>批</button><button type="button" onClick={() => setMode('reject')}>驳回</button></div>}
+    </form>{error && <p class="alert error" role="alert">{error}</p>}</>;
+}
+
 const routeAliases: Record<string, string> = {
   'people-view': 'people', pool: 'people', imports: 'settings', calendar: 'settings', trials: 'items',
 };
@@ -3708,7 +3845,10 @@ function App() {
   const people = useResource('/people', { asOf: '', stamp }, true);
   const actor = picked ?? identity.value?.person;
   useEffect(() => { if (picked && identity.value?.person?.id === picked.id) setPicked(undefined); }, [picked, identity.value]);
-  const notifications = useResource(actor ? `/notifications?viewer=${encodeURIComponent(actor.id)}` : undefined, { asOf: '', stamp });
+  const accounts = unified(identity.value);
+  // 统一账号模式下不在名单里的人也有通知（驳回的 join-result，收件人键“账号:{工号}”）
+  const inbox = !!actor || accounts && !!identity.value?.account;
+  const notifications = useResource(inbox ? `/notifications${actor ? `?viewer=${encodeURIComponent(actor.id)}` : ''}` : undefined, { asOf: '', stamp });
   const knownVersion = useRef<number>();
   const knownDate = useRef<string>();
   const currentActor = useRef<string>();
@@ -3754,9 +3894,28 @@ function App() {
     clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => setFlash(undefined), 1600);
   };
-  function choose(intent?: { roles?: readonly string[]; level?: number; action: (env: Env) => void }) {
+  type Intent = { roles?: readonly string[]; level?: number; action: (env: Env) => void };
+  // 加入看板框、申请角色框；还没加入时点写操作按钮，加入以后回到原来的操作（5.10 节，D-166）
+  function openJoin(intent?: Intent) {
+    setIdentityMenu(false);
+    setNoticeMenu(false);
+    setDrawer(<JoinDrawer env={env} session={identity.value!} people={availablePeople} onDone={async (text) => {
+      refresh({ text });
+      if (!intent) return;
+      try {
+        const fresh = await request('/session');
+        const selected = { ...env, actor: fresh.person ?? undefined, session: fresh };
+        if (fresh.person && (intent.level !== undefined ? canLevel(selected, intent.level) : canWrite(selected, intent.roles ?? []))) intent.action(selected);
+      } catch { /* 加入已经成功，回不到原来的操作不影响结果 */ }
+    }}/>);
+  }
+  function choose(intent?: Intent) {
     const mode = identity.value?.loginMode;
-    if (mode?.kind === 'redirect') { location.assign(mode.url); return; }
+    if (mode?.kind === 'redirect') {
+      if (unified(identity.value) && identity.value!.account && !identity.value!.person) openJoin(intent);
+      else location.assign(mode.url);
+      return;
+    }
     setIdentityMenu(false);
     setNoticeMenu(false);
     setDrawer(<Identity env={env} people={people.value?.people} onSelected={(person) => {
@@ -3787,7 +3946,7 @@ function App() {
       if (live.actor) action(live);
       else choose({ level, action });
     },
-    actor, version: version.value?.dataVersion ?? 0,
+    actor, version: version.value?.dataVersion ?? 0, session: identity.value,
   };
   liveEnv.current = env;
   const [route, search = ''] = page.split('?');
@@ -3846,15 +4005,25 @@ function App() {
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M9 20a3 3 0 0 0 6 0"/>
         </svg>{!!notifications.value?.unread && <b>{notifications.value.unread}</b>}
       </button>
-      {noticeMenu && <div class="pop">{actor ? <Notices env={env} onRead={(close) => { if (close) setNoticeMenu(false); setStamp((v) => v + 1); }}/>
-        : <div class="ph">选身份后查看通知。<button class="link" onClick={() => choose()}>选身份</button></div>}</div>}
-      <div class="account"><button type="button" class={env.actor ? 'who text' : 'who anonymous'}
-        aria-expanded={env.actor ? identityMenu : undefined} onClick={() => {
+      {noticeMenu && <div class="pop">{inbox ? <Notices env={env} onRead={(close) => { if (close) setNoticeMenu(false); setStamp((v) => v + 1); }}/>
+        : accounts ? <div class="ph">登录后查看通知。<button class="link" onClick={() => choose()}>登录</button></div>
+          : <div class="ph">选身份后查看通知。<button class="link" onClick={() => choose()}>选身份</button></div>}</div>}
+      <div class="account"><button type="button" class={env.actor || accounts && identity.value?.account ? 'who text' : 'who anonymous'}
+        aria-expanded={env.actor || accounts && identity.value?.account ? identityMenu : undefined} onClick={() => {
           setNoticeMenu(false);
-          if (env.actor) setIdentityMenu((open) => !open); else choose();
-        }}>{env.actor?.name ?? '未选身份'}</button>
-        {identityMenu && env.actor && <div class="account-menu"><p>{env.actor.name} · {env.actor.roles.join('、')} · {env.actor.level} 级</p>
-          {pooled && <button type="button" onClick={() => { setIdentityMenu(false); env.drawer(<V2Mine env={env} drawer/>); }}>我的承接</button>}
+          if (env.actor || accounts && identity.value?.account) setIdentityMenu((open) => !open); else choose();
+        }}>{accounts ? topLabel(identity.value!) : env.actor?.name ?? '未选身份'}</button>
+        {identityMenu && (env.actor || accounts) && <div class="account-menu">{env.actor ? <p>{identityLine(env.actor)}</p>
+          : <p>工号 {identity.value?.account?.empNo}</p>}
+          {pooled && env.actor && <button type="button" onClick={() => { setIdentityMenu(false); env.drawer(<V2Mine env={env} drawer/>); }}>我的承接</button>}
+          {accounts && (() => {
+            // 统一账号模式：申请角色（5 级没有）；有待批的换成待批一行和撤回；还没加入的是加入看板（5.10 节）
+            const items = menuItems(identity.value!);
+            return <>{items.pending && <p class="sub">{items.pending}</p>}
+              {items.withdraw && <button type="button" onClick={() => { setIdentityMenu(false); void withdrawJoin(env, identity.value!.request); }}>撤回</button>}
+              {items.apply && <button type="button" onClick={() => openJoin()}>申请角色</button>}
+              {items.join && <button type="button" onClick={() => openJoin()}>加入看板</button>}</>;
+          })()}
           {current.value?.instance === '体验' && identity.value?.loginMode?.kind === 'pick-person' &&
             <button type="button" onClick={() => choose()}>换身份</button>}
         </div>}

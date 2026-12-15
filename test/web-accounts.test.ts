@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
+  pendingRow, rosterFields, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt,
+} from '../src/web/accounts.ts';
+
+const levels = { 产品: 1, 开发: 2, SE: 2, 测试: 2, 'SE 组长': 3, 测试组长: 3, 开发组长: 4, 测试经理: 3, 开发经理: 4, 管理员: 5 };
+const redirect = { kind: 'redirect', url: 'api/v1/auth/callback' };
+
+test('F-01 / H-20 顶栏三种状态：没登录、还没加入、在名单里', () => {
+  const none = { account: null, person: null, level: 0, request: null, approveFromLevel: 3, loginMode: redirect };
+  assert.equal(unified(none), true);
+  assert.equal(unified({ approveFromLevel: null }), false);
+  assert.equal(topLabel(none), '登录');
+  const outside = { ...none, account: { empNo: 'V201', name: '开发丁' } };
+  assert.equal(topLabel(outside), '开发丁 · 还没加入');
+  assert.equal(topLabel({ ...none, account: { empNo: 'V501' } }), 'V501 · 还没加入');
+  assert.deepEqual(menuItems(outside), { pending: undefined, apply: false, withdraw: false, join: true });
+  const manager = { name: '开发经理乙', roles: ['开发经理'], level: 4 };
+  const listed = { ...outside, person: manager, level: 4 };
+  assert.equal(topLabel(listed), '开发经理乙');
+  assert.equal(identityLine(manager), '开发经理乙 · 开发经理 · 4 级');
+  assert.equal(identityLine({ name: '管理员甲', roles: ['管理员'], level: 5 }), '管理员甲 · 管理员 · 5 级');
+  assert.deepEqual(menuItems(listed), { pending: undefined, apply: true, withdraw: false, join: false });
+  assert.equal(menuItems({ ...listed, level: 5 }).apply, false, '5 级没有“申请角色”');
+  // 加入看板框
+  assert.equal(joinIntro(3), '选你在团队里的角色。3 级以上的要管理员批，其余提交就生效。');
+  const rows = joinRoleRows(levels, 3);
+  assert.equal(rows.length, 9);
+  assert.ok(!rows.some(({ role }) => role === '管理员'));
+  assert.deepEqual(rows.find(({ role }) => role === '开发'), { role: '开发', level: 2, approval: false, owned: false });
+  assert.deepEqual(rows.find(({ role }) => role === '测试经理'), { role: '测试经理', level: 3, approval: true, owned: false });
+  // ② 回执
+  assert.equal(joinReceipt({ granted: ['开发'], pending: [], sameName: null }, levels), '已加入看板：开发（2 级）。');
+});
+
+test('F-01 / H-21 只申请高等级的回执；首页等批和被驳回', () => {
+  assert.equal(joinReceipt({ granted: [], pending: ['测试经理'], sameName: null }, levels), '已提交：测试经理等管理员批，批了会通知你。');
+  const waiting = { account: { empNo: 'V202', name: '测试丙' }, person: null, level: 0, approveFromLevel: 3,
+    request: { id: 'J-0001', status: '待批', pending: ['测试经理'], submittedAt: '2027-03-04T09:00:00+08:00' } };
+  assert.deepEqual(homeJoin(waiting, false), { text: '你申请的测试经理等管理员批（3 月 4 日提交）', join: false, lines: [] });
+  assert.deepEqual(menuItems(waiting), { pending: '待批：测试经理 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
+  const rejected = { ...waiting, request: { ...waiting.request, status: '已驳回', reason: '开发经理按名单预置' } };
+  const block = homeJoin(rejected, false);
+  assert.equal(block.text, '你还没加入看板。加入以后才能提需求、点开始和完成；看各页不用加入。');
+  assert.deepEqual([block.join, block.lines], [true, ['上次的申请被驳回：开发经理按名单预置']]);
+  assert.equal(decisionReceipt({ name: '测试丙', empNo: 'V202', pending: ['测试经理'] }, 'approve', { level: 3 }),
+    '已批 测试丙 的申请：测试经理，测试丙现在是 3 级。');
+  assert.equal(decisionReceipt({ name: '开发戊', empNo: 'V203', pending: ['开发经理'] }, 'reject'), '已驳回 开发戊 的申请，开发戊会收到通知。');
+});
+
+test('F-43 / H-21 管理员首页“要你处理的”加入申请一行', () => {
+  assert.equal(joinTodo([]), undefined);
+  const one = { name: '开发己', empNo: 'V204', pending: ['开发组长'], listed: false, sameAs: null };
+  assert.deepEqual(joinTodo([one]), { key: 'join', label: '去批', href: '#settings/levels', title: '开发己申请加入：开发组长', sub: undefined });
+  assert.equal(joinTodo([{ ...one, name: '测试 1', listed: true, pending: ['测试组长'] }])!.title, '测试 1 申请角色：测试组长');
+  const many = joinTodo([one, { name: '开发 6', empNo: 'V401', pending: ['开发'], listed: false, sameAs: { id: '姓名:开发 6', name: '开发 6', empNo: null } },
+    ...['V205', 'V206', 'V207', 'V208'].map((empNo, i) => ({ name: `测试${'甲乙丙丁'[i]}`, empNo, pending: ['测试经理'], listed: false, sameAs: null }))]);
+  assert.equal(many!.title, '6 条加入申请等你批');
+  assert.equal(many!.sub, '开发己：开发组长；开发 6 ：重名，等你确认；测试甲：测试经理；测试乙：测试经理；测试丙：测试经理');
+});
+
+test('F-01 / H-22 一高一低的回执', () => {
+  assert.equal(joinReceipt({ granted: ['开发'], pending: ['开发组长'], sameName: null }, levels),
+    '已加入看板：开发（2 级）。开发组长等管理员批，批了会通知你。');
+});
+
+test('F-01 / H-23 申请角色框、回执和撤回', () => {
+  const rows = joinRoleRows(levels, 3, ['测试']);
+  assert.deepEqual(rows.find(({ role }) => role === '测试'), { role: '测试', level: 2, approval: false, owned: true });
+  assert.equal(joinReceipt({ granted: [], pending: ['测试组长'], sameName: null }, levels, true), '已提交：测试组长等管理员批，批了会通知你。');
+  assert.equal(withdrawReceipt(['测试组长']), '已撤回申请：测试组长。');
+  assert.equal(joinReceipt({ granted: ['产品'], pending: [], sameName: null }, levels, true), '已加上：产品（1 级）。');
+  const listed = { account: { empNo: 'V301' }, person: { name: '测试 1', roles: ['测试'], level: 2 }, level: 2, approveFromLevel: 3,
+    request: { status: '待批', pending: ['测试组长'], submittedAt: '2027-03-04T10:00:00+08:00' } };
+  assert.deepEqual(menuItems(listed), { pending: '待批：测试组长 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
+});
+
+test('F-01 / H-24 重名：框顶琥珀行、回执、待批的申请一行和三选一', () => {
+  assert.equal(sameNameLine('开发 6'), '名单里已有一位开发 6。提交以后由管理员确认是不是你，确认前什么都不生效。');
+  assert.equal(joinReceipt({ granted: [], pending: ['开发'], sameName: '姓名:开发 6' }, levels), '已提交，等管理员确认。');
+  const session = { account: { empNo: 'V401', name: '开发 6' }, person: null, approveFromLevel: 3,
+    request: { status: '待批', pending: ['开发'], sameName: '姓名:开发 6', submittedAt: '2027-03-04T09:00:00+08:00' } };
+  assert.deepEqual(homeJoin(session, true).lines, ['等管理员确认']);
+  assert.equal(homeJoin({ ...session, request: null }, true).amber, sameNameLine('开发 6'));
+  const row = { name: '开发 6', empNo: 'V401', pending: ['开发'], granted: [], submittedAt: '2027-03-04T09:00:00+08:00',
+    sameAs: { id: '姓名:开发 6', name: '开发 6', empNo: null }, note: null };
+  assert.deepEqual(pendingRow(row, levels), { title: '开发 6 · V401', sub: '申请 开发（2 级）· 3 月 4 日提交', granted: undefined, note: undefined, sameName: true });
+  assert.deepEqual(pendingRow({ ...row, sameAs: null, pending: ['开发组长'], granted: ['开发'], note: '原来在二组带开发' }, levels),
+    { title: '开发 6 · V401', sub: '申请 开发组长（4 级）· 3 月 4 日提交', granted: '开发已生效', note: '原来在二组带开发', sameName: false });
+  assert.deepEqual(sameChoice(row.sameAs), { label: '认成名单里的开发 6', disabled: false, hint: undefined, head: '名单里已有开发 6（没填工号）' });
+  assert.deepEqual(sameChoice({ ...row.sameAs, empNo: 'V401' }), { label: '认成名单里的开发 6', disabled: true, hint: '他已有工号 V401', head: '名单里已有开发 6（工号 V401）' });
+  assert.equal(decisionReceipt(row, 'approve', { level: 2 }, { personId: '姓名:开发 6' }, '开发 6'),
+    '已批 开发 6 的申请：开发，开发 6 现在是 2 级。已把工号 V401 补给 开发 6。');
+  assert.equal(decisionReceipt({ ...row, name: '开发 7', empNo: 'V402' }, 'approve', { level: 2 }, { name: '开发 7（测试二组）' }),
+    '已批 开发 7 的申请：开发，开发 7（测试二组）现在是 2 级。已用“开发 7（测试二组）”加入。');
+  assert.deepEqual(doneRow({ name: '开发 8', empNo: 'V403', roles: ['开发'], granted: [], pending: ['开发'], status: '已驳回',
+    decidedByName: '管理员甲', decidedAt: '2027-03-04T11:00:00+08:00', reason: '不是本组的开发 8，请找组长确认' }),
+  { title: '开发 8 · V403 · 开发', sub: '已驳回（管理员甲驳回）· 3 月 4 日 · 不是本组的开发 8，请找组长确认' });
+  assert.equal(adminsLine([{ empNo: 'V901', name: '开发 6' }, { empNo: 'V902', name: null }]), '开发 6（V901）、V902');
+});
+
+test('F-07 / H-25 名单抽屉：统一账号模式下不到 5 级工号只读，没有“管理员”，admins 里的人标“管理员（配置）”', () => {
+  const session = { approveFromLevel: 3 };
+  const five = { name: '开发 5', empNo: 'V105', roles: ['开发'] };
+  assert.deepEqual(rosterFields({ session, level: 3, person: five, admins: ['V900'] }),
+    { empNoReadOnly: true, rolesEditable: false, roles: '开发', adminTag: undefined });
+  assert.equal(rosterFields({ session, level: 3, admins: ['V900'] }).empNoReadOnly, false, '加人时填工号照旧 3 级');
+  assert.equal(rosterFields({ session: { approveFromLevel: null }, level: 3, person: five, admins: [] }).empNoReadOnly, false, '选人模式照旧');
+  const admin = { name: '管理员甲', empNo: 'V900', roles: ['开发经理', '管理员'] };
+  assert.deepEqual(rosterFields({ session, level: 5, person: admin, admins: ['V900'] }),
+    { empNoReadOnly: false, rolesEditable: true, roles: '开发经理', adminTag: { text: '管理员（配置）', help: '由配置 admins 给' } });
+});
