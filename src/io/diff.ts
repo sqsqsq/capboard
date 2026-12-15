@@ -118,10 +118,26 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
     });
     const frequencies = new Map<string, number>();
     for (const { match } of prepared) frequencies.set(match.key, (frequencies.get(match.key) ?? 0) + 1);
-    for (const { row, values, match } of prepared) {
+    // 导入以后一个非空工号只属于一个人：按这一批最终会采用的工号查，和名单里不在这批的人一起比，和行序无关（6.6 节，D-168 ①）
+    const finalEmpNo = ({ values, match }: typeof prepared[number]) => !match.current ? values.empNo
+      : values.empNo && values.empNo !== match.current.empNo && (!rules || level >= 5) ? values.empNo : match.current.empNo;
+    const owners = new Map<unknown, Set<string>>();
+    if (sheet === '人员') {
+      const own = (empNo: unknown, key: string) => { if (empNo) owners.set(empNo, (owners.get(empNo) ?? new Set()).add(key)); };
+      for (const entry of prepared) own(finalEmpNo(entry), entry.match.key);
+      for (const { value } of view.state.people.values()) if (!frequencies.has(`人员:${value.id}`)) own(value.empNo, `人员:${value.id}`);
+    }
+    for (const entry of prepared) {
+      const { row, values, match } = entry;
       const warn = (message: string, field?: string) => issues.push({ sheet, row: row.line, field, level: '提醒', message });
       if (frequencies.get(match.key)! > 1) {
         issues.push({ sheet, row: row.line, level: '错误', message: '同一批里有重复的行，这几行都不采用' });
+        counts[sheet].skipped++;
+        continue;
+      }
+      const empNo = sheet === '人员' ? finalEmpNo(entry) : undefined;
+      if (empNo && owners.get(empNo)!.size > 1) {
+        issues.push({ sheet, row: row.line, field: '工号', level: '错误', message: `导入以后会有两个人的工号都是 ${empNo}，涉及的行都不采用` });
         counts[sheet].skipped++;
         continue;
       }

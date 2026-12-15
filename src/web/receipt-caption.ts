@@ -24,6 +24,18 @@ export function trialCaption(value: {
   return '已保存试算：' + (value.name ?? '未命名试算') + '，' + text + '。';
 }
 
+/** 改人员的回执：工具角色真改了才写那一句，同时改了的工号、入池离池日期接在后面（5.8、5.12 节，D-168 ②）；末尾的句号由回执加。 */
+export function personCaption(person: string, body: Record<string, any>, before: Record<string, any> = {}) {
+  const changes = ([['入池日期', 'joinDate'], ['离池日期', 'leaveDate'], ['工号', 'empNo']] as const)
+    .filter(([, key]) => Object.hasOwn(body, key) && (before[key] ?? '') !== (body[key] ?? ''))
+    .map(([label, key]) => label + '改为 ' + (body[key] ? key === 'empNo' ? body[key] : peopleDate(body[key]) : '空'));
+  if (Array.isArray(body.roles)) {
+    return (body.roles.length ? '已把 ' + person + ' 的工具角色改为' + body.roles.join('、') : '已清空 ' + person + ' 的工具角色')
+      + (changes.length ? '，' + changes.join('、') : '') + '。' + person + '刷新页面以后按新角色看';
+  }
+  return changes.length ? '已把' + person + (/[A-Za-z0-9]$/.test(person) ? ' ' : '') + '的' + changes.join('、') : '已保存 ' + person + ' 的人员信息';
+}
+
 /** 统一账号模式下 3 级加人，默认角色达到门槛没给（2.3、5.12 节，D-166）；末尾的句号由回执加。 */
 export function withheldCaption(withheld: readonly { role: string; level: number }[] | undefined, person: string) {
   return (withheld ?? []).map(({ role, level }) => role + '现在是 ' + level + ' 级，要管理员批，没有给' + person + '：请他登录以后申请，或由管理员给').join('。');

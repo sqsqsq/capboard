@@ -1,5 +1,5 @@
 import { writeMetric } from './receipt-metric.ts';
-import { calendarCaption, trialCaption, withheldCaption } from './receipt-caption.ts';
+import { calendarCaption, personCaption, trialCaption, withheldCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
@@ -11,7 +11,7 @@ import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, card
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
-  rosterFields, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
+  rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
@@ -1040,13 +1040,9 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
       text = '已加 ' + person + '（' + body.pool + (body.joinDate ? '，' + date(body.joinDate) + '入池' : '') + '）';
       if (value.withheld?.length) text += '。' + withheldCaption(value.withheld, person);
     }
-    else if (has('roles')) {
-      text = '已把 ' + person + ' 的工具角色改为' + body.roles.join('、') + '。' + person + '刷新页面以后按新角色看';
-      showMetric = false;
-    } else {
-      const changes = [['入池日期', 'joinDate'], ['离池日期', 'leaveDate'], ['工号', 'empNo']].filter(([, key]) => has(key) && subject?.[key] !== (body[key] ?? undefined));
-      text = '已把' + person + gap(person) + '的' + changes.map(([label,key]) => label + '改为 ' + (body[key] ? key === 'empNo' ? body[key] : date(body[key]) : '空')).join('、');
-      if (!changes.length) text = '已保存 ' + person + ' 的人员信息';
+    else {
+      text = personCaption(person, body, subject);
+      if (has('roles')) showMetric = false;
     }
     if (!has('roles') || method === 'POST') { href = busy; destination = '看忙闲'; }
   } else if (path.startsWith('/pool/leaves')) {
@@ -2870,9 +2866,12 @@ function V2RosterEditor({ env, target, row, pools, people, admins = [] }: { env:
   const field = (form: FormData) => {
     const reason = str(form, 'reason');
     if (deleting) return { reason };
-    if (target === 'people') return { name: str(form, 'name'), empNo: str(form, 'empNo'), poolId: str(form, 'poolId') || null,
-      pct: number(form, 'pct'), joinDate: str(form, 'joinDate') || null, leaveDate: str(form, 'leaveDate') || null,
-      ...(editRoles && str(form, 'roles') ? { roles: str(form, 'roles').split('、').map((role) => role.trim()).filter(Boolean) } : {}), reason };
+    if (target === 'people') {
+      // 工具角色只在改了时提交，清空交空数组（5.8 节，D-168 ②）
+      const roles = editRoles ? rosterRoles(str(form, 'roles'), fieldsOf.roles) : undefined;
+      return { name: str(form, 'name'), empNo: str(form, 'empNo'), poolId: str(form, 'poolId') || null,
+        pct: number(form, 'pct'), joinDate: str(form, 'joinDate') || null, leaveDate: str(form, 'leaveDate') || null, ...(roles ? { roles } : {}), reason };
+    }
     const base = { from: str(form, 'from'), to: str(form, 'to'), note: str(form, 'note'), reason };
     if (target === 'leaves') return { ...base, person: str(form, 'person') };
     return { ...base, type: str(form, 'type'), name: str(form, 'name'), ...(personMode

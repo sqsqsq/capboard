@@ -118,6 +118,13 @@ export function rosterFields({ session, level, person, admins }: { session?: Dat
   };
 }
 
+/** 名单抽屉的工具角色一格：和打开时显示的一样（按“、”拆开、去掉空项，不看顺序）不提交；改了交改后的，清空交空数组（5.8 节，D-168 ②）。 */
+export function rosterRoles(text: string, shown: string): string[] | undefined {
+  const split = (value: string) => value.split('、').map((role) => role.trim()).filter(Boolean);
+  const [now, was] = [split(text), split(shown)];
+  return new Set(now).size === new Set(was).size && now.every((role) => was.includes(role)) ? undefined : now;
+}
+
 /** 批、驳回加入申请的回执（5.12 节）。 */
 export function decisionReceipt(row: Data, action: 'approve' | 'reject', result: Data = {}, resolution?: { personId?: string; name?: string }, personName?: string): string {
   const name = row.name;

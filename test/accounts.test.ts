@@ -606,3 +606,96 @@ test('F-07 / H-25 ⑥ 开发改成 3 级以后，3 级、4 级加的人不给默
   assert.deepEqual([asked.granted, asked.pending], [[], ['开发']]);
   await waitFor(() => sent.some(({ kind }) => kind === 'join-request'));
 });
+
+const clash = '导入以后会有两个人的工号都是 V010，涉及的行都不采用';
+const fileA: (string | undefined)[][] = [['开发经理乙', 'V010'], ['新增甲', 'V010', undefined, undefined, undefined, undefined, '产品']];
+const fileB: (string | undefined)[][] = [['产品甲', 'V010'], ['开发经理乙', 'V010']];
+
+test('F-04 / H-25 ⑧ 导入以后一个工号只属于一个人：补工号和新人同号、两人补同一个号，涉及的行都不采用', async (t) => {
+  const { call, upload, store } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  for (const rows of [fileA, fileB]) {
+    for (const [order, reason] of [[rows], [[...rows].reverse()], [rows, '补工号']] as [typeof rows, string?][]) {
+      const imported = await upload(await peopleWorkbook(order), 'V900', reason);
+      assert.equal(imported.status, 200, JSON.stringify(imported.body));
+      const { added, updated, unchanged } = imported.body.counts.人员;
+      assert.deepEqual([added, updated, unchanged, imported.body.errors], [0, 0, 0, 2], JSON.stringify(imported.body.issues));
+      assert.deepEqual(imported.body.issues.map(({ field, level, message }: { field: string; level: string; message: string }) => [field, level, message]),
+        [['工号', '错误', clash], ['工号', '错误', clash]]);
+      assert.equal(await store.currentVersion(), 74);
+    }
+  }
+  const nobody = (await call('/session', 'V010')).body;
+  assert.deepEqual([nobody.person, nobody.level], [null, 0]);
+  const people = (await call('/people')).body.people as Row[];
+  assert.deepEqual(people.filter(({ name }) => ['开发经理乙', '产品甲'].includes(name)).map(({ empNo }) => empNo), [undefined, undefined]);
+  // 对照：4 级导入，开发经理乙一行工号这一格不采用，不按 V010 算，新增甲照常新增
+  assert.equal((await call(path('姓名:开发组长甲'), 'V900', 'PATCH', { baseVersion: 74, empNo: 'V330' })).body.dataVersion, 75);
+  const lead = await upload(await peopleWorkbook(fileA), 'V330', '补工号');
+  assert.equal(lead.status, 200, JSON.stringify(lead.body));
+  const { added, updated, unchanged } = lead.body.counts.人员;
+  assert.deepEqual([added, updated, unchanged, lead.body.errors], [1, 0, 1, 0], JSON.stringify(lead.body.issues));
+  assert.deepEqual(lead.body.issues.map(({ message }: { message: string }) => message),
+    ['改工号要 5 级', '所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池', '改工具角色要 5 级']);
+  assert.equal(await store.currentVersion(), 76);
+  const added1 = (await call('/session', 'V010')).body;
+  assert.deepEqual([added1.person.name, added1.person.id, added1.level], ['新增甲', 'V010', 0]);
+  // 对照：选人模式照样查
+  const { api } = await pickPerson(t);
+  const form = new FormData();
+  form.set('file', new File([new Uint8Array(await peopleWorkbook(fileA))], 'people.xlsx'));
+  const picked = await fetch(`${api}/imports?dryRun=true`, { method: 'POST', body: form, headers: { 'X-Capboard-User': encodeURIComponent('开发经理乙') } });
+  const checked = await picked.json() as any;
+  assert.equal(picked.status, 200, JSON.stringify(checked));
+  assert.deepEqual([checked.errors, checked.issues.map(({ message }: { message: string }) => message)], [2, [clash, clash]]);
+});
+
+test('F-02 / F-07 / H-26 ④ ⑤ 统一账号模式下改工具角色两边不看“管理员”，清空以后 0 级', async (t) => {
+  const { call, store } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  const entries = async () => await store.listEntries({ afterSeq: 0 });
+  const stored = async (id: string) => replay(await entries()).people.get(id)!.value.roles;
+  const patch = async (id: string, body: object, version: number) => {
+    const response = await call(path(id), 'V900', 'PATCH', { baseVersion: await store.currentVersion(), ...body });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.dataVersion, version);
+    const last = (await entries()).at(-1)!;
+    return last.seq === version ? [last.kind, last.payload] : undefined;
+  };
+  // ④ 只补工号不带 roles；改成“开发经理、开发组长”，存着的“管理员”接在最后；同样的值、换了顺序都不写入
+  assert.deepEqual(await patch('姓名:开发经理乙', { empNo: 'V320' }, 75), ['person.upsert', { empNo: [null, 'V320'] }]);
+  assert.deepEqual(await stored('姓名:开发经理乙'), ['开发经理', '管理员']);
+  assert.deepEqual(await patch('姓名:开发经理乙', { empNo: 'V320', roles: ['开发经理', '开发组长'] }, 76),
+    ['person.upsert', { roles: [['开发经理', '管理员'], ['开发经理', '开发组长', '管理员']] }]);
+  assert.equal((await call('/session', 'V320')).body.level, 4);
+  await patch('姓名:开发经理乙', { roles: ['开发经理', '开发组长'] }, 76);
+  await patch('姓名:开发经理乙', { roles: ['开发组长', '开发经理'] }, 76);
+  assert.deepEqual(await stored('姓名:开发经理乙'), ['开发经理', '开发组长', '管理员']);
+  // ⑤ 清空开发组长甲：0 级，调排队顺序 403
+  assert.deepEqual(await patch('姓名:开发组长甲', { empNo: 'V330' }, 77), ['person.upsert', { empNo: [null, 'V330'] }]);
+  assert.deepEqual(await patch('姓名:开发组长甲', { roles: [] }, 78), ['person.upsert', { roles: [['开发组长'], []] }]);
+  const lead = (await call('/session', 'V330')).body;
+  assert.deepEqual([lead.person.name, lead.level], ['开发组长甲', 0]);
+  const order = await call('/queue/order', 'V330', 'POST', { baseVersion: 78, ids: ['SW-0006'] });
+  assert.deepEqual([order.status, order.body.error.message], [403, '调排队顺序需要 4 级（开发经理、开发组长、管理员），你现在是 0 级（无工具角色）']);
+  // 管理员甲给自己加、再清空业务角色，仍是 5 级
+  assert.deepEqual(await patch('V900', { roles: ['开发经理'] }, 79), ['person.upsert', { roles: [[], ['开发经理']] }]);
+  assert.deepEqual(await patch('V900', { roles: [] }, 80), ['person.upsert', { roles: [['开发经理'], []] }]);
+  const admin = (await call('/session', 'V900')).body;
+  assert.deepEqual([admin.level, admin.admin], [5, true]);
+});
+
+test('F-07 / H-26 ⑥ 选人模式：不带“管理员”就是要去掉它，库里没有 5 级的人 422；清空开发组长甲以后 0 级', async (t) => {
+  const { call, store } = await pickPerson(t);
+  const manager = '开发经理乙';
+  const empNo = await call(path('姓名:开发组长甲'), manager, 'PATCH', { baseVersion: 73, empNo: 'V330' });
+  assert.equal(empNo.status, 200, JSON.stringify(empNo.body));
+  assert.deepEqual((await store.listEntries({ afterSeq: 73 })).map(({ payload }) => payload), [{ empNo: [null, 'V330'] }]);
+  const self = await call(path('姓名:开发经理乙'), manager, 'PATCH', { baseVersion: 74, roles: ['开发经理'] });
+  assert.deepEqual([self.status, self.body.error.message], [422, '改了以后库里没有 5 级的人']);
+  assert.equal(await store.currentVersion(), 74);
+  const cleared = await call(path('姓名:开发组长甲'), manager, 'PATCH', { baseVersion: 74, roles: [] });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.deepEqual((await store.listEntries({ afterSeq: 74 })).map(({ payload }) => payload), [{ roles: [['开发组长'], []] }]);
+  assert.equal((await call('/session', '开发组长甲')).body.level, 0);
+});

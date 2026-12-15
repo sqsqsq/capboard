@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
-  pendingRow, rosterFields, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt,
+  pendingRow, rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt,
 } from '../src/web/accounts.ts';
 
 const levels = { 产品: 1, 开发: 2, SE: 2, 测试: 2, 'SE 组长': 3, 测试组长: 3, 开发组长: 4, 测试经理: 3, 开发经理: 4, 管理员: 5 };
@@ -122,4 +122,13 @@ test('F-07 / H-25 名单抽屉：统一账号模式下不到 5 级工号只读�
   const admin = { name: '管理员甲', empNo: 'V900', roles: ['开发经理', '管理员'] };
   assert.deepEqual(rosterFields({ session, level: 5, person: admin, admins: ['V900'] }),
     { empNoReadOnly: false, rolesEditable: true, roles: '开发经理', adminTag: { text: '管理员（配置）', help: '由配置 admins 给' } });
+});
+
+test('F-07 / H-26 ④～⑥ 名单抽屉只在改了时提交工具角色', () => {
+  assert.equal(rosterRoles('开发经理', '开发经理'), undefined);
+  assert.equal(rosterRoles('开发组长、开发经理', '开发经理、开发组长'), undefined, '不看顺序');
+  assert.equal(rosterRoles(' 开发经理、、', '开发经理'), undefined, '去掉空白和空项');
+  assert.deepEqual(rosterRoles('开发经理、开发组长', '开发经理'), ['开发经理', '开发组长']);
+  assert.deepEqual(rosterRoles('', '开发组长'), [], '清空交空数组');
+  assert.equal(rosterRoles('', ''), undefined, '加人没填不带');
 });

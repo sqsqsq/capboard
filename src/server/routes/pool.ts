@@ -46,6 +46,14 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
   const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'poolId', 'pct', 'joinDate', 'leaveDate', 'roles']);
   const existing = id ? view.state.people.get(id)?.value : undefined;
   if (id && !existing) return missing('人员不存在');
+  if (rules && (values.roles as Role[] | undefined)?.includes('管理员')) invalid('管理员只由配置 admins 给');
+  if (rules && existing && Object.hasOwn(values, 'roles')) {
+    // 统一账号模式两边都不看“管理员”、不看顺序：一样的不写这一项；改了的把存着的“管理员”接在最后（2.3、8.2 节，D-168 ③）
+    const now = (values.roles as Role[] | null) ?? [];
+    const was: Role[] = existing.roles.filter((role) => role !== '管理员');
+    if (new Set(now).size === new Set(was).size && now.every((role) => was.includes(role))) delete values.roles;
+    else if (existing.roles.includes('管理员')) values.roles = [...now, '管理员'];
+  }
   const merged = { ...existing, ...values };
   const poolId = textValue(merged.poolId, '所在池');
   const group = poolId ? view.state.pools.get(poolId)?.value : undefined;
@@ -55,8 +63,7 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
   if (!name) return invalid('姓名必填');
   const empNo = textValue(merged.empNo, '工号');
   if (rules) {
-    // 统一账号模式：管理员只由配置给；改已有人员的工号要 5 级（2.3 节，D-166）
-    if ((values.roles as Role[] | undefined)?.includes('管理员')) invalid('管理员只由配置 admins 给');
+    // 统一账号模式改已有人员的工号要 5 级（2.3 节，D-166）
     if (existing && Object.hasOwn(values, 'empNo') && (empNo ?? undefined) !== (existing.empNo ?? undefined)) {
       requirePermission(who, 'empNo', '改已有人员的工号');
     }
