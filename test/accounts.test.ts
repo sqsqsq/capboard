@@ -699,3 +699,52 @@ test('F-07 / H-26 ⑥ 选人模式：不带“管理员”就是要去掉它，�
   assert.deepEqual((await store.listEntries({ afterSeq: 74 })).map(({ payload }) => payload), [{ roles: [['开发组长'], []] }]);
   assert.equal((await call('/session', '开发组长甲')).body.level, 0);
 });
+
+const renamed = '工号 V320 是名单里的开发经理乙，这一行会把姓名改为新增乙。不是同一个人的，改正工号再导入';
+
+test('F-04 / H-25 ⑧ 按工号认成名单里的人、姓名不同：给提醒，照常导入', async (t) => {
+  const { api, call, upload, store, headers } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  assert.equal((await call(path('姓名:开发经理乙'), 'V900', 'PATCH', { baseVersion: 74, empNo: 'V320' })).body.dataVersion, 75);
+  const fileC = await peopleWorkbook([['新增乙', 'V320']]);
+  const issues = (body: any) => body.issues.map(({ field, level, message }: { field: string; level: string; message: string }) => [field, level, message]);
+  for (const reason of [undefined, '改名']) {
+    const result = await upload(fileC, 'V900', reason);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { added, updated, unchanged } = result.body.counts.人员;
+    assert.deepEqual([added, updated, unchanged, result.body.errors], [0, 1, 0, 0]);
+    assert.deepEqual(issues(result.body), [['姓名', '提醒', renamed]]);
+    if (!reason) {
+      assert.deepEqual(result.body.changes.map(({ fields }: { fields: { field: string; from: unknown; to: unknown }[] }) =>
+        fields.map(({ field, from, to }) => [field, from, to])), [[['姓名', '开发经理乙', '新增乙']]]);
+      assert.equal(result.body.canConfirm, true);
+      continue;
+    }
+    assert.equal(result.body.dataVersion, 76);
+    const last = (await store.listEntries({ afterSeq: 75 }));
+    assert.deepEqual(last.map(({ kind, target, payload }) => [kind, target.id, payload]), [['person.upsert', '姓名:开发经理乙', { name: ['开发经理乙', '新增乙'] }]]);
+    const batch = (await call(`/imports/${result.body.importId}`, 'V900')).body.batch;
+    assert.deepEqual(issues(batch), [['姓名', '提醒', renamed]]);
+  }
+  assert.deepEqual(replay(await store.listEntries({ afterSeq: 0 })).people.get('姓名:开发经理乙')!.value.roles, ['开发经理', '管理员']);
+  const me = (await call('/session', 'V320')).body;
+  assert.deepEqual([me.person.name, me.person.id, me.level], ['新增乙', '姓名:开发经理乙', 4]);
+  // 导出再导入姓名一样，不出这条
+  const exported = Buffer.from(await (await fetch(`${api}/downloads/export`, { headers: headers('V900') })).arrayBuffer());
+  const again = await upload(exported, 'V900');
+  assert.ok(Object.values(again.body.counts as Record<string, { added: number; updated: number }>).every(({ added, updated }) => added === 0 && updated === 0), JSON.stringify(again.body.counts));
+  assert.deepEqual(again.body.issues.filter(({ sheet }: { sheet: string }) => sheet === '人员').map(({ message }: { message: string }) => message), ['管理员只由配置 admins 给']);
+  assert.equal(await store.currentVersion(), 76);
+  // 整行不采用的不出
+  const clashing = await upload(await peopleWorkbook([['产品甲', 'V320']]), 'V900');
+  assert.deepEqual([clashing.body.errors, clashing.body.issues.map(({ message }: { message: string }) => message)], [1, ['人员姓名不能重名']]);
+  // 选人模式也出
+  const picked = await pickPerson(t);
+  assert.equal((await picked.call(path('姓名:开发经理乙'), '开发经理乙', 'PATCH', { baseVersion: 73, empNo: 'V320' })).status, 200);
+  const form = new FormData();
+  form.set('file', new File([new Uint8Array(fileC)], 'people.xlsx'));
+  const response = await fetch(`${picked.api}/imports?dryRun=true`, { method: 'POST', body: form, headers: { 'X-Capboard-User': encodeURIComponent('开发经理乙') } });
+  const checked = await response.json() as any;
+  assert.equal(response.status, 200, JSON.stringify(checked));
+  assert.deepEqual([checked.counts.人员.updated, checked.errors, issues(checked)], [1, 0, [['姓名', '提醒', renamed]]]);
+});

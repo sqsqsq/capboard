@@ -204,6 +204,10 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             }
             id ??= newPersonId((taken) => view.state.people.has(taken), next.empNo ? String(next.empNo) : undefined, String(next.name));
             if ([...view.state.people.values()].some(({ value }) => value.id !== id && value.name === next.name)) invalid('人员姓名不能重名');
+            // 按工号认成名单里的人、姓名不同：照常改名，提醒一句（6.6 节，D-168 ⑤）
+            if (current && values.empNo && values.name && current.empNo === values.empNo && String(current.name).trim() !== String(values.name).trim()) {
+              warn(`工号 ${values.empNo} 是名单里的${current.name}，这一行会把姓名改为${values.name}。不是同一个人的，改正工号再导入`, '姓名');
+            }
             break;
           }
           case '班次参数': {
