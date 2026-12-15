@@ -30,6 +30,8 @@
 | 加入申请的内容只给管理员看（2026-12-14 Codex 复核补） | `GET /changes` 对不到 5 级的人不列 `join.*` 四种记录，数据版本号照常；同一次写入的 `person.upsert` 原因写固定的话，不抄附言 | 2.5、6.4、8.2 | H-21 |
 | 人员 id 不复用（同上） | 新加的人 id 被占用的加“-2”“-3”，各种加人的路、两种模式都一样；不在名单里的人的写入人、通知收件人记“账号:{工号}” | 6.2、6.4、6.6、6.9、11.4；D-28 改 | H-25 |
 | 默认角色绕不过门槛（同上） | 统一账号模式下不到 5 级的人加人，所在池的默认角色达到门槛的不给，工具角色留空，给一句提示 | 2.3、5.12、6.6 | H-25 |
+| 实时推送不带申请人（2026-12-14 Codex 第二轮复核补） | 同一次写入里有 `join.*` 的，`/events` 只推数据版本号，不带 `text`、`by` | 2.5、8.2 | H-21 |
+| 工号、人员 id、导入去重键分开（同上） | 选人模式网页选人和身份 Cookie 按人员 id，`POST /session` 用 `id` 传，CLI 的 `--as` 按当前工号或姓名；导入同批判重分已有的人和新人 | 2.2、6.2、6.6、8.2 | H-25 |
 
 ## Capabilities
 
@@ -44,7 +46,7 @@
 | `identity-and-permissions` | MODIFIED “不选身份只能看”“按权限矩阵检查写操作”“身份来源：默认选人，可由服务端插件提供”（契约第 2 版）“库里至少一个 5 级和一个 4 级的人”“角色和等级的对应表”；ADDED “统一账号模式的三种状态和管理员”“加入看板和申请角色”“加入申请的审批和重名”“统一账号模式下工号受保护、管理员不能给”“统一账号模式下池的默认角色绕不过门槛”（最后一条 2026-12-14 Codex 复核补） |
 | `http-api` | MODIFIED “错误格式和状态码”（401、403 的统一账号写法）；ADDED “统一账号模式的接口” |
 | `ops-cli-and-deploy` | MODIFIED “自检”“配置和两个实例”（`admins`、`join.approveFromLevel`）“发布包”（模拟账号插件不进包）“备份和回退”（不退回选人）“日志”“内网二次开发的对接点”（契约第 2 版、`nameHeader`、O-10） |
-| `change-impact-and-notification` | MODIFIED “站内通知”“通知渠道：站内照发，服务端插件另加”（两种新通知，名单外的人不交给插件） |
+| `change-impact-and-notification` | MODIFIED “站内通知”“通知渠道：站内照发，服务端插件另加”（两种新通知，名单外的人不交给插件）“页面自动刷新”（同一次写入有 `join.*` 的只推版本号，2026-12-14 Codex 第二轮复核补） |
 | `excel-import-export` | MODIFIED “每一行怎么处理”（所在池空着、补工号 5 级）“正式导入”“空库第一次导入”（只在选人模式）“导入以后要有 5 级和 4 级的人”（统一账号模式不查） |
 | `data-store-and-audit` | MODIFIED “录入记录”（`join.*`；`GET /changes` 对不到 5 级的人不列 `join.*`）“重放得到当前数据”（加入申请按记录重放）；ADDED “人员 id 不复用”（2026-12-14 Codex 复核补） |
 | `people-view-and-pool` | MODIFIED “人力池维护”（工号 5 级、“管理员（配置）”、自己加入的人在不占池） |
@@ -54,14 +56,14 @@
 
 | 方面 | 影响 |
 |---|---|
-| 接口 | 加 `/join` 一组（`POST /join`、`POST /join/{id}/withdraw`、`GET /join`、`POST /join/{id}/approve`、`POST /join/{id}/reject`），选人模式下返回 404；`GET /session` 加 `account`、`person`、`level`、`admin`、`request`、`approveFromLevel`；`/role-levels`、`/pool/people`、`/imports`、`/notifications` 按统一账号模式多几条检查；`/changes` 对不到 5 级的人不列 `join.*`。`GET /session` 去掉旧字段 `user`，`POST /session`（选人）的请求和返回照旧（2026-12-14 Codex 复核改；原为“旧字段不删”） |
+| 接口 | 加 `/join` 一组（`POST /join`、`POST /join/{id}/withdraw`、`GET /join`、`POST /join/{id}/approve`、`POST /join/{id}/reject`），选人模式下返回 404；`GET /session` 加 `account`、`person`、`level`、`admin`、`request`、`approveFromLevel`；`/role-levels`、`/pool/people`、`/imports`、`/notifications` 按统一账号模式多几条检查；`/changes` 对不到 5 级的人不列 `join.*`。`GET /session` 去掉旧字段 `user`，`POST /session`（选人）的返回照旧（2026-12-14 Codex 复核改；原为“旧字段不删”），请求体网页改带 `id`；`/events` 同一次写入有 `join.*` 的只推版本号（这两条 2026-12-14 Codex 第二轮复核补） |
 | 配置 | 加 `admins`（工号数组）、`join.approveFromLevel`（1～5 的整数，默认 3）；只在统一账号模式用，配错拒绝启动 |
 | 插件契约 | 第 2 版。内网的插件要改：`apiVersion` 写 2，`resolve` 只返回 `{ empNo, name? }`，`callback` 去掉 `people`，CLI 令牌那几行返回 `{ empNo }`。外网带的 `plugins/gateway-header.cjs` 随包改好 |
 | 库 | 不加表、不改库结构版本：加入申请按 `join.*` 录入记录重放；表里只多了取值（`target_type` 多 `join`，还不在名单里的写入人、收件人记“账号:{工号}”，人员 id 多了“-2”“-3”的写法；2026-12-14 Codex 复核改，原为记工号） |
 | 选人模式 | 体验实例、外网本机照旧，`/join` 返回 404，D-59、D-69 照旧 |
 | 测试 | 13.9 节加 H-18～H-28，13.6 节改 O-09、O-10；第 13 章共 171 个编号，有效 160 条；`scripts/check-acceptance.mjs` 写死的 160、149 改成 171、160 |
 | 模板 | 《模板说明》第 2、3、5、12、13 节和 `生成输入模板.py` 已改，表、列、表头、下拉、公式都不变，只有人员表的批注和填写说明的文字变；`docs/输出/输入模板.xlsx` 已重新生成（2026-12-14），开发时把服务端的 `assets/template.xlsx` 换成同一份 |
-| 文档 | 说明书 D-166 这一轮已改完（提交 0d968de），《二次开发说明书》同步改；Codex 第一轮复核以后同日又补了一轮（D-166 一行末尾）；本变更只引用节号 |
+| 文档 | 说明书 D-166 这一轮已改完（提交 0d968de），《二次开发说明书》同步改；Codex 第一轮复核以后同日又补了一轮，第二轮复核以后再补两项、一条建议（都在 D-166 一行末尾）；本变更只引用节号 |
 | 开发 | 开发一方自己提交，不推送（2026-12-14 改；原为“由 Codex 做，Codex 自己提交，不推送”） |
 
 ## 不做的事

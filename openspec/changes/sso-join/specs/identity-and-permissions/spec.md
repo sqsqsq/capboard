@@ -186,7 +186,7 @@
 ### Requirement: 身份来源：默认选人，可由服务端插件提供
 识别“这个请求是谁” SHALL 默认是选人；正式实例可以由服务端插件提供身份（D-103）。选人只用于体验实例和外网本机；内网的正式实例上线前必须接统一账号（2026-12-14 补，D-166）。权限矩阵和权限检查代码不依赖身份怎么来，接统一账号时只换“是谁”。
 
-- 默认选人：不配服务端插件，或服务端插件没提供 `identity`。读 Cookie `capboard_user_<端口>` 或请求头 `X-Capboard-User`，值是工号或姓名，在人员表里找；找不到就是认不出，写接口返回 401。`loginMode` 是 `pick-person`。
+- 默认选人：不配服务端插件，或服务端插件没提供 `identity`。读 Cookie `capboard_user_<端口>` 或请求头 `X-Capboard-User`，在人员表里找；找不到就是认不出，写接口返回 401。`loginMode` 是 `pick-person`。Cookie 的值是人员 id，MUST 按人员 id 找；请求头（CLI 的 `--as`）的值是工号或姓名，MUST 按当前工号或姓名找，MUST NOT 按 id 找。`POST /session` 的请求体带 `id` 的按人员 id 认，网页选身份带它；不带的取 `user`（旧写法），按当前工号或姓名认；返回 `{ user }` 照旧，Cookie 记人员 id（2026-12-14 Codex 第二轮复核改；原为两者的值都是“工号或姓名”）。
 - 服务端插件提供身份（统一账号模式，契约第 2 版）：插件的 `identity(options, ctx)` 返回说明书 11.2 节的 `PluginIdentity`。`resolve(request)` 拿到完整请求（网关请求头、公司 Cookie、个人令牌都能认），只返回公司账号 `{ empNo, name? }`，认不出返回 `undefined`（没登录，写接口 401）；服务端 MUST 按工号在名单里找人：找到了，角色取人员表的工具角色；找不到，就是“登录了，不在名单里”，0 级，能加入看板（见“统一账号模式的三种状态和管理员”）。`loginMode()` 返回 `{ kind: 'redirect', url }` 或 `{ kind: 'pick-person' }`，接统一账号应返回 `redirect`；`callback(request, response)` 可选。2026-12-14 改（D-166）；契约第 1 版原为 `resolve(request, people)` 返回名单里的一个人、`callback(request, response, people)`，找人由插件做。
 - 接了服务端插件的身份以后，服务端 MUST NOT 再直接按 `X-Capboard-User` 认人：插件认 CLI 的令牌（认出来返回令牌对应的 `{ empNo }`，同网页一样按工号找人，D-166），CLI 就能写；插件不认 CLI，CLI 就只读（查询接口本来就不要身份），写操作走网页。
 - `callback` 挂在固定地址 `GET /api/v1/auth/callback`，不要求身份，给应用自己对接单点登录（CAS、OAuth 这类要回跳换票的）用：插件在里面换票、自己设登录态 Cookie、重定向回首页。插件没提供 `callback` 时，这个地址返回 404。
@@ -203,6 +203,11 @@
 #### Scenario: 认不出的人
 - **WHEN** 请求头 `X-Capboard-User` 的值在人员表里找不到
 - **THEN** 认不出（`resolve` 返回 `undefined`），写接口返回 401
+
+#### Scenario: 改过工号以后选人和 --as（H-25 ⑦）
+- **GIVEN** 选人模式的体验实例，D1；测试组长甲加了开发 10（工号 V110，人员 id V110），把他的工号改成 V111，又加了开发 11（工号 V110，人员 id V110-2）
+- **WHEN** 网页选身份选开发 10，刷新；换身份选开发 11，刷新；带请求头 `X-Capboard-User: V110`（CLI 的 `--as V110`）调 `GET /session`
+- **THEN** 选开发 10 是开发 10，刷新仍是开发 10；选开发 11 是开发 11，刷新仍是开发 11；`GET /session` 的 `person` 是开发 11（现工号 V110），不是开发 10
 
 #### Scenario: 示例服务端插件认人（O-09，2026-12-14 改）
 - **GIVEN** 正式配置加 `"admins": ["V001"]` 和 `"plugin": { "file": "plugins/gateway-header.cjs", "options": { "header": "x-emp-no", "loginUrl": "https://login.example/" } }`（插件是契约第 2 版），库里是第二版 D1，开发经理乙的工号填 V001（D1 的人员表没有工号，先填上）

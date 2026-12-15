@@ -5,7 +5,7 @@
 
 | 方法 | 路径 | 做什么 | 谁能调 |
 |---|---|---|---|
-| GET | `/session` | `GET /session` 去掉旧字段 `user`，认出的人看 `person`（2026-12-14 架构师检视定）；`POST /session`（选人）的请求和返回照旧，返回里的 `user` 不变（2026-12-14 Codex 复核补）；加字段：`account`（公司账号 `{ empNo, name }`，没登录或选人模式为 null）、`person`（名单里的人，不在名单里为 null）、`level`、`admin`（是不是 `admins` 里的人）、`request`（本人待批的申请，或最近一条被驳回的，没有为 null）、`approveFromLevel`（门槛）。`admins` 里的人第一次调到这里（或任何接口）、名单里还没有他时，自动加一行 | 不需要身份 |
+| GET | `/session` | `GET /session` 去掉旧字段 `user`，认出的人看 `person`（2026-12-14 架构师检视定）；`POST /session`（选人）的返回照旧，返回里的 `user` 不变（2026-12-14 Codex 复核补）；请求体带 `id` 的按人员 id 认（网页选身份带它），不带的取 `user`（旧写法），按当前工号或姓名认、不按 id（2026-12-14 Codex 第二轮复核改；原为“请求和返回照旧”）；加字段：`account`（公司账号 `{ empNo, name }`，没登录或选人模式为 null）、`person`（名单里的人，不在名单里为 null）、`level`、`admin`（是不是 `admins` 里的人）、`request`（本人待批的申请，或最近一条被驳回的，没有为 null）、`approveFromLevel`（门槛）。`admins` 里的人第一次调到这里（或任何接口）、名单里还没有他时，自动加一行 | 不需要身份 |
 | POST | `/join` | 加入看板或申请角色（`join.request`）。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 不能有管理员，已有的不算；`name` 只在账号没给姓名、本人还不在名单里时必填，没填 422“公司账号没有给出姓名，请填写姓名”；`reason` 是附言。已有一条待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请” | 本人 0 级（已登录） |
 | POST | `/join/{id}/withdraw` | 撤回自己待批的申请（`join.withdraw`） | 本人 0 级 |
 | GET | `/join?status=` | `pending`（待批的，默认）或 `done`（最近 30 天已批、已驳回、已撤回的）；每条带申请人、工号、申请的角色、马上生效的、待批的、重名的人、提交时间，处理过的另带谁处理的、什么时候、原因。申请人看自己的那条走 `GET /session` 的 `request` | 5 级 |
@@ -16,6 +16,7 @@
 | POST | `/imports`、`/imports?dryRun=true` | 正式导入不分空库，一律 4 级；改已有人员的工号 5 级，不到的这一格不采用、进问题清单；工具角色里的“管理员”谁导都不采用、进问题清单；不查“至少一个 5 级和 4 级”。只校验的预览也标出不会采用的工号和“管理员” | 只校验 0 级；正式导入 4 级 |
 | GET、POST | `/notifications`、`/notifications/{id}/read` | 登录了就能看自己的、标已读，不在名单里的也能；在名单里的按人员 id 取，不在名单里的按“账号:{工号}”取（2026-12-14 Codex 复核改；原为“不在名单里的按工号取”） | 本人（已登录） |
 | GET | `/changes?since=` | 有效等级不到 5 的人看不到 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 四种记录，返回的数据版本号照常；5 级看全部（2026-12-14 Codex 复核补） | 0 级 |
+| GET | `/events` | 同一次写入里有 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 任一种的，推送只带 `{ dataVersion }`，不带 `text`、`by`；网页照常刷新；其他写入的推送照旧（2026-12-14 Codex 第二轮复核补） | 0 级 |
 
 - 写入没登录返回 401，登录了还不在名单里返回 403，加入看板、撤回自己的申请、把自己的通知标已读除外（标已读一条 2026-12-14 Codex 复核补）；查询接口没登录也能调，范围同 0 级。
 - `/join` 一组的写入同其他写入：带 `baseVersion`，版本冲突 409，原因必填却没填 422。
