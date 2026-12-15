@@ -241,3 +241,25 @@
   - 验收：H-27 ⑦⑧；H-27 ①～⑥ 照旧。
   - 测试：“F-17 / H-27”的 `refused` 加两种：⑦ 不配 `plugin`、不配 `admins`，`join: { approveFromLevel: 0 }`，原因“join.approveFromLevel 要是 1～5 的整数”；⑧ 模拟账号插件，`admins: ['V900', ' V901']`，原因“admins 里第 2 个工号“ V901”前后带空格”。`serve`、`selfcheck` 都断言。
   - 功能：F-17。
+
+## 7. 顺带修（2026-12-15）
+
+依据：说明书 15.1 节 D-167，5.7 节、13.4 节 E-14 ②；本变更 excel-import-export 的“导出当前数据”。两条都和统一账号无关、早就有（第 4 批以前或第 4 批就有），开发检视时查出，用户 2026-12-15 定修，并进本变更一起归档。7.1 改了说明书和 specs；7.2 只改实现，说明书、specs 不改。1～6 批不动。做完跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`（仍是 171、160，验收脚本不改）。
+
+- [ ] 7.1 导出时开发人数是 0 的事务，开发那几列写空
+  - 依据：说明书 5.7 节（2026-12-15 一段）、D-167、E-14 ②；excel-import-export 的“导出当前数据”。
+  - 文件：`src/io/legacy-projection.ts` 的 `legacyItem`。导入那边（`src/io/validate.ts`、`src/io/diff.ts`）、`src/io/export.ts` 不改。
+  - 核对（现状）：有 `decision` 的事务，`legacyItem` 用开发承接算 `devPeople`（人数从 0 加起）、`devDaysEach`（天数从 0 取最大），没有开发承接、或开发承接都没填人数时都是 0，导出写 0。导入时 `validate.ts` 的 `positive` 里有 `devPeople`，0 报“并行开发人数输入有误”，这一行不采用。网页上刚提、还没接纳的需求（承接是空的）、设成仅跟踪的需求（`item.track` 清空承接）、开发承接都是没填人数的意向的，导出再导入都碰上。E-14 现有的测试只用了 D1，D1 每条事务都有开发承接，没测到。
+  - 做法：有 `decision` 的事务，开发承接的人数加起来是 0 的，`devPeople`、`devDaysEach`、`devNames`、`remainingAsOf` 都给 `undefined`（导出写空格）；人数大于 0 的照旧。测试那几列（`testPeople`、`testDaysEach`、`testNames`）照旧，没有测试承接的照样写 0（导入接受 0）；`startDate`、`status`、`cloud` 照旧。没有 `decision` 的事务照旧原样输出。`diff.ts` 也拿 `legacyItem` 比已有事务：表里空着的格子不比（D-60），所以原样导回不报错、不多出提醒；有人在这几格里填了数的，照旧提醒“已转成承接的列不采用”，不用另改。
+  - 验收：E-14 ②；E-14 ①、E-28、H-19 的导出再导入，E-03、E-04（导入时也拿 `legacyItem` 比）照旧；体验实例冒烟第 6 条照旧。
+  - 测试：并进 `test/imports.test.ts` 的“E-14 / E-15 …”那个测试，接在原样导入那几行后面（测试名不改，已带 E-14）：产品甲 `POST /items` 提一条需求（只填名称和总工作量，类型需求、紧急程度普通），断言是 SW-0007、数据版本号 39；开发经理乙 `POST /items/SW-0006/track`，数据版本号 40。再导出，`readXlsx` 读出来事务表 7 行，第 7、8 行（SW-0006、SW-0007）的 `devPeople`、`devDaysEach`、`devNames`、`remainingAsOf` 都是 null，`testPeople`、`testDaysEach` 是 0。拿这份文件只校验、再正式导入，两次都断言 `errors` 是 0，各表 `added`、`updated`、`skipped` 都是 0，事务 `unchanged` 是 7，问题清单里没有第 7、8 行；正式导入以后数据版本号仍是 40。用改之前的 `legacy-projection.ts` 跑，只校验那一步 `errors` 是 2（第 7、8 行“并行开发人数输入有误”），这个测试要失败；改了以后过。
+  - 功能：F-05。
+
+- [ ] 7.2 “待批的申请”快速换一条，抽屉带着上一条的状态
+  - 依据：说明书 5.22 节（点一行开抽屉，批、驳回、重名三选一）；web-shell 的“设置页的待批的申请”。说明书、specs 不改。
+  - 文件：`src/web/index.tsx` 设置页“待批的申请”里打开抽屉的那一行（`open`）和 `JoinDecision`。`src/web/feedback.tsx` 的 `DrawerLayer` 不改。
+  - 核对（现状）：抽屉关上以后，`DrawerLayer` 把旧内容留 160 毫秒给收起动画（`retained`）。这期间点开另一条申请，新的 `JoinDecision` 和留着的旧的在同一个位置、同一种组件，Preact 复用旧组件，`mode` 等状态带了过来。先开重名的（`mode` 是 'same'），关掉马上开不重名的，点“批”时取 `row.sameAs.id` 报 `TypeError`：页面没反应、不写入，也没有任何提示。反过来先开不重名的、再快速开重名的，`mode` 还是 'approve'，“批”不带 `resolution`，服务端 422，不会写错。第 4 批就有，不是第 6 批改出来的。
+  - 做法：写成 `env.drawer(<JoinDecision key={row.id} …/>)`，换一条申请就重新挂一个组件，状态从这条申请算起。也可以用等效的做法，但不改 `DrawerLayer` 的收起动画和别的抽屉。别的抽屉有没有同样的问题不在本条，发现了提出来，由架构师定。
+  - 验收：下面的走查。H-24 ①～⑤ 照旧。
+  - 测试：仓库里没有网页组件的测试环境，不为这一条加依赖，用走查验。统一账号模式（模拟账号插件，`admins: ["V900"]`），照 H-24 的做法造一条重名的待批申请、一条不重名的；V900 打开“设置 · 角色和等级”。① 点重名的一行，关掉抽屉，160 毫秒内点不重名的一行（手点不稳的，在浏览器控制台里点抽屉的“关闭”，再用 `setTimeout` 隔 50 毫秒点下一行）：抽屉写的是不重名那条，没有三选一；点“批”出回执，这条批了，控制台没有报错。② 反过来，先开不重名的、关掉马上开重名的：三选一默认选中的和隔一会儿再点开时一样，“批”照常。③ 同样的步骤在改之前的代码上做一遍，① 点“批”没反应、控制台报 `TypeError`，用来确认走查真碰到了这 160 毫秒。
+  - 功能：F-01、F-02。
