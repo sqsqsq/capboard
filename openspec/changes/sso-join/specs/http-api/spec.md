@@ -5,7 +5,7 @@
 
 | 方法 | 路径 | 做什么 | 谁能调 |
 |---|---|---|---|
-| GET | `/session` | 去掉旧字段 `user`，认出的人看 `person`（2026-12-14 架构师检视定）；加字段：`account`（公司账号 `{ empNo, name }`，没登录或选人模式为 null）、`person`（名单里的人，不在名单里为 null）、`level`、`admin`（是不是 `admins` 里的人）、`request`（本人待批的申请，或最近一条被驳回的，没有为 null）、`approveFromLevel`（门槛）。`admins` 里的人第一次调到这里（或任何接口）、名单里还没有他时，自动加一行 | 不需要身份 |
+| GET | `/session` | `GET /session` 去掉旧字段 `user`，认出的人看 `person`（2026-12-14 架构师检视定）；`POST /session`（选人）的请求和返回照旧，返回里的 `user` 不变（2026-12-14 Codex 复核补）；加字段：`account`（公司账号 `{ empNo, name }`，没登录或选人模式为 null）、`person`（名单里的人，不在名单里为 null）、`level`、`admin`（是不是 `admins` 里的人）、`request`（本人待批的申请，或最近一条被驳回的，没有为 null）、`approveFromLevel`（门槛）。`admins` 里的人第一次调到这里（或任何接口）、名单里还没有他时，自动加一行 | 不需要身份 |
 | POST | `/join` | 加入看板或申请角色（`join.request`）。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 不能有管理员，已有的不算；`name` 只在账号没给姓名、本人还不在名单里时必填，没填 422“公司账号没有给出姓名，请填写姓名”；`reason` 是附言。已有一条待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请” | 本人 0 级（已登录） |
 | POST | `/join/{id}/withdraw` | 撤回自己待批的申请（`join.withdraw`） | 本人 0 级 |
 | GET | `/join?status=` | `pending`（待批的，默认）或 `done`（最近 30 天已批、已驳回、已撤回的）；每条带申请人、工号、申请的角色、马上生效的、待批的、重名的人、提交时间，处理过的另带谁处理的、什么时候、原因。申请人看自己的那条走 `GET /session` 的 `request` | 5 级 |
@@ -14,9 +14,10 @@
 | GET、PUT | `/role-levels` | “管理员”一行固定 5，改它 422“管理员由配置 admins 给，固定 5 级”；别的角色填 5 返回 422“管理员以外的角色最高 4 级”；GET 另返回 `admins`（工号，在名单里的带姓名） | 查询 0 级；改 5 级 |
 | POST、PATCH | `/pool/people` | 改已有人员的工号 5 级，不到返回 403；工具角色给“管理员”返回 422“管理员只由配置 admins 给” | 同第二版，另加这两条 |
 | POST | `/imports`、`/imports?dryRun=true` | 正式导入不分空库，一律 4 级；改已有人员的工号 5 级，不到的这一格不采用、进问题清单；工具角色里的“管理员”谁导都不采用、进问题清单；不查“至少一个 5 级和 4 级”。只校验的预览也标出不会采用的工号和“管理员” | 只校验 0 级；正式导入 4 级 |
-| GET、POST | `/notifications`、`/notifications/{id}/read` | 登录了就能看自己的；不在名单里的按工号取 | 本人（已登录） |
+| GET、POST | `/notifications`、`/notifications/{id}/read` | 登录了就能看自己的、标已读，不在名单里的也能；在名单里的按人员 id 取，不在名单里的按“账号:{工号}”取（2026-12-14 Codex 复核改；原为“不在名单里的按工号取”） | 本人（已登录） |
+| GET | `/changes?since=` | 有效等级不到 5 的人看不到 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 四种记录，返回的数据版本号照常；5 级看全部（2026-12-14 Codex 复核补） | 0 级 |
 
-- 写入没登录返回 401，登录了还不在名单里返回 403，加入看板和撤回自己的申请除外；查询接口没登录也能调，范围同 0 级。
+- 写入没登录返回 401，登录了还不在名单里返回 403，加入看板、撤回自己的申请、把自己的通知标已读除外（标已读一条 2026-12-14 Codex 复核补）；查询接口没登录也能调，范围同 0 级。
 - `/join` 一组的写入同其他写入：带 `baseVersion`，版本冲突 409，原因必填却没填 422。
 
 （说明书 8.1、8.2 节；D-166 ②⑥⑨⑩⑪）
@@ -29,12 +30,12 @@
 #### Scenario: 被驳回、不在名单里的人取通知（H-21 ②）
 - **GIVEN** 统一账号模式，库里是 D1；V203 开发戊只申请开发经理，管理员甲填原因“开发经理按名单预置”驳回
 - **WHEN** 开发戊调 `GET /notifications`，再调 `GET /session`
-- **THEN** 取得到 `join-result`（标题“开发经理的申请被驳回”，内容是原因），按工号 V203 存；`request` 是这条被驳回的申请
+- **THEN** 取得到 `join-result`（标题“开发经理的申请被驳回”，内容是原因），收件人键是“账号:V203”，能标已读；`request` 是这条被驳回的申请
 
 #### Scenario: 不是 5 级不能看待批的申请（H-26 ③）
 - **GIVEN** 统一账号模式，库里是 D1；`admins` 从 `["V900"]` 改成 `["V901"]` 并重启，V900 管理员甲只剩开发经理（4 级）
-- **WHEN** V900 调 `GET /join`、`POST /join/{id}/approve`
-- **THEN** 都返回 403
+- **WHEN** V900 调 `GET /join`、`POST /join/{id}/approve`，再调 `PUT /role-levels` 把测试组长改成 4
+- **THEN** 都返回 403（`PUT /role-levels` 一条 2026-12-14 Codex 复核补）
 
 #### Scenario: 选人模式没有 /join
 - **GIVEN** 体验实例（选人模式），D1

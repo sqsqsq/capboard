@@ -1,11 +1,11 @@
-这份任务清单写给 Codex。开发由 Codex 做，提交由 Codex 自己做，只提交自己改的；不推送（推送只由用户手工做）。怎么干活：
+这份任务清单写给开发一方。开发一方自己提交，只提交自己改的；不推送（推送只由用户手工做）（2026-12-14 改：不写定由谁开发）。怎么干活：
 
-- 先读：`CLAUDE.md`；说明书 D-166（15.1 节）和它改过的 2.2、2.3、5.8、5.10、5.11、5.22、6.2、6.4、6.6、8.1、8.2、10.2、10.4、10.5、11.2、11.4、11.5 节；13.6 节 O-09～O-11，13.9 节 H-18～H-28（开头一段写了这些用例的设定：`admins` 是 `["V900"]`，模拟账号“V900 管理员甲”，H-18 从空库起，H-19～H-26 灌 D1）；本变更的 `proposal.md`、`design.md`、`specs/`；《二次开发说明书》4.3～4.5、7.2 节（内网插件怎么写，示例插件要和它对得上）。
+- 先读：`CLAUDE.md`；说明书 D-166（15.1 节，含末尾的“Codex 第一轮复核补”）和它改过的 2.2、2.3、2.5、5.8、5.10、5.11、5.12、5.22、6.2、6.4、6.6、6.9、8.1、8.2、10.2、10.4、10.5、11.2、11.4、11.5 节；13.6 节 O-09～O-11，13.9 节 H-18～H-28（开头一段写了这些用例的设定和数据：`admins` 是 `["V900"]`，模拟账号“V900 管理员甲”；H-18 从空库起，导入只把“版本经理甲”改名“开发经理乙”的 `d1.xlsx`；H-19～H-26 用完整的第二版 D1（seq 1～73，人员都没有工号）再让 V900 登录一次；O-09、H-28 在完整 D1 上另给开发经理乙填 V001，服务启动以前写进库；H-26 的重启沿用同一份数据）；本变更的 `proposal.md`、`design.md`、`specs/`；《二次开发说明书》4.3～4.5、7.2 节（内网插件怎么写，示例插件要和它对得上）。
 - 按批次顺序做，做完一批再做下一批；同一批里的条目可以一起提交。行号会挪，以函数名为准。
 - 选人模式（不配插件、体验实例、外网本机）MUST 一切照旧：现有的测试除了下面点名要改的，都不改断言。
-- 计算规则、库结构版本不改，不加表；不加依赖，要加先问用户。不改说明书、`openspec/specs/`、`docs/`；说明书和本变更对不上、或者拿不准的，问架构师会话，不自己定。
+- 计算规则、库结构版本不改，不加表；不加依赖，要加先问用户。不改说明书、`openspec/specs/`、`docs/`；说明书和本变更对不上、或者拿不准的，提出来由架构师定，不自己定。
 - 每批做完跑 `npm test`、`npm run typecheck`、`npm run build`，都要过；最后一批再跑 `npm run check:acceptance`。
-- 测试名写功能编号和第 13 章的用例编号（如“F-01 / H-20 …”），`npm run check:acceptance` 按测试名里的编号对第 13 章。H-18～H-27 照 O-09 的做法：用正式配置起临时实例（`:memory:` 库），插件由测试写到临时目录再加载；模拟的账号用请求头 `x-mock-emp-no`、`x-mock-name` 带。各条互相独立，各起一个实例。
+- 测试名写功能编号和第 13 章的用例编号（如“F-01 / H-20 …”），`npm run check:acceptance` 按测试名里的编号对第 13 章。H-18～H-27 照 O-09 的做法：用正式配置起临时实例（`:memory:` 库），插件由测试写到临时目录再加载；模拟的账号用请求头 `x-mock-emp-no`、`x-mock-name` 带。各条互相独立，各起一个实例。H-26 的重启要沿用同一份数据：用临时文件库，重启时重开同一个文件；或在同一个内存库上重建服务（2026-12-14 Codex 复核补）。
 
 ## 1. 第 1 批：插件契约、配置和身份
 
@@ -20,9 +20,9 @@
 
 - [ ] 1.2 按工号找人，三种状态
   - 文件：`src/server/http.ts` 调 `identity.resolve` 那一段（约 484～501 行）、`GET /session`（约 214 行）、`requireIdentity` 的调用处；`src/server/auth.ts`；`src/server/permissions.ts`。
-  - 做法：插件身份时调 `resolve(request)`，不再传名单。返回 `undefined` 是没登录；返回的不是 `{ empNo: 非空字符串 }`、或 `resolve` 抛错，记 `identity-error`（抛错的带调用栈），按没登录处理；`name` 是空的当没给。拿 `empNo` 在当天的名单里按工号原样比较找人（不按姓名、不按 id）：找到了就是这个人，等级按工具角色；找不到是“登录了，不在名单里”，0 级，不记 `identity-error`（原来的“服务端插件返回的人不在名单里”那条日志删掉）。写接口：没登录 401，message“请先登录”（选人模式照旧“请先选身份”）；不在名单里 403，message“你还没加入看板。请先在首页点“加入看板”。”（`/join` 一组除外，第 2 批）。`GET /session` 加字段 `account`（统一账号模式下是 `{ empNo, name? }`，没登录或选人模式 null）、`person`（名单里的人，不在名单里 null）、`level`、`admin`、`request`（第 2 批前先给 null）、`approveFromLevel`；`loginMode` 保留；旧字段 `user` 去掉，网页和 CLI 改读 `person`（design Open Questions 第 5 条）。
+  - 做法：插件身份时调 `resolve(request)`，不再传名单。返回 `undefined` 是没登录；返回的不是 `{ empNo: 非空字符串 }`、或 `resolve` 抛错，记 `identity-error`（抛错的带调用栈），按没登录处理；`name` 是空的当没给。拿 `empNo` 在当天的名单里按工号原样比较找人（不按姓名、不按 id）：找到了就是这个人，等级按工具角色；找不到是“登录了，不在名单里”，0 级，不记 `identity-error`（原来的“服务端插件返回的人不在名单里”那条日志删掉）。写接口：没登录 401，message“请先登录”（选人模式照旧“请先选身份”）；不在名单里 403，message“你还没加入看板。请先在首页点“加入看板”。”（`/join` 一组除外，第 2 批；看自己的通知、标已读也除外，见 2.4）。`GET /session` 加字段 `account`（统一账号模式下是 `{ empNo, name? }`，没登录或选人模式 null）、`person`（名单里的人，不在名单里 null）、`level`、`admin`、`request`（第 2 批前先给 null）、`approveFromLevel`；`loginMode` 保留；`GET /session` 的旧字段 `user` 去掉，网页和 CLI 改读 `person`（design Open Questions 第 5 条）。`POST /session`（选人）的请求和返回不改，返回里的 `user` 照旧；网页处理这个返回值的代码（`src/web/index.tsx` 约 2169 行）不动（2026-12-14 Codex 复核补）。
   - 验收：H-18 ①（只看 `GET /session` 那一半）、H-20 ①、H-19 的登录一半（第 3 批做完导入以后再整条过）。
-  - 测试：新加测试“F-01 / H-20 ①”；没登录、不在名单里、在名单里三种 `GET /session` 各断言一次。
+  - 测试：新加测试“F-01 / H-20 ①”；没登录、不在名单里、在名单里三种 `GET /session` 各断言一次。`test/ops.test.ts` 的 O-11 一段（约 173～174 行）读 `GET /session` 的 `user` 的，改读 `person`（2026-12-14 Codex 复核补）。
   - 功能：F-01、F-02。
 
 - [ ] 1.3 正式配置的 `admins` 和 `join.approveFromLevel`
@@ -34,9 +34,9 @@
 
 - [ ] 1.4 `admins` 给 5 级，名单里没有的自动加一行
   - 文件：`src/server/http.ts` 找人那一段；`src/core/role-levels.ts`、`src/server/permissions.ts` 算等级的地方；`src/server/write.ts`（写 `person.upsert`）。
-  - 做法：统一账号模式下，工号在 `admins` 里的人等级是 5，`admin` 是 true；人员表里存着的“管理员”角色不算（算等级时去掉），对应表里管理员以外的角色写了 5 的按 4 算。`admins` 里的人调到任何接口、名单里没有他的工号时，先自动写一条 `person.upsert`：人员 id 是工号，姓名取账号（没给写工号；和名单里已有的人同名的写“{姓名}（{工号}）”），不占池，工具角色空着，可投入比例 100%，写入人是他自己，level 5，原因“按配置 admins 自动加入名单”；之后照常处理这个请求。同时到的两个请求只加一行。“至少一个 5 级和一个 4 级”的检查在统一账号模式下跳过（网页改工具角色、改对应表、填离池日期、导入都不再因它拒绝）。
-  - 验收：H-18 ②、H-26 ③（`admins` 改成 `["V901"]` 重启：V900 是 4 级、`admin` false；V901 自动加一行、5 级）、O-09（开发经理乙已在名单里，不自动加行，数据版本号不变）。
-  - 测试：“F-01 / H-18”的 ② 一半、“F-01 / H-26 ③”、O-09 改断言：配置加 `admins: ["V001"]`，`account` 是 `{ "empNo": "V001" }`、`person` 是开发经理乙、`level` 5、`admin` true。
+  - 做法：统一账号模式下，工号在 `admins` 里的人等级是 5，`admin` 是 true；人员表里存着的“管理员”角色不算（算等级时去掉），对应表里管理员以外的角色写了 5 的按 4 算。`admins` 里的人调到任何接口、名单里没有他的工号时，先自动写一条 `person.upsert`：人员 id 按 1.8 取（工号；被占用的加“-2”“-3”），姓名取账号（没给写工号；和名单里已有的人同名的写“{姓名}（{工号}）”），不占池，工具角色空着，可投入比例 100%，写入人是他自己，level 5，原因“按配置 admins 自动加入名单”；之后照常处理这个请求。同时到的两个请求只加一行。“至少一个 5 级和一个 4 级”的检查在统一账号模式下跳过（网页改工具角色、改对应表、填离池日期、导入都不再因它拒绝）。请求鉴权、写入时的复核、名单里显示的等级、通知找收件人（如“4 级的人”），都调同一个“有效等级”函数：`admins` 里的给 5；其余按工具角色和当前对应表取最高，最高 4；统一账号模式下存着的“管理员”不算。不要各处各算（2026-12-14 Codex 复核补）。
+  - 验收：H-18 ②（那条 `person.upsert` 的 level 是 5，写入人 V900）、H-26 ③（`admins` 改成 `["V901"]` 重启：V900 是 4 级、`admin` false，5 级的写入如 `PUT /role-levels` 也 403；V901 用姓名“开发 6”第一次登录，自动加的一行姓名是“开发 6（V901）”，5 级）、O-09（开发经理乙已在名单里，不自动加行，数据版本号不变）。
+  - 测试：“F-01 / H-18”的 ② 一半（断言 `person.upsert` 的 level 5）、“F-01 / H-26 ③”（含 `PUT /role-levels` 403 和重名的姓名；H-26 ③ 的几处断言 2026-12-14 Codex 复核补）、O-09 改断言：配置加 `admins: ["V001"]`，`account` 是 `{ "empNo": "V001" }`、`person` 是开发经理乙、`level` 5、`admin` true。
   - 功能：F-01、F-02。
 
 - [ ] 1.5 自检、`/health`、启动日志
@@ -54,47 +54,61 @@
   - 功能：F-17。
 
 - [ ] 1.7 模拟公司账号的插件
-  - 文件：新加 `test/plugins/mock-account.cjs`；`src/assets.ts` 的 `sourcePaths` 和 `scripts/build.mjs` 的内嵌资源各加一项（照 `gatewayPlugin`）；测试里的取用工具放 `test/support/`。
-  - 做法：契约第 2 版，只用 Node 自带模块。身份：先看请求头 `x-mock-emp-no`、`x-mock-name`（姓名 `decodeURIComponent`），没有就看它自己设的 Cookie（名字自定，如 `capboard_mock`，带 `Path=/`、`HttpOnly`、`SameSite=Lax`），都没有返回 `undefined`；不带姓名就不给 `name`。`loginMode` 返回 `{ kind: 'redirect', url: 'api/v1/auth/callback' }`。`callback(request, response)`：不带参数时返回一张小表单（工号、姓名两个输入框，加一个“清掉登录”），带了参数就设 Cookie、302 跳回首页（`./` 相对回去），清掉就把 Cookie 设成过期。`notify` 的 `send` 把收到的通知记进一个数组，测试能读出来（同 O-11 的测试插件）。内嵌的那份只给测试写到临时目录再加载，`scripts/build.mjs` MUST NOT 把它写到发布目录。
-  - 验收：本机走查能用浏览器登录、换人、清掉；发布目录里没有它（ops-cli-and-deploy 的“发布包”新场景）。
+  - 文件：新加 `test/plugins/mock-account.cjs`；`src/assets.ts` 的 `sourcePaths` 和 `scripts/build.mjs` 的内嵌资源各加一项（照 `gatewayPlugin`）；`src/server/ops/commands.ts` 的 `runEmbeddedTests` 资源清单（约 205～214 行）也加上它，不加的话 `verify` 第 1 步和 `node dist/capboard-server.cjs test` 取不到（2026-12-14 Codex 复核补）；测试里的取用工具放 `test/support/`。
+  - 做法：契约第 2 版，只用 Node 自带模块。身份：先看请求头 `x-mock-emp-no`、`x-mock-name`（姓名 `decodeURIComponent`），没有就看它自己设的 Cookie（名字自定，如 `capboard_mock`，带 `Path=/`、`HttpOnly`、`SameSite=Lax`），都没有返回 `undefined`；不带姓名就不给 `name`。`loginMode` 返回 `{ kind: 'redirect', url: 'api/v1/auth/callback' }`。`callback(request, response)`：不带参数时返回一张小表单（工号、姓名两个输入框，加一个“清掉登录”），带了参数就设 Cookie、302 跳回首页；清掉就把 Cookie 设成过期，同样 302 跳回首页。`Location` 写 `../../../`（从 `/api/v1/auth/callback` 往上三级，网关子路径下也对）或明确的首页地址，不能写 `./`：那会落到 `/api/v1/auth/`（2026-12-14 Codex 复核改；原为“`./` 相对回去”）。`notify` 的 `send` 把收到的通知记进一个数组，测试能读出来（同 O-11 的测试插件）。内嵌的那份只给测试写到临时目录再加载，`scripts/build.mjs` MUST NOT 把它写到发布目录。
+  - 验收：本机走查能用浏览器登录、换人、清掉，登录和清掉以后都回到看板首页；发布目录里没有它（ops-cli-and-deploy 的“发布包”新场景）。
   - 测试：`scripts/build.test.mjs` 加一条：构建以后发布目录里没有 `mock-account.cjs`、没有 `test/` 目录；`node dist/capboard-server.cjs test` 能跑到 H-18～H-27。
   - 功能：F-17。
 
+- [ ] 1.8 新人员 id 不复用（2026-12-14 Codex 复核补）
+  - 文件：新建人员 id 的地方都改成调同一个函数：`src/server/routes/pool.ts`（网页加人）、`src/io/diff.ts` 或 `src/io/dedupe.ts`（导入新增）、1.4 的自动加一行、第 2 批的 `/join`。
+  - 做法：两种模式都改。先按 D-28 取（有工号取工号，没有取“姓名:”加姓名）；名单里已有这个 id 的（包括改过工号的人留着的旧工号），依次试“-2”“-3”……，取第一个没被占用的。同一次导入里新增的几行，按行序依次占用。已有人员的 id 不改。登录、找人、去重只按工号（没工号按姓名），不按 id。
+  - 验收：H-25 ④⑤（开发 11 是 V110-2，开发 12 是 V110-3，开发 10 不变）；选人模式的现有用例照旧。
+  - 测试：并进“F-07 / H-25”“F-04 / H-25”；另加单元测试：选人模式下改了工号的人，Excel 新人用他的旧工号，新人 id 是“{工号}-2”。
+  - 功能：F-07、F-04。
+
 ## 2. 第 2 批：加入、审批、重名和通知
 
-依据：说明书 2.3 节“统一账号模式的加入、审批和工号”、5.10、5.22、6.2、6.4、8.2、11.4 节；D-166 ⑥⑦⑧⑨⑪⑮；本变更 identity-and-permissions 的“加入看板和申请角色”“加入申请的审批和重名”，http-api 的“统一账号模式的接口”，data-store-and-audit 的“录入记录”“重放得到当前数据”，change-impact-and-notification 的两条；`design.md` 第 3、4 条。
+依据：说明书 2.3 节“统一账号模式的加入、审批和工号”、2.5、5.10、5.22、6.2、6.4、8.2、11.4 节；D-166 ⑥⑦⑧⑨⑪⑮；本变更 identity-and-permissions 的“加入看板和申请角色”“加入申请的审批和重名”，http-api 的“统一账号模式的接口”，data-store-and-audit 的“录入记录”“重放得到当前数据”，change-impact-and-notification 的两条；`design.md` 第 3、4 条。
 
 - [ ] 2.1 `join.*` 记录和重放
   - 文件：`src/data/replay.ts`；`src/core/model.ts`（JoinRequest 类型）；`src/data/store.ts` 的记录类型。
-  - 做法：加 `join.request`、`join.approve`、`join.reject`、`join.withdraw`，target `{type: 'join', id: 'J-0001'}`（`J-` 加四位流水号，不复用）。重放出 JoinRequest：id、empNo、name、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。不建表，库结构版本不变。还不在名单里的人写入时，`by` 记工号，`byName` 记公司账号的姓名（没给的记本人填的）。
+  - 做法：加 `join.request`、`join.approve`、`join.reject`、`join.withdraw`，target `{type: 'join', id: 'J-0001'}`（`J-` 加四位流水号，不复用）。重放出 JoinRequest：id、empNo、name、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。不建表，库结构版本不变。还不在名单里的人写入时，`by` 记“账号:{工号}”（如“账号:V203”），不和人员 id 混用，`byName` 记公司账号的姓名（没给的记本人填的）（2026-12-14 Codex 复核改；原为“`by` 记工号”）。
   - 验收：data-store-and-audit 的“重启后待批的申请还在”。
   - 测试：重放的单元测试；重启后 `GET /join` 不变。
   - 功能：F-15、F-01。
 
 - [ ] 2.2 `POST /join` 和撤回
   - 文件：新加 `src/server/routes/join.ts`，在 `src/server/http.ts` 挂上；`src/server/permissions.ts` 加“本人 0 级”的第四处。
-  - 做法：选人模式下 `/join` 这一组都 404。要登录（没登录 401），不在名单里也能调。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 只能是九个角色（有“管理员”422），去掉已有的；账号没给姓名、本人不在名单里时 `name` 必填，没填 422“公司账号没有给出姓名，请填写姓名”；已有待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请”。按当前对应表和 `join.approveFromLevel` 分 `granted`、`pending`。名单里有同名的人（那人没工号或工号不同；申请人已在名单里的不算）：整条进待批，`sameName` 记那人的 id，什么都不先生效。有 `granted` 的同一次写入另记 `person.upsert`：不在名单里的加一行（人员 id 是工号，不占池，可投入比例 100%，工具角色是 `granted`），在名单里的加上这些角色。`reason` 写进记录的原因，不必填。`POST /join/{id}/withdraw`：只能撤回自己待批的，不填原因，写 `join.withdraw`，不通知。
+  - 做法：选人模式下 `/join` 这一组都 404。要登录（没登录 401），不在名单里也能调。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 只能是九个角色（有“管理员”422），去掉已有的；账号没给姓名、本人不在名单里时 `name` 必填，没填 422“公司账号没有给出姓名，请填写姓名”；已有待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请”。按当前对应表和 `join.approveFromLevel` 分 `granted`、`pending`。名单里有同名的人（那人没工号或工号不同；申请人已在名单里的不算）：整条进待批，`sameName` 记那人的 id，什么都不先生效。有 `granted` 的同一次写入另记 `person.upsert`：不在名单里的加一行（人员 id 按 1.8 取，不占池，可投入比例 100%，工具角色是 `granted`），在名单里的加上这些角色。`reason` 写进 `join.request` 的原因，不必填；同一次写入的 `person.upsert` 原因写固定的“加入申请 J-0001 马上生效”（编号换成这一条的），不抄附言（2026-12-14 Codex 复核补）。`POST /join/{id}/withdraw`：只能撤回自己待批的，不填原因，写 `join.withdraw`，不通知。
   - 验收：H-20 ②③、H-22（再提交 422 那一半）、H-23、H-28 ①②。
   - 测试：“F-01 / H-20”“F-01 / H-22”“F-01 / H-23”“F-17 / H-28”。
   - 功能：F-01。
 
 - [ ] 2.3 `GET /join`、批和驳回
   - 文件：同 2.2。
-  - 做法：都要 5 级。`GET /join?status=pending|done`（默认 pending；done 是最近 30 天已批、已驳回、已撤回的），每条带申请人、工号、申请的角色、`granted`、`pending`、重名的人、提交时间，处理过的另带谁处理、什么时候、原因。`POST /join/{id}/approve` `{ baseVersion, reason?, resolution? }`：不是待批的 422；整条批；批的时候按当时的名单再查一遍（申请人已在名单里的加角色；查出重名的必须带 `resolution`）。`resolution` 是 `{ personId }`（那人已有工号的 422；补上工号，人员 id 不变，再给角色）或 `{ name }`（和名单里重名的 422；另加一行，人员 id 是工号）。同一次写入记 `join.approve` 和 `person.upsert`。`POST /join/{id}/reject`：原因必填（没填 422），写 `join.reject`，名单不变。`GET /session` 的 `request` 给本人待批的申请，或最近一条被驳回的。
-  - 验收：H-21、H-22 批和驳回、H-24、H-26 ③ 的 403。
+  - 做法：都要 5 级。`GET /join?status=pending|done`（默认 pending；done 是最近 30 天已批、已驳回、已撤回的），每条带申请人、工号、申请的角色、`granted`、`pending`、重名的人、提交时间，处理过的另带谁处理、什么时候、原因。`POST /join/{id}/approve` `{ baseVersion, reason?, resolution? }`：不是待批的 422；整条批；批的时候按当时的名单再查一遍（申请人已在名单里的加角色；查出重名的必须带 `resolution`）。`resolution` 是 `{ personId }`（那人已有工号的 422；补上工号，人员 id 不变，再给角色）或 `{ name }`（和名单里重名的 422；另加一行，人员 id 按 1.8 取）。同一次写入记 `join.approve` 和 `person.upsert`；`person.upsert` 的原因写固定的“批了加入申请 J-0001”（编号换成这一条的），不抄附言和批的原因（2026-12-14 Codex 复核补）。`POST /join/{id}/reject`：原因必填（没填 422），写 `join.reject`，名单不变。`GET /session` 的 `request` 给本人待批的申请，或最近一条被驳回的。
+  - 验收：H-21 ①②、H-22 批和驳回、H-24、H-26 ③ 的 403。
   - 测试：“F-01 / H-21”“F-01 / H-24”；H-26 ③ 补断言 `GET /join`、`POST /join/{id}/approve` 403。
   - 功能：F-01。
 
 - [ ] 2.4 两种新通知
   - 文件：`src/server/providers.ts` 的 `NoticeKind`、`createNotifier`；`src/server/notifications.ts`；`/notifications` 的路由（`http.ts` 约 506 行）。
-  - 做法：`NoticeKind` 加 `join-request`、`join-result`。有 `pending` 的提交（含重名整条转来的）给 `admins` 里、已在名单里的人发 `join-request`，标题和内容照说明书 5.10 节“第二版的通知”表里的例子；批、驳回给申请人发 `join-result`（“{角色}已批”“你现在是 N 级”；“{角色}的申请被驳回”，内容是原因）；撤回不发。申请人不在名单里的，站内通知的收件人记工号；交给插件 `send` 的 `to` 只放名单里的人，`to` 空了就不调 `send`。`GET /notifications`、`POST /notifications/{id}/read`：统一账号模式下登录了就能调，不在名单里的按工号取。
-  - 验收：H-21 的通知部分（插件收到 `join-request`，`to` 是管理员甲；驳回开发戊的不交给插件、`GET /notifications` 取得到）。
+  - 做法：`NoticeKind` 加 `join-request`、`join-result`。有 `pending` 的提交（含重名整条转来的）给 `admins` 里、已在名单里的人发 `join-request`，标题和内容照说明书 5.10 节“第二版的通知”表里的例子；批、驳回给申请人发 `join-result`（“{角色}已批”“你现在是 N 级”；“{角色}的申请被驳回”，内容是原因）；撤回不发。申请人不在名单里的，站内通知的收件人记“账号:{工号}”，不和人员 id 混用（2026-12-14 Codex 复核改；原为“记工号”）；交给插件 `send` 的 `to` 只放名单里的人，`to` 空了就不调 `send`。`GET /notifications`、`POST /notifications/{id}/read`：统一账号模式下登录了就能调，不在名单里的也能看、能标已读，不受 1.2“不在名单里写入一律 403”的限制；在名单里的按人员 id 取，不在名单里的按“账号:{工号}”取，标已读用同一个键（2026-12-14 Codex 复核改；原为“不在名单里的按工号取”）。
+  - 验收：H-21 的通知部分（插件收到 `join-request`，`to` 是管理员甲；驳回开发戊的不交给插件、收件人键“账号:V203”、`GET /notifications` 取得到、能标已读）；H-25 ⑤（“账号:V110”的通知 V110 取得到，人员 id 是 V110 的开发 10 取不到）。
   - 测试：并进“F-13 / H-21”或“F-01 / H-21”的断言，读模拟插件记下的通知。
   - 功能：F-13。
 
+- [ ] 2.5 写入记录里看不到加入申请的内容（2026-12-14 Codex 复核补）
+  - 文件：`GET /changes` 的路由（`src/server/http.ts` 或 `src/server/routes/` 里列写入记录的地方）；有别的列写入记录的接口一并查。
+  - 做法：统一账号模式下，请求的有效等级不到 5 的（含没登录、不在名单里），返回里去掉 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 四种记录；返回的数据版本号照常是当前的。5 级看全部。选人模式没有这几种记录，不用分。
+  - 验收：H-21 ③；A-07 照旧。
+  - 测试：并进“F-15 / H-21”或“F-01 / H-21”：没登录、登录了不在名单里、3 级、4 级各调一次，断言没有这四种、看不到附言和驳回原因、`person.upsert` 的原因是固定的话；5 级调一次，断言都在。
+  - 功能：F-15。
+
 ## 3. 第 3 批：管理员和工号的保护、导入
 
-依据：说明书 2.3、5.8、6.6、8.2 节；D-166 ③④⑤⑩；本变更 identity-and-permissions 的“角色和等级的对应表”“统一账号模式下工号受保护、管理员不能给”，excel-import-export 的四条，people-view-and-pool 的“人力池维护”；`design.md` 第 2、5 条。
+依据：说明书 2.3、5.8、5.12、6.2、6.6、8.2 节；D-28、D-166 ③④⑤⑩；本变更 identity-and-permissions 的“角色和等级的对应表”“统一账号模式下工号受保护、管理员不能给”，excel-import-export 的四条，people-view-and-pool 的“人力池维护”；`design.md` 第 2、5 条。
 
 - [ ] 3.1 对应表里的管理员
   - 文件：`src/server/routes/role-levels.ts`；`src/core/role-levels.ts`。
@@ -105,17 +119,24 @@
 
 - [ ] 3.2 网页给不了管理员，改工号要 5 级
   - 文件：`src/server/routes/pool.ts`（`roleList`、`/pool/people`）。
-  - 做法：统一账号模式下工具角色给“管理员”422“管理员只由配置 admins 给”；改已有人员的工号要 5 级，不到返回 403，message 照 2.3 节的写法“改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）”；新加一个带工号的人照旧 3 级。选人模式不变。
+  - 做法：统一账号模式下工具角色给“管理员”422“管理员只由配置 admins 给”；改已有人员的工号要 5 级，不到返回 403，message 照 2.3 节的写法“改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）”；新加一个带工号的人照旧 3 级，人员 id 按 1.8 取，默认角色见 3.4。选人模式不变。
   - 验收：H-25 ①③、H-26 ①。
   - 测试：“F-07 / H-25”“F-02 / H-26”。
   - 功能：F-07、F-02。
 
 - [ ] 3.3 导入：所在池空着、管理员、工号、第一次导入
   - 文件：`src/server/routes/imports.ts`；`src/io/diff.ts`、`src/io/dedupe.ts`、`src/io/validate.ts`。
-  - 做法：① 两种模式都改：人员表新加的人所在池空着，按不占池导入，所在组不看，问题清单给这一行提醒“所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池”；已有的人空着照旧不改；不占池的新人照旧要填工具角色。原来“新加的人不填所在池是错误”的测试按这条改。② 统一账号模式：确认导入要登录、不低于 4 级，空库也一样（D-59 的空库例外只在选人模式），写入人记导入的人；工具角色里的“管理员”谁导都不采用，进问题清单“管理员只由配置 admins 给”，同一格其余角色照常；改已有人员的工号（含按姓名补工号，D-104）要 5 级，不到的这一行照样认成这个人，工号这一格不采用，进问题清单“改工号要 5 级”，其余格子照常；不查“至少一个 5 级和 4 级”。只校验的预览按当前身份标出这几格不会采用。
-  - 验收：H-18 ①③④、H-19、H-25 ②；选人模式的 E-19、E-27、E-28、H-11 照旧。
+  - 做法：① 两种模式都改：人员表新加的人所在池空着，按不占池导入，所在组不看，问题清单给这一行提醒“所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池”；已有的人空着照旧不改；不占池的新人照旧要填工具角色。原来“新加的人不填所在池是错误”的测试按这条改。② 统一账号模式：确认导入要登录、不低于 4 级，空库也一样（D-59 的空库例外只在选人模式），写入人记导入的人；工具角色里的“管理员”谁导都不采用，进问题清单“管理员只由配置 admins 给”，同一格其余角色照常；改已有人员的工号（含按姓名补工号，D-104）要 5 级，不到的这一行照样认成这个人，工号这一格不采用，进问题清单“改工号要 5 级”，其余格子照常；不查“至少一个 5 级和 4 级”。只校验的预览按当前身份标出这几格不会采用。③ 新增人员的 id 按 1.8 取（2026-12-14 Codex 复核补）。
+  - 验收：H-18 ①③④、H-19、H-25 ②④；选人模式的 E-19、E-27、E-28、H-11 照旧。
   - 测试：“F-04 / H-18”“F-04 / H-19”“F-04 / H-25”；H-18 ③ 断言只校验错误 0、提醒 12、人员新增 16，正式导入写 seq 2～39 共 38 条、写入人管理员甲、开发经理乙 4 级。
   - 功能：F-04、F-44。
+
+- [ ] 3.4 池的默认角色绕不过门槛（2026-12-14 Codex 复核补）
+  - 文件：`src/server/routes/pool.ts`（网页加人）；`src/io/diff.ts`、`src/io/validate.ts`（导入新增人员的工具角色）；网页加人的回执（`src/web/receipt-caption.ts` 或它的纯函数）。
+  - 做法：只在统一账号模式。操作人有效等级不到 5 时，新加的人的工具角色先照旧算（网页取所在池的默认；导入照 D-153，填了和默认不同的不采用、取默认）；得到的默认角色（SE、开发、测试）按当前对应表的等级达到 `join.approveFromLevel` 的，不给，工具角色留空；表里填了和默认一样的也一样。人照样加、照样进池。网页回执后面加一句“{角色}现在是 {N} 级，要管理员批，没有给{人名}：请他登录以后申请，或由管理员给。”；导入的问题清单这一行给提醒“{角色}是 {N} 级，要管理员批，没有给：请本人登录以后申请，或由管理员给”，这一行照常导入。5 级不受限；不自动生成加入申请。选人模式、默认对应表下行为不变。
+  - 验收：H-25 ⑥；H-25 ①、H-11、H-19 照旧。
+  - 测试：并进“F-07 / H-25”“F-04 / H-25”；回执和提醒的字逐字断言。
+  - 功能：F-07、F-04。
 
 ## 4. 第 4 批：网页
 
@@ -160,7 +181,8 @@
 
 - [ ] 5.1 服务端的模板资源
   - 依据：proposal 的 Impact“模板”一行；《模板说明》第 5、12 节。
-  - 做法：架构师会话用 `docs/输出/生成输入模板.py` 重新生成 `docs/输出/输入模板.xlsx` 以后，把它拷成 `assets/template.xlsx`，两份逐字节相同。表、列、表头、下拉、公式都没变，只有人员表批注和填写说明的文字变了，读模板的代码不用改。
+  - 依赖：`docs/输出/输入模板.xlsx` 已按 `docs/输出/生成输入模板.py` 重新生成（2026-12-14 已做，不在本清单里做）。
+  - 做法：把它拷成 `assets/template.xlsx`，两份逐字节相同。表、列、表头、下拉、公式都没变，只有人员表批注和填写说明的文字变了，读模板的代码不用改。
   - 验收：`GET /downloads/template` 下载的文件和 `docs/输出/输入模板.xlsx` 一样；拿它只校验，结果同改之前。
   - 测试：`scripts/build.test.mjs` 照旧过。
 
@@ -171,4 +193,4 @@
 
 - [ ] 5.3 全量检查和本机走查
   - 做法：跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`，都要过；`node dist/capboard-server.cjs verify --config local-prod.json --trial-config local-trial.json` 照旧通过（`local-prod.json` 没配插件，是选人）。另起一份外网本机的正式配置（不提交），配模拟账号插件的源码路径和 `admins: ["V900"]`，空库启动，用浏览器走一遍：V900 登录 → 导入 d1.xlsx → 另一个工号登录加入“开发” → 再一个工号申请“开发组长” → V900 在“待批的申请”里批 → 申请人刷新是 4 级。
-  - 提交：提交说明写改了哪几批、改了验收脚本的两个数、换了 `assets/template.xlsx`。不推送。
+  - 提交：开发一方自己提交，提交说明写改了哪几批、改了验收脚本的两个数、换了 `assets/template.xlsx`。不推送。
