@@ -22,7 +22,7 @@
 
 - 字段：seq、at、by 和 byName、roles（写入时的工具角色）、level（写入时的等级，第二版加）、client（web、cli）、kind、target、baseVersion、payload（修改类写成 `{"字段": [原值, 新值]}`）、reason、effect、importId 和 importRow。
 - 第二版加的记录类型和哪些要原因见说明书 6.4 节“第二版的记录类型”：`pool.upsert`、`item.reject`、`item.track`、`item.close`、`item.cancel`、`item.resubmit`、`item.recommit`、`assign.save`、`assign.force`、`assign.start`、`assign.finish`、`assign.remaining`、`assign.actual`、`rolelevel.set`；`person.upsert` 加所在池、可投入比例；`item.create` 带总工作量（录老工作、导入新增的带承接；`migrate-v1` 转换的另带 `firstCommit`：`{train, at, by, importId}`，D-146）；`report.fill` 加实际发布日 `releasedOn`（不晚于今天、不早于这一班的端侧封版日，D-143）；`item.accept` 带随火车、承诺班次、承接（确认和意向，含配合测试）、前提条件。第一版的 `item.status`、`remaining.update`、`acceptance.pass` 不再用。原因必填却没填返回 422（D-76）。
-- 统一账号模式（2026-12-14，D-166）加四种记录：`join.request`（加入看板或申请角色，本人 0 级，原因不必填，附言写在原因里，只有 5 级看得到；payload：`empNo`、`name`、`roles`、`granted`、`pending`、`sameName`）、`join.approve`（5 级；payload 带这次给的 `roles`，重名的另带 `resolution`）、`join.reject`（5 级，原因必填）、`join.withdraw`（本人 0 级）。target 是 `{"type":"join","id":"J-0001"}`。有马上生效的、批了的，同一次写入另记一条 `person.upsert`（加一行或加角色；认成名单里的人时同时补工号），原因写固定的话：马上生效的“加入申请 J-0001 马上生效”，批了的“批了加入申请 J-0001”，MUST NOT 抄附言（2026-12-14 Codex 复核补）。驳回的原因只在 `join.reject` 和给申请人的通知里。还不在名单里的人写入时，by 记“账号:{工号}”，byName 记公司账号的姓名（没给的记本人填的）（2026-12-14 Codex 复核改；原为“by 记工号”）。`admins` 里的人第一次登录、名单里还没有他时，记一条 `person.upsert`：写入人是他自己，level 5，原因“按配置 admins 自动加入名单”。
+- 统一账号模式（2026-12-14，D-166）加四种记录：`join.request`（加入看板或申请角色，本人 0 级，原因不必填，附言写在原因里，只有 5 级看得到；payload：`empNo`、`name`、`nameTyped`（姓名是本人填的为 true，2026-12-15 架构师检视加）、`roles`、`granted`、`pending`、`sameName`）、`join.approve`（5 级；payload 带这次给的 `roles`，重名的另带 `resolution`）、`join.reject`（5 级，原因必填）、`join.withdraw`（本人 0 级）。target 是 `{"type":"join","id":"J-0001"}`。有马上生效的、批了的，同一次写入另记一条 `person.upsert`（加一行或加角色；认成名单里的人时同时补工号），原因写固定的话：马上生效的“加入申请 J-0001 马上生效”，批了的“批了加入申请 J-0001”，MUST NOT 抄附言（2026-12-14 Codex 复核补）。驳回的原因只在 `join.reject` 和给申请人的通知里。还不在名单里的人写入时，by 记“账号:{工号}”，byName 记公司账号的姓名（没给的记本人填的）（2026-12-14 Codex 复核改；原为“by 记工号”）。`admins` 里的人第一次登录、名单里还没有他时，记一条 `person.upsert`：写入人是他自己，level 5，原因“按配置 admins 自动加入名单”。
 - 确认承接的写入（`item.accept`、`assign.save`、`assign.force`、录老工作），payload 里每条确认的承接带服务端算出的起止 `planned`，作为首次计划（D-119）。
 - 配合测试随测试自动结束、需求的状态变化都是算出来的，不写记录。
 - 第一版记在 `item.status`、`train.boarding` 里的 `todayPhase`（D-79）第二版不再记（D-47 已取消）。
@@ -55,7 +55,7 @@
 ### Requirement: 重放得到当前数据
 服务端 SHALL 按 seq 重放录入记录得到当前数据（人员、事务、请假、并行占用、班次参数、试算、动用缓冲、加入申请等），再和日历配置、今天一起交给计算核心。计算结果不存；每个数据版本只算一次，结果放内存，读请求直接用；回看某天时按需计算，最近用过的几天留在内存。
 
-- 加入申请 JoinRequest（2026-12-14，D-166）不另建表，按 `join.*` 记录重放：id（`J-` 加四位流水号，不复用）、empNo、name、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。只在统一账号模式有；库结构不改。
+- 加入申请 JoinRequest（2026-12-14，D-166）不另建表，按 `join.*` 记录重放：id（`J-` 加四位流水号，不复用）、empNo、name、nameTyped（姓名是不是本人填的：公司账号没给姓名、本人填的为 true，2026-12-15 架构师检视加）、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。提交时就全部马上生效的，status 是已批，decidedBy 空（2026-12-15 架构师检视定）。只在统一账号模式有；库结构不改。
 
 （说明书 6.1、6.2、6.4、9.2、9.4 节；F-15；D-166）
 
