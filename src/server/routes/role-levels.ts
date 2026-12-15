@@ -9,7 +9,7 @@ export async function roleLevelsRoute(ctx: RequestContext) {
   if (ctx.path.length !== 1 || ctx.path[0] !== 'role-levels') return undefined;
   if (ctx.request.method === 'GET') return { roleLevels: ctx.view.state.roleLevels };
   if (ctx.request.method !== 'PUT') return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const target = { type: 'rolelevel', id: 'default' };
   const saved = await ctx.writer({
@@ -20,7 +20,7 @@ export async function roleLevelsRoute(ctx: RequestContext) {
       let roleLevels;
       try { roleLevels = updateRoleLevels(body.roleLevels, state.roleLevels); }
       catch (error) { return badRequest((error as Error).message); }
-      ensureRequiredLevels([...state.people.values()].map(({ value }) => value), roleLevels);
+      ensureRequiredLevels([...state.people.values()].map(({ value }) => value), roleLevels, ctx.accounts);
       const payload = fieldChanges(state.roleLevels, roleLevels);
       const drafts = Object.keys(payload).length ? [{ kind: 'rolelevel.set' as const, target, payload, reason }] : [];
       return { drafts, result: { roleLevels } };

@@ -15,9 +15,10 @@ import { createApplication } from '../src/server/http.ts';
 import { claimInstance, verify } from '../src/server/ops/commands.ts';
 import { createLogger, errorTrace } from '../src/server/ops/log.ts';
 import { readConfig } from '../src/server/config.ts';
-import { createNotifier, loadPlugin } from '../src/server/providers.ts';
+import { accountRules, createNotifier, loadPlugin } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
 import { accepted, config, d1Entries } from './support/d1.ts';
+import { startAccounts } from './support/accounts.ts';
 
 async function tempDirectory(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-plugin-'));
@@ -25,9 +26,9 @@ async function tempDirectory(t: TestContext) {
   return dir;
 }
 
-async function pluginConfig(dir: string, plugin: { file: string; options?: unknown }, instance = '正式') {
+async function pluginConfig(dir: string, plugin: { file: string; options?: unknown }, instance = '正式', admins?: string[]) {
   const file = join(dir, 'capboard.config.json');
-  await writeFile(file, JSON.stringify({ instance, server: { port: 0 }, plugin,
+  await writeFile(file, JSON.stringify({ instance, server: { port: 0 }, plugin, admins,
     identity: { provider: '旧配置' }, store: { provider: '旧配置' }, notify: { provider: '旧配置' } }));
   return file;
 }
@@ -48,7 +49,7 @@ async function startPlugin(t: TestContext, file: string, date = '2027-03-04') {
   const notifier = createNotifier(store, clock, plugin.notify, log);
   const reader = createViewReader(store, settings.calendar, clock);
   const server = createApplication({ store, clock, calendar: settings.calendar, instance: settings.instance,
-    identity: plugin.identity, plugin: plugin.info, notifier, reader, log,
+    identity: plugin.identity, plugin: plugin.info, accounts: accountRules(settings, plugin), notifier, reader, log,
     logError: (requestId, error) => log('error', { requestId, error: errorTrace(error) }),
   });
   server.listen(settings.port, settings.host);
@@ -81,29 +82,32 @@ function submitItem(api: string, baseVersion: number, headers: Record<string, st
 }
 
 test('O-09 示例服务端插件按网关工号认人，查询和写权限按契约处理', async (t) => {
-  const dir = await tempDirectory(t);
-  const example = join(dir, 'gateway-header.cjs');
-  await writeFile(example, readAsset('gatewayPlugin'));
-  const file = await pluginConfig(dir, { file: 'gateway-header.cjs', options: { header: 'X-Emp-No', loginUrl: 'https://login.example/' } });
-  const { api, store } = await startPlugin(t, file);
+  // 2026-12-14（D-166）：配 admins，用完整的第二版 D1，开发经理乙的工号 V001 在启动以前写进库
+  const { api, store } = await startAccounts(t, { admins: ['V001'], empNos: { 开发经理乙: 'V001' },
+    plugin: { gateway: { header: 'X-Emp-No', loginUrl: 'https://login.example/' } } });
   const session = await fetch(`${api}/session`, { headers: { 'x-emp-no': 'V001' } });
   assert.equal(session.status, 200);
-  const { user, loginMode } = await session.json();
-  assert.equal(user.name, '版本经理甲');
-  assert.ok(user.roles.includes('开发经理'));
+  const { account, person, level, admin, loginMode } = await session.json();
+  assert.deepEqual(account, { empNo: 'V001' });
+  assert.equal(person.name, '开发经理乙');
+  assert.equal(level, 5);
+  assert.equal(admin, true);
   assert.deepEqual(loginMode, { kind: 'redirect', url: 'https://login.example/' });
-  assert.equal((await submitItem(api, 34)).status, 401);
-  assert.equal((await submitItem(api, 34, { 'X-Capboard-User': encodeURIComponent('版本经理甲') })).status, 401);
+  assert.equal((await submitItem(api, 73)).status, 401);
+  assert.equal((await submitItem(api, 73, { 'X-Capboard-User': encodeURIComponent('开发经理乙') })).status, 401);
   assert.equal((await fetch(`${api}/auth/callback`)).status, 404);
   assert.equal((await fetch(`${api}/session`, { method: 'POST' })).status, 403);
-  assert.equal(await store.currentVersion(), 34);
+  assert.equal(await store.currentVersion(), 73);
   const health = await (await fetch(`${api}/health`)).json();
-  assert.deepEqual(health.plugin, { file: example, apiVersion: 1, identity: true, notify: true });
+  assert.match(health.plugin.file, /gateway-header\.cjs$/);
+  assert.deepEqual({ ...health.plugin, file: 'gateway-header.cjs' }, { file: 'gateway-header.cjs', apiVersion: 2, identity: true, notify: true });
+  assert.equal(health.admins, 1);
+  assert.doesNotMatch(JSON.stringify(health), /V001/);
 });
 
 test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 }, async (t) => {
   const dir = await tempDirectory(t);
-  await writeFile(join(dir, 'wrong-version.cjs'), 'module.exports = { apiVersion: 2 };');
+  await writeFile(join(dir, 'wrong-version.cjs'), 'module.exports = { apiVersion: 1 };');
   await writeFile(join(dir, 'gateway-header.cjs'), readAsset('gatewayPlugin'));
   const example = { file: 'gateway-header.cjs', options: { loginUrl: 'https://login.example/' } };
   const entry = process.argv[2] === 'test'
@@ -111,12 +115,12 @@ test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 
   const run = promisify(execFile);
   const scenarios = [
     { plugin: { file: 'missing.cjs' }, instance: '正式', message: /服务端插件 .*missing\.cjs 不能用：找不到文件/ },
-    { plugin: { file: 'wrong-version.cjs' }, instance: '正式', message: /服务端插件 .*wrong-version\.cjs 不能用：apiVersion 是 2，这一版要求 1/ },
+    { plugin: { file: 'wrong-version.cjs' }, instance: '正式', message: /服务端插件 .*wrong-version\.cjs 不能用：apiVersion 是 1，这一版要求 2/ },
     { plugin: example, instance: '正式', message: /服务端插件 .*gateway-header\.cjs 不能用：options\.header 没填/ },
     { plugin: example, instance: '体验', message: /体验实例不能配置 plugin/ },
   ];
   for (const { plugin, instance, message } of scenarios) {
-    const file = await pluginConfig(dir, plugin, instance);
+    const file = await pluginConfig(dir, plugin, instance, ['V900']);
     await Promise.all(['serve', 'selfcheck'].map(async (command) => {
       await assert.rejects(run(process.execPath, [...entry, command, '--config', file], { timeout: 10_000 }),
         (error: { code: number; stdout: string; stderr: string }) => {
@@ -129,12 +133,12 @@ test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 
   }
   const invalidExports = [
     ['throw new Error("装载异常")', /加载报错：装载异常/],
-    ['module.exports = { apiVersion: 1, identity: false }', /identity 不是函数/],
-    ['module.exports = { apiVersion: 1, notify: null }', /notify 不是函数/],
-    ['module.exports = { apiVersion: 1, identity: () => ({ loginMode() {} }) }', /身份缺 resolve/],
-    ['module.exports = { apiVersion: 1, identity: () => ({ resolve() {} }) }', /身份缺 loginMode/],
-    ['module.exports = { apiVersion: 1, notify: () => ({}) }', /通知缺 send/],
-    ['module.exports = { apiVersion: 1, notify() { throw new Error("通知配置不完整"); } }', /通知配置不完整/],
+    ['module.exports = { apiVersion: 2, identity: false }', /identity 不是函数/],
+    ['module.exports = { apiVersion: 2, notify: null }', /notify 不是函数/],
+    ['module.exports = { apiVersion: 2, identity: () => ({ loginMode() {} }) }', /身份缺 resolve/],
+    ['module.exports = { apiVersion: 2, identity: () => ({ resolve() {} }) }', /身份缺 loginMode/],
+    ['module.exports = { apiVersion: 2, notify: () => ({}) }', /通知缺 send/],
+    ['module.exports = { apiVersion: 2, notify() { throw new Error("通知配置不完整"); } }', /通知配置不完整/],
   ] as const;
   for (const [index, [source, message]] of invalidExports.entries()) {
     const file = join(dir, `invalid-${index}.cjs`);
@@ -146,7 +150,7 @@ test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 
 test('O-11 外部通知和站内通知一起发，外部失败后写入照常', async (t) => {
   const dir = await tempDirectory(t);
   await writeFile(join(dir, 'notify.cjs'), `module.exports = {
-    apiVersion: 1,
+    apiVersion: 2,
     notify(options, ctx) {
       if (!Array.isArray(options)) throw new Error('应收到原样的 JSON 数组');
       return { send(notice) {
@@ -170,7 +174,7 @@ test('O-11 外部通知和站内通知一起发，外部失败后写入照常', 
   const sent = records.filter(({ event }) => event === 'test-send');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].details.kind, 'item-new');
-  const { user } = await (await fetch(`${api}/session`, { headers: { 'X-Capboard-User': 'V001' } })).json();
+  const { person: user } = await (await fetch(`${api}/session`, { headers: { 'X-Capboard-User': 'V001' } })).json();
   assert.deepEqual((sent[0].details.to as Array<{ id: string }>).map(({ id }) => id), [user.id]);
   assert.equal((sent[0].details.to as Array<{ empNo: string }>)[0].empNo, 'V001');
   assert.match(String(sent[0].details.link), /^\/#items\/SW-0007$/);
@@ -193,7 +197,7 @@ test('O-11 外部通知和站内通知一起发，外部失败后写入照常', 
 test('O-11 外部发送一直未完成，连续两次写入仍在一秒内返回并保存站内通知', async (t) => {
   const dir = await tempDirectory(t);
   await writeFile(join(dir, 'pending.cjs'), `module.exports = {
-    apiVersion: 1,
+    apiVersion: 2,
     notify(_options, ctx) {
       return { send(notice) {
         ctx.log('test-pending', { title: notice.title });
@@ -227,14 +231,14 @@ test('O-05 自动化测试失败后，发布验证停在第一步', async (t) =>
 test('16.17 插件身份错误的日志保留原文和调用栈', async (t) => {
   const dir = await tempDirectory(t);
   await writeFile(join(dir, 'identity.cjs'), `module.exports = {
-    apiVersion: 1,
+    apiVersion: 2,
     identity: () => ({
       loginMode: () => ({ kind: 'pick-person' }),
       resolve() { throw new Error('身份解析失败'); },
       callback() { throw new Error('回调没有带 ticket'); },
     }),
   };`);
-  const { api, records } = await startPlugin(t, await pluginConfig(dir, { file: 'identity.cjs' }));
+  const { api, records } = await startPlugin(t, await pluginConfig(dir, { file: 'identity.cjs' }, '正式', ['V900']));
   const response = await fetch(`${api}/auth/callback`);
   assert.equal(response.status, 500);
   const requestId = response.headers.get('x-request-id');

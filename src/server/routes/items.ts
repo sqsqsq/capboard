@@ -142,7 +142,7 @@ export async function itemMutation(ctx: RequestContext): Promise<Body | undefine
   const patch = request.method === 'PATCH' && id && !action;
   const post = request.method === 'POST' && id && ['remaining', 'status', 'acceptance'].includes(action);
   if (!create && !patch && !post) return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(request);
   const baseVersion = writeBase(body);
   const target = { type: 'item', id: id ?? '' };

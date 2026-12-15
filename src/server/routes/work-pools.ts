@@ -65,7 +65,7 @@ export async function workPoolsRoute(ctx: RequestContext): Promise<Body | undefi
     return pool ? { pool: describePool(ctx.view, pool) } : missing('人力池不存在');
   }
   if (ctx.request.method !== (id ? 'PATCH' : 'POST')) return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const saved = await ctx.writer({
     actor, client: ctx.client, baseVersion: writeBase(body), preview: ctx.preview,

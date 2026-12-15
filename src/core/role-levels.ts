@@ -18,9 +18,43 @@ export function roleLevel(roles: readonly Role[], levels: RoleLevels = defaultRo
   }, 0);
 }
 
-export function identify(person: Person, roleLevels: RoleLevels): Identity {
+/** 统一账号模式的规则（D-166）；选人模式没有，传 undefined。 */
+export interface AccountRules {
+  admins: readonly string[];
+  approveFromLevel: Level;
+}
+
+/** 统一账号模式下“管理员”固定 5，其余角色最高 4（2.3 节）；选人模式原样。 */
+export function effectiveRoleLevels(levels: RoleLevels, rules?: AccountRules): RoleLevels {
+  if (!rules) return levels;
+  const capped = Object.fromEntries(Object.entries(levels).map(([role, level]) => [role, Math.min(level, 4)])) as RoleLevels;
+  return { ...capped, 管理员: 5 };
+}
+
+/** 统一账号模式下存着的“管理员”不算，`admins` 里的人加上“管理员”。 */
+export function effectiveRoles(person: Person, rules?: AccountRules): ToolRole[] {
   const roles = [...new Set(person.roles.map(toolRole))];
-  return { ...person, roles, roleLevels, level: roleLevel(roles, roleLevels) };
+  if (!rules) return roles;
+  const kept = roles.filter((role) => role !== '管理员');
+  return person.empNo && rules.admins.includes(person.empNo) ? [...kept, '管理员'] : kept;
+}
+
+/** 有效等级：请求鉴权、写入复核、名单显示、通知找人都用它（D-166）。 */
+export function identify(person: Person, roleLevels: RoleLevels, rules?: AccountRules): Identity {
+  const roles = effectiveRoles(person, rules);
+  const levels = effectiveRoleLevels(roleLevels, rules);
+  return { ...person, roles, roleLevels: levels, level: roleLevel(roles, levels) };
+}
+
+export function effectiveLevel(person: Person, roleLevels: RoleLevels, rules?: AccountRules): Level {
+  return identify(person, roleLevels, rules).level;
+}
+
+/** 新加人员的 id：先按 D-28 取，被占用的依次加“-2”“-3”（6.2 节，D-166）。 */
+export function newPersonId(taken: (id: string) => boolean, empNo: string | undefined, name: string): string {
+  const base = empNo || `姓名:${name}`;
+  if (!taken(base)) return base;
+  for (let n = 2; ; n++) if (!taken(`${base}-${n}`)) return `${base}-${n}`;
 }
 
 export function updateRoleLevels(value: unknown, previous: RoleLevels = defaultRoleLevels): RoleLevels {

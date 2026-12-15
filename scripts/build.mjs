@@ -43,6 +43,8 @@ const assets = Object.fromEntries(await Promise.all([
   ['formulas', 'test/fixtures/formulas.xlsx'],
   ['schema', 'src/data/schema.sql'],
   ['gatewayPlugin', 'plugins/gateway-header.cjs'],
+  // 模拟公司账号的插件只内嵌给测试用，不写到发布目录（D-166）
+  ['mockPlugin', 'test/plugins/mock-account.cjs'],
   ['webCss', 'src/web/style.css'],
 ].map(async ([name, file]) => [name, await readFile(join(root, file), 'base64')])));
 assets.webJs = Buffer.from(browser.outputFiles[0].contents).toString('base64');

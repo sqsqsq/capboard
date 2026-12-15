@@ -1,3 +1,4 @@
+import type { AccountRules } from '../core/role-levels.ts';
 import type { Clock } from './clock.ts';
 import { recipients } from './notifications.ts';
 import type { Notifier } from './providers.ts';
@@ -7,14 +8,14 @@ import { ownerOf } from './routes/assignments.ts';
 type Log = (event: string, details: Record<string, unknown>) => void;
 
 export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier, log: Log,
-  loadDate: () => string, saveDate: (date: string) => void) {
+  loadDate: () => string, saveDate: (date: string) => void, rules?: AccountRules) {
   let active: Promise<void> | undefined;
   async function run(today: string, startup: boolean) {
     const view = await reader.read();
     if (view.today !== today || view.state.people.size === 0) return;
     log('daily-freeze', { date: today, startup });
     log('daily-recalculate', { date: today, startup, version: view.state.version });
-    const to = recipients(view);
+    const to = recipients(view, rules);
     let sent = 0;
     if (view.pooled && view.calendar.workdays.idx(today) >= 0) {
       for (const { value: item } of view.state.items.values()) {

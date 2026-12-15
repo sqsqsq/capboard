@@ -7,6 +7,7 @@ const sourcePaths = {
   formulas: 'test/fixtures/formulas.xlsx',
   schema: 'src/data/schema.sql',
   gatewayPlugin: 'plugins/gateway-header.cjs',
+  mockPlugin: 'test/plugins/mock-account.cjs',
   webCss: 'src/web/style.css',
   webJs: 'dist/capboard-web.js',
   tests: 'dist/capboard-tests.cjs',

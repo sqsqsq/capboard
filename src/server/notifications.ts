@@ -1,8 +1,8 @@
 import type { Impact } from '../core/impact.ts';
 import type { PoolImpact } from '../core/pool-impact.ts';
-import { roleLevel } from '../core/role-levels.ts';
+import { effectiveLevel, roleLevel, type AccountRules } from '../core/role-levels.ts';
 import { freeSoon } from '../core/capacity.ts';
-import type { Item, Person, Role } from '../core/model.ts';
+import type { Identity, Item, Person, Role } from '../core/model.ts';
 import { requestFields } from '../core/request-fields.ts';
 import type { Entry, NewImport } from '../data/store.ts';
 import { isProposer } from './permissions.ts';
@@ -13,18 +13,18 @@ import { ownerOf } from './routes/assignments.ts';
 
 const itemLink = (id: string) => `/#items/${encodeURIComponent(id)}`;
 
-export function recipients(view: View) {
+export function recipients(view: View, rules?: AccountRules) {
   const people = [...view.state.people.values()].map(({ value }) => value)
     .filter((person) => !person.leaveDate || person.leaveDate >= view.today);
   const withRole = (role: Role) => people.filter((person) => person.roles.includes(role));
-  return { people, withRole, versions: view.pooled ? people.filter((person) => roleLevel(person.roles, view.state.roleLevels) >= 4) : withRole('版本经理'), testers: withRole('测试经理'),
+  return { people, withRole, versions: view.pooled ? people.filter((person) => effectiveLevel(person, view.state.roleLevels, rules) >= 4) : withRole('版本经理'), testers: withRole('测试经理'),
     lead: (group?: string) => group ? withRole('开发组长').filter((person) => person.group === group) : [],
     proposer: (item: Item) => people.filter((person) => isProposer(person, item)) };
 }
 
 export async function notifyWrite(notifier: Notifier, before: View, after: View, entries: Entry[], impact: Impact | PoolImpact,
-  actor: Person, batch?: NewImport, freeSoonWorkdays?: number) {
-  const to = recipients(after);
+  actor: Person, batch?: NewImport, freeSoonWorkdays?: number, rules?: AccountRules) {
+  const to = recipients(after, rules);
   type Note = { kind: NoticeKind; title: string; link: string };
   const notes = new Map<string, { person: Person; notes: Note[] }>();
   function add(people: Person[], kind: NoticeKind, title: string, link: string) {
@@ -42,7 +42,7 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     const old = before.state.items.get(entry.target.id)?.value;
     const item = after.state.items.get(entry.target.id)?.value;
     const link = item ? itemLink(item.id) : '/#items';
-    if (entry.kind === 'entry.revoke' && roleLevel(actor.roles, after.state.roleLevels) >= 4) {
+    if (entry.kind === 'entry.revoke' && roleLevel(actor.roles, (actor as Partial<Identity>).roleLevels ?? after.state.roleLevels) >= 4) {
       const saved = before.state.savedTrials.get(entry.target.id);
       if (saved && saved.by !== actor.id) add(to.people.filter((person) => person.id === saved.by), 'trial-revoked',
         `${actor.name}撤销了你保存的试算${context}`, '/#items/trial');

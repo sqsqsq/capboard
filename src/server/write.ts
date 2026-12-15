@@ -5,8 +5,8 @@ import type { Entry, EntryKind, NewEntry, NewImport, StoreProvider, Target } fro
 import { ApiError, badRequest, invalid } from './errors.ts';
 import { buildView, type View, type ViewReader } from './views.ts';
 import type { CalendarConfig } from '../core/calendar.ts';
-import type { Assignment, Identity, Person } from '../core/model.ts';
-import { identify } from '../core/role-levels.ts';
+import type { Assignment, Identity, Level, Person } from '../core/model.ts';
+import { identify, type AccountRules } from '../core/role-levels.ts';
 import type { Clock } from './clock.ts';
 
 export type Body = Record<string, unknown>;
@@ -62,11 +62,14 @@ export function createWriter(
   store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
   log?: (event: string, details: Record<string, unknown>) => void,
   onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch?: NewImport) => Promise<void>,
+  rules?: AccountRules,
 ) {
   let tail: Promise<unknown> = Promise.resolve();
   type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
   return function write<T>(options: {
     actor: Person & Partial<Identity>;
+    /** 写入人还不在名单里时记的等级（如 admins 自动加入的一行记 5）。 */
+    level?: Level;
     client: NewEntry['client'];
     baseVersion: number;
     targets?: Target[];
@@ -77,7 +80,7 @@ export function createWriter(
       const view = await reader.read();
       const { baseVersion } = options;
       const currentPerson = view.state.people.get(options.actor.id)?.value;
-      const currentActor = currentPerson && identify(currentPerson, view.state.roleLevels);
+      const currentActor = currentPerson && identify(currentPerson, view.state.roleLevels, rules);
       if (options.actor.roleLevels && (!currentActor
         || JSON.stringify(currentActor.roles) !== JSON.stringify(options.actor.roles)
         || JSON.stringify(currentActor.roleLevels) !== JSON.stringify(options.actor.roleLevels))) {
@@ -95,7 +98,7 @@ export function createWriter(
       const at = clock.now();
       const common = {
         at, by: options.actor.id, byName: currentActor?.name ?? options.actor.name, roles: options.actor.roles,
-        level: currentActor?.level ?? 0,
+        level: options.level ?? currentActor?.level ?? 0,
         client: options.client, baseVersion,
       };
       const entries = drafts.map((draft) => ({ ...common, ...draft }));

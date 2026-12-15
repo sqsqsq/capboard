@@ -1,6 +1,6 @@
 import type { Identity, Item, Level, Person, RoleLevels } from '../core/model.ts';
 import type { Entry } from '../data/store.ts';
-import { defaultRoleLevels, missingRequiredLevels, roleLevel, toolRole, toolRoles } from '../core/role-levels.ts';
+import { defaultRoleLevels, missingRequiredLevels, roleLevel, toolRole, toolRoles, type AccountRules } from '../core/role-levels.ts';
 import { ApiError, invalid } from './errors.ts';
 
 const minimum = {
@@ -45,7 +45,9 @@ export function inTestNames(actor: Person, item: Item): boolean {
   return !!item.testNames?.some((name) => name === actor.name || name === actor.id);
 }
 
-export function ensureRequiredLevels(people: Iterable<Person>, levels: RoleLevels): void {
+/** 统一账号模式下 5 级、4 级由配置 admins 满足，不查（D-166）。 */
+export function ensureRequiredLevels(people: Iterable<Person>, levels: RoleLevels, rules?: AccountRules): void {
+  if (rules) return;
   const missing = missingRequiredLevels(people, levels);
   if (missing.length) invalid(`改了以后库里没有 ${missing[0]} 级的人`, { missing });
 }

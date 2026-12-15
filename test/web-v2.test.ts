@@ -74,7 +74,7 @@ async function d1(t: TestContext) {
   t.after(async () => { server.close(); server.closeAllConnections(); await once(server, 'close'); store.close(); });
   return async (path: string, name?: string, data?: object) => (await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
     method: data ? 'POST' : 'GET', body: data && JSON.stringify(data),
-    headers: { ...name ? { 'X-Capboard-User': encodeURIComponent('姓名:' + name) } : {}, ...data ? { 'Content-Type': 'application/json' } : {} } })).json();
+    headers: { ...name ? { 'X-Capboard-User': encodeURIComponent(name) } : {}, ...data ? { 'Content-Type': 'application/json' } : {} } })).json();
 }
 
 test('F-08 / K-02 首页班次卡：三栏还剩，接入组超载写在开发栏下面，接纳以后开发 4.4', async (t) => {
@@ -784,7 +784,7 @@ async function live(t: TestContext, calendar: CalendarConfig = config) {
   assert.ok(address && typeof address !== 'string');
   t.after(async () => { server.close(); server.closeAllConnections(); await once(server, 'close'); store.close(); });
   const call = (path: string, method = 'GET', data?: object, user = '开发经理乙') => fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, { method, body: data && JSON.stringify(data),
-    headers: { 'X-Capboard-User': encodeURIComponent('姓名:' + user), ...data ? { 'Content-Type': 'application/json' } : {} } });
+    headers: { 'X-Capboard-User': encodeURIComponent(user), ...data ? { 'Content-Type': 'application/json' } : {} } });
   const get = async (path: string) => (await call(path)).json();
   await get('/capacity');
   return { call, get, onDate: (date: string) => { today = date; } };

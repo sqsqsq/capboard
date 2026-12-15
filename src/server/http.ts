@@ -4,12 +4,12 @@ import { readAsset } from '../assets.ts';
 import { validDate, type CalendarConfig } from '../core/calendar.ts';
 import { calculateCapacity, freeSoon, usedSources } from '../core/capacity.ts';
 import { compareCapacity, type Impact } from '../core/impact.ts';
-import type { Identity, Item, Sourced } from '../core/model.ts';
-import { identify } from '../core/role-levels.ts';
+import type { Identity, Item, Person, Sourced } from '../core/model.ts';
+import { identify, newPersonId, type AccountRules } from '../core/role-levels.ts';
 import { toHundredths } from '../core/quantities.ts';
 import { createTrialEngine, trialErrors, trialReply, trialVariants, type TrialInput } from '../core/trial.ts';
 import type { StoreProvider } from '../data/store.ts';
-import { findPerson, identityCookieName, requireIdentity, selfDeclared, type IdentityProvider } from './auth.ts';
+import { accountKey, findByEmpNoOrName, identityCookieName, requireIdentity, selfDeclared, type Account, type IdentityProvider } from './auth.ts';
 import { buildInfo, cliDownload } from './build-info.ts';
 import type { Clock } from './clock.ts';
 import { ApiError, badRequest, invalid, missing } from './errors.ts';
@@ -42,6 +42,8 @@ interface AppOptions {
   overload?: { windowDays: number; minDays: number };
   instance: '正式' | '体验';
   identity?: IdentityProvider;
+  /** 统一账号模式的规则；插件提供身份时必须有（D-166）。 */
+  accounts?: AccountRules;
   plugin?: PluginInfo;
   notifier?: Notifier;
   reader?: ViewReader;
@@ -57,6 +59,9 @@ export interface RequestContext {
   path: string[];
   view: View;
   who?: Identity;
+  /** 统一账号模式下认出的公司账号（不在名单里的也有）。 */
+  account?: Account;
+  accounts?: AccountRules;
   store: StoreProvider;
   writer: Writer;
   preview: boolean;
@@ -194,10 +199,10 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     const nodeVersion = process.versions.node;
     const runtime = checkNodeVersion(nodeVersion, buildInfo.nodeMajor);
     return { ...(await store.health()), timezone: 'Asia/Shanghai', nodeVersion, nodeWarning: runtime.ok ? runtime.warning : undefined,
-      plugin: options.plugin };
+      plugin: options.plugin, ...(options.accounts ? { admins: options.accounts.admins.length } : {}) };
   }
   if (method === 'GET' && resource === 'people' && !id) {
-    return { people: [...view.state.people.values()].map(({ value }) => ({ ...identify(value, view.state.roleLevels),
+    return { people: [...view.state.people.values()].map(({ value }) => ({ ...identify(value, view.state.roleLevels, options.accounts),
       poolName: value.poolId ? view.state.pools.get(value.poolId)?.value.name : undefined })) };
   }
   if (method === 'POST' && resource === 'session' && !id) {
@@ -205,14 +210,22 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
       throw new ApiError(403, 'FORBIDDEN', '请通过统一账号登录');
     }
     const body = await readJson(request);
-    const token = textValue(body.user ?? body.id ?? body.name, '身份');
-    const identity = findPerson([...view.state.people.values()].map(({ value }) => value), token);
+    const people = [...view.state.people.values()].map(({ value }) => value);
+    // 网页选中的人按人员 id 认；user（旧写法）按当前工号或姓名认，不按 id（D-166）
+    const id = textValue(body.id, '人员 id');
+    const identity = id ? people.find((person) => person.id === id) : findByEmpNoOrName(people, textValue(body.user ?? body.name, '身份'));
     if (!identity) return missing('人员表中没有这个人');
     response.setHeader('Set-Cookie', `${identityCookieName(request)}=${encodeURIComponent(identity.id)}; Path=/; HttpOnly; SameSite=Lax`);
     return { user: identify(identity, view.state.roleLevels) };
   }
   if (method === 'GET' && resource === 'session' && !id) {
-    return { user: ctx.who ?? null, level: ctx.who?.level ?? 0, loginMode: (options.identity ?? selfDeclared).loginMode() };
+    const rules = options.accounts;
+    return {
+      account: ctx.account ?? null, person: ctx.who ?? null, level: ctx.who?.level ?? 0,
+      admin: !!rules && !!ctx.account && rules.admins.includes(ctx.account.empNo),
+      request: null, approveFromLevel: rules?.approveFromLevel ?? null,
+      loginMode: (options.identity ?? selfDeclared).loginMode(),
+    };
   }
   if (method === 'GET' && resource === 'changes' && !id) {
     const entries = await store.listEntries({
@@ -407,7 +420,7 @@ export function createApplication(options: AppOptions) {
     for (const stream of streams) stream.write(frame);
   };
   const writer = createWriter(store, calendar, clock, reader, options.log, async (before, after, entries, impact, actor, batch) => {
-    try { await notifyWrite(notifier, before, after, entries, impact, actor, batch, options.freeSoonWorkdays); }
+    try { await notifyWrite(notifier, before, after, entries, impact, actor, batch, options.freeSoonWorkdays, options.accounts); }
     catch (error) { options.log?.('notification-error', { message: String(error), version: after.state.version }); }
     const first = entries[0];
     const item = first && after.state.items.get(first.target.id)?.value;
@@ -418,8 +431,31 @@ export function createApplication(options: AppOptions) {
     const text = batch ? `${actor.name}导入了 Excel` : first && item && verbs[first.kind]
       ? `${actor.name}${verbs[first.kind]} ${item.name}` : `${actor.name}更新了数据`;
     broadcast({ dataVersion: after.state.version, text, by: actor.id });
-  });
-  const identity = options.identity ?? selfDeclared;
+  }, options.accounts);
+  const rules = options.accounts;
+  if (options.identity && !rules) throw new Error('接了统一账号必须配 admins（管理员的工号）');
+
+  /** `admins` 里的人名单里还没有的，先自动加一行（2.2 节，D-166）；同时到的两个请求只加一行。 */
+  async function addAdmin(account: Account, request: IncomingMessage): Promise<void> {
+    const current = await reader.read();
+    const people = [...current.state.people.values()].map(({ value }) => value);
+    if (people.some((person) => person.empNo === account.empNo)) return;
+    const base = account.name ?? account.empNo;
+    const name = people.some((person) => person.name === base) ? `${base}（${account.empNo}）` : base;
+    const id = newPersonId((key) => current.state.people.has(key), account.empNo, name);
+    const actor: Person = { id, name, pool: '不占池', roles: ['管理员'] };
+    await writer({
+      actor, level: 5, baseVersion: current.state.version, preview: false,
+      client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
+      prepare(view) {
+        if ([...view.state.people.values()].some(({ value }) => value.empNo === account.empNo)) return { drafts: [], result: undefined };
+        if (view.state.people.has(id)) throw new ApiError(409, 'VERSION_CONFLICT', '名单刚被改过，请刷新后再试');
+        const payload = { id: [null, id], name: [null, name], empNo: [null, account.empNo], pct: [null, 100], roles: [null, []] };
+        return { drafts: [{ kind: 'person.upsert', target: { type: 'person', id }, payload, reason: '按配置 admins 自动加入名单' }], result: undefined };
+      },
+    });
+  }
+
   const server = createServer((request, response) => {
     void handle(request, response);
   });
@@ -475,6 +511,25 @@ export function createApplication(options: AppOptions) {
       if (asOf && asOf > clock.today()) return invalid('查看日期不能晚于今天');
       if (asOf && asOf < clock.today() && request.method !== 'GET'
         && !(path.length === 1 && ['trials', 'estimate'].includes(path[0]))) return invalid('回看时只能查询');
+      if (request.method === 'GET' && path.length === 2 && path[0] === 'auth' && path[1] === 'callback') {
+        if (!options.identity?.callback) return missing('接口不存在');
+        try { await options.identity.callback(request, response); }
+        catch (error) { throw new Error('服务端插件身份回调失败', { cause: error }); }
+        return;
+      }
+      let account: Account | undefined;
+      if (options.identity) {
+        try {
+          const resolved: unknown = await options.identity.resolve(request);
+          if (resolved !== undefined) {
+            account = accountOf(resolved);
+            if (!account) options.log?.('identity-error', { requestId, message: '服务端插件返回的不是 { empNo: 非空字符串 }' });
+          }
+        } catch (error) {
+          options.log?.('identity-error', { requestId, message: error instanceof Error ? error.message : String(error), stack: errorTrace(error) });
+        }
+        if (account && rules?.admins.includes(account.empNo)) await addAdmin(account, request);
+      }
       const view = await reader.read(asOf);
       const imports = await store.listImports({ untilTime: `${view.today}T23:59:59+08:00` });
       meta = {
@@ -483,36 +538,22 @@ export function createApplication(options: AppOptions) {
       };
       const identityState = asOf && asOf !== clock.today() ? (await reader.read()).state : view.state;
       const people = [...identityState.people.values()].map(({ value }) => value);
-      if (request.method === 'GET' && path.length === 2 && path[0] === 'auth' && path[1] === 'callback') {
-        if (!identity.callback) return missing('接口不存在');
-        try { await identity.callback(request, response, structuredClone(people)); }
-        catch (error) { throw new Error('服务端插件身份回调失败', { cause: error }); }
-        return;
-      }
-      let who: Identity | undefined;
-      try {
-        const resolved = await identity.resolve(request, options.identity ? structuredClone(people) : people);
-        if (resolved !== undefined) {
-          const current = identityState.people.get(resolved.id)?.value;
-          if (current) who = identify(current, identityState.roleLevels);
-          if (!who) options.log?.('identity-error', { requestId, message: '服务端插件返回的人不在名单里', id: resolved?.id });
-        }
-      } catch (error) {
-        options.log?.('identity-error', { requestId, message: error instanceof Error ? error.message : String(error), stack: errorTrace(error) });
-      }
-      actor = who?.id;
+      // 统一账号模式只按当前工号认人（D-166）；选人模式按请求头的工号或姓名、Cookie 的人员 id
+      const person = options.identity ? account && people.find((one) => one.empNo === account!.empNo) : selfDeclared.resolve(request, people);
+      const who: Identity | undefined = person ? identify(person, identityState.roleLevels, rules) : undefined;
+      actor = who?.id ?? (account ? accountKey(account.empNo) : undefined);
       let payload: Body | Download;
       if (path[0] === 'notifications' && path.length === 1 && request.method === 'GET') {
-        const rows = await store.listNotifications(requireIdentity(who).id);
+        const rows = await store.listNotifications(requireIdentity({ who, account, accounts: rules }).id);
         payload = { notifications: rows, unread: rows.filter((row) => !row.readAt).length };
       } else if (path[0] === 'notifications' && path.length === 3 && path[2] === 'read' && request.method === 'POST') {
-        const person = requireIdentity(who);
+        const person = requireIdentity({ who, account, accounts: rules });
         const id = Number(path[1]);
         if (!Number.isSafeInteger(id) || id < 1) return badRequest('通知编号无效');
         await store.markRead(person.id, id);
         payload = { read: true };
       } else payload = await dispatch({
-        request, response, url, path, view, who, store, writer, preview: url.searchParams.get('preview') === 'true',
+        request, response, url, path, view, who, account, accounts: rules, store, writer, preview: url.searchParams.get('preview') === 'true',
         client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
       }, options);
       if (isDownload(payload)) {
@@ -548,6 +589,14 @@ export function createApplication(options: AppOptions) {
       }
     }
   }
+}
+
+/** 插件 `resolve` 的返回要是 `{ empNo: 非空字符串, name? }`；姓名空的当没给（11.2 节）。 */
+function accountOf(value: unknown): Account | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { empNo, name } = value as Record<string, unknown>;
+  if (typeof empNo !== 'string' || !empNo.trim()) return undefined;
+  return typeof name === 'string' && name.trim() ? { empNo, name: name.trim() } : { empNo };
 }
 
 function sendJson(response: ServerResponse, status: number, body: Body): void {

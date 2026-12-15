@@ -66,7 +66,7 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
   const dryRun = ctx.url.searchParams.get('dryRun') === 'true';
   let actor = initialActor;
   if (!dryRun && ctx.view.state.people.size) {
-    actor = requireIdentity(ctx.who);
+    actor = requireIdentity(ctx);
     requirePermission(actor, 'import', '正式导入');
   }
   const { form, file, bytes } = await readUpload(ctx);
@@ -74,7 +74,7 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
   try { sheets = await readXlsx(bytes); }
   catch { return invalid('无法读取 Excel 文件。请先用 Excel 或 WPS 打开并另存为 .xlsx'); }
   if (dryRun) {
-    const preview = previewImport(sheets, ctx.view, config, ctx.who?.level, true);
+    const preview = previewImport(sheets, ctx.view, config, ctx.who?.level, true, ctx.accounts);
     if (ctx.url.searchParams.get('as') === 'xlsx') {
       return { data: await exportIssues(preview.issues), type: sheetType, fileName: 'import-issues.xlsx' };
     }
@@ -92,11 +92,11 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
       if (view.state.people.size && actor.id === initialActor.id) {
         throw new ApiError(409, 'VERSION_CONFLICT', '库已完成首次导入，请先选身份再重新预览');
       }
-      const preview = previewImport(sheets, view, config, ctx.who?.level, true);
+      const preview = previewImport(sheets, view, config, ctx.who?.level, true, ctx.accounts);
       if (baseVersion !== view.state.version) {
         const entries = await ctx.store.listEntries();
         const oldView = buildView(replay(entries.filter((entry) => entry.seq <= baseVersion)), config, view.today);
-        const previous = previewImport(sheets, oldView, config, ctx.who?.level, true);
+        const previous = previewImport(sheets, oldView, config, ctx.who?.level, true, ctx.accounts);
         const affected = [...previous.drafts, ...preview.drafts];
         const conflict = entries.findLast((entry) => entry.seq > baseVersion && affected.some(({ target }) =>
           entry.target.type === target.type && entry.target.id === target.id

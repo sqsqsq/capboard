@@ -6,7 +6,7 @@ import type { Item, Leave, Parallel, Person, Sourced, TrainParam } from '../core
 import type { Snapshot } from '../data/replay.ts';
 import type { EntryKind } from '../data/store.ts';
 import { invalid } from '../server/errors.ts';
-import { defaultRoleLevels, missingRequiredLevels } from '../core/role-levels.ts';
+import { defaultRoleLevels, missingRequiredLevels, newPersonId, type AccountRules } from '../core/role-levels.ts';
 import type { Level } from '../core/model.ts';
 import { lastItemId, nextQueueOrder, validateItem } from '../server/routes/items.ts';
 import { roleList } from '../server/routes/pool.ts';
@@ -79,7 +79,7 @@ function normalizeRemaining(values: Body, old: Body, view: View, warn: (message:
 }
 
 export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, original: View,
-  config: Parameters<typeof calculateCalendar>[0], level: Level = 0, convert = false,
+  config: Parameters<typeof calculateCalendar>[0], level: Level = 0, convert = false, rules?: AccountRules,
 ): Preview {
   const view: View = { ...original, state: shadow(original.state), capacity: { ...original.capacity } };
   const parallelGroups = convert ? legacyParallelGroups(original.state) : new Map<string, never>();
@@ -155,7 +155,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             if (typeof next.joinDate === 'string' && typeof next.leaveDate === 'string' && next.joinDate > next.leaveDate) {
               invalid('离池日期不能早于入池日期');
             }
-            id ??= String(next.empNo || `姓名:${next.name}`);
+            id ??= newPersonId((taken) => view.state.people.has(taken), next.empNo ? String(next.empNo) : undefined, String(next.name));
             if ([...view.state.people.values()].some(({ value }) => value.id !== id && value.name === next.name)) invalid('人员姓名不能重名');
             break;
           }
@@ -334,7 +334,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
     if (sheet === '人员') view.capacity.people = [...view.state.people.values()].map(({ value }) => value);
     if (sheet === '班次参数') view.calendar = calculateCalendar(config, view.state.trainParams);
   }
-  const missingLevels = missingRequiredLevels(view.capacity.people, view.state.roleLevels);
+  const missingLevels = rules ? [] : missingRequiredLevels(view.capacity.people, view.state.roleLevels);
   for (const level of missingLevels) issues.push({
     sheet: '人员', field: '工具角色', level: '错误', message: level === 5
       ? '导入以后没有 5 级的人（管理员），没人能改工具角色和等级对应表。改好前不能确认导入'

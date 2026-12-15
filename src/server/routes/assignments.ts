@@ -378,7 +378,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
   if (!((isQueue && (id === 'order' || id === 'yield') && method === 'POST')
     || (bufferUse && method === 'POST') || (savedTrials && (method === 'POST' || method === 'DELETE')))) return undefined;
 
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const insert = id === 'yield' ? textValue(body.insertItemId, '插队需求') : undefined;
   const yielding = id === 'yield' ? textValue(body.yieldItemId, '让路需求') : undefined;
@@ -469,7 +469,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
     || method === 'PATCH' && id && !operation;
   if (!mutation) return undefined;
   if (force && (operation !== 'assignments' || force !== 'force' || ctx.path.length !== 4)) return missing('接口不存在');
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const saved = await ctx.writer<{ item: Item; trial?: ReturnType<typeof evaluate>['result'] }>({
     actor, baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview, targets: id ? [itemTarget(id)] : undefined,
@@ -577,7 +577,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
 function itemChange(item: Item, drafts: Draft[]) { return { result: { item, trial: undefined }, drafts }; }
 
 async function execute(ctx: RequestContext, id: string, operation: string) {
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const target = { type: 'assignment', id };
   const saved = await ctx.writer({

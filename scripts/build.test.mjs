@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -53,6 +53,22 @@ test('1.2 两个单文件可独立启动，下载 CLI 与同次构建完全一�
       server.kill();
       await once(server, 'exit');
     }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('F-17 / H-27 发布目录里没有模拟账号插件，内嵌的测试能跑统一账号的用例', { timeout: 120_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'capboard-build-'));
+  try {
+    await run(process.execPath, [build, directory]);
+    const files = await readdir(directory, { recursive: true });
+    assert.ok(!files.some((file) => file.includes('mock-account')), files.join(', '));
+    assert.ok(!files.some((file) => file === 'test' || file.startsWith('test/') || file.startsWith('test\\')), files.join(', '));
+    const { stdout } = await run(process.execPath, ['--test-name-pattern=H-(1[89]|2[0-7])', 'capboard-server.cjs', 'test'],
+      { cwd: directory, timeout: 100_000, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    for (const id of ['H-18', 'H-20', 'H-26', 'H-27']) assert.match(stdout, new RegExp(`✔ [^\\n]*${id}`), stdout);
+    assert.doesNotMatch(stdout, /✖/);
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

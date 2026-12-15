@@ -6,7 +6,7 @@ import { fieldChanges, reasonText, writeBase, type Body } from '../write.ts';
 
 export async function correctionRoute(ctx: RequestContext): Promise<Body | undefined> {
   if (ctx.request.method !== 'POST' || ctx.path[0] !== 'corrections' || ctx.path.length !== 1) return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   requirePermission(actor, 'correction', '更正已发生的数据');
   const body = await readJson(ctx.request);
   const targetBody = object(body.target, '要更正的对象');

@@ -121,7 +121,7 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
   const buffer = page === 'buffer' && id === 'use' && method === 'POST';
   if (!accept && !reorder && !yieldItem && !save && !revoke && !buffer) return undefined;
 
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const baseVersion = writeBase(body);
   const insertId = yieldItem ? textValue(body.insertItemId ?? body.insertId, '插队事务') : undefined;

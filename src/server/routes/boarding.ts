@@ -103,7 +103,7 @@ export async function boardingRoute(ctx: RequestContext): Promise<Body | undefin
   if (!train) return missing(`发车班次 ${id} 不存在`);
   if (action === 'report' && ctx.request.method === 'GET') return report(ctx, train);
   if (ctx.request.method !== (action === 'report' ? 'PUT' : 'POST')) return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   requirePermission(actor, 'boarding', action === 'report' ? '补填发车报告' : '封版检查');
   const body = await readJson(ctx.request);
   const itemId = action === 'boarding' ? textValue(body.itemId, '事务编号') : undefined;

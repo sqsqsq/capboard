@@ -2166,7 +2166,7 @@ function Identity({ env, people: available, onSelected }: { env: Env; people?: D
   const groups = identityGroups(people, search);
   const pick = async (person: Data) => {
     setError('');
-    try { const value = await send('/session', { user: person.id }); onSelected(value.user); }
+    try { const value = await send('/session', { id: person.id }); onSelected(value.user); }
     catch (error) { setError(errorString(error)); }
   };
   return <><h2>选身份</h2><p class="muted">不设密码。身份用于留痕，请选你自己。</p>
@@ -3703,8 +3703,8 @@ function App() {
   const current = useResource('/version', { asOf: '', stamp }, true);
   const identity = useResource('/session', { asOf: '', stamp }, true);
   const people = useResource('/people', { asOf: '', stamp }, true);
-  const actor = picked ?? identity.value?.user;
-  useEffect(() => { if (picked && identity.value?.user?.id === picked.id) setPicked(undefined); }, [picked, identity.value]);
+  const actor = picked ?? identity.value?.person;
+  useEffect(() => { if (picked && identity.value?.person?.id === picked.id) setPicked(undefined); }, [picked, identity.value]);
   const notifications = useResource(actor ? `/notifications?viewer=${encodeURIComponent(actor.id)}` : undefined, { asOf: '', stamp });
   const knownVersion = useRef<number>();
   const knownDate = useRef<string>();

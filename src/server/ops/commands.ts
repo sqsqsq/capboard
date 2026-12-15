@@ -14,7 +14,7 @@ import { createClock } from '../clock.ts';
 import { readConfig, type Config } from '../config.ts';
 import { dailyTasks } from '../daily-tasks.ts';
 import { createApplication } from '../http.ts';
-import { createNotifier, loadPlugin, openStore } from '../providers.ts';
+import { accountRules, createNotifier, loadPlugin, openStore } from '../providers.ts';
 import { createViewReader } from '../views.ts';
 import { demoData } from './demo.ts';
 import { SQLiteStore } from '../../data/sqlite-store.ts';
@@ -71,9 +71,11 @@ const dailyDateFile = (config: Config) => join(config.dataDir, 'daily-tasks.date
 async function checkedStore(config: Config, nodeWarning?: string) {
   const clock = createClock(config.fixedToday);
   const plugin = config.plugin && loadPlugin(config.plugin, createLogger(config.dataDir, clock, config.retentionDays));
+  const rules = accountRules(config, plugin || undefined);
   if (plugin) {
     const { file, apiVersion, identity, notify } = plugin.info;
     console.log(`服务端插件：${file}，契约版本 ${apiVersion}，身份：${identity ? '有' : '无'}，通知：${notify ? '有' : '无'}`);
+    if (rules) console.log(`管理员（admins）：${rules.admins.length} 个`);
   } else console.log('服务端插件：未配置');
   beforeOpen(config);
   const store = await openStore(config.db, clock, true, config.roleLevels);
@@ -138,8 +140,10 @@ export async function serve(config: Config, nodeWarning?: string) {
   try {
     const log = createLogger(config.dataDir, clock, config.retentionDays);
     let plugin: ReturnType<typeof loadPlugin>;
+    let rules: ReturnType<typeof accountRules>;
     try {
       plugin = loadPlugin(config.plugin, log);
+      rules = accountRules(config, plugin);
       store = await openStore(config.db, clock, false, config.roleLevels);
     } catch (error) {
       log('startup-error', { message: error instanceof Error ? error.message : String(error) });
@@ -158,10 +162,10 @@ export async function serve(config: Config, nodeWarning?: string) {
     }, (date) => {
       writeFileSync(`${taskDate}.tmp`, date);
       renameSync(`${taskDate}.tmp`, taskDate);
-    });
+    }, rules);
     await runDaily(true);
     const server = createApplication({
-      store, clock, identity: plugin?.identity, plugin: plugin?.info, calendar: config.calendar,
+      store, clock, identity: plugin?.identity, plugin: plugin?.info, accounts: rules, calendar: config.calendar,
       instance: config.instance, freeSoonWorkdays: config.freeSoonWorkdays, overload: config.overload,
       notifier, reader,
       logError: (requestId, error) => log('error', { requestId, error: errorTrace(error) }),
@@ -192,7 +196,7 @@ export async function serve(config: Config, nodeWarning?: string) {
       address: addressOf(server), instance: config.instance, nodeVersion: process.versions.node,
       timezone: 'Asia/Shanghai', schemaVersion: SCHEMA_VERSION, version: buildInfo.version,
       message: 'node:sqlite 为实验特性，启动警告是预期的',
-      nodeWarning, plugin: plugin?.info,
+      nodeWarning, plugin: plugin?.info, admins: rules?.admins.length,
     });
     if (nodeWarning) console.warn(nodeWarning);
     console.log(`已启动：${config.instance} ${addressOf(server)}`);
@@ -209,6 +213,7 @@ export function runEmbeddedTests() {
     template: readAsset('template').toString('base64'), calendar: readAsset('calendar').toString('base64'),
     demo: readAsset('demo').toString('base64'), schema: readAsset('schema').toString('base64'),
     formulas: readAsset('formulas').toString('base64'), gatewayPlugin: readAsset('gatewayPlugin').toString('base64'),
+    mockPlugin: readAsset('mockPlugin').toString('base64'),
   };
   Function('require', 'CAPBOARD_EMBEDDED_ASSETS', script)(requires, files);
 }

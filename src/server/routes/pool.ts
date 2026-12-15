@@ -1,6 +1,6 @@
 import type { Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
 import { freeSoon } from '../../core/capacity.ts';
-import { toolRole, toolRoles } from '../../core/role-levels.ts';
+import { newPersonId, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
 import { requireIdentity, findPerson } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
@@ -42,7 +42,7 @@ function editableDates(old: Leave | Parallel | undefined, next: Leave | Parallel
   }
 }
 
-function personDraft(view: View, who: Person, body: Body, id?: string): Draft | undefined {
+function personDraft(view: View, who: Person, body: Body, id: string | undefined, rules: AccountRules | undefined): Draft | undefined {
   const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'poolId', 'pct', 'joinDate', 'leaveDate', 'roles']);
   const existing = id ? view.state.people.get(id)?.value : undefined;
   if (id && !existing) return missing('人员不存在');
@@ -54,8 +54,7 @@ function personDraft(view: View, who: Person, body: Body, id?: string): Draft | 
   const name = textValue(merged.name, '姓名');
   if (!name) return invalid('姓名必填');
   const empNo = textValue(merged.empNo, '工号');
-  const key = existing?.id ?? empNo ?? `姓名:${name}`;
-  if (!existing && view.state.people.has(key)) invalid('人员工号或姓名已存在');
+  const key = existing?.id ?? newPersonId((taken) => view.state.people.has(taken), empNo, name);
   const person: Person = { ...merged, id: key, name, empNo, pool, poolId, pct: merged.pct as number | undefined ?? 100, roles: (merged.roles as Role[] | undefined)
     ?? (pool === '不占池' ? [] : [pool]) };
   if (person.joinDate && person.leaveDate && person.joinDate > person.leaveDate) invalid('离池日期不能早于入池日期');
@@ -69,7 +68,7 @@ function personDraft(view: View, who: Person, body: Body, id?: string): Draft | 
     requirePermission(who, 'person', '维护人员');
   }
   if (Object.hasOwn(values, 'roles') && Object.hasOwn(changes, 'roles')) requirePermission(who, 'roles', '改工具角色');
-  ensureRequiredLevels([...view.state.people.values()].flatMap(({ value }) => value.id === key ? [] : [value]).concat(person), view.state.roleLevels);
+  ensureRequiredLevels([...view.state.people.values()].flatMap(({ value }) => value.id === key ? [] : [value]).concat(person), view.state.roleLevels, rules);
   if (!Object.keys(changes).length) return undefined;
   const pastDateChanged = ['joinDate', 'leaveDate'].some((field) => {
     const change = changes[field] as (string | null)[] | undefined;
@@ -110,7 +109,7 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
   if (!group || !['people', 'leaves', 'parallel'].includes(group)
     || !method || !['POST', 'PATCH', 'DELETE'].includes(method)) return undefined;
   if (method === 'DELETE' && group === 'people') return missing('人员使用离池日期维护');
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const id = parameter ?? textValue(body.id, '编号');
   if (method !== 'POST' && !id) return badRequest('请填写要修改的记录编号');
@@ -119,7 +118,7 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
     actor, baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview,
     targets: id ? [{ type, id }] : undefined,
     prepare(view) {
-      const record = group === 'people' ? personDraft(view, actor, body, id)
+      const record = group === 'people' ? personDraft(view, actor, body, id, ctx.accounts)
         : group === 'leaves' ? leaveDraft(view, actor, body, id, method)
           : parallelDraft(view, actor, body, id, method);
       return { drafts: record ? [record] : [], result: { id: record?.target.id ?? id } };

@@ -8,9 +8,10 @@ export function lookup(sheet: Sheet, values: Body, state: Snapshot): { id?: stri
     const people = [...state.people.values()];
     const existing = values.empNo ? people.find(({ value }) => value.empNo === values.empNo)
       ?? people.find(({ value }) => !value.empNo && value.name === values.name) : people.find(({ value }) => value.name === values.name);
+    // 同一批判重分两种：认成已有的人按人员 id，新人按工号（没工号按姓名），两种不混着比（D-166）
     return existing
-      ? { key: existing.value.id, id: existing.value.id, current: existing.value as unknown as Body }
-      : { key: text('empNo') || `姓名:${text('name')}` };
+      ? { key: `人员:${existing.value.id}`, id: existing.value.id, current: existing.value as unknown as Body }
+      : { key: `新人:${text('empNo') || `姓名:${text('name')}`}` };
   }
   if (sheet === '事务') {
     const existing = values.id ? state.items.get(text('id')) : [...state.items.values()].find(({ value }) => value.name === values.name);

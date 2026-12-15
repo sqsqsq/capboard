@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { readAsset } from '../assets.ts';
 import { validDate, Workdays, type CalendarConfig } from '../core/calendar.ts';
+import type { Level } from '../core/model.ts';
 import { defaultRoleLevels, updateRoleLevels } from '../core/role-levels.ts';
 
 interface FileConfig {
@@ -16,6 +17,23 @@ interface FileConfig {
   log?: { retentionDays?: number };
   roleLevels?: unknown;
   overload?: { windowDays?: number; minDays?: number };
+  admins?: unknown;
+  join?: { approveFromLevel?: unknown };
+}
+
+function adminList(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((empNo) => typeof empNo !== 'string')) throw new Error('admins 请写成工号的数组，如 ["V001"]');
+  if (value.some((empNo: string) => !empNo.trim())) throw new Error('admins 里有空的工号');
+  const repeated = value.find((empNo: string, index) => value.indexOf(empNo) !== index);
+  if (repeated !== undefined) throw new Error(`admins 里有重复的工号：${repeated}`);
+  return value;
+}
+
+function approveFrom(value: unknown): Level {
+  if (value === undefined) return 3;
+  if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > 5) throw new Error('join.approveFromLevel 要是 1～5 的整数');
+  return value as Level;
 }
 
 export function readConfig(entry: string, explicit?: string) {
@@ -57,6 +75,8 @@ export function readConfig(entry: string, explicit?: string) {
     roleLevels: input.roleLevels === undefined ? defaultRoleLevels : updateRoleLevels(input.roleLevels),
     overload,
     plugin,
+    admins: adminList(input.admins),
+    approveFromLevel: approveFrom(input.join?.approveFromLevel),
   };
 }
 

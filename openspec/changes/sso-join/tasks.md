@@ -11,56 +11,56 @@
 
 依据：说明书 2.2、2.3、8.2、10.2、11.2、11.5 节；D-166 ①②③；本变更 identity-and-permissions 的“身份来源”“统一账号模式的三种状态和管理员”“不选身份只能看”，ops-cli-and-deploy 的“配置和两个实例”“自检”“日志”“内网二次开发的对接点”“发布包”，http-api 的“错误格式和状态码”“统一账号模式的接口”（`GET /session` 一行）；`design.md` 第 1、2、8 条。
 
-- [ ] 1.1 契约第 2 版的加载
+- [x] 1.1 契约第 2 版的加载
   - 文件：`src/server/providers.ts` 的 `loadPlugin`、`PluginInfo`；`src/server/auth.ts` 的 `IdentityProvider`。
   - 做法：`apiVersion` 要求 2，不是就报“apiVersion 是 {值}，这一版要求 2”；`PluginInfo.apiVersion` 写 2。插件身份的类型改成 `resolve(request): { empNo: string; name?: string } | undefined`（可以是 Promise）、`callback?(request, response)`；选人的 `selfDeclared` 不走插件契约，照旧在名单里按工号或姓名找人，可以另起一个内部类型，不必跟着改。其余检查（找不到文件、`.cjs`、加载报错、不是函数、缺 `resolve`/`loginMode`/`send`、`callback` 不是函数）不变。
   - 验收：O-10 第二种（`apiVersion` 写成 1 的插件）报“apiVersion 是 1，这一版要求 2”；其余三种照旧。
   - 测试：`test/ops.test.ts` 的 O-10 改成写 `apiVersion: 1` 的插件、期望新原因；O-10 的“不是函数”那几条和 O-11 的测试插件改成 `apiVersion: 2`；O-09 的 `health.plugin` 断言改成 `apiVersion: 2`。正式配置里提供身份的几种另配 `admins`（1.4 做完以后不配会拒绝启动）。
   - 功能：F-17。
 
-- [ ] 1.2 按工号找人，三种状态
+- [x] 1.2 按工号找人，三种状态
   - 文件：`src/server/http.ts` 调 `identity.resolve` 那一段（约 484～501 行）、`GET /session`（约 214 行）、`requireIdentity` 的调用处；`src/server/auth.ts`；`src/server/permissions.ts`。
   - 做法：插件身份时调 `resolve(request)`，不再传名单。返回 `undefined` 是没登录；返回的不是 `{ empNo: 非空字符串 }`、或 `resolve` 抛错，记 `identity-error`（抛错的带调用栈），按没登录处理；`name` 是空的当没给。拿 `empNo` 在当天的名单里按工号原样比较找人（不按姓名、不按 id）：找到了就是这个人，等级按工具角色；找不到是“登录了，不在名单里”，0 级，不记 `identity-error`（原来的“服务端插件返回的人不在名单里”那条日志删掉）。写接口：没登录 401，message“请先登录”（选人模式照旧“请先选身份”）；不在名单里 403，message“你还没加入看板。请先在首页点“加入看板”。”（`/join` 一组除外，第 2 批；看自己的通知、标已读也除外，见 2.4）。`GET /session` 加字段 `account`（统一账号模式下是 `{ empNo, name? }`，没登录或选人模式 null）、`person`（名单里的人，不在名单里 null）、`level`、`admin`、`request`（第 2 批前先给 null）、`approveFromLevel`；`loginMode` 保留；`GET /session` 的旧字段 `user` 去掉，网页和 CLI 改读 `person`（design Open Questions 第 5 条）。`POST /session`（选人）的返回不改，返回里的 `user` 照旧；网页处理这个返回值的代码（`src/web/index.tsx` 约 2169 行）不动（2026-12-14 Codex 复核补）；请求体网页改带 `id`，见 1.8（2026-12-14 Codex 第二轮复核改；原为“请求和返回不改”）。
   - 验收：H-18 ①（只看 `GET /session` 那一半）、H-20 ①、H-19 的登录一半（第 3 批做完导入以后再整条过）。
   - 测试：新加测试“F-01 / H-20 ①”；没登录、不在名单里、在名单里三种 `GET /session` 各断言一次。`test/ops.test.ts` 的 O-11 一段（约 173～174 行）读 `GET /session` 的 `user` 的，改读 `person`（2026-12-14 Codex 复核补）。
   - 功能：F-01、F-02。
 
-- [ ] 1.3 正式配置的 `admins` 和 `join.approveFromLevel`
+- [x] 1.3 正式配置的 `admins` 和 `join.approveFromLevel`
   - 文件：`src/server/config.ts`（`FileConfig`、`readConfig`）；加载插件以后的启动检查放在 `serve`、`selfcheck`、`verify` 第 2 步共用的地方（`src/server/ops/commands.ts`、`src/server/index.ts` 里现在检查插件的地方）。
   - 做法：读 `admins`（字符串数组）和 `join.approveFromLevel`（默认 3）。检查：插件提供了身份却没配 `admins` 或是空数组，报“接了统一账号必须配 admins（管理员的工号）”；配了 `admins` 却没有插件提供身份（没配 `plugin`，或插件没有 `identity`），报“配了 admins，却没有服务端插件提供身份。admins 只在接了统一账号时用，选人模式的管理员取人员表的工具角色”；`admins` 有空字符串或重复的工号，拒绝，原因写明；`join.approveFromLevel` 不是 1～5 的整数，报“join.approveFromLevel 要是 1～5 的整数”。拒绝的写法同 D-77：`serve` 不监听端口，`selfcheck`、`verify` 不过，退出码非 0，不退回选人。
   - 验收：H-27 ①～⑤。
   - 测试：新加“F-17 / H-27”，照 O-10 跑 `serve` 和 `selfcheck` 两条命令，③ 用 O-11 那个只提供 `notify` 的测试插件。
   - 功能：F-17。
 
-- [ ] 1.4 `admins` 给 5 级，名单里没有的自动加一行
+- [x] 1.4 `admins` 给 5 级，名单里没有的自动加一行
   - 文件：`src/server/http.ts` 找人那一段；`src/core/role-levels.ts`、`src/server/permissions.ts` 算等级的地方；`src/server/write.ts`（写 `person.upsert`）。
   - 做法：统一账号模式下，工号在 `admins` 里的人等级是 5，`admin` 是 true；人员表里存着的“管理员”角色不算（算等级时去掉），对应表里管理员以外的角色写了 5 的按 4 算。`admins` 里的人调到任何接口、名单里没有他的工号时，先自动写一条 `person.upsert`：人员 id 按 1.8 取（工号；被占用的加“-2”“-3”），姓名取账号（没给写工号；和名单里已有的人同名的写“{姓名}（{工号}）”），不占池，工具角色空着，可投入比例 100%，写入人是他自己，level 5，原因“按配置 admins 自动加入名单”；之后照常处理这个请求。同时到的两个请求只加一行。“至少一个 5 级和一个 4 级”的检查在统一账号模式下跳过（网页改工具角色、改对应表、填离池日期、导入都不再因它拒绝）。请求鉴权、写入时的复核、名单里显示的等级、通知找收件人（如“4 级的人”），都调同一个“有效等级”函数：`admins` 里的给 5；其余按工具角色和当前对应表取最高，最高 4；统一账号模式下存着的“管理员”不算。不要各处各算（2026-12-14 Codex 复核补）。
   - 验收：H-18 ②（那条 `person.upsert` 的 level 是 5，写入人 V900）、H-26 ③（`admins` 改成 `["V901"]` 重启：V900 是 4 级、`admin` false，5 级的写入如 `PUT /role-levels` 也 403；V901 用姓名“开发 6”第一次登录，自动加的一行姓名是“开发 6（V901）”，5 级）、O-09（开发经理乙已在名单里，不自动加行，数据版本号不变）。
   - 测试：“F-01 / H-18”的 ② 一半（断言 `person.upsert` 的 level 5）、“F-01 / H-26 ③”（含 `PUT /role-levels` 403 和重名的姓名；H-26 ③ 的几处断言 2026-12-14 Codex 复核补）、O-09 改断言：配置加 `admins: ["V001"]`，`account` 是 `{ "empNo": "V001" }`、`person` 是开发经理乙、`level` 5、`admin` true。
   - 功能：F-01、F-02。
 
-- [ ] 1.5 自检、`/health`、启动日志
+- [x] 1.5 自检、`/health`、启动日志
   - 文件：`src/server/ops/commands.ts`（`selfcheck` 打印插件那一行）；`/health` 的返回；启动日志 `startup`。
   - 做法：插件提供了身份的，`selfcheck` 在“服务端插件：…，契约版本 2，身份：有，通知：有”下一行打印“管理员（admins）：N 个”；`/health` 的 `plugin` 旁边写 `admins` 的个数，启动日志同样；都不写工号本身。
   - 验收：H-27 ⑥；O-09 的 `selfcheck`、`/health`。
   - 测试：“F-17 / H-27”的 ⑥ 一半；断言输出里没有“V900”。
   - 功能：F-17。
 
-- [ ] 1.6 示例服务端插件升到第 2 版
+- [x] 1.6 示例服务端插件升到第 2 版
   - 文件：`plugins/gateway-header.cjs`。
   - 做法：`apiVersion: 2`；`resolve(request)` 按 `options.header` 读工号，返回 `{ empNo }`，没有或空的返回 `undefined`；可选的 `options.nameHeader`（小写，同样 `validateHeaderName`）：有这个请求头就 `decodeURIComponent`，解开了且不空的一起返回 `{ empNo, name }`，解不开的不给 `name`，用 `ctx.log` 记一条（不记请求头原值以外的东西）。`loginMode`、`notify` 不变；不再用 `people`。只用 Node 自带模块。
   - 验收：O-09；H-28 的 `GET /session` 三处（加入那几步在第 2 批）。
   - 测试：“F-17 / H-28”先断言三次 `GET /session` 的 `account`；示例插件是构建时内嵌的那份，测试照 O-09 取。
   - 功能：F-17。
 
-- [ ] 1.7 模拟公司账号的插件
+- [x] 1.7 模拟公司账号的插件
   - 文件：新加 `test/plugins/mock-account.cjs`；`src/assets.ts` 的 `sourcePaths` 和 `scripts/build.mjs` 的内嵌资源各加一项（照 `gatewayPlugin`）；`src/server/ops/commands.ts` 的 `runEmbeddedTests` 资源清单（约 205～214 行）也加上它，不加的话 `verify` 第 1 步和 `node dist/capboard-server.cjs test` 取不到（2026-12-14 Codex 复核补）；测试里的取用工具放 `test/support/`。
   - 做法：契约第 2 版，只用 Node 自带模块。身份：先看请求头 `x-mock-emp-no`、`x-mock-name`（姓名 `decodeURIComponent`），没有就看它自己设的 Cookie（名字自定，如 `capboard_mock`，带 `Path=/`、`HttpOnly`、`SameSite=Lax`），都没有返回 `undefined`；不带姓名就不给 `name`。`loginMode` 返回 `{ kind: 'redirect', url: 'api/v1/auth/callback' }`。`callback(request, response)`：不带参数时返回一张小表单（工号、姓名两个输入框，加一个“清掉登录”），带了参数就设 Cookie、302 跳回首页；清掉就把 Cookie 设成过期，同样 302 跳回首页。`Location` 写 `../../../`（从 `/api/v1/auth/callback` 往上三级，网关子路径下也对）或明确的首页地址，不能写 `./`：那会落到 `/api/v1/auth/`（2026-12-14 Codex 复核改；原为“`./` 相对回去”）。`notify` 的 `send` 把收到的通知记进一个数组，测试能读出来（同 O-11 的测试插件）。内嵌的那份只给测试写到临时目录再加载，`scripts/build.mjs` MUST NOT 把它写到发布目录。
   - 验收：本机走查能用浏览器登录、换人、清掉，登录和清掉以后都回到看板首页；发布目录里没有它（ops-cli-and-deploy 的“发布包”新场景）。
   - 测试：`scripts/build.test.mjs` 加一条：构建以后发布目录里没有 `mock-account.cjs`、没有 `test/` 目录；`node dist/capboard-server.cjs test` 能跑到 H-18～H-27。
   - 功能：F-17。
 
-- [ ] 1.8 新人员 id 不复用；工号、人员 id、导入去重键分开用（2026-12-14 Codex 复核补；后半 Codex 第二轮复核补）
+- [x] 1.8 新人员 id 不复用；工号、人员 id、导入去重键分开用（2026-12-14 Codex 复核补；后半 Codex 第二轮复核补）
   - 文件：新建人员 id 的地方都改成调同一个函数：`src/server/routes/pool.ts`（网页加人）、`src/io/diff.ts` 或 `src/io/dedupe.ts`（导入新增）、1.4 的自动加一行、第 2 批的 `/join`。选人模式认人：`src/server/auth.ts` 的 `findPerson`、`selfDeclared`，`src/server/http.ts` 的 `POST /session`（约 203～213 行），`src/web/index.tsx` 的选身份（约 2169 行）；导入同批判重：`src/io/dedupe.ts` 的 `lookup`、`src/io/diff.ts` 判重那段（约 119～127 行）（2026-12-14 Codex 第二轮复核补）。
   - 做法：两种模式都改。先按 D-28 取（有工号取工号，没有取“姓名:”加姓名）；名单里已有这个 id 的（包括改过工号的人留着的旧工号），依次试“-2”“-3”……，取第一个没被占用的。同一次导入里新增的几行，按行序依次占用。已有人员的 id 不改。下面三处把人员 id、当前工号和去重键分开用（2026-12-14 Codex 第二轮复核改；原为“登录、找人、去重只按工号（没工号按姓名），不按 id”）：① 统一账号模式只按当前工号认人（1.2，已是这样）。② 选人模式：网页选中的人和已有的身份 Cookie 按人员 id 认；`X-Capboard-User`（CLI 的 `--as`、`CAPBOARD_USER`）按当前工号或姓名认，不按 id。现在 `findPerson` 按 id、工号、姓名任一个找，id 在前：id 加了后缀以后，`--as V110` 会认成人员 id 是 V110、现工号 V111 的开发 10；一律不按 id 的话，网页选的 V110-2 和 Cookie 又找不到开发 11。`POST /session` 的请求体用已有的 `id` 字段明确传网页选中的人的人员 id，按人员 id 认；`user` 字段留作旧输入，按当前工号或姓名认；返回里的 `user` 照旧，Cookie 照旧记人员 id。网页选身份改成发 `{ id: person.id }`。`src/server/routes/pool.ts` 请假那处的 `findPerson` 不在这条里，行为照旧。③ 导入同批判重：现在批内判重的键，认成已有的人用人员 id，新人用工号，两者会相同（开发 10 的 id V110、新人开发 11 的工号 V110），两行都报“同一批里有重复的行”被跳过；判重又早于分配后缀。改成区分“已匹配的人员”和“还没匹配的新人”，如带类型的键：已匹配的按人员 id，新人按工号（没工号按姓名），两种不混着比。原有的两种报错保留：同一个已有的人被几行认中、同一个新工号（没工号的同一个姓名）在一批里出现几次，照旧“同一批里有重复的行，这几行都不采用”。新人的 id 在判重以后按行序取。
   - 验收：H-25 ④⑤⑦（④ 开发 10 和开发 11 两行同批，两种行序都是新增 1、不变 1，开发 11 是 V110-2；⑤ 开发 12 是 V110-3，开发 10 不变；⑦ 选人模式网页选开发 10、开发 11 都选对，刷新不换人，`--as V110` 是开发 11）；选人模式的现有用例照旧，E-06 照旧（④⑦ 2026-12-14 Codex 第二轮复核补）。

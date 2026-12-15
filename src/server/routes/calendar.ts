@@ -10,7 +10,7 @@ import { fieldChanges, reasonText, writeBase, type Body } from '../write.ts';
 export async function calendarMutation(ctx: RequestContext, config: CalendarConfig): Promise<Body | undefined> {
   const [resource, group, train] = ctx.path;
   if (ctx.request.method !== 'PUT' || resource !== 'calendar' || group !== 'trains' || !train) return undefined;
-  const actor = requireIdentity(ctx.who);
+  const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const target = { type: 'train', id: train };
   const values: Body = {};

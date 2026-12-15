@@ -75,7 +75,7 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
   if (ctx.request.method !== 'GET') return undefined;
   const { view, url } = ctx;
   if (resource === 'me' && id === 'assignments' && !operation) {
-    const actor = requireIdentity(ctx.who);
+    const actor = requireIdentity(ctx);
     const rows = [...view.state.items.values()].flatMap(({ value }) =>
       (value.assignments ?? []).filter((row) => row.confirmed && !row.cancelledOn && !value.cancelledOn && ownerOf(view, row) === actor.id)
         .map((row) => ({ ...assignmentView(view, row), itemName: value.name, committedTrain: value.committedTrain })));

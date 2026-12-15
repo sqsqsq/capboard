@@ -1275,7 +1275,7 @@ test('V-15 ③ / V-16 / V-17 迁移旧计划测试开始日、首次承诺和两
   const before = SQLiteStore.readLegacyEntries(db, clock);
   await migrateV1({ db, dataDir, file: '', host: '127.0.0.1', port: 0, instance: '体验', demo: false, fixedToday: '2027-03-05',
     calendar: config, roleLevels: defaultRoleLevels, freeSoonWorkdays: 10, retentionDays: 90, plugin: undefined,
-    overload: { windowDays: 60, minDays: 12 } });
+    overload: { windowDays: 60, minDays: 12 }, admins: undefined, approveFromLevel: 3 });
   const after = await SQLiteStore.open(db, clock);
   try {
     const records = await after.listEntries();

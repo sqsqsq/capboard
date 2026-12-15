@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import type { Person } from '../core/model.ts';
+import type { AccountRules } from '../core/role-levels.ts';
 import { SQLiteStore } from '../data/sqlite-store.ts';
 import type { StoreProvider } from '../data/store.ts';
 import type { IdentityProvider } from './auth.ts';
@@ -12,7 +13,8 @@ import { errorTrace } from './ops/log.ts';
 
 export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' | 'train-changed' | 'miss-risk'
   | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
-  | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board';
+  | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board'
+  | 'join-request' | 'join-result';
 
 export interface Notifier {
   send(notice: {
@@ -28,7 +30,7 @@ type Log = (event: string, details: Record<string, unknown>) => void;
 
 export interface PluginInfo {
   file: string;
-  apiVersion: 1;
+  apiVersion: 2;
   identity: boolean;
   notify: boolean;
 }
@@ -49,8 +51,8 @@ export function loadPlugin(plugin: Config['plugin'], log: Log): ServerPlugin | u
     try { exported = createRequire(file)(file); }
     catch (error) { throw new Error(`加载报错：${errorMessage(error)}`); }
     const pluginExport = asRecord(exported);
-    if (pluginExport?.apiVersion !== 1) {
-      throw new Error(`apiVersion 是 ${String(pluginExport?.apiVersion)}，这一版要求 1`);
+    if (pluginExport?.apiVersion !== 2) {
+      throw new Error(`apiVersion 是 ${String(pluginExport?.apiVersion)}，这一版要求 2`);
     }
     const ctx = { log };
     const provider = <T>(key: 'identity' | 'notify', label: string, methods: string[]): T | undefined => {
@@ -69,13 +71,26 @@ export function loadPlugin(plugin: Config['plugin'], log: Log): ServerPlugin | u
     }
     const notify = provider<Notifier>('notify', '通知', ['send']);
     return {
-      info: { file, apiVersion: 1, identity: !!identity, notify: !!notify },
+      info: { file, apiVersion: 2, identity: !!identity, notify: !!notify },
       identity,
       notify,
     };
   } catch (error) {
     throw new Error(`服务端插件 ${file} 不能用：${errorMessage(error)}`);
   }
+}
+
+/** `admins` 和插件身份要成对：接了统一账号必须配 admins，配了 admins 必须有插件身份（10.2 节，D-166）。 */
+export function accountRules(config: Pick<Config, 'admins' | 'approveFromLevel'>, plugin?: ServerPlugin): AccountRules | undefined {
+  const admins = config.admins ?? [];
+  if (plugin?.identity) {
+    if (!admins.length) throw new Error('接了统一账号必须配 admins（管理员的工号）');
+    return { admins, approveFromLevel: config.approveFromLevel };
+  }
+  if (admins.length) {
+    throw new Error('配了 admins，却没有服务端插件提供身份。admins 只在接了统一账号时用，选人模式的管理员取人员表的工具角色');
+  }
+  return undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
