@@ -179,18 +179,18 @@
 
 ## 5. 第 5 批：模板资源、验收脚本和走查
 
-- [ ] 5.1 服务端的模板资源
+- [x] 5.1 服务端的模板资源
   - 依据：proposal 的 Impact“模板”一行；《模板说明》第 5、12 节。
   - 依赖：`docs/输出/输入模板.xlsx` 已按 `docs/输出/生成输入模板.py` 重新生成（2026-12-14 已做，不在本清单里做）。
   - 做法：把它拷成 `assets/template.xlsx`，两份逐字节相同。表、列、表头、下拉、公式都没变，只有人员表批注和填写说明的文字变了，读模板的代码不用改。
   - 验收：`GET /downloads/template` 下载的文件和 `docs/输出/输入模板.xlsx` 一样；拿它只校验，结果同改之前。
   - 测试：`scripts/build.test.mjs` 照旧过。
 
-- [ ] 5.2 验收脚本的用例数
+- [x] 5.2 验收脚本的用例数
   - 文件：`scripts/check-acceptance.mjs`。
   - 做法：只改两个写死的数：第 13 章的用例总数 160 → 171、有效数 149 → 160（第 21、24 行附近）；取消的 11 条那个集合不变，校验的做法不变。
   - 验收：`npm run check:acceptance` 通过，H-18～H-28、O-09、O-10 都在测试名里找得到。
 
-- [ ] 5.3 全量检查和本机走查
+- [x] 5.3 全量检查和本机走查
   - 做法：跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`，都要过；`node dist/capboard-server.cjs verify --config local-prod.json --trial-config local-trial.json` 照旧通过（`local-prod.json` 没配插件，是选人）。另起一份外网本机的正式配置（不提交），配模拟账号插件的源码路径和 `admins: ["V900"]`，空库启动，用浏览器走一遍：V900 登录 → 导入 d1.xlsx → 另一个工号登录加入“开发” → 再一个工号申请“开发组长” → V900 在“待批的申请”里批 → 申请人刷新是 4 级。
   - 提交：开发一方自己提交，提交说明写改了哪几批、改了验收脚本的两个数、换了 `assets/template.xlsx`。不推送。
