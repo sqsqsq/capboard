@@ -23,3 +23,8 @@ export function trialCaption(value: {
       : '试算不可行' + (reasons.length ? '：' + reasons.join('；') : '');
   return '已保存试算：' + (value.name ?? '未命名试算') + '，' + text + '。';
 }
+
+/** 统一账号模式下 3 级加人，默认角色达到门槛没给（2.3、5.12 节，D-166）；末尾的句号由回执加。 */
+export function withheldCaption(withheld: readonly { role: string; level: number }[] | undefined, person: string) {
+  return (withheld ?? []).map(({ role, level }) => role + '现在是 ' + level + ' 级，要管理员批，没有给' + person + '：请他登录以后申请，或由管理员给').join('。');
+}

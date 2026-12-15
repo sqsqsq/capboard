@@ -1,5 +1,5 @@
 import { writeMetric } from './receipt-metric.ts';
-import { calendarCaption, trialCaption } from './receipt-caption.ts';
+import { calendarCaption, trialCaption, withheldCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
@@ -1028,7 +1028,10 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
     text = calendarCaption(train, body);
   } else if (path.startsWith('/pool/people')) {
     const person = body.name ?? subject?.name ?? '人员';
-    if (method === 'POST') text = '已加 ' + person + '（' + body.pool + (body.joinDate ? '，' + date(body.joinDate) + '入池' : '') + '）';
+    if (method === 'POST') {
+      text = '已加 ' + person + '（' + body.pool + (body.joinDate ? '，' + date(body.joinDate) + '入池' : '') + '）';
+      if (value.withheld?.length) text += '。' + withheldCaption(value.withheld, person);
+    }
     else if (has('roles')) {
       text = '已把 ' + person + ' 的工具角色改为' + body.roles.join('、') + '。' + person + '刷新页面以后按新角色看';
       showMetric = false;

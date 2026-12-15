@@ -8,7 +8,7 @@ const minimum = {
   accept: 3, manageItem: 3, person: 3, leave: 3, parallel: 3, trainTesting: 3, trainDevelopment: 3,
   devEstimate: 3, testEstimate: 3, devNames: 3, testNames: 3,
   legacy: 4, queue: 4, buffer: 4, boarding: 4, train: 4, bufferLine: 4, import: 4,
-  roles: 5, correction: 5, join: 5,
+  roles: 5, correction: 5, join: 5, empNo: 5,
 } as const;
 
 const ownMinimum = {

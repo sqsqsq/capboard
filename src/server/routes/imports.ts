@@ -65,7 +65,8 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
   if (method !== 'POST' || id) return undefined;
   const dryRun = ctx.url.searchParams.get('dryRun') === 'true';
   let actor = initialActor;
-  if (!dryRun && ctx.view.state.people.size) {
+  // 库里还没有人员时第一次导入不要身份（D-59），只在选人模式；统一账号模式一律登录、4 级（D-166）
+  if (!dryRun && (ctx.view.state.people.size || ctx.accounts)) {
     actor = requireIdentity(ctx);
     requirePermission(actor, 'import', '正式导入');
   }

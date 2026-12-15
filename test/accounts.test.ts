@@ -14,7 +14,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { peopleWorkbook, startAccounts } from './support/accounts.ts';
+import { peopleWorkbook, renamedD1, startAccounts } from './support/accounts.ts';
 
 const outsider = '你还没加入看板。请先在首页点“加入看板”。';
 const loginMode = { kind: 'redirect', url: 'api/v1/auth/callback' };
@@ -74,7 +74,7 @@ test('F-01 / H-26 ③ admins 改了重启：原来的管理员按工具角色算
   assert.deepEqual([before.body.person.name, before.body.level, before.body.admin], ['管理员甲', 4, false]);
   assert.equal((await call('/join', 'V900')).status, 403);
   assert.equal((await call('/join/J-0001/approve', 'V900', 'POST', { baseVersion: 76 })).status, 403);
-  const levels = await call('/role-levels', 'V900', 'PUT', { baseVersion: 76, levels: { 测试组长: 4 }, reason: '试' });
+  const levels = await call('/role-levels', 'V900', 'PUT', { baseVersion: 76, roleLevels: { 测试组长: 4 }, reason: '试' });
   assert.equal(levels.status, 403);
   const newcomer = await call('/session', ['V901', '开发 6']);
   assert.deepEqual((await call('/join', 'V901')).body.requests, pending, '重启后待批的申请还在，内容不变');
@@ -185,6 +185,8 @@ test('F-07 / H-25 选人模式：人员 id 不复用，改过工号的人留着�
   const cookie = chosen.headers.get('set-cookie')!.split(';')[0];
   assert.equal((await (await fetch(`${api}/session`, { headers: { cookie } })).json()).person.name, '开发 10', '网页按人员 id 选，Cookie 记人员 id');
   assert.ok(await store.currentVersion() > 75);
+  // H-25 ③ 选人模式照旧：3 级能改工号
+  assert.equal((await call(path('姓名:开发 5'), '测试组长甲', 'PATCH', { baseVersion: await store.currentVersion(), empNo: 'V105' })).status, 200);
   // 选人模式没有 /join（http-api“统一账号模式的接口”）
   assert.equal((await call('/join', manager, 'POST', { baseVersion: 76, roles: ['开发'] })).status, 404);
   assert.equal((await call('/join', manager)).status, 404);
@@ -399,4 +401,161 @@ test('F-15 加入申请按 join.* 记录重放，不建表', () => {
   ]);
   assert.deepEqual(joins.get('J-0001'), { id: 'J-0001', empNo: 'V1', name: 'V1', roles: ['开发', '开发组长'], granted: ['开发'], pending: ['开发组长'],
     status: '待批', submittedAt: '2027-03-04T10:01:00+08:00', note: '附言' });
+});
+const path = (id: string) => `/pool/people/${encodeURIComponent(id)}`;
+type Row = { id: string; name: string; empNo?: string; poolId?: string; poolName?: string; roles: string[]; level: number };
+
+test('F-04 / H-18 ③ ④ 统一账号模式下第一次导入也要登录、4 级；“管理员”不采用，不查 5 级和 4 级', async (t) => {
+  const { call, upload, store } = await startAccounts(t, { data: 'empty' });
+  const d1 = await renamedD1();
+  const preview = await upload(d1);
+  assert.equal(preview.status, 200, '只校验照常（0 级）');
+  assert.equal((await upload(d1, undefined, '导入演示数据 D1')).status, 401, '统一账号模式下 D-59 不适用');
+  await call('/session', ['V900', '管理员甲']);
+  const checked = await upload(d1, 'V900');
+  assert.deepEqual([checked.body.errors, checked.body.warnings, checked.body.counts.人员.added], [0, 12, 16], JSON.stringify(checked.body.issues));
+  assert.equal(checked.body.issues.filter(({ message }: { message: string }) => message === '管理员只由配置 admins 给').length, 1);
+  const imported = await upload(d1, 'V900', '导入演示数据 D1');
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  assert.equal(imported.body.importId, 1);
+  const entries = await store.listEntries({ afterSeq: 1 });
+  assert.deepEqual([entries.length, entries[0].seq, entries.at(-1)!.seq], [38, 2, 39]);
+  assert.ok(entries.every(({ by, importId }) => by === 'V900' && importId === 1));
+  const manager = ((await call('/people')).body.people as Row[]).find(({ name }) => name === '开发经理乙')!;
+  assert.deepEqual([manager.roles, manager.level], [['开发经理'], 4]);
+  assert.equal((await upload(d1, undefined, '导入演示数据 D1')).status, 401);
+});
+
+test('F-04 / H-19 只填了人员表的文件：所在池空着按不占池导入，按工号登录就是名单里的人', async (t) => {
+  const { call, upload } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  const capacity = async () => (await call('/capacity?train=27.03')).body.windows;
+  const before = await capacity();
+  const bytes = await peopleWorkbook([
+    ['产品乙', 'V101', undefined, undefined, undefined, undefined, '产品'],
+    ['开发组长丙', 'V102', undefined, undefined, undefined, undefined, '开发组长'],
+    ['开发 9', 'V103', undefined, '甲组', undefined, undefined, '开发'],
+    ['开发 5', 'V105'],
+  ]);
+  const result = await upload(bytes, 'V900', '预置人员');
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual([result.body.counts.人员.added, result.body.counts.人员.updated, result.body.errors], [3, 1, 0]);
+  assert.deepEqual(result.body.issues.map(({ row, message }: { row: number; message: string }) => [row, message]),
+    [2, 3, 4].map((row) => [row, '所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池']));
+  assert.deepEqual(await capacity(), before, '三个新人不占池，产能不变');
+  const level = async (as: string) => { const { person, level } = (await call('/session', as)).body; return [person?.name ?? null, person?.id ?? null, level]; };
+  assert.deepEqual(await level('V101'), ['产品乙', 'V101', 1]);
+  assert.deepEqual(await level('V102'), ['开发组长丙', 'V102', 4]);
+  assert.deepEqual(await level('V105'), ['开发 5', '姓名:开发 5', 2]);
+  assert.deepEqual(await level('V199'), [null, null, 0]);
+  const added = ((await call('/people')).body.people as Row[]).filter(({ empNo }) => ['V101', 'V102', 'V103'].includes(empNo!));
+  assert.ok(added.every(({ poolId }) => poolId === undefined));
+});
+
+test('F-02 / H-26 ① ② 统一账号模式下“管理员”只由配置给，其余角色最高 4 级', async (t) => {
+  const { call } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  const lead = await call(path('姓名:开发组长甲'), 'V900', 'PATCH', { baseVersion: 74, roles: ['开发组长', '管理员'] });
+  assert.deepEqual([lead.status, lead.body.error.message], [422, '管理员只由配置 admins 给']);
+  const five = await call('/role-levels', 'V900', 'PUT', { baseVersion: 74, roleLevels: { 测试组长: 5 }, reason: '试' });
+  assert.deepEqual([five.status, five.body.error.message], [422, '管理员以外的角色最高 4 级']);
+  const admin = await call('/role-levels', 'V900', 'PUT', { baseVersion: 74, roleLevels: { 管理员: 4 }, reason: '试' });
+  assert.deepEqual([admin.status, admin.body.error.message], [422, '管理员由配置 admins 给，固定 5 级']);
+  const levels = (await call('/role-levels')).body;
+  assert.deepEqual([levels.roleLevels.管理员, levels.admins], [5, [{ empNo: 'V900', name: '管理员甲' }]]);
+});
+
+test('F-07 / F-04 / H-25 统一账号模式下改工号要 5 级，人员 id 不复用，默认角色绕不过门槛', async (t) => {
+  const { call, upload, store } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  let version = 74;
+  const write = async (url: string, as: string, method: string, body: object) => {
+    const response = await call(url, as, method, { baseVersion: version, ...body });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    version = response.body.dataVersion;
+    return response.body;
+  };
+  const people = async () => (await call('/people')).body.people as Row[];
+  const find = async (name: string) => (await people()).find((row) => row.name === name)!;
+  await write(path('姓名:测试组长甲'), 'V900', 'PATCH', { empNo: 'V310' });
+  await write(path('姓名:开发经理乙'), 'V900', 'PATCH', { empNo: 'V320' });
+  // ① 3 级改工号 403；加带工号的人照旧可以
+  const denied = await call(path('姓名:开发 5'), 'V310', 'PATCH', { baseVersion: version, empNo: 'V105' });
+  assert.deepEqual([denied.status, denied.body.error.message], [403, '改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）']);
+  const { poolId } = await find('开发 5');
+  assert.equal((await write('/pool/people', 'V310', 'POST', { name: '开发 10', empNo: 'V110', poolId })).id, 'V110');
+  const ten = (await call('/session', 'V110')).body;
+  assert.deepEqual([ten.person.name, ten.level], ['开发 10', 2]);
+  // ② 4 级导入补工号，这一格不采用；5 级导入照常
+  const five = await peopleWorkbook([['开发 5', 'V105']]);
+  const managerImport = await upload(five, 'V320', '补工号');
+  assert.equal(managerImport.status, 200, JSON.stringify(managerImport.body));
+  assert.deepEqual([managerImport.body.counts.人员.updated, managerImport.body.issues.map(({ message }: { message: string }) => message)], [0, ['改工号要 5 级']]);
+  assert.equal(await store.currentVersion(), version, '人员没有写入');
+  const adminImport = await upload(five, 'V900', '补工号');
+  assert.equal(adminImport.body.counts.人员.updated, 1);
+  version = await store.currentVersion();
+  assert.equal((await find('开发 5')).empNo, 'V105');
+  // ④ 改过工号的人留着旧 id，同批两行的新人取“V110-2”
+  await write(path('V110'), 'V900', 'PATCH', { empNo: 'V111' });
+  const rows = [['开发 10', 'V111'], ['开发 11', 'V110', undefined, undefined, undefined, undefined, '开发']];
+  for (const order of [rows, [...rows].reverse()]) {
+    const checked = await upload(await peopleWorkbook(order), 'V900');
+    const { added, updated, unchanged } = checked.body.counts.人员;
+    assert.deepEqual([added, updated, unchanged, checked.body.errors], [1, 0, 1, 0], JSON.stringify(checked.body.issues));
+    assert.deepEqual(checked.body.issues.map(({ message }: { message: string }) => message),
+      ['所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池']);
+  }
+  assert.equal((await upload(await peopleWorkbook(rows), 'V900', '加开发 11')).status, 200);
+  version = await store.currentVersion();
+  const eleven = await find('开发 11');
+  assert.deepEqual([eleven.id, eleven.empNo, eleven.poolId, eleven.roles], ['V110-2', 'V110', undefined, ['开发']]);
+  // ⑤ 名单外的 V110：通知记“账号:V110”，再加入取“V110-3”
+  await write(path('V110-2'), 'V900', 'PATCH', { empNo: 'V112' });
+  assert.deepEqual([(await call('/session', 'V110')).body.person, (await call('/session', 'V110')).body.level], [null, 0]);
+  await write('/join', 'V110', 'POST', { roles: ['开发组长'], name: '开发 12' });
+  await write('/join/J-0001/reject', 'V900', 'POST', { reason: '开发组长按名单预置' });
+  const titles = async (as: string) => ((await call('/notifications', as)).body.notifications as Array<{ title: string }>).map(({ title }) => title);
+  assert.deepEqual(await titles('V110'), ['开发组长的申请被驳回']);
+  assert.deepEqual(await titles('V111'), []);
+  const joined = await write('/join', ['V110', '开发 12'] as unknown as string, 'POST', { roles: ['开发'] });
+  assert.deepEqual([joined.granted, joined.level], [['开发'], 2]);
+  const twelve = await find('开发 12');
+  assert.deepEqual([twelve.id, twelve.empNo, twelve.roles], ['V110-3', 'V110', ['开发']]);
+  assert.deepEqual([(await find('开发 10')).empNo, (await find('开发 11')).empNo], ['V111', 'V112']);
+  assert.equal((await call('/session', 'V111')).body.person.name, '开发 10');
+  assert.equal((await call('/session', 'V112')).body.person.name, '开发 11');
+});
+
+test('F-07 / H-25 ⑥ 开发改成 3 级以后，3 级、4 级加的人不给默认角色', async (t) => {
+  const { call, upload, store, sent, waitFor } = await startAccounts(t);
+  await call('/session', ['V900', '管理员甲']);
+  let version = 74;
+  const write = async (url: string, as: string, method: string, body: object) => {
+    const response = await call(url, as, method, { baseVersion: version, ...body });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    version = response.body.dataVersion;
+    return response.body;
+  };
+  const find = async (name: string) => ((await call('/people')).body.people as Row[]).find((row) => row.name === name)!;
+  await write(path('姓名:测试组长甲'), 'V900', 'PATCH', { empNo: 'V310' });
+  await write(path('姓名:开发经理乙'), 'V900', 'PATCH', { empNo: 'V320' });
+  await write('/role-levels', 'V900', 'PUT', { roleLevels: { 开发: 3 }, reason: '试门槛' });
+  const { poolId } = await find('开发 5');
+  const thirteen = await write('/pool/people', 'V310', 'POST', { name: '开发 13', empNo: 'V113', poolId });
+  assert.deepEqual(thirteen.withheld, [{ role: '开发', level: 3 }]);
+  const imported = await upload(await peopleWorkbook([['开发 14', 'V114', '开发', '甲组']]), 'V320', '加开发 14');
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  assert.deepEqual([imported.body.counts.人员.added, imported.body.issues.map(({ message }: { message: string }) => message)],
+    [1, ['开发是 3 级，要管理员批，没有给：请本人登录以后申请，或由管理员给']]);
+  version = await store.currentVersion();
+  for (const name of ['开发 13', '开发 14']) {
+    const row = await find(name);
+    assert.deepEqual([row.poolId, row.roles, row.level], [poolId, [], 0], name);
+  }
+  const me = (await call('/session', 'V113')).body;
+  assert.deepEqual([me.person.name, me.level], ['开发 13', 0]);
+  const asked = await write('/join', 'V113', 'POST', { roles: ['开发'] });
+  assert.deepEqual([asked.granted, asked.pending], [[], ['开发']]);
+  await waitFor(() => sent.some(({ kind }) => kind === 'join-request'));
 });

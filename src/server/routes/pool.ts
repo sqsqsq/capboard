@@ -1,6 +1,6 @@
-import type { Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
+import type { Identity, Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
 import { freeSoon } from '../../core/capacity.ts';
-import { newPersonId, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
+import { effectiveRoleLevels, newPersonId, roleLevel, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
 import { requireIdentity, findPerson } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
@@ -42,7 +42,7 @@ function editableDates(old: Leave | Parallel | undefined, next: Leave | Parallel
   }
 }
 
-function personDraft(view: View, who: Person, body: Body, id: string | undefined, rules: AccountRules | undefined): Draft | undefined {
+function personDraft(view: View, who: Person, body: Body, id: string | undefined, rules: AccountRules | undefined): (Draft & { withheld: { role: string; level: number }[] }) | undefined {
   const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'poolId', 'pct', 'joinDate', 'leaveDate', 'roles']);
   const existing = id ? view.state.people.get(id)?.value : undefined;
   if (id && !existing) return missing('人员不存在');
@@ -54,9 +54,21 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
   const name = textValue(merged.name, '姓名');
   if (!name) return invalid('姓名必填');
   const empNo = textValue(merged.empNo, '工号');
+  if (rules) {
+    // 统一账号模式：管理员只由配置给；改已有人员的工号要 5 级（2.3 节，D-166）
+    if ((values.roles as Role[] | undefined)?.includes('管理员')) invalid('管理员只由配置 admins 给');
+    if (existing && Object.hasOwn(values, 'empNo') && (empNo ?? undefined) !== (existing.empNo ?? undefined)) {
+      requirePermission(who, 'empNo', '改已有人员的工号');
+    }
+  }
   const key = existing?.id ?? newPersonId((taken) => view.state.people.has(taken), empNo, name);
-  const person: Person = { ...merged, id: key, name, empNo, pool, poolId, pct: merged.pct as number | undefined ?? 100, roles: (merged.roles as Role[] | undefined)
-    ?? (pool === '不占池' ? [] : [pool]) };
+  let roles = (merged.roles as Role[] | undefined) ?? (pool === '不占池' ? [] : [pool]);
+  // 池的默认角色绕不过门槛：不到 5 级加人，达到 join.approveFromLevel 的不给（2.3 节）
+  const levels = effectiveRoleLevels(view.state.roleLevels, rules);
+  const withheld = rules && !existing && !values.roles && roleLevel(who.roles, (who as Partial<Identity>).roleLevels ?? levels) < 5
+    ? roles.filter((role) => levels[toolRole(role)] >= rules.approveFromLevel) : [];
+  roles = roles.filter((role) => !withheld.includes(role));
+  const person: Person = { ...merged, id: key, name, empNo, pool, poolId, pct: merged.pct as number | undefined ?? 100, roles };
   if (person.joinDate && person.leaveDate && person.joinDate > person.leaveDate) invalid('离池日期不能早于入池日期');
   if ([...view.state.people.values()].some(({ value }) => value.id !== key && (value.name === name || (empNo && value.empNo === empNo)))) {
     invalid('人员工号或姓名已存在');
@@ -74,7 +86,8 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
     const change = changes[field] as (string | null)[] | undefined;
     return change?.some((date) => date && date < view.today);
   });
-  return { kind: 'person.upsert', target: { type: 'person', id: key }, payload: changes, reason: reasonText(body, !!pastDateChanged) };
+  return { kind: 'person.upsert', target: { type: 'person', id: key }, payload: changes, reason: reasonText(body, !!pastDateChanged),
+    withheld: withheld.map((role) => ({ role: toolRole(role), level: levels[toolRole(role)] })) };
 }
 
 export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promise<Body | undefined> {
@@ -118,10 +131,14 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
     actor, baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview,
     targets: id ? [{ type, id }] : undefined,
     prepare(view) {
-      const record = group === 'people' ? personDraft(view, actor, body, id, ctx.accounts)
-        : group === 'leaves' ? leaveDraft(view, actor, body, id, method)
-          : parallelDraft(view, actor, body, id, method);
-      return { drafts: record ? [record] : [], result: { id: record?.target.id ?? id } };
+      let withheld: { role: string; level: number }[] = [];
+      let draft: Draft | undefined;
+      if (group === 'people') {
+        const made = personDraft(view, actor, body, id, ctx.accounts);
+        if (made) ({ withheld, ...draft } = made);
+      } else draft = group === 'leaves' ? leaveDraft(view, actor, body, id, method) : parallelDraft(view, actor, body, id, method);
+      // withheld：统一账号模式下没给的默认角色，网页回执加一句（5.12 节）
+      return { drafts: draft ? [draft] : [], result: { id: draft?.target.id ?? id, ...(withheld.length ? { withheld } : {}) } };
     },
   });
   return { ...change.result, dataVersion: change.version, impact: change.impact };

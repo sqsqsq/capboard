@@ -655,7 +655,7 @@ const matrix: Record<Action, number | [number, number]> = {
   create: 1, legacy: 4, request: [1, 4], saveTrial: 1, devEstimate: 3, testEstimate: 3, devNames: 3, testNames: 3,
   remainingDevelopment: [2, 3], remainingTesting: [2, 3], acceptance: [2, 3], execute: [2, 3], manageItem: 3,
   accept: 3, queue: 4, buffer: 4, boarding: 4, train: 4, trainTesting: 3, trainDevelopment: 3,
-  person: 3, roles: 5, leave: 3, parallel: 3, bufferLine: 4, import: 4, revokeTrial: [1, 4], correction: 5, join: 5,
+  person: 3, roles: 5, leave: 3, parallel: 3, bufferLine: 4, import: 4, revokeTrial: [1, 4], correction: 5, join: 5, empNo: 5,
 };
 const examples: Role[] = ['产品', '产品', '开发', '测试组长', '开发组长', '管理员'];
 for (const [action, thresholds] of Object.entries(matrix) as [Action, number | [number, number]][]) {

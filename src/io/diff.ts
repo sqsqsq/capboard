@@ -2,11 +2,11 @@ import { calculateCalendar } from '../core/calendar.ts';
 import { convertV1 } from '../core/v1-conversion.ts';
 import { largestRemainder, toHundredths } from '../core/quantities.ts';
 import { itemTiming, phaseForRemaining } from '../core/occupancy.ts';
-import type { Item, Leave, Parallel, Person, Sourced, TrainParam } from '../core/model.ts';
+import type { Item, Leave, Parallel, Person, Role, Sourced, TrainParam } from '../core/model.ts';
 import type { Snapshot } from '../data/replay.ts';
 import type { EntryKind } from '../data/store.ts';
 import { invalid } from '../server/errors.ts';
-import { defaultRoleLevels, missingRequiredLevels, newPersonId, type AccountRules } from '../core/role-levels.ts';
+import { defaultRoleLevels, effectiveRoleLevels, missingRequiredLevels, newPersonId, toolRole, type AccountRules } from '../core/role-levels.ts';
 import type { Level } from '../core/model.ts';
 import { lastItemId, nextQueueOrder, validateItem } from '../server/routes/items.ts';
 import { roleList } from '../server/routes/pool.ts';
@@ -137,11 +137,22 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             mode = 'person.upsert';
             next = { ...current, ...values };
             if (!next.name) invalid('姓名必填');
+            // 新加的人所在池空着，按不占池导入，所在组不看（6.6 节，D-166）；已有的人空着照旧不改
+            const noPool = !current && next.pool == null;
+            if (noPool) {
+              next.pool = '不占池';
+              delete next.group;
+            }
             if (next.pool !== '开发' && next.pool !== '测试' && next.pool !== 'SE' && next.pool !== '不占池') invalid('所在池请填开发、测试、SE 或不占池');
             const defaultRoles = next.pool === '不占池' ? [] : [next.pool];
             const previous = roleList(current?.roles ?? defaultRoles, true);
-            const supplied = values.roles as string[] | undefined;
+            let supplied = values.roles as string[] | undefined;
+            // 统一账号模式下“管理员”谁导都不采用，同一格其余角色照常（2.3 节）
+            const adminCell = !!rules && !!supplied?.includes('管理员');
+            if (adminCell) supplied = supplied!.filter((role) => role !== '管理员');
             if (!current && next.pool === '不占池' && !supplied?.length) invalid('不占池的人须填写工具角色', { field: 'roles' });
+            if (noPool) warn('所在池空着，按不占池导入。要占池，在表里填所在池，或导入以后在“人力 · 名单”里调进池', '所在池');
+            if (adminCell) warn('管理员只由配置 admins 给', '工具角色');
             const known = supplied?.filter((role) => role === '版本经理' || Object.hasOwn(defaultRoleLevels, role));
             if (supplied && known && supplied.length !== known.length) {
               warn(`不认识的工具角色不采用：${supplied.filter((role) => !known.includes(role)).join('、')}`, '工具角色');
@@ -152,6 +163,23 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
               next.roles = previous;
               warn('改工具角色要 5 级', '工具角色');
             } else next.roles = rolesChanged ? roles : previous;
+            if (rules && level < 5) {
+              // 统一账号模式改已有人员的工号要 5 级，含按姓名补工号；这一格不采用（D-166 ⑩）
+              if (current && values.empNo !== undefined && values.empNo !== current.empNo) {
+                if (current.empNo === undefined) delete next.empNo;
+                else next.empNo = current.empNo;
+                warn('改工号要 5 级', '工号');
+              }
+              // 池的默认角色绕不过门槛：达到 join.approveFromLevel 的不给（2.3 节）
+              if (!current) {
+                const levels = effectiveRoleLevels(view.state.roleLevels, rules);
+                const withheld = (next.roles as Role[]).filter((role) => levels[toolRole(role)] >= rules.approveFromLevel);
+                next.roles = (next.roles as Role[]).filter((role) => !withheld.includes(role));
+                for (const role of withheld) {
+                  warn(`${toolRole(role)}是 ${levels[toolRole(role)]} 级，要管理员批，没有给：请本人登录以后申请，或由管理员给`, '工具角色');
+                }
+              }
+            }
             if (typeof next.joinDate === 'string' && typeof next.leaveDate === 'string' && next.joinDate > next.leaveDate) {
               invalid('离池日期不能早于入池日期');
             }
