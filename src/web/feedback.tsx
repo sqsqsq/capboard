@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact';
+import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isTabStop, wrapFocus } from './v2-view.ts';
 
@@ -49,7 +49,10 @@ export function HoverTip() {
 }
 
 export function DrawerLayer({ value, close }: { value: ComponentChildren; close: () => void }) {
-  const [retained, setRetained] = useState<ComponentChildren>(null);
+  // 每来一份新内容换一个 key：收起动画里留着的旧内容用原来的 key，新内容不会复用旧组件的状态（7.3）
+  const serial = useRef<{ value: ComponentChildren; key: number }>({ value: null, key: 0 });
+  if (value && value !== serial.current.value) serial.current = { value, key: serial.current.key + 1 };
+  const [retained, setRetained] = useState<{ node: ComponentChildren; key: number } | null>(null);
   // 打开时焦点进侧栏，关上时回到打开它的入口（复检 3 第 3 条）；入口已不在页面上就不动。
   const section = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -93,14 +96,15 @@ export function DrawerLayer({ value, close }: { value: ComponentChildren; close:
     return () => { document.removeEventListener('keydown', trap); document.removeEventListener('focusin', pull); };
   }, [open]);
   useEffect(() => {
-    if (value) { setRetained(value); return; }
+    if (value) { setRetained({ node: value, key: serial.current.key }); return; }
     const clear = setTimeout(() => setRetained(null), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160);
     return () => clearTimeout(clear);
   }, [value]);
   if (!value && !retained) return null;
   return <div class={value ? 'overlay' : 'overlay out'} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <section ref={section} tabIndex={-1} class="drawer" role="dialog" aria-modal={value ? 'true' : undefined} aria-hidden={value ? undefined : 'true'}>
-      <button class="close" onClick={close} aria-label="关闭侧栏">关闭</button>{value || retained}</section></div>;
+      <button class="close" onClick={close} aria-label="关闭侧栏">关闭</button>{value ? <Fragment key={serial.current.key}>{value}</Fragment>
+        : retained && <Fragment key={retained.key}>{retained.node}</Fragment>}</section></div>;
 }
 
 export function Toast({ receipt, hasImpact }: { receipt: Receipt; hasImpact: boolean }) {
