@@ -1,9 +1,10 @@
 // 模拟公司账号的服务端插件（说明书 11.5 节，D-166）。只给外网自测用，不进发布包：
 // 它让任何人自报工号，配进正式实例就等于没有认证。
-const cookieName = 'capboard_mock';
+// Cookie 名带端口（同选人模式的 capboard_user_{端口}）：同一台机器开几个实例不串登录
+const cookieName = (request) => `capboard_mock_${request.socket?.localPort ?? ''}`;
 
 function readCookie(request) {
-  const prefix = `${cookieName}=`;
+  const prefix = `${cookieName(request)}=`;
   const part = request.headers.cookie?.split(';').map((value) => value.trim()).find((value) => value.startsWith(prefix));
   if (!part) return undefined;
   try {
@@ -42,12 +43,12 @@ module.exports = {
       loginMode() { return { kind: 'redirect', url: 'api/v1/auth/callback' }; },
       async callback(request, response) {
         const query = new URL(request.url ?? '/', 'http://localhost').searchParams;
-        if (query.has('clear')) return home(response, `${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+        if (query.has('clear')) return home(response, `${cookieName(request)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
         const empNo = query.get('empNo')?.trim();
         if (empNo) {
           const name = query.get('name')?.trim();
           const value = new URLSearchParams(name ? { empNo, name } : { empNo }).toString();
-          return home(response, `${cookieName}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax`);
+          return home(response, `${cookieName(request)}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax`);
         }
         const current = readCookie(request);
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

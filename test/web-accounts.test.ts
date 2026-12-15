@@ -22,6 +22,7 @@ test('F-01 / H-20 顶栏三种状态：没登录、还没加入、在名单里',
   assert.equal(topLabel(listed), '开发经理乙');
   assert.equal(identityLine(manager), '开发经理乙 · 开发经理 · 4 级');
   assert.equal(identityLine({ name: '管理员甲', roles: ['管理员'], level: 5 }), '管理员甲 · 管理员 · 5 级');
+  assert.equal(identityLine({ name: '开发 13', roles: [], level: 0 }), '开发 13 · 0 级', '没有工具角色的省掉中间一段');
   assert.deepEqual(menuItems(listed), { pending: undefined, apply: true, withdraw: false, join: false });
   assert.equal(menuItems({ ...listed, level: 5 }).apply, false, '5 级没有“申请角色”');
   // 加入看板框
@@ -53,12 +54,12 @@ test('F-01 / H-21 只申请高等级的回执；首页等批和被驳回', () =>
 test('F-43 / H-21 管理员首页“要你处理的”加入申请一行', () => {
   assert.equal(joinTodo([]), undefined);
   const one = { name: '开发己', empNo: 'V204', pending: ['开发组长'], listed: false, sameAs: null };
-  assert.deepEqual(joinTodo([one]), { key: 'join', label: '去批', href: '#settings/levels', title: '开发己申请加入：开发组长', sub: undefined });
+  assert.deepEqual(joinTodo([one]), { key: 'join', label: '去批', href: '#settings/levels?focus=join', title: '开发己申请加入：开发组长', sub: undefined });
   assert.equal(joinTodo([{ ...one, name: '测试 1', listed: true, pending: ['测试组长'] }])!.title, '测试 1 申请角色：测试组长');
   const many = joinTodo([one, { name: '开发 6', empNo: 'V401', pending: ['开发'], listed: false, sameAs: { id: '姓名:开发 6', name: '开发 6', empNo: null } },
     ...['V205', 'V206', 'V207', 'V208'].map((empNo, i) => ({ name: `测试${'甲乙丙丁'[i]}`, empNo, pending: ['测试经理'], listed: false, sameAs: null }))]);
   assert.equal(many!.title, '6 条加入申请等你批');
-  assert.equal(many!.sub, '开发己：开发组长；开发 6 ：重名，等你确认；测试甲：测试经理；测试乙：测试经理；测试丙：测试经理');
+  assert.equal(many!.sub, '开发己：开发组长；开发 6：重名，等你确认；测试甲：测试经理；测试乙：测试经理；测试丙：测试经理');
 });
 
 test('F-01 / H-22 一高一低的回执', () => {
@@ -91,13 +92,23 @@ test('F-01 / H-24 重名：框顶琥珀行、回执、待批的申请一行和�
     { title: '开发 6 · V401', sub: '申请 开发组长（4 级）· 3 月 4 日提交', granted: '开发已生效', note: '原来在二组带开发', sameName: false });
   assert.deepEqual(sameChoice(row.sameAs), { label: '认成名单里的开发 6', disabled: false, hint: undefined, head: '名单里已有开发 6（没填工号）' });
   assert.deepEqual(sameChoice({ ...row.sameAs, empNo: 'V401' }), { label: '认成名单里的开发 6', disabled: true, hint: '他已有工号 V401', head: '名单里已有开发 6（工号 V401）' });
+  // H-24 ⑤ 姓名是本人填的：多一行提醒（6.2）
+  assert.equal(sameChoice(row.sameAs, true).typed, '姓名是本人填的（公司账号没给），请先核实');
+  assert.equal(sameChoice(row.sameAs, false).typed, undefined);
   assert.equal(decisionReceipt(row, 'approve', { level: 2 }, { personId: '姓名:开发 6' }, '开发 6'),
     '已批 开发 6 的申请：开发，开发 6 现在是 2 级。已把工号 V401 补给 开发 6。');
   assert.equal(decisionReceipt({ ...row, name: '开发 7', empNo: 'V402' }, 'approve', { level: 2 }, { name: '开发 7（测试二组）' }),
     '已批 开发 7 的申请：开发，开发 7（测试二组）现在是 2 级。已用“开发 7（测试二组）”加入。');
   assert.deepEqual(doneRow({ name: '开发 8', empNo: 'V403', roles: ['开发'], granted: [], pending: ['开发'], status: '已驳回',
     decidedByName: '管理员甲', decidedAt: '2027-03-04T11:00:00+08:00', reason: '不是本组的开发 8，请找组长确认' }),
-  { title: '开发 8 · V403 · 开发', sub: '已驳回（管理员甲驳回）· 3 月 4 日 · 不是本组的开发 8，请找组长确认' });
+  { title: '开发 8 · V403 · 开发', sub: '已驳回（管理员甲驳回）· 3 月 4 日 · 不是本组的开发 8，请找组长确认', note: undefined });
+  // 附言和驳回原因都有的，两样都显示（附言单起一行）
+  assert.deepEqual(doneRow({ name: '开发戊', empNo: 'V203', roles: ['开发经理'], granted: [], pending: ['开发经理'], status: '已驳回',
+    decidedBy: 'V900', decidedByName: '管理员甲', decidedAt: '2027-03-04T11:00:00+08:00', reason: '开发经理按名单预置', note: '原来在二组带开发' }),
+  { title: '开发戊 · V203 · 开发经理', sub: '已驳回（管理员甲驳回）· 3 月 4 日 · 开发经理按名单预置', note: '附言：原来在二组带开发' });
+  // 提交就全部生效的：写“马上生效”，不写“已批”（6.1）
+  assert.deepEqual(doneRow({ name: '测试 1', empNo: 'V301', roles: ['产品'], granted: ['产品'], pending: [], status: '已批',
+    submittedAt: '2027-03-04T10:00:00+08:00', decidedAt: '2027-03-04T10:00:00+08:00' }), { title: '测试 1 · V301 · 产品', sub: '马上生效 · 3 月 4 日', note: undefined });
   assert.equal(adminsLine([{ empNo: 'V901', name: '开发 6' }, { empNo: 'V902', name: null }]), '开发 6（V901）、V902');
 });
 

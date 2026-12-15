@@ -199,7 +199,7 @@
 
 依据：说明书 15.1 节 D-166 末尾的“开发检视补（2026-12-15）”，和它改过的 2.3、5.11、5.22、6.2、6.4、6.6、8.2、10.2 节，13.9 节 H-19、H-23、H-24、H-26、H-27；本变更 specs 里标“2026-12-15 架构师检视”的几处。架构师定的八条里，另三条（重名待批时首页的写法、`GET /session` 的 `request`、进了名单以后的通知）现在的实现已经是这样，只改了文档，不在本批。本批只放要改代码或要补测试的五条。做完跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`（仍是 171、160，验收脚本不改）。
 
-- [ ] 6.1 “看已处理的”里马上生效的申请
+- [x] 6.1 “看已处理的”里马上生效的申请
   - 依据：说明书 5.22、6.2、8.2 节；web-shell 的“设置页的待批的申请”，http-api 的“统一账号模式的接口”（`GET /join` 一行）。
   - 文件：`src/web/accounts.ts` 的 `doneRow`。
   - 做法：接口不改：提交时就全部马上生效的申请照旧记成已批、`decidedBy` 空，列进 `GET /join?status=done`（现在已是这样）。只改显示：`doneRow` 里状态已批、没有 `decidedBy` 的，这一行“谁批的”写“马上生效”，不写“已批”，如“马上生效 · 3 月 4 日”。批、驳回、撤回三种照旧。
@@ -207,7 +207,7 @@
   - 测试：并进“F-01 / H-23”：接口一半断言 `GET /join?status=done` 有两条，产品那条 status 是已批、`decidedBy` 空；`doneRow` 一半断言产品那条写“马上生效”、没有“已批”。
   - 功能：F-01。
 
-- [ ] 6.2 本人填的姓名：记下来，抽屉提醒，批时核对
+- [x] 6.2 本人填的姓名：记下来，抽屉提醒，批时核对
   - 依据：说明书 2.3 节“重名”一条、5.22、6.2、6.4、8.2 节；identity-and-permissions 的“加入申请的审批和重名”，data-store-and-audit 的“录入记录”“重放得到当前数据”，web-shell 的“设置页的待批的申请”。
   - 文件：`src/server/routes/join.ts`（`POST /join` 的 `prepare`；批的 `resolution.personId` 一段）；`src/data/replay.ts` 的 `join.request`；`src/core/model.ts` 的 JoinRequest；`src/web/accounts.ts` 的 `sameChoice`，`src/web/index.tsx` 的 `JoinDecision`。
   - 做法：① `POST /join`：申请人不在名单里、公司账号没给姓名、姓名取的是请求体 `name` 的，`join.request` 的 payload 带 `nameTyped: true`；其余的不带（重放时没有就当 false）。重放进 JoinRequest 的 `nameTyped`，`GET /join` 照旧整条返回。② 批时带 `resolution.personId` 的：在 `prepare(view)` 里按最新数据核对那人，姓名和申请的 `name` 不同，422“只能认成名单里的{申请的姓名}”（先查这一条）；已有工号的照旧 422“他已有工号 {工号}”。③ 网页抽屉：重名的、`nameTyped` 是 true 的，在“名单里已有{姓名}（…）”下面一行写“姓名是本人填的（公司账号没给），请先核实”。
@@ -215,7 +215,7 @@
   - 测试：并进“F-01 / H-24”。接口一半：⑤ 的申请 `nameTyped` 是 true；硬调 `{ personId: '姓名:开发 8' }` 422、原文“只能认成名单里的开发 7”，这条仍待批，数据版本号不变。网页一半（纯函数）：带 `nameTyped` 的多一行提示，①～④ 那几条没有。
   - 功能：F-01。
 
-- [ ] 6.3 导入比对工具角色，两边都不看“管理员”
+- [x] 6.3 导入比对工具角色，两边都不看“管理员”
   - 依据：说明书 6.6 节“权限”一行；excel-import-export 的“正式导入”和新场景“统一账号模式下导出再导入不改数据”。
   - 文件：`src/io/diff.ts` 人员一段（`adminCell`、`previous`、`rolesChanged` 那几行）。
   - 核对（现状）：统一账号模式下，表里的“管理员”去掉以后，拿去和库里存着的工具角色比，库里那边没去掉“管理员”。开发经理乙这种存着“开发经理、管理员”的人，原样导回来算工具角色有变化：5 级导入写一条去掉“管理员”的 `person.upsert`，4 级导入多报一条“改工具角色要 5 级”。导出再导入不是 0 条更新，要改代码。
@@ -224,7 +224,7 @@
   - 测试：并进“F-04 / H-19”：管理员甲导出当前数据，原样只校验、再正式导入，断言各表新增 0、更新 0，开发经理乙一行只有提醒“管理员只由配置 admins 给”、没有“改工具角色要 5 级”，数据版本号不变，开发经理乙存着的仍是“开发经理、管理员”。同一个测试再导入一份把开发经理乙改成“开发经理、开发组长”的，断言写入的工具角色是“开发经理、开发组长、管理员”。
   - 功能：F-04。
 
-- [ ] 6.4 5 级的人调 `POST /join` 返回 422
+- [x] 6.4 5 级的人调 `POST /join` 返回 422
   - 依据：说明书 8.2 节 `POST /join` 一行；identity-and-permissions 的“加入看板和申请角色”，http-api 的“统一账号模式的接口”和新场景“5 级的人不走加入申请”。
   - 文件：`src/server/routes/join.ts` 的 `POST /join`。
   - 核对（现状）：没有拦。`admins` 里的人调 `POST /join` 选“开发”，按门槛马上加上开发（写 `join.request` 和 `person.upsert`）；选门槛以上的进待批、通知管理员自己。要改代码。
@@ -233,7 +233,7 @@
   - 测试：并进“F-02 / H-26 ① ②”：管理员甲调 `POST /join` 选“开发”，断言 422 和原文，数据版本号不变。
   - 功能：F-01、F-02。
 
-- [ ] 6.5 `admins` 前后带空格拒绝启动；`join.approveFromLevel` 两种模式都查
+- [x] 6.5 `admins` 前后带空格拒绝启动；`join.approveFromLevel` 两种模式都查
   - 依据：说明书 10.2 节 `admins`、`join.approveFromLevel` 两行；ops-cli-and-deploy 的“配置和两个实例”。
   - 文件：`src/server/config.ts` 的 `adminList`、`approveFrom`。
   - 核对（现状）：`join.approveFromLevel` 在 `readConfig` 里不分模式检查，选人模式配 0 已经拒绝启动（`serve`、`selfcheck`、`verify` 都走 `readConfig`），只补测试。`admins` 现在只拒绝全是空白的（“admins 里有空的工号”，没说是哪一个）；前后带空格的（如 `" V900"`）照收，登录时按工号原样比，这个管理员永远认不出。要改代码。

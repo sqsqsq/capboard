@@ -24,7 +24,10 @@ interface FileConfig {
 function adminList(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some((empNo) => typeof empNo !== 'string')) throw new Error('admins 请写成工号的数组，如 ["V001"]');
-  if (value.some((empNo: string) => !empNo.trim())) throw new Error('admins 里有空的工号');
+  (value as string[]).forEach((empNo, index) => {
+    if (!empNo.trim()) throw new Error(`admins 里第 ${index + 1} 个工号是空的`);
+    if (empNo.trim() !== empNo) throw new Error(`admins 里第 ${index + 1} 个工号“${empNo}”前后带空格`);
+  });
   const repeated = value.find((empNo: string, index) => value.indexOf(empNo) !== index);
   if (repeated !== undefined) throw new Error(`admins 里有重复的工号：${repeated}`);
   return value;

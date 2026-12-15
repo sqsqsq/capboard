@@ -253,8 +253,10 @@ export function replay(entries: readonly Entry[]): Snapshot {
         }
         break;
       case 'join.request': {
-        const fields = changes(payload) as Pick<JoinRequest, 'empNo' | 'name' | 'roles' | 'granted' | 'pending' | 'sameName'>;
-        state.joins.set(id, { ...fields, id, status: fields.pending.length ? '待批' : '已批', submittedAt: entry.at,
+        const fields = changes(payload) as Pick<JoinRequest, 'empNo' | 'name' | 'roles' | 'granted' | 'pending' | 'sameName' | 'nameTyped'>;
+        // 同一次写入的 person.upsert 还没重放：这里看到的是提交时的名单
+        const listed = [...state.people.values()].some(({ value }) => value.empNo === fields.empNo);
+        state.joins.set(id, { ...fields, id, listed, status: fields.pending.length ? '待批' : '已批', submittedAt: entry.at,
           ...(entry.reason ? { note: entry.reason } : {}), ...(fields.pending.length ? {} : { decidedAt: entry.at }) });
         break;
       }

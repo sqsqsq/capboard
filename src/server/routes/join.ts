@@ -83,8 +83,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
       requests: rows.map((row) => {
         const listed = people.some((person) => person.empNo === row.empNo);
         const same = row.status === '待批' && !listed ? people.find((person) => person.name === row.name) : undefined;
-        // listed：申请人已在名单里（网页写“申请角色”，否则“申请加入”）
-        return { ...row, listed, sameAs: same ? { id: same.id, name: same.name, empNo: same.empNo ?? null } : null };
+        return { ...row, sameAs: same ? { id: same.id, name: same.name, empNo: same.empNo ?? null } : null };
       }),
       approveFromLevel: rules.approveFromLevel,
     };
@@ -102,8 +101,10 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
       prepare(view) {
         const people = roster(view);
         const person = people.find((one) => one.empNo === account.empNo);
+        if (person && effectiveLevel(person, view.state.roleLevels, rules) === 5) invalid('你是 5 级，直接在“人力 · 名单”里改工具角色');
         const name = person?.name ?? account.name ?? typed;
         if (!name) invalid('公司账号没有给出姓名，请填写姓名');
+        const nameTyped = !person && !account.name;
         const open = [...view.state.joins.values()].find((row) => row.empNo === account.empNo && row.status === '待批');
         if (open) invalid(`你已有一条待批的申请（${list(open.pending)}），批完或撤回以后再申请`);
         const owned = new Set(person ? effectiveRoles(person, rules) : []);
@@ -117,7 +118,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         const drafts: Draft[] = [{
           kind: 'join.request', target: { type: 'join', id: joinId }, reason,
           payload: { empNo: [null, account.empNo], name: [null, name], roles: [null, roles], granted: [null, granted], pending: [null, pending],
-            ...(same ? { sameName: [null, same.id] } : {}) },
+            ...(same ? { sameName: [null, same.id] } : {}), ...(nameTyped ? { nameTyped: [null, true] } : {}) },
         }];
         let level = person ? effectiveLevel(person, view.state.roleLevels, rules) : 0;
         if (granted.length) {
@@ -171,6 +172,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         const other = textValue(resolution.name, '显示名');
         if (personId) {
           person = view.state.people.get(personId)?.value ?? invalid('名单里没有这个人');
+          if (person.name !== request.name) invalid(`只能认成名单里的${request.name}`);
           if (person.empNo) invalid(`他已有工号 ${person.empNo}`);
           chosen = { personId };
         } else if (other) {

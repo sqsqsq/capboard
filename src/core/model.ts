@@ -96,6 +96,10 @@ export interface JoinRequest {
   pending: ToolRole[];
   /** 名单里同名的人的人员 id。 */
   sameName?: string;
+  /** 提交时申请人已在名单里（网页写“申请角色”，否则“申请加入”）。 */
+  listed: boolean;
+  /** 姓名是本人填的（公司账号没给）。 */
+  nameTyped?: boolean;
   status: '待批' | '已批' | '已驳回' | '已撤回';
   submittedAt: string;
   /** 附言（join.request 的原因）。 */

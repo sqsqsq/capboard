@@ -184,6 +184,7 @@ p { line-height: 1.55; }
 /* 加入看板框的九个角色（5.10 节，D-166） */
 .join-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 14px; }
 .join-roles label { display: flex; align-items: center; gap: 8px; }
+.join-form input[readonly] { background: var(--bg); border-color: transparent; color: var(--ink-2); }
 .readonly-banner { background: #fdf3e1; color: var(--warn); }
 .page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .page-heading p { margin: 4px 0 0; }

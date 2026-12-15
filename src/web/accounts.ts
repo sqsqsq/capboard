@@ -16,8 +16,8 @@ export function topLabel(session: Data): string {
   return session.person.name;
 }
 
-/** 身份菜单第一行，如“开发经理乙 · 开发经理 · 4 级”。 */
-export const identityLine = (person: Data) => `${person.name} · ${list(person.roles)} · ${person.level} 级`;
+/** 身份菜单第一行，如“开发经理乙 · 开发经理 · 4 级”；没有工具角色的省掉中间一段。 */
+export const identityLine = (person: Data) => [person.name, list(person.roles), `${person.level} 级`].filter(Boolean).join(' · ');
 
 /** 身份菜单里待批的一行，如“待批：开发组长 · 3 月 4 日提交”。 */
 export const pendingLine = (request: Data) => `待批：${list(request.pending)} · ${md(request.submittedAt)}提交`;
@@ -63,9 +63,9 @@ export function homeJoin(session: Data, sameName: boolean): { text: string; line
 /** 首页“要你处理的”里管理员的加入申请一行（5.11 节）；没有待批的不出。 */
 export function joinTodo(requests: Data[]): { key: string; title: string; sub?: string; label: string; href: string } | undefined {
   if (!requests.length) return;
-  const line = (row: Data) => row.sameAs ? `${spaced(row.name)}：重名，等你确认` : `${spaced(row.name)}：${list(row.pending)}`;
+  const line = (row: Data) => row.sameAs ? `${row.name}：重名，等你确认` : `${row.name}：${list(row.pending)}`;
   const one = requests[0];
-  const base = { key: 'join', label: '去批', href: '#settings/levels' };
+  const base = { key: 'join', label: '去批', href: '#settings/levels?focus=join' };
   if (requests.length === 1) {
     return { ...base, title: `${spaced(one.name)}申请${one.listed ? '角色' : '加入'}：${list(one.pending)}`, sub: one.sameAs ? line(one) : undefined };
   }
@@ -83,20 +83,23 @@ export function pendingRow(row: Data, levels: Record<string, number>) {
   };
 }
 
-/** “看已处理的”一行：申请人、申请的角色、谁批的或驳回的、什么时候、原因。 */
+/** “看已处理的”一行：申请人、申请的角色、谁批的或驳回的（提交就全部生效的写“马上生效”）、什么时候、原因；附言单起一行。 */
 export function doneRow(row: Data) {
-  const verb = row.status === '已批' ? (row.decidedBy ? '批' : '马上生效') : row.status === '已驳回' ? '驳回' : '撤回';
+  const verb = row.status === '已批' ? '批' : row.status === '已驳回' ? '驳回' : '撤回';
   const who = row.status === '已撤回' ? row.name : row.decidedByName ?? '';
+  const state = row.status === '已批' && !row.decidedBy ? '马上生效' : `${row.status}${who ? `（${who}${verb}）` : ''}`;
   return {
     title: `${row.name} · ${row.empNo} · ${list(row.roles ?? [...row.granted, ...row.pending])}`,
-    sub: [`${row.status}${who && verb !== '马上生效' ? `（${who}${verb}）` : ''}`, md(row.decidedAt ?? row.submittedAt), row.reason ?? row.note].filter(Boolean).join(' · ').replace(/） · /g, '）· '),
+    sub: [state, md(row.decidedAt ?? row.submittedAt), row.reason].filter(Boolean).join(' · ').replace(/） · /g, '）· '),
+    note: row.note ? `附言：${row.note}` : undefined,
   };
 }
 
-/** 重名的抽屉里“认成名单里的{姓名}”：那人有工号的不能选（5.22 节）。 */
-export function sameChoice(sameAs: Data) {
+/** 重名的抽屉里“认成名单里的{姓名}”：那人有工号的不能选；姓名是本人填的多一行提醒（5.22 节）。 */
+export function sameChoice(sameAs: Data, nameTyped = false) {
   return { label: `认成名单里的${sameAs.name}`, disabled: !!sameAs.empNo, hint: sameAs.empNo ? `他已有工号 ${sameAs.empNo}` : undefined,
-    head: `名单里已有${sameAs.name}（${sameAs.empNo ? `工号 ${sameAs.empNo}` : '没填工号'}）` };
+    head: `名单里已有${sameAs.name}（${sameAs.empNo ? `工号 ${sameAs.empNo}` : '没填工号'}）`,
+    ...(nameTyped ? { typed: '姓名是本人填的（公司账号没给），请先核实' } : {}) };
 }
 
 /** 设置页角色和等级的“管理员”一行（5.22 节）：admins 里在名单里的写“姓名（工号）”，还没登录过的写工号。 */

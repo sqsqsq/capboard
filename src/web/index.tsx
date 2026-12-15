@@ -48,10 +48,14 @@ async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
   catch { throw new Error(`连不上服务端（${location.origin}），请确认服务已启动`); }
 }
 
+/** 本页写入带回的数据版本号：推送来的是这些号的，不再提示“数据已更新”（回执已经说了，2.5 节）。 */
+const written = new Set<number>();
+
 async function request(path: string, init?: RequestInit): Promise<Data> {
   const response = await fetchApi(path, init);
   const body = await response.json();
   if (!response.ok) throw new Error(body.error?.message ?? `请求失败（${response.status}）`);
+  if (init?.method && init.method !== 'GET' && typeof body.dataVersion === 'number') written.add(body.dataVersion);
   return body;
 }
 
@@ -2190,7 +2194,7 @@ function PageTabs({ current, tabs }: { current: string; tabs: [string, string, s
     <a key={id} href={href} aria-current={id === current ? 'page' : undefined}>{label}</a>)}</div>;
 }
 
-function RoleLevelsPage({ env }: { env: Env }) {
+function RoleLevelsPage({ env, focus }: { env: Env; focus?: string }) {
   const { value, error } = useResource('/role-levels', env);
   const [failure, setFailure] = useState('');
   const [saving, setSaving] = useState(false);
@@ -2223,7 +2227,7 @@ function RoleLevelsPage({ env }: { env: Env }) {
   </tbody></table>{editable && <div class="toolbar"><label>原因<input name="reason" required/></label>
     <button class="primary" disabled={saving}>保存</button></div>}
   {failure && <p class="alert error" role="alert">{failure}</p>}</form></Panel>
-  {accounts && env.session?.admin && !env.asOf && <JoinRequests env={env} levels={value.roleLevels} threshold={env.session.approveFromLevel}/>}</>;
+  {accounts && env.session?.admin && !env.asOf && <JoinRequests env={env} levels={value.roleLevels} threshold={env.session.approveFromLevel} focus={focus === 'join'}/>}</>;
 }
 
 const humanNumber = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value);
@@ -3766,14 +3770,18 @@ function HomeJoin({ env, people }: { env: Env; people: Data[] }) {
 }
 
 /** 设置 · 角色和等级的“待批的申请”（5.22 节）。 */
-function JoinRequests({ env, levels, threshold }: { env: Env; levels: Record<string, number>; threshold: number }) {
+function JoinRequests({ env, levels, threshold, focus }: { env: Env; levels: Record<string, number>; threshold: number; focus: boolean }) {
   const pending = useResource('/join', env);
   const [showDone, setShowDone] = useState(false);
   const done = useResource(showDone ? '/join?status=done' : undefined, env);
+  // 首页“去批”带 focus=join：列表到了再滚到这一块
+  const anchor = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
+  useEffect(() => { if (focus && pending.value && !scrolled.current) { scrolled.current = true; anchor.current?.scrollIntoView({ block: 'start' }); } }, [focus, !!pending.value]);
   if (!pending.value) return <Loading error={pending.error}/>;
   const rows: Data[] = pending.value.requests;
   const open = (row: Data) => env.drawer(<JoinDecision env={env} row={row} levels={levels}/>);
-  return <Block title={`待批的申请 · ${rows.length}`} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
+  return <div ref={anchor}><Block title={`待批的申请 · ${rows.length}`} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
     {rows.length ? <div class="list">{rows.map((row) => {
       const view = pendingRow(row, levels);
       return <div key={row.id} class="row clickable" role="button" tabIndex={0} onClick={() => open(row)} onKeyDown={(event) => { if (event.key === 'Enter') open(row); }}>
@@ -3782,14 +3790,14 @@ function JoinRequests({ env, levels, threshold }: { env: Env; levels: Record<str
     })}</div> : <p class="sec-note">没有待批的申请。名单外的人加入、或有人申请 {threshold} 级以上的角色时，会列在这里。</p>}
     {showDone && (done.value ? done.value.requests.length ? <div class="list">{done.value.requests.map((row: Data) => {
       const view = doneRow(row);
-      return <Row key={row.id} title={view.title} sub={view.sub}/>;
+      return <Row key={row.id} title={view.title} sub={<>{view.sub}{view.note && <div>{view.note}</div>}</>}/>;
     })}</div> : <p class="sec-note">最近 30 天没有处理过的申请。</p> : <Loading error={done.error}/>)}
-  </Block>;
+  </Block></div>;
 }
 
 /** 点“待批的申请”一行打开的抽屉：批、驳回；重名的三选一（5.22 节）。 */
 function JoinDecision({ env, row, levels }: { env: Env; row: Data; levels: Record<string, number> }) {
-  const choice = row.sameAs ? sameChoice(row.sameAs) : undefined;
+  const choice = row.sameAs ? sameChoice(row.sameAs, !!row.nameTyped) : undefined;
   const [mode, setMode] = useState<'approve' | 'same' | 'rename' | 'reject'>(choice ? (choice.disabled ? 'rename' : 'same') : 'approve');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -3808,7 +3816,7 @@ function JoinDecision({ env, row, levels }: { env: Env; row: Data; levels: Recor
   }
   return <><h2>{view.title}</h2><p>{view.sub}</p>{view.granted && <p class="sub">{view.granted}</p>}{view.note && <p class="sub">附言：{view.note}</p>}
     <form onSubmit={(event) => { event.preventDefault(); void decide(record(event.currentTarget)); }}>
-      {choice ? <><p class="warn">{choice.head}</p><fieldset class="choice-field"><div class="choice">
+      {choice ? <><p class="warn">{choice.head}</p>{choice.typed && <p class="warn">{choice.typed}</p>}<fieldset class="choice-field"><div class="choice">
         <label class={choice.disabled ? 'faint' : undefined}><input type="radio" name="mode" checked={mode === 'same'} disabled={choice.disabled} onChange={() => setMode('same')}/>
           <span>{choice.label}</span>{choice.hint && <small>{choice.hint}</small>}</label>
         <label><input type="radio" name="mode" checked={mode === 'rename'} onChange={() => setMode('rename')}/><span>用另一个显示名加入</span></label>
@@ -3874,7 +3882,7 @@ function App() {
       if (dayChanged || advanced) {
         setStamp((value) => value + 1);
         // 加入申请的写入只推版本号，没有写入人：照常刷新，提示“数据已更新”（D-166）
-        if ((by === undefined && advanced) || currentActor.current !== by) setNotice({ text: text ? `数据已更新（${text}）` : '数据已更新' });
+        if (!written.has(dataVersion) && ((by === undefined && advanced) || currentActor.current !== by)) setNotice({ text: text ? `数据已更新（${text}）` : '数据已更新' });
       }
     };
     return () => events.close();
@@ -3985,7 +3993,7 @@ function App() {
     case 'queue': content = pooled ? <V2Queue env={env}/> : <Queue env={env}/>; break;
     case 'settings': content = <><PageTabs current={settingsTab} tabs={[[ 'transfer', '导入和导出', '#settings/transfer'],
       ['calendar', '日历参数', '#settings/calendar'], ['pools', '池管理', '#settings/pools'], ['levels', '角色和等级', '#settings/levels']]}/>
-      {settingsTab === 'calendar' ? <Calendar env={env}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env}/>
+      {settingsTab === 'calendar' ? <Calendar env={env}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env} focus={new URLSearchParams(search).get('focus') ?? undefined}/>
         : settingsTab === 'pools' ? <V2PoolSettings env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0} v2={pooled}/>}</>; break;
     case 'overview': content = pooled ? <V2Trains env={env} id={id && decodeURIComponent(id)}/>
       : id ? <TrainDetails key={id} env={env} id={decodeURIComponent(id)} overlay={new URLSearchParams(search).get('overlay') === 'true'}/> : <Overview env={env}/>; break;

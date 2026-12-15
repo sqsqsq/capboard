@@ -158,11 +158,14 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
               warn(`不认识的工具角色不采用：${supplied.filter((role) => !known.includes(role)).join('、')}`, '工具角色');
             }
             const roles = roleList(known?.length ? known : previous, true);
-            const rolesChanged = roles.length !== previous.length || roles.some((role) => !previous.includes(role));
+            // 统一账号模式两边都不看“管理员”：只差它的不算变化；照常写入的，把库里存着的“管理员”加回去（6.6 节）
+            const strip = (list: Role[]) => rules ? list.filter((role) => role !== '管理员') : list;
+            const [was, now] = [strip(previous), strip(roles)];
+            const rolesChanged = now.length !== was.length || now.some((role) => !was.includes(role));
             if (original.state.people.size && level < 5 && rolesChanged) {
               next.roles = previous;
               warn('改工具角色要 5 级', '工具角色');
-            } else next.roles = rolesChanged ? roles : previous;
+            } else next.roles = !rolesChanged ? previous : rules && previous.includes('管理员') ? [...now, '管理员'] : roles;
             if (rules && level < 5) {
               // 统一账号模式改已有人员的工号要 5 级，含按姓名补工号；这一格不采用（D-166 ⑩）
               if (current && values.empNo !== undefined && values.empNo !== current.empNo) {
