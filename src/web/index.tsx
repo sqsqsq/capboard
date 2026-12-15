@@ -3727,9 +3727,11 @@ function App() {
       const dayChanged = today && knownDate.current && today !== knownDate.current;
       if (today) knownDate.current = today;
       knownVersion.current = Math.max(previous ?? 0, dataVersion);
-      if (dayChanged || (previous != null && dataVersion > previous)) {
+      const advanced = previous != null && dataVersion > previous;
+      if (dayChanged || advanced) {
         setStamp((value) => value + 1);
-        if (currentActor.current !== by) setNotice({ text: text ? `数据已更新（${text}）` : '数据已更新' });
+        // 加入申请的写入只推版本号，没有写入人：照常刷新，提示“数据已更新”（D-166）
+        if ((by === undefined && advanced) || currentActor.current !== by) setNotice({ text: text ? `数据已更新（${text}）` : '数据已更新' });
       }
     };
     return () => events.close();

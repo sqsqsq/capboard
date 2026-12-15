@@ -6,7 +6,7 @@ import type { Person } from '../core/model.ts';
 import type { AccountRules } from '../core/role-levels.ts';
 import { SQLiteStore } from '../data/sqlite-store.ts';
 import type { StoreProvider } from '../data/store.ts';
-import type { IdentityProvider } from './auth.ts';
+import { isAccountKey, type IdentityProvider } from './auth.ts';
 import type { Clock } from './clock.ts';
 import type { Config } from './config.ts';
 import { errorTrace } from './ops/log.ts';
@@ -117,9 +117,11 @@ export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Noti
       const people = [...new Map(to.map((person) => [person.id, person])).values()];
       const at = clock.now();
       await store.appendNotifications(people.map((person) => ({ ...notice, toId: person.id, at })));
-      if (plugin) {
+      // 插件的 to 只放名单里的人；还不在名单里的申请人（“账号:{工号}”）只有站内通知（11.4 节，D-166）
+      const listed = people.filter((person) => !isAccountKey(person.id));
+      if (plugin && listed.length) {
         void setImmediate()
-          .then(() => plugin.send({ ...notice, to: structuredClone(people) }))
+          .then(() => plugin.send({ ...notice, to: structuredClone(listed) }))
           .catch((error: unknown) => {
             log?.('notification-error', { message: errorMessage(error), stack: errorTrace(error), kind: notice.kind, link: notice.link });
           });

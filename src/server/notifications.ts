@@ -10,6 +10,8 @@ import { estimated } from './routes/items.ts';
 import type { NoticeKind, Notifier } from './providers.ts';
 import type { View } from './views.ts';
 import { ownerOf } from './routes/assignments.ts';
+import { isJoinEntry } from './routes/join.ts';
+import { accountKey } from './auth.ts';
 
 const itemLink = (id: string) => `/#items/${encodeURIComponent(id)}`;
 
@@ -122,9 +124,42 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     add([...(after.pooled ? [] : to.versions), ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
       Number(batch?.summary.unclaimedCount ?? 0) > 0 ? '导入有待认领的承接，请查看转换结果' : '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
   }
-  const results = await Promise.allSettled([...notes.values()].map(({ person, notes: [first, ...rest] }) => Promise.resolve().then(() => notifier.send({
+  const joins = rules ? joinNotices(before, after, entries.filter((entry) => isJoinEntry(entry.kind)), rules) : [];
+  const results = await Promise.allSettled([...[...notes.values()].map(({ person, notes: [first, ...rest] }) => Promise.resolve().then(() => notifier.send({
     to: [person], ...first, body: [first, ...rest].map((note) => note.title).join('\n'),
-  }))));
+  }))), ...joins.map((notice) => Promise.resolve().then(() => notifier.send(notice)))]);
   const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
   if (failures.length) throw new AggregateError(failures, failures.map(String).join('；'));
+}
+
+/** 加入申请的通知（5.10 节，D-166）：有待批的给 admins 里已在名单里的人；批了、驳回给申请人，不在名单里的记“账号:{工号}”。 */
+function joinNotices(before: View, after: View, entries: Entry[], rules: AccountRules) {
+  const list = (roles: readonly string[]) => roles.join('、');
+  const people = recipients(after, rules).people;
+  const notices: Array<{ to: Person[]; kind: NoticeKind; title: string; body: string; link: string }> = [];
+  for (const entry of entries) {
+    const request = after.state.joins.get(entry.target.id);
+    if (!request) continue;
+    const applicant = [...after.state.people.values()].map(({ value }) => value).find((person) => person.empNo === request.empNo);
+    if (entry.kind === 'join.request' && request.pending.length) {
+      const listed = [...before.state.people.values()].some(({ value }) => value.empNo === request.empNo);
+      const same = request.sameName ? after.state.people.get(request.sameName)?.value : undefined;
+      notices.push({
+        to: people.filter((person) => person.empNo && rules.admins.includes(person.empNo)), kind: 'join-request',
+        title: `${request.name}申请${listed ? '角色' : '加入'}：${list(request.pending)}`,
+        body: same ? `名单里已有同名的${same.name}（${same.empNo ? `工号 ${same.empNo}` : '没填工号'}），请确认是不是同一个人`
+          : `${request.granted.length ? `${list(request.granted)}已生效；` : ''}${list(request.pending)}等你批。工号 ${request.empNo}`,
+        link: '/#settings/levels',
+      });
+    }
+    if (entry.kind === 'join.approve' && applicant) {
+      notices.push({ to: [applicant], kind: 'join-result', title: `${list(request.pending)}已批`,
+        body: `你现在是 ${effectiveLevel(applicant, after.state.roleLevels, rules)} 级`, link: '/#' });
+    }
+    if (entry.kind === 'join.reject') {
+      notices.push({ to: [applicant ?? { id: accountKey(request.empNo), name: request.name, empNo: request.empNo, pool: '不占池', roles: [] }],
+        kind: 'join-result', title: `${list(request.pending)}的申请被驳回`, body: request.reason ?? '', link: '/#' });
+    }
+  }
+  return notices.filter((notice) => notice.to.length);
 }

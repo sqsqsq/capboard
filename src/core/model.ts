@@ -84,6 +84,31 @@ export interface Identity extends Person {
   roleLevels: RoleLevels;
 }
 
+/** 统一账号模式的加入申请，按 join.* 记录重放（6.2 节，D-166）。 */
+export interface JoinRequest {
+  id: string;
+  empNo: string;
+  name: string;
+  roles: ToolRole[];
+  /** 马上生效的角色。 */
+  granted: ToolRole[];
+  /** 待批的角色；重名的整条在这里。 */
+  pending: ToolRole[];
+  /** 名单里同名的人的人员 id。 */
+  sameName?: string;
+  status: '待批' | '已批' | '已驳回' | '已撤回';
+  submittedAt: string;
+  /** 附言（join.request 的原因）。 */
+  note?: string;
+  /** 处理人的人员 id；只有马上生效的没有。 */
+  decidedBy?: string;
+  decidedByName?: string;
+  decidedAt?: string;
+  /** 批或驳回的原因。 */
+  reason?: string;
+  resolution?: { personId?: string; name?: string };
+}
+
 export interface Item {
   id: string;
   name: string;

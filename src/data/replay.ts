@@ -1,4 +1,4 @@
-import type { Assignment, BufferUse, FirstCommit, Item, Leave, Parallel, Person, RoleLevels, Sourced, SourceRef, TrainParam, WorkPool } from '../core/model.ts';
+import type { Assignment, BufferUse, FirstCommit, Item, JoinRequest, Leave, Parallel, Person, RoleLevels, Sourced, SourceRef, TrainParam, WorkPool } from '../core/model.ts';
 import { requestFields } from '../core/request-fields.ts';
 import { defaultRoleLevels, updateRoleLevels } from '../core/role-levels.ts';
 import type { Entry } from './store.ts';
@@ -20,6 +20,8 @@ export interface Snapshot {
   roleLevels: RoleLevels;
   pools: Map<string, Sourced<WorkPool>>;
   firstCommits: Map<string, FirstCommit>;
+  /** 加入申请（统一账号模式，D-166）。 */
+  joins: Map<string, JoinRequest>;
 }
 
 function source(entry: Entry): SourceRef {
@@ -101,7 +103,7 @@ export function replay(entries: readonly Entry[]): Snapshot {
     leaves: new Map(), parallel: new Map(), trainParams: new Map(), savedTrials: new Map(), bufferUses: [],
     boarding: new Map(), reports: new Map(), returnedCardChanges: new Set(),
     roleLevels: { ...defaultRoleLevels },
-    pools: new Map(), firstCommits: new Map(),
+    pools: new Map(), firstCommits: new Map(), joins: new Map(),
   };
   const revoked = new Set(ordered.filter((entry) => entry.kind === 'entry.revoke').map((entry) => entry.payload.seq));
   for (const entry of ordered) {
@@ -250,6 +252,23 @@ export function replay(entries: readonly Entry[]): Snapshot {
           apply(state.parallel, id, entry, changes(payload.fields as Record<string, unknown>));
         }
         break;
+      case 'join.request': {
+        const fields = changes(payload) as Pick<JoinRequest, 'empNo' | 'name' | 'roles' | 'granted' | 'pending' | 'sameName'>;
+        state.joins.set(id, { ...fields, id, status: fields.pending.length ? '待批' : '已批', submittedAt: entry.at,
+          ...(entry.reason ? { note: entry.reason } : {}), ...(fields.pending.length ? {} : { decidedAt: entry.at }) });
+        break;
+      }
+      case 'join.approve':
+      case 'join.reject':
+      case 'join.withdraw': {
+        const old = state.joins.get(id);
+        if (!old) break;
+        const resolution = changes(payload).resolution as JoinRequest['resolution'] | undefined;
+        state.joins.set(id, { ...old, status: entry.kind === 'join.approve' ? '已批' : entry.kind === 'join.reject' ? '已驳回' : '已撤回',
+          decidedBy: entry.by, decidedByName: entry.byName, decidedAt: entry.at,
+          ...(entry.reason ? { reason: entry.reason } : {}), ...(resolution ? { resolution } : {}) });
+        break;
+      }
       case 'entry.revoke':
         break;
     }

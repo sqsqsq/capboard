@@ -9,7 +9,8 @@ export type EntryKind =
   | 'person.upsert' | 'leave.upsert' | 'parallel.upsert'
   | 'leave.delete' | 'parallel.delete' | 'buffer.use' | 'correction' | 'entry.revoke'
   | 'rolelevel.set' | 'pool.upsert' | 'item.reject' | 'item.track' | 'item.close' | 'item.cancel' | 'item.resubmit'
-  | 'item.recommit' | 'assign.save' | 'assign.force' | 'assign.start' | 'assign.finish' | 'assign.remaining' | 'assign.actual';
+  | 'item.recommit' | 'assign.save' | 'assign.force' | 'assign.start' | 'assign.finish' | 'assign.remaining' | 'assign.actual'
+  | 'join.request' | 'join.approve' | 'join.reject' | 'join.withdraw';
 
 export interface Target {
   type: string;

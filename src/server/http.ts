@@ -9,7 +9,7 @@ import { identify, newPersonId, type AccountRules } from '../core/role-levels.ts
 import { toHundredths } from '../core/quantities.ts';
 import { createTrialEngine, trialErrors, trialReply, trialVariants, type TrialInput } from '../core/trial.ts';
 import type { StoreProvider } from '../data/store.ts';
-import { accountKey, findByEmpNoOrName, identityCookieName, requireIdentity, selfDeclared, type Account, type IdentityProvider } from './auth.ts';
+import { accountKey, findByEmpNoOrName, identityCookieName, inboxKey, requireIdentity, selfDeclared, type Account, type IdentityProvider } from './auth.ts';
 import { buildInfo, cliDownload } from './build-info.ts';
 import type { Clock } from './clock.ts';
 import { ApiError, badRequest, invalid, missing } from './errors.ts';
@@ -20,6 +20,7 @@ import { boardingRoute, checklist } from './routes/boarding.ts';
 import { correctionRoute } from './routes/corrections.ts';
 import { estimated, itemMutation } from './routes/items.ts';
 import { importsRoute } from './routes/imports.ts';
+import { isJoinEntry, joinRoute, ownRequest } from './routes/join.ts';
 import { poolRoute } from './routes/pool.ts';
 import { queueRoute } from './routes/queue.ts';
 import { roleLevelsRoute } from './routes/role-levels.ts';
@@ -223,7 +224,7 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     return {
       account: ctx.account ?? null, person: ctx.who ?? null, level: ctx.who?.level ?? 0,
       admin: !!rules && !!ctx.account && rules.admins.includes(ctx.account.empNo),
-      request: null, approveFromLevel: rules?.approveFromLevel ?? null,
+      request: rules ? ownRequest(view, ctx.account?.empNo) : null, approveFromLevel: rules?.approveFromLevel ?? null,
       loginMode: (options.identity ?? selfDeclared).loginMode(),
     };
   }
@@ -231,7 +232,9 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     const entries = await store.listEntries({
       afterSeq: csvSince(url.searchParams.get('since')), untilTime: `${view.today}T23:59:59+08:00`,
     });
-    return { entries: entries.map((entry) => visibleEntry(entry, ctx.who)) };
+    // 加入申请的四种记录只给 5 级看（2.5 节，D-166）
+    const hidden = options.accounts && (ctx.who?.level ?? 0) < 5;
+    return { entries: entries.filter((entry) => !hidden || !isJoinEntry(entry.kind)).map((entry) => visibleEntry(entry, ctx.who)) };
   }
   if (method === 'GET' && resource === 'downloads' && id === 'cli' && !action && cliDownload) {
     return { data: cliDownload, fileName: 'capboard.cjs', type: 'application/octet-stream' };
@@ -239,6 +242,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (method === 'GET' && resource === 'downloads' && id === 'template' && !action) {
     return { data: readAsset('template'), fileName: 'template.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
   }
+  const joined = await joinRoute(ctx);
+  if (joined) return joined;
   const assigned = await assignmentsRoute(ctx);
   if (assigned) return assigned;
   const review = await deliveryReviewRoute(ctx);
@@ -430,7 +435,8 @@ export function createApplication(options: AppOptions) {
     };
     const text = batch ? `${actor.name}导入了 Excel` : first && item && verbs[first.kind]
       ? `${actor.name}${verbs[first.kind]} ${item.name}` : `${actor.name}更新了数据`;
-    broadcast({ dataVersion: after.state.version, text, by: actor.id });
+    // 加入申请的写入只推版本号，不带写入人和姓名（D-166）
+    broadcast(entries.some((entry) => isJoinEntry(entry.kind)) ? { dataVersion: after.state.version } : { dataVersion: after.state.version, text, by: actor.id });
   }, options.accounts);
   const rules = options.accounts;
   if (options.identity && !rules) throw new Error('接了统一账号必须配 admins（管理员的工号）');
@@ -544,13 +550,13 @@ export function createApplication(options: AppOptions) {
       actor = who?.id ?? (account ? accountKey(account.empNo) : undefined);
       let payload: Body | Download;
       if (path[0] === 'notifications' && path.length === 1 && request.method === 'GET') {
-        const rows = await store.listNotifications(requireIdentity({ who, account, accounts: rules }).id);
+        const rows = await store.listNotifications(inboxKey({ who, account, accounts: rules }));
         payload = { notifications: rows, unread: rows.filter((row) => !row.readAt).length };
       } else if (path[0] === 'notifications' && path.length === 3 && path[2] === 'read' && request.method === 'POST') {
-        const person = requireIdentity({ who, account, accounts: rules });
+        const key = inboxKey({ who, account, accounts: rules });
         const id = Number(path[1]);
         if (!Number.isSafeInteger(id) || id < 1) return badRequest('通知编号无效');
-        await store.markRead(person.id, id);
+        await store.markRead(key, id);
         payload = { read: true };
       } else payload = await dispatch({
         request, response, url, path, view, who, account, accounts: rules, store, writer, preview: url.searchParams.get('preview') === 'true',

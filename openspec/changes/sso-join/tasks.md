@@ -71,35 +71,35 @@
 
 依据：说明书 2.3 节“统一账号模式的加入、审批和工号”、2.5、5.10、5.22、6.2、6.4、8.2、11.4 节；D-166 ⑥⑦⑧⑨⑪⑮；本变更 identity-and-permissions 的“加入看板和申请角色”“加入申请的审批和重名”，http-api 的“统一账号模式的接口”，data-store-and-audit 的“录入记录”“重放得到当前数据”，change-impact-and-notification 的两条；`design.md` 第 3、4 条。
 
-- [ ] 2.1 `join.*` 记录和重放
+- [x] 2.1 `join.*` 记录和重放
   - 文件：`src/data/replay.ts`；`src/core/model.ts`（JoinRequest 类型）；`src/data/store.ts` 的记录类型。
   - 做法：加 `join.request`、`join.approve`、`join.reject`、`join.withdraw`，target `{type: 'join', id: 'J-0001'}`（`J-` 加四位流水号，不复用）。重放出 JoinRequest：id、empNo、name、roles、granted、pending、sameName、status（待批／已批／已驳回／已撤回）、submittedAt、decidedBy、decidedAt、reason、resolution。不建表，库结构版本不变。还不在名单里的人写入时，`by` 记“账号:{工号}”（如“账号:V203”），不和人员 id 混用，`byName` 记公司账号的姓名（没给的记本人填的）（2026-12-14 Codex 复核改；原为“`by` 记工号”）。这两个都不随 `/events` 的公共推送发出，见 2.5（2026-12-14 Codex 第二轮复核补）。
   - 验收：data-store-and-audit 的“重启后待批的申请还在”。
   - 测试：重放的单元测试；重启后 `GET /join` 不变。
   - 功能：F-15、F-01。
 
-- [ ] 2.2 `POST /join` 和撤回
+- [x] 2.2 `POST /join` 和撤回
   - 文件：新加 `src/server/routes/join.ts`，在 `src/server/http.ts` 挂上；`src/server/permissions.ts` 加“本人 0 级”的第四处。
   - 做法：选人模式下 `/join` 这一组都 404。要登录（没登录 401），不在名单里也能调。请求体 `{ baseVersion, roles, name?, reason? }`：`roles` 只能是九个角色（有“管理员”422），去掉已有的；账号没给姓名、本人不在名单里时 `name` 必填，没填 422“公司账号没有给出姓名，请填写姓名”；已有待批的 422“你已有一条待批的申请（{角色}），批完或撤回以后再申请”。按当前对应表和 `join.approveFromLevel` 分 `granted`、`pending`。名单里有同名的人（那人没工号或工号不同；申请人已在名单里的不算）：整条进待批，`sameName` 记那人的 id，什么都不先生效。有 `granted` 的同一次写入另记 `person.upsert`：不在名单里的加一行（人员 id 按 1.8 取，不占池，可投入比例 100%，工具角色是 `granted`），在名单里的加上这些角色。`reason` 写进 `join.request` 的原因，不必填；同一次写入的 `person.upsert` 原因写固定的“加入申请 J-0001 马上生效”（编号换成这一条的），不抄附言（2026-12-14 Codex 复核补）。`POST /join/{id}/withdraw`：只能撤回自己待批的，不填原因，写 `join.withdraw`，不通知。
   - 验收：H-20 ②③、H-22（再提交 422 那一半）、H-23、H-28 ①②。
   - 测试：“F-01 / H-20”“F-01 / H-22”“F-01 / H-23”“F-17 / H-28”。
   - 功能：F-01。
 
-- [ ] 2.3 `GET /join`、批和驳回
+- [x] 2.3 `GET /join`、批和驳回
   - 文件：同 2.2。
   - 做法：都要 5 级。`GET /join?status=pending|done`（默认 pending；done 是最近 30 天已批、已驳回、已撤回的），每条带申请人、工号、申请的角色、`granted`、`pending`、重名的人、提交时间，处理过的另带谁处理、什么时候、原因。`POST /join/{id}/approve` `{ baseVersion, reason?, resolution? }`：不是待批的 422；整条批；批的时候按当时的名单再查一遍（申请人已在名单里的加角色；查出重名的必须带 `resolution`）。`resolution` 是 `{ personId }`（那人已有工号的 422；补上工号，人员 id 不变，再给角色）或 `{ name }`（和名单里重名的 422；另加一行，人员 id 按 1.8 取）。同一次写入记 `join.approve` 和 `person.upsert`；`person.upsert` 的原因写固定的“批了加入申请 J-0001”（编号换成这一条的），不抄附言和批的原因（2026-12-14 Codex 复核补）。`POST /join/{id}/reject`：原因必填（没填 422），写 `join.reject`，名单不变。`GET /session` 的 `request` 给本人待批的申请，或最近一条被驳回的。
   - 验收：H-21 ①②、H-22 批和驳回、H-24、H-26 ③ 的 403。
   - 测试：“F-01 / H-21”“F-01 / H-24”；H-26 ③ 补断言 `GET /join`、`POST /join/{id}/approve` 403。
   - 功能：F-01。
 
-- [ ] 2.4 两种新通知
+- [x] 2.4 两种新通知
   - 文件：`src/server/providers.ts` 的 `NoticeKind`、`createNotifier`；`src/server/notifications.ts`；`/notifications` 的路由（`http.ts` 约 506 行）。
   - 做法：`NoticeKind` 加 `join-request`、`join-result`。有 `pending` 的提交（含重名整条转来的）给 `admins` 里、已在名单里的人发 `join-request`，标题和内容照说明书 5.10 节“第二版的通知”表里的例子；批、驳回给申请人发 `join-result`（“{角色}已批”“你现在是 N 级”；“{角色}的申请被驳回”，内容是原因）；撤回不发。申请人不在名单里的，站内通知的收件人记“账号:{工号}”，不和人员 id 混用（2026-12-14 Codex 复核改；原为“记工号”）；交给插件 `send` 的 `to` 只放名单里的人，`to` 空了就不调 `send`。`GET /notifications`、`POST /notifications/{id}/read`：统一账号模式下登录了就能调，不在名单里的也能看、能标已读，不受 1.2“不在名单里写入一律 403”的限制；在名单里的按人员 id 取，不在名单里的按“账号:{工号}”取，标已读用同一个键（2026-12-14 Codex 复核改；原为“不在名单里的按工号取”）。
   - 验收：H-21 的通知部分（插件收到 `join-request`，`to` 是管理员甲；驳回开发戊的不交给插件、收件人键“账号:V203”、`GET /notifications` 取得到、能标已读）；H-25 ⑤（“账号:V110”的通知 V110 取得到，人员 id 是 V110 的开发 10 取不到）。
   - 测试：并进“F-13 / H-21”或“F-01 / H-21”的断言，读模拟插件记下的通知。
   - 功能：F-13。
 
-- [ ] 2.5 写入记录和实时推送里看不到加入申请的内容（2026-12-14 Codex 复核补；实时推送 Codex 第二轮复核补）
+- [x] 2.5 写入记录和实时推送里看不到加入申请的内容（2026-12-14 Codex 复核补；实时推送 Codex 第二轮复核补）
   - 文件：`GET /changes` 的路由（`src/server/http.ts` 或 `src/server/routes/` 里列写入记录的地方）；有别的列写入记录的接口一并查。写入以后的推送：`src/server/http.ts` 的 `createApplication` 里交给 `createWriter` 的回调（约 409～420 行，`broadcast`）。
   - 做法：① `GET /changes`：统一账号模式下，请求的有效等级不到 5 的（含没登录、不在名单里），返回里去掉 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 四种记录；返回的数据版本号照常是当前的。5 级看全部。选人模式没有这几种记录，不用分。② 实时推送（2026-12-14 Codex 第二轮复核补）：现在每次写入以后向所有 `/events` 订阅者（含没登录的）推 `{ dataVersion, text, by }`，`by` 是写入人，`text` 是“{写入人姓名}……”；名单外的申请人写入人记“账号:{工号}”，姓名和工号会随推送发出去。改成：这次写入的记录里有 `join.request`、`join.approve`、`join.reject`、`join.withdraw` 任一种的，只推 `{ dataVersion }`，不带 `text`、`by`。网页不用改：没有 `text` 的推送照现有流程重新取数据，提示“数据已更新”。站内通知（`notifyWrite`）、管理员看的写入记录、其他写入的推送、每天的 `capboard:daily` 推送照旧。
   - 验收：H-21 ③ 和 `/events` 一段；H-23 的 `GET /changes` 一段（2026-12-14 Codex 第二轮复核补）；A-07 和别的写入的“数据已更新（谁做了什么）”照旧。

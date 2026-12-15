@@ -71,3 +71,13 @@ export function requireIdentity(caller: Caller): Identity {
 export function accountKey(empNo: string): string {
   return `账号:${empNo}`;
 }
+
+export function isAccountKey(id: string): boolean {
+  return id.startsWith('账号:');
+}
+
+/** 自己的通知：名单里的按人员 id，统一账号模式下不在名单里的按“账号:{工号}”（8.2 节，D-166）。 */
+export function inboxKey(caller: Caller): string {
+  if (!caller.who && caller.account) return accountKey(caller.account.empNo);
+  return requireIdentity(caller).id;
+}
