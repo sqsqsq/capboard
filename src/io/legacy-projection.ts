@@ -51,10 +51,13 @@ export function legacyItem(item: Item, state: Snapshot): Item {
   const status = item.decision === '待接纳' ? '排队' : item.decision === '跟踪中' ? item.closed ? '已完成' : '已接纳'
     : item.decision === '已接纳' ? item.closed || item.boardedTrain || (rows.length > 0 && rows.every((row) => row.finished)) ? '已完成'
       : rows.some((row) => row.actualStart) ? '进行中' : '已接纳' : item.decision;
+  const devPeople = people(dev);
+  // 开发人数是 0 的（没有开发承接，或只有没填人数的意向），开发那几列写空：导入不收 0（D-167）
+  const staffed = devPeople > 0;
   return { ...item, status, cloud: rows.some((row) => row.side === '云侧') ? '是' : '否',
-    devPeople: people(dev), devDaysEach: days(dev), devNames: names(dev),
+    devPeople: staffed ? devPeople : undefined, devDaysEach: staffed ? days(dev) : undefined, devNames: staffed ? names(dev) : undefined,
     testPeople: people(test), testDaysEach: days(test), testNames: names(test),
-    remainingAsOf: dev.find((row) => row.remainingAsOf)?.remainingAsOf,
+    remainingAsOf: staffed ? dev.find((row) => row.remainingAsOf)?.remainingAsOf : undefined,
     startDate: dev[0]?.actualStart ?? dev[0]?.trialStart ?? test[0]?.actualStart ?? test[0]?.trialStart,
   };
 }

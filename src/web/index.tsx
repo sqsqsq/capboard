@@ -3780,7 +3780,7 @@ function JoinRequests({ env, levels, threshold, focus }: { env: Env; levels: Rec
   useEffect(() => { if (focus && pending.value && !scrolled.current) { scrolled.current = true; anchor.current?.scrollIntoView({ block: 'start' }); } }, [focus, !!pending.value]);
   if (!pending.value) return <Loading error={pending.error}/>;
   const rows: Data[] = pending.value.requests;
-  const open = (row: Data) => env.drawer(<JoinDecision env={env} row={row} levels={levels}/>);
+  const open = (row: Data) => env.drawer(<JoinDecision key={row.id} env={env} row={row} levels={levels}/>);
   return <div ref={anchor}><Block title={`待批的申请 · ${rows.length}`} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
     {rows.length ? <div class="list">{rows.map((row) => {
       const view = pendingRow(row, levels);

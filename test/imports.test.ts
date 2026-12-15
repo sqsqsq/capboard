@@ -160,6 +160,36 @@ test('E-14 / E-15 下载模板逐字节一致，导出后原样导入没有变�
   assert.equal(imported.status, 200);
   assert.equal(imported.body.errors, 0, JSON.stringify(imported.body.issues));
   assert.equal(imported.body.dataVersion, 38);
+  // ② 刚提的需求、设成仅跟踪的需求没有开发承接：导出开发那几列写空，原样导回不报错（D-167）
+  const write = async (path: string, fields: object, user: string) => {
+    const response = await fetch(`${root}${path}`, { method: 'POST', body: JSON.stringify(fields),
+      headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent(user) } });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    return body;
+  };
+  const created = await write('/items', { baseVersion: 38, name: '刚提的需求', totalPersonDays: 10, type: '需求', urgency: '普通' }, '产品甲');
+  assert.equal(created.item.id, 'SW-0007');
+  assert.equal(created.dataVersion, 39);
+  assert.equal((await write('/items/SW-0006/track', { baseVersion: 39 }, versionManager)).dataVersion, 40);
+  const again = Buffer.from(await (await fetch(`${root}/downloads/export`, { headers: { 'X-Capboard-User': encodeURIComponent(versionManager) } })).arrayBuffer());
+  const items = (await readXlsx(again)).事务!.rows;
+  assert.equal(items.length, 7);
+  for (const row of items.slice(5)) {
+    assert.deepEqual([row.values.devPeople, row.values.devDaysEach, row.values.devNames, row.values.remainingAsOf], [null, null, null, null], String(row.values.id));
+    assert.deepEqual([row.values.testPeople, row.values.testDaysEach], [0, 0], String(row.values.id));
+  }
+  for (const dryRun of [true, false]) {
+    const result = await upload(again, 40, versionManager, dryRun);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.errors, 0, JSON.stringify(result.body.issues));
+    for (const [sheet, counts] of Object.entries(result.body.counts as Record<string, Record<string, number>>)) {
+      assert.deepEqual([counts.added, counts.updated, counts.skipped], [0, 0, 0], sheet);
+    }
+    assert.equal(result.body.counts.事务.unchanged, 7);
+    assert.ok(!(result.body.issues as { row?: number }[]).some(({ row }) => row === 7 || row === 8), JSON.stringify(result.body.issues));
+    assert.equal(result.body.dataVersion, 40);
+  }
 });
 
 test('E-14 同一个旧并行任务拆到两个池，导出预算合计并原样重导', async (t) => {
