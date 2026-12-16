@@ -13,9 +13,9 @@ HTTP 接口的通用约定、错误和状态码、接口清单和性能目标。
 - 每个返回都带 `dataVersion`（当前 seq）和 `asOf`：`{ today, lastWriteAt, lastImportAt }`，没有时为 null（D-56）。所有查询接口接受 `asOf=YYYY-MM-DD`（回看）。
 - 写接口的请求体带 `baseVersion` 和 `reason`，返回里带 `impact`；加 `?preview=true` 只算影响、不写入。
 - `impact.trains` 每行按类别带 `dev`、`test`（及 SE）的余量 `remaining` 和还剩几人 `people`（`[原值, 新值]`，测试按 D-95），`pools` 按池列同样两项；另有 `itemTrains`、`newDelays`、`newOverloads`。第一版的 `devFree`、`testFree`、`devPeople`、`testPeople` 由它们取代（8.2 节例 2）。
-- `GET /api/v1/version` 返回服务端版本、兼容的 CLI 版本范围和实例类型（D-71）。
+- `GET /api/v1/version` 返回服务端版本 `version`（三段的版本号）、构建时间 `builtAt`、构建用的 Node.js 大版本 `nodeMajor`、库结构版本 `schemaVersion` 和实例类型 `instance`（D-71）。CLI 按 `version` 的第一段判断兼容，这个字段以后不改、不去掉。MUST NOT 再返回兼容的 CLI 版本范围 `cliVersion`（2026-12-16 改，D-169；原为“返回服务端版本、兼容的 CLI 版本范围和实例类型”）。
 
-（说明书 7.8、7.13、8.1、8.2 节；D-02、D-20、D-56、D-71、D-99、D-103）
+（说明书 7.8、7.13、8.1、8.2、10.7 节；D-02、D-20、D-56、D-71、D-99、D-103、D-169）
 
 #### Scenario: 试算的返回（8.2 节例 1，第二版）
 - **GIVEN** 第二版 D1，今天 3 月 4 日
@@ -29,6 +29,10 @@ HTTP 接口的通用约定、错误和状态码、接口清单和性能目标。
 #### Scenario: 人天超过两位小数
 - **WHEN** 试算一条承接，`personDays` 传 2.555
 - **THEN** 400
+
+#### Scenario: 版本接口不给 CLI 版本范围（O-06 ②）
+- **WHEN** 调 `GET /api/v1/version`
+- **THEN** 返回 `version`、`builtAt`、`nodeMajor`、`schemaVersion`、`instance`；没有 `cliVersion`
 
 ### Requirement: 错误格式和状态码
 接口出错时 SHALL 返回 HTTP 状态码加 `{ "error": { "code": "...", "message": "...", "details": {...} } }`，message 用中文说清原因和怎么办；403 写清需要几级、你现在几级、哪些角色有这一级，`details` 带 `required`、`have`、`roles`（说明书 8.1 节，8.2 节例 3，2026-12-09 第二版：原为写需要哪个角色）。
