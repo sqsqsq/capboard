@@ -4,6 +4,7 @@
 # 本地依赖、构建产物和实例数据
 /node_modules/
 /dist/
+/release/
 /data/
 
 # 个人配置

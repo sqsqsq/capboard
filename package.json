@@ -1,6 +1,6 @@
 {
   "name": "capboard",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,6 +10,7 @@
     "build": "node scripts/build.mjs",
     "test": "node --experimental-strip-types --test \"test/*.test.ts\" \"scripts/*.test.mjs\"",
     "check:acceptance": "node --experimental-strip-types scripts/check-acceptance.mjs",
+    "release": "node scripts/release.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -10,7 +10,7 @@
 
 依据：说明书 8.1、8.3、10.7 节，第 12 章“兼容性：客户端版本”；D-169 ②；13.6 节 O-01、O-06 ②；本变更 ops-cli-and-deploy 的“CLI 的通用规则”“自检”“版本号和兼容”，http-api 的“接口的通用约定”。
 
-- [ ] 1.1 版本号改成 1.0.0
+- [x] 1.1 版本号改成 1.0.0
   - 文件：`package.json`；`package-lock.json`。
   - 核对（现状）：`package.json` 第 3 行 `"version": "0.2.0"`；`package-lock.json` 第 3 行和第 9 行（`packages[""]`）也是 `"0.2.0"`。`src/version.ts` 的 `VERSION` 取 `package.json`，别处不写死。测试里的 `'3.0.0'`、`'0.1.0'` 之类是库里 `app_version` 的测试数据，不是程序版本号，不动。
   - 做法：三处都改成 `1.0.0`，手改，不跑 `npm install`、`npm version`。
@@ -18,7 +18,7 @@
   - 测试：不单写（版本号每次发布都改，不在测试里写死）；1.2、1.3 的测试从 `package.json` 取版本号。
   - 功能：F-17。
 
-- [ ] 1.2 CLI 按版本号第一段判断兼容；`/version` 去掉 `cliVersion`
+- [x] 1.2 CLI 按版本号第一段判断兼容；`/version` 去掉 `cliVersion`
   - 文件：`src/version.ts`；`src/cli/client.ts` 的 `compatible()`、`compare()`；`src/server/build-info.ts` 的 `buildInfo`。
   - 核对（现状）：`build-info.ts` 第 9 行 `cliVersion: { min: VERSION, max: VERSION }`；`http.ts` 的 `GET /version` 返回 `{ ...buildInfo, instance }`。`client.ts` 第 40～48 行 `compatible()` 取 `info.cliVersion.min/max`，不是字符串或 `compare()` 出了范围就抛 `CliError(3, "CLI 版本 x，服务端要求 y～z，请从 <base>/downloads/cli 更新")`；第 52～56 行 `compare()` 三段都比。所以现在只有三段完全一样才兼容。`src/cli/index.ts` 第 41 行每条命令先调 `compatible()`；`version` 命令（第 44 行）打印“CLI x，服务端 y（地址，实例），兼容”，`--json` 原样输出 `/version` 的返回。`verify` 第 4 步（`src/server/ops/commands.ts` 的 `verify`）也调 `compatible()`。
   - 做法：
@@ -31,7 +31,7 @@
     - 改 `scripts/ops.test.mjs` 的“O-01 CLI 版本不兼容时退出 3，提示更新地址”（第 18～33 行）：版本号从 `package.json` 取，记第一段 `major`。假服务端改成不带 `cliVersion`、带 `instance: '正式'`。① 返回 `version: \`${major + 1}.0.0\``：退出码 3，stderr 匹配 `/第一段不同，不兼容。请从 .*\/api\/v1\/downloads\/cli 更新/`。② 返回 `version: \`${major}.99.0\``：退出码 0，stdout 是 `CLI <版本>，服务端 ${major}.99.0（<地址>，正式），兼容`。测试名改成“F-16 / O-01 ①② CLI 和服务端版本号第一段不同退出 3，第一段相同兼容”。改之前：② 因为没有 `cliVersion` 退出 3，断言失败。
   - 功能：F-16。
 
-- [ ] 1.3 服务端 `selfcheck` 第一行打印版本
+- [x] 1.3 服务端 `selfcheck` 第一行打印版本
   - 文件：`src/server/ops/commands.ts` 的 `checkedStore`。
   - 核对（现状）：`checkedStore`（第 71～101 行）第 73 行先加载插件，第 77～79 行打印插件一行（和管理员一行），第 94 行打印“自检通过：……”，不打印程序版本。`selfcheck`（第 103 行）和 `verify` 第 2 步（第 229～230 行，先打 `2/4 正式配置自检`）都用它。`serve` 不用它，启动日志里已有 `version`（第 197 行）。配置读错（如“体验实例不能配置 plugin”）在 `src/server/index.ts` 第 29 行 `readConfig` 就报了，走不到 `checkedStore`，不用管。
   - 做法：`checkedStore` 的第一句、加载插件以前，打印 `buildInfo.builtAt ? \`capboard ${buildInfo.version}，构建于 ${buildInfo.builtAt}\` : \`capboard ${buildInfo.version}\``。构建时间原样打（ISO 字符串，和 `/version` 的 `builtAt` 一字不差）。
@@ -46,7 +46,7 @@
 
 依据：说明书 9.3、10.3、10.7 节，第 12 章“兼容性：系统”；D-169 ③④；本变更 ops-cli-and-deploy 的“发布压缩包和打包命令”“发布包”；`design.md` 的决定和风险。
 
-- [ ] 2.1 `npm run release`
+- [x] 2.1 `npm run release`
   - 文件：新文件 `scripts/release.mjs`；`package.json` 的 `scripts` 加 `"release": "node scripts/release.mjs"`；`.gitignore` 加一行 `/release/`。
   - 核对（现状）：没有打包命令；`.gitignore` 有 `/dist/`，没有 `/release/`。`scripts/build.mjs` 第 12 行输出目录取 `process.argv[2]`，默认 `dist/`；写出 `capboard.cjs`、`capboard-server.cjs`、`local-prod.json`、`local-trial.json`、`plugins/gateway-header.cjs`（第 63～70 行）。`docs/` 下有中文的目录名、文件名，有二进制文件（.xlsx、.png、.jpg）。本机 `core.autocrlf=true`，没有 `.gitattributes`。
   - 做法：只用 Node.js 自带的模块和系统的 `git`、`tar`（`node:child_process` 的 `execFileSync`，不经过 shell），不加依赖。依次：
@@ -65,7 +65,7 @@
   - 测试：见 2.2。
   - 功能：F-17。
 
-- [ ] 2.2 打包命令的测试
+- [x] 2.2 打包命令的测试
   - 文件：新文件 `scripts/release.test.mjs`（`npm test` 的 `scripts/*.test.mjs` 自动带上；不内嵌进服务端）。
   - 做法和断言：
     - “F-17 打包前的检查：版本号、工作区、发布说明”：调 `refusals`。通过：`{ version: '1.0.0', status: '', notes: '…\n## 1.0.0\n\n| 日期 | 2026-12-20 |\n' }` 返回空数组。拒绝：版本号 `1.0`；`status` 是 ` M src/version.ts`；`notes` 没有 `## 1.0.0`；`notes` 只有 `## 1.0.0-rc1` 或 `## 1.0.01`（要整行相等）；`## 1.0.0` 这一节有“发布时填”。不拒绝：“发布时填”只在别的版本的一节（如 `## 1.1.0` 在上面，`## 1.0.0` 已填）。每种拒绝的原因里写明是哪一项。
@@ -76,7 +76,7 @@
 
 ## 3. 第 3 批：收尾和手工验收
 
-- [ ] 3.1 全量检查
+- [x] 3.1 全量检查
   - 跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`，都要过；`check:acceptance` 仍是 171 个、有效 160 条。
   - 在仓库里跑一次 `npm run release`：工作区有没提交的改动时，拒绝、说清工作区不干净，退出码非 0，没有 `release/` 目录。
 

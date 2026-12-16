@@ -1,4 +1,4 @@
-import { VERSION } from '../version.ts';
+import { sameMajor, VERSION } from '../version.ts';
 
 type Json = Record<string, any>;
 
@@ -39,20 +39,12 @@ export function client({ server, user }: { server: string; user?: string }) {
   }
   async function compatible(): Promise<Json> {
     const info = await get('/version');
-    const min = info.cliVersion?.min;
-    const max = info.cliVersion?.max;
-    if (typeof min !== 'string' || typeof max !== 'string' || compare(VERSION, min) < 0 || compare(VERSION, max) > 0) {
-      throw new CliError(3, `CLI 版本 ${VERSION}，服务端要求 ${min ?? '未知'}～${max ?? '未知'}，请从 ${base}/downloads/cli 更新`);
+    if (!sameMajor(VERSION, info.version)) {
+      throw new CliError(3, `CLI 版本 ${VERSION}，服务端版本 ${info.version ?? '未知'}，第一段不同，不兼容。请从 ${base}/downloads/cli 更新`);
     }
     return info;
   }
   return { get, post, upload, raw, compatible };
-}
-
-function compare(a: string, b: string): number {
-  const left = a.split('.').map(Number);
-  const right = b.split('.').map(Number);
-  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 }
 
 export async function smoke(connection: ReturnType<typeof client>, version: Json): Promise<{ passed: number; instance: string }> {

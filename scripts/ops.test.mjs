@@ -14,25 +14,32 @@ const node = process.execPath;
 const run = promisify(execFile);
 const build = fileURLToPath(new URL('./build.mjs', import.meta.url));
 const d1 = fileURLToPath(new URL('../test/fixtures/d1.xlsx', import.meta.url));
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const major = Number(version.split('.')[0]);
 
-test('O-01 CLI 版本不兼容时退出 3，提示更新地址', async (t) => {
+test('F-16 / O-01 ①② CLI 和服务端版本号第一段不同退出 3，第一段相同兼容', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-version-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await run(node, [build, dir]);
+  let served = '';
   const endpoint = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
-    response.end(JSON.stringify({ version: '99.0.0', cliVersion: { min: '99.0.0', max: '99.1.0' } }));
+    response.end(JSON.stringify({ version: served, instance: '正式' }));
   });
   endpoint.listen(0, '127.0.0.1');
   await once(endpoint, 'listening');
   try {
     const address = `http://127.0.0.1:${endpoint.address().port}`;
+    served = `${major + 1}.0.0`;
     await assert.rejects(run(node, [join(dir, 'capboard.cjs'), 'version', '--server', address]), (error) =>
-      error.code === 3 && /请从 .*\/api\/v1\/downloads\/cli 更新/.test(error.stderr));
+      error.code === 3 && /第一段不同，不兼容。请从 .*\/api\/v1\/downloads\/cli 更新/.test(error.stderr));
+    served = `${major}.99.0`;
+    const same = await run(node, [join(dir, 'capboard.cjs'), 'version', '--server', address]);
+    assert.equal(same.stdout.trim(), `CLI ${version}，服务端 ${major}.99.0（${address}，正式），兼容`);
   } finally { endpoint.close(); endpoint.closeAllConnections(); }
 });
 
-test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种冒烟、重置和回退', { timeout: 45000 }, async (t) => {
+test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两种冒烟、重置和回退；三处的版本号一样', { timeout: 45000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-release-'));
   const processes = new Set();
   const server = join(dir, 'capboard-server.cjs');
@@ -86,6 +93,14 @@ test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种�
     return { child, address };
   }
   let prod = await start(formalConfig);
+  // O-06 ②：/version 没有 cliVersion；selfcheck 第一行、verify、capboard version 的版本号都一样
+  const info = await (await fetch(`${prod.address}/api/v1/version`)).json();
+  assert.equal(info.version, version);
+  assert.equal(typeof info.builtAt, 'string');
+  assert.equal(Object.hasOwn(info, 'cliVersion'), false);
+  const firstLine = `capboard ${version}，构建于 ${info.builtAt}`;
+  assert.ok(verify.stdout.split(/\r?\n/).includes(firstLine), verify.stdout);
+  assert.ok((await run(node, [cli, 'version', '--server', prod.address])).stdout.includes(`服务端 ${version}`));
   let trial = await start(demoConfig);
   const cliEnv = { ...process.env, CAPBOARD_SERVER: trial.address };
   assert.match((await run(node, [cli, 'version'], { env: cliEnv })).stdout, /体验/);
@@ -106,8 +121,11 @@ test('O-02 / O-03 / O-04 / O-06 / O-07 干净目录运行发布验证、两种�
   trial = await start(demoConfig);
   assert.match((await run(node, [cli, 'smoke', '--server', trial.address, '--as', '开发经理乙'])).stdout, /冒烟通过 8\/8/);
   await stop(prod.child);
+  assert.equal((await run(node, [server, 'selfcheck', '--config', formalConfig], { cwd: dir })).stdout.split(/\r?\n/)[0], firstLine);
   const old = join(dir, 'capboard-server.prev.cjs');
   await copyFile(server, old);
+  const previous = (await run(node, [old, 'selfcheck', '--config', formalConfig], { cwd: dir })).stdout.split(/\r?\n/)[0];
+  assert.equal(previous.match(/^capboard (\d+)\./)?.[1], String(major), previous);
   prod = await start(formalConfig);
   assert.match((await run(node, [cli, 'smoke', '--server', prod.address])).stdout, /只读冒烟通过 4\/4/);
   await stop(prod.child);

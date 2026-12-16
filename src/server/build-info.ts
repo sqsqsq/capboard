@@ -6,7 +6,6 @@ declare const CAPBOARD_CLI_BASE64: string;
 
 export const buildInfo = {
   version: VERSION,
-  cliVersion: { min: VERSION, max: VERSION },
   builtAt: typeof CAPBOARD_BUILD_TIME === 'undefined' ? null : CAPBOARD_BUILD_TIME,
   nodeMajor: typeof CAPBOARD_BUILD_NODE_MAJOR === 'undefined' ? Number(process.versions.node.split('.')[0]) : CAPBOARD_BUILD_NODE_MAJOR,
   schemaVersion: SCHEMA_VERSION,

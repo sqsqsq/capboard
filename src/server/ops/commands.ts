@@ -69,6 +69,8 @@ function beforeOpen(config: Config): void {
 const dailyDateFile = (config: Config) => join(config.dataDir, 'daily-tasks.date');
 
 async function checkedStore(config: Config, nodeWarning?: string) {
+  // 第一行是程序版本，和 /version 一字不差（10.7 节，D-169 ②）
+  console.log(buildInfo.builtAt ? `capboard ${buildInfo.version}，构建于 ${buildInfo.builtAt}` : `capboard ${buildInfo.version}`);
   const clock = createClock(config.fixedToday);
   const plugin = config.plugin && loadPlugin(config.plugin, createLogger(config.dataDir, clock, config.retentionDays));
   const rules = accountRules(config, plugin || undefined);

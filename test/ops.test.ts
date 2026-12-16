@@ -17,6 +17,7 @@ import { createLogger, errorTrace } from '../src/server/ops/log.ts';
 import { readConfig } from '../src/server/config.ts';
 import { accountRules, createNotifier, loadPlugin } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
+import { VERSION } from '../src/version.ts';
 import { accepted, config, d1Entries } from './support/d1.ts';
 import { startAccounts } from './support/accounts.ts';
 
@@ -125,6 +126,10 @@ test('O-10 插件不能用时 serve 和 selfcheck 都拒绝', { timeout: 45_000 
       await assert.rejects(run(process.execPath, [...entry, command, '--config', file], { timeout: 10_000 }),
         (error: { code: number; stdout: string; stderr: string }) => {
           assert.equal(error.code, 2);
+          // 自检第一行是程序版本（O-06 ②）；源码跑没有构建时间
+          if (command === 'selfcheck' && instance === '正式') {
+            assert.match(error.stdout.split('\n')[0], new RegExp(`^capboard ${VERSION.replaceAll('.', '\\.')}(，构建于 \\S+)?$`));
+          }
           assert.doesNotMatch(error.stdout, /已启动|自检通过/);
           assert.match(error.stderr, message);
           return true;
