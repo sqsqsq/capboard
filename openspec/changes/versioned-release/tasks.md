@@ -80,10 +80,10 @@
   - 跑 `npm test`、`npm run typecheck`、`npm run build`、`npm run check:acceptance`，都要过；`check:acceptance` 仍是 171 个、有效 160 条。
   - 在仓库里跑一次 `npm run release`：工作区有没提交的改动时，拒绝、说清工作区不干净，退出码非 0，没有 `release/` 目录。
 
-- [ ] 3.2 提交
+- [x] 3.2 提交
   - 提交 1.1～2.2 的改动。提交以后在仓库里再跑一次 `npm run release`：《发布说明》1.0.0 一节的日期还是“发布时填”，拒绝、说清这一节还没填，没有 `release/` 目录。
 
-- [ ] 3.3 打包的手工验收（在临时克隆里演练）
+- [x] 3.3 打包的手工验收（在临时克隆里演练）
   - 为什么在克隆里：打包要干净的工作区和填好的发布说明；日期由架构师在真发布时填，开发不改 `docs/`。演练只在临时克隆里改、在克隆里提交，不推送、不回到仓库，做完整个删掉。
   - 步骤（PowerShell，路径换成自己的临时目录）：
     1. `git clone -c core.autocrlf=false <仓库目录> <临时目录>\capboard`；把仓库的 `node_modules` 整个拷进克隆（`Copy-Item -Recurse`，不用联接或符号链接：git 可能把它当成没加进库的文件）。
