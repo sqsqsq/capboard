@@ -5,7 +5,7 @@ import { requireIdentity } from '../auth.ts';
 import { ApiError, badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, formatTrial, numeric, readJson, textValue, type RequestContext } from '../http.ts';
 import { inTestNames, isProposer, requirePermission, type Action } from '../permissions.ts';
-import { fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
+import { fieldChanges, previewing, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import type { View } from '../views.ts';
 
 const devFields = ['devPeople', 'devDaysEach', 'earliestStart', 'cloudDoneDate'] as const;
@@ -227,7 +227,7 @@ function updateRemaining(view: View, actor: Person, old: Item, body: Body): Prep
   const { train: newTrain } = forecast(item, view.calendar, view.today, view.state.boarding.get(item.id));
   const oldTrain = view.capacity.forecasts.get(old.id)?.train;
   const reason = reasonText(body);
-  if (newTrain !== oldTrain && !reason) {
+  if (newTrain !== oldTrain && !reason && !previewing.getStore()) {
     return invalid(`${old.name} 的预计班次会从 ${oldTrain ?? '空'} 变成 ${newTrain ?? '空'}，请填原因`);
   }
   const payload = fieldChanges(asBody(old), { remainingAsOf, devDaysEach, testDaysEach });

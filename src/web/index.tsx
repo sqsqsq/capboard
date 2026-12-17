@@ -2434,9 +2434,12 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
         }
         // 接纳时留成意向的，回执接一句（W-72）
         const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder }) : '';
+        // 接纳的回执只链“看这条需求 →”，不出“看谁收到什么 →”“看 27.04 →”（原型 v11-intent.html 接纳以后，2026-12-17 架构师定）
         active.refresh({ ...await poolReceipt(kept ? `${text}。${kept.replace(/。$/, '')}` : text, response, { item: id, name, train,
-          ...legacy ? { href: itemLinkV2(id), destination: '看需求' } : mode === 'force' ? { href: '#people', destination: '看人力' }
-            : train ? { href: trainHref(train), destination: `看 ${train}` } : { href: itemLinkV2(id), destination: '看需求' } }), ...flash }, response.impact);
+          ...accept ? { href: itemLinkV2(id), destination: '看这条需求' }
+            : legacy ? { href: itemLinkV2(id), destination: '看需求' } : mode === 'force' ? { href: '#people', destination: '看人力' }
+            : train ? { href: trainHref(train), destination: `看 ${train}` } : { href: itemLinkV2(id), destination: '看需求' } }),
+          ...accept ? { hideWho: true } : {}, ...flash }, response.impact);
       }
     } catch (error) {
       // 确认承接撞上别人先改（5.31 节）：换成新值，你切的“确认”留着，再看一遍

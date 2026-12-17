@@ -1185,4 +1185,13 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
   .big { font-size: 32px; white-space: nowrap; }
   /* 改动记录的类型页签折行，不撑宽整页 */
   .audit-page .seg { flex-wrap: wrap; max-width: 100%; }
+  /* 接纳、分配抽屉“谁来接”：每段两列排，表头不出，试算一行占满（原型 v11-intent.html 窄屏），不把抽屉横向撑出屏幕 */
+  .ar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ar.h { display: none; }
+  .ar .res { grid-column: 1 / -1; }
+  .assign-drawer .drawer-footer { flex-wrap: wrap; }
+  /* 排序会的排队行：按钮折到名字下面（原型 v11-intent.html 窄屏 .q）；不折的话整页比屏幕宽，抽屉跟着变宽 */
+  .q { grid-template-columns: 28px minmax(0, 1fr); padding: 14px 16px; }
+  .q > :nth-child(n+3) { grid-column: 2; }
+  .q .acts { justify-content: flex-start; }
 }

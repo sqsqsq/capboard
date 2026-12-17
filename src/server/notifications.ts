@@ -84,8 +84,11 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
   actor: Person, batch?: NewImport, freeSoonWorkdays?: number, rules?: AccountRules, prior: readonly Entry[] = []): Notice[] {
   const to = recipients(after, rules);
   const notes = new Map<string, { person: Person; notes: Note[] }>();
+  // 知会类（告诉你别人替你做了什么）收件人就是改的人自己时不发，预览、回执也不列他（5.10 节，2026-12-17 架构师定）
+  const self = (person: Person, kind: NoticeKind) => person.id === actor.id && informational.has(kind);
   function add(people: Person[], kind: NoticeKind, title: string, link: string, extra: Pick<Note, 'line' | 'commit'> = {}) {
     for (const person of people) {
+      if (self(person, kind)) continue;
       const direct = notes.get(person.id) ?? { person, notes: [] };
       if (!direct.notes.some((note) => note.title === title && note.link === link)) direct.notes.push({ kind, title, link, ...extra });
       notes.set(person.id, direct);
@@ -232,8 +235,12 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
   });
   const joins = rules ? [...joinNotices(before, after, entries.filter((entry) => isJoinEntry(entry.kind)), rules),
     ...intakeNotices(before, after, prior, entries, rules)] : [];
-  return [...merged, ...joins.flatMap(({ to, kind, ...notice }) => to.map((person) => ({ to: person, kinds: [kind], seq, ...notice })))];
+  return [...merged, ...joins.flatMap(({ to, kind, ...notice }) => to.filter((person) => !self(person, kind))
+    .map((person) => ({ to: person, kinds: [kind], seq, ...notice })))];
 }
+
+/** 知会类：承接安排给你（含硬派）、你的需求被接纳或退回（含仅跟踪）、你被纳入、你的角色变了（加入申请批了、驳回）。 */
+const informational = new Set<NoticeKind>(['assign-changed', 'forced', 'item-accepted', 'returned', 'intake-done', 'join-result']);
 
 /** 超载的原因：“已有安排”写明是什么（W-18）——已分配的承接、并行任务，或分摊来的全量测试、开发修问题。 */
 function overloadCause(view: View, issue: PoolImpact['newOverloads'][number]): string {

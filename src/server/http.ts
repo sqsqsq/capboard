@@ -39,7 +39,7 @@ import { isProposer, permissionTable, recordVisibility, visibleEntry, withHolder
 import { describePeopleOccupations } from './people-occupations.ts';
 import { withSavedTrials } from './saved-trials.ts';
 import { createViewReader, type View, type ViewReader } from './views.ts';
-import { createWriter, type Body, type Writer } from './write.ts';
+import { createWriter, previewing, type Body, type Writer } from './write.ts';
 
 interface AppOptions {
   store: StoreProvider;
@@ -582,10 +582,13 @@ export function createApplication(options: AppOptions) {
         if (!Number.isSafeInteger(id) || id < 1) return badRequest('通知编号无效');
         await store.markRead(key, id);
         payload = { read: true };
-      } else payload = await dispatch({
-        request, response, url, path, view, who, account, accounts: rules, store, writer, preview: url.searchParams.get('preview') === 'true',
-        client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
-      }, options);
+      } else {
+        const preview = url.searchParams.get('preview') === 'true';
+        payload = await previewing.run(preview, () => dispatch({
+          request, response, url, path, view, who, account, accounts: rules, store, writer, preview,
+          client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
+        }, options));
+      }
       if (isDownload(payload)) {
         response.setHeader('Content-Type', payload.type);
         response.setHeader('Content-Disposition', `attachment; filename="${payload.fileName}"`);

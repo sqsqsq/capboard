@@ -226,3 +226,12 @@ test('F-55 / A-19 ④ 库里存着旧角色（页面）：开发经理一格勾�
     assert.match(drawer, /\{boxes\.unknown\.map\(\(role\) => <div key=\{role\} class="cfg"><span class="lbl dash">\{role\}<\/span><span>库里还存着这个值，看板不认识，不算等级。只读标在这里，保存不会删掉。/);
   }
 });
+test('F-57 / H-45 接纳回执只链“看这条需求 →”，不出“看谁收到什么 →”“看 27.04 →”（原型 v11-intent.html 接纳以后）', source, () => {
+  // 2026-12-17 架构师定：回执的链接以原型为准；规则不变（选了池、还没指定人的意向算待分配）
+  const drawer = read('index.tsx').split('// 接纳时留成意向的，回执接一句（W-72）')[1].split('\n      }\n')[0];
+  assert.match(drawer, /\.\.\.accept \? \{ href: itemLinkV2\(id\), destination: '看这条需求' \}/);
+  assert.match(drawer, /\.\.\.accept \? \{ hideWho: true \} : \{\}/);
+  const bar = read('feedback.tsx').split('export function ReceiptBar(')[1];
+  assert.match(bar, /\{notices\.length > 0 && !receipt\.hideWho && <button type="button" class="link" aria-expanded=\{open\}/);
+  assert.match(bar, /\{receipt\.href && <a class="link" href=\{receipt\.href\}>\{receipt\.destination \?\? '查看详情'\} →<\/a>\}/);
+});

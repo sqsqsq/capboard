@@ -445,6 +445,25 @@ test('F-59 / H-46 R-18 存着旧的“版本经理”的人按开发经理收“
   assert.deepEqual(saved.notices.filter(({ kinds }: any) => kinds.includes('train-dates')).map(({ to }: any) => to.name), ['开发经理甲']);
 });
 
+test('F-57 / C-24 调整班次看预览不要求先填原因，保存时照旧必填', async (t) => {
+  const { call, ok, store } = await start(t);
+  const before = await store.currentVersion();
+  // 2026-12-17 架构师定（5.23 节“原因”一行）：所有写操作的预览都不校验原因
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4 });
+  assert.ok(preview.notices.length > 0 && preview.dates, '没填原因也给出预览');
+  assert.equal(await store.currentVersion(), before, '预览不写');
+  const saved = await call('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4 });
+  assert.deepEqual([saved.status, saved.body.error?.message], [422, '原因必填，请补充原因']);
+  assert.equal(await store.currentVersion(), before);
+  // 别的写路由一样：删请假（原因必填）的预览不要原因，保存要
+  const { id } = await ok('/pool/leaves', '开发经理乙', 'POST', { person: '开发 1', from: '2027-03-22', to: '2027-03-23' });
+  await ok(`/pool/leaves/${encodeURIComponent(id)}?preview=true`, '开发经理乙', 'DELETE', {});
+  const removed = await call(`/pool/leaves/${encodeURIComponent(id)}`, '开发经理乙', 'DELETE', {});
+  assert.deepEqual([removed.status, removed.body.error?.message], [422, '原因必填，请补充原因']);
+  // 页面：调整班次抽屉的“看预览”不先拦原因，只有保存时拦
+  if (existsSync(page)) assert.match(readFileSync(page, 'utf8'), /if \(save && !reason\.trim\(\)\) \{ setError\('原因必填，请补充原因'\); return; \}/);
+});
+
 test('F-59 / H-47 身兼几职只收一条', async (t) => {
   const { ok, store } = await start(t);
   // 造数据：产品甲当测试池（P-002）的组长，大需求 A 的测试那段改成整池承接（负责人取池的组长 = 产品甲）；开发 1 只负责开发那几段

@@ -282,7 +282,8 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
   };
   const run = async (save: boolean) => {
     if (!Object.keys(changes).length) { setError('没有改动'); return; }
-    if (!reason.trim()) { setError('原因必填，请补充原因'); return; }
+    // 看预览不要求先填原因，保存时照旧必填（5.23 节，2026-12-17 架构师定）
+    if (save && !reason.trim()) { setError('原因必填，请补充原因'); return; }
     setBusy(true); setError('');
     const payload = { ...changes, reason: reason.trim(), baseVersion: calendar.dataVersion };
     try {

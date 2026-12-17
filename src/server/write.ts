@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { compareCapacity, type Impact } from '../core/impact.ts';
 import { comparePools, type PoolImpact } from '../core/pool-impact.ts';
 import { replay } from '../data/replay.ts';
@@ -29,10 +30,13 @@ export function writeBase(body: Body): number {
   return body.baseVersion;
 }
 
+/** 这次请求是不是预览（http.ts 按 `?preview=true` 设）：看预览不要求先填原因，保存时照旧必填（5.23 节，2026-12-17 架构师定）。 */
+export const previewing = new AsyncLocalStorage<boolean>();
+
 export function reasonText(body: Body, required = false): string | null {
   if (body.reason != null && typeof body.reason !== 'string') return badRequest('原因必须是文字');
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-  if (required && !reason) invalid('原因必填，请补充原因');
+  if (required && !reason && !previewing.getStore()) invalid('原因必填，请补充原因');
   return reason || null;
 }
 

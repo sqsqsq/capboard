@@ -78,6 +78,40 @@ test('F-61 / H-54 R-17 通知标题和预览里的日子写全，不写 ISO', as
   for (const { title, body: text } of preview.body.notices) assert.doesNotMatch(`${title}\n${text}`, /\d{4}-\d\d-\d\d/, '不写 ISO 日子');
 });
 
+test('F-59 / H-47 知会类不发给改的人自己，改的人照旧收超载', async (t) => {
+  const { call, store, version } = await startAccounts(t, { empNos: { 开发组长甲: 'V101', 开发经理乙: 'V201' } });
+  // 需求 C 的开发意向（开发甲组，一个人都没指定）：确认以后负责人取池的组长 = 开发组长甲
+  const confirm = { id: 'SW-0007-2', pool: 'P-001', confirmed: true };
+  const post = async (path: string, empNo: string, body: object) => {
+    const result = await call(path, empNo, 'POST', { baseVersion: await version(), ...body });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body;
+  };
+  const arranged = (notices: any[]) => notices.filter(({ to }) => to.name === '开发组长甲').map(({ kinds, title }) => [kinds, title]);
+  // 对照：别人（开发经理乙）替他确认，他收“需求 C 的开发承接已安排”
+  const other = await post('/items/SW-0007/assignments?preview=true', 'V201', { assignments: [confirm] });
+  assert.ok(arranged(other.notices).some(([kinds, title]) => kinds.includes('assign-changed') && title.startsWith('需求 C 的开发承接已安排')), JSON.stringify(other.notices));
+  // 2026-12-17 架构师定（5.10 节）：开发组长甲自己确认、负责人是他自己，不收这一条；预览、保存的返回、通知表三处一致。预览不填原因（5.23 节）
+  const preview = await post('/items/SW-0007/assignments?preview=true', 'V101', { assignments: [confirm] });
+  const saved = await post('/items/SW-0007/assignments', 'V101', { assignments: [confirm], reason: '验收 H-47' });
+  assert.deepEqual(saved.notices, preview.notices);
+  assert.deepEqual(arranged(saved.notices), [], JSON.stringify(saved.notices));
+  assert.ok(!(await store.listNotifications('姓名:开发组长甲')).some(({ kind }) => kind === 'assign-changed'));
+  // 同一次写入里，改的人照旧收超载：开发组长甲把需求 C 的开发硬派成 8 人（开发甲组 8 人，已有安排），
+  // 负责人是他自己，“已硬派”不发给他，开发甲组的超载照旧给组长（他自己）
+  const force = { id: 'SW-0007-2', pool: 'P-001', people: 8, pct: 100, personDays: 80, confirmed: true };
+  const forcedPreview = await post('/items/SW-0007/assignments/force?preview=true', 'V101', { assignments: [force], reason: '验收 H-47' });
+  const forced = await post('/items/SW-0007/assignments/force', 'V101', { assignments: [force], reason: '验收 H-47' });
+  assert.deepEqual(forced.notices, forcedPreview.notices);
+  const mine = forced.notices.filter(({ to }: any) => to.name === '开发组长甲');
+  assert.equal(mine.length, 1, JSON.stringify(forced.notices));
+  assert.ok(mine[0].kinds.includes('overload') && !mine[0].kinds.includes('forced'), JSON.stringify(mine[0]));
+  assert.match(mine[0].title, /^开发甲组 \d+ 月 \d+ 日超载：/);
+  assert.ok(!mine[0].body.includes('已硬派'), mine[0].body);
+  const stored = await store.listNotifications('姓名:开发组长甲');
+  assert.deepEqual([stored[0].kind, stored[0].title], ['overload', mine[0].title]);
+});
+
 test('F-61 / H-49 ② 批了以后 join-request 算已读', async (t) => {
   const { call, store, version } = await startAccounts(t);
   await call('/session', ['V900', '管理员甲']);
