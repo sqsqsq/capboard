@@ -2,7 +2,7 @@
 // 数据取 GET /calendar、GET /permissions、PUT /calendar/trains/{班次}?preview=true、POST /calendar/confirm 的 409。
 
 import { Workdays } from '../core/calendar.ts';
-import { overloadSpans, poolLeftLines } from '../core/wording.ts';
+import { overloadSpans, poolLeftLines, spaced } from '../core/wording.ts';
 
 type Data = Record<string, any>;
 export type Group = 'plan' | 'test';
@@ -378,17 +378,21 @@ export function explainLine(body: Data, preview: Data): string {
   return '';
 }
 
-/** 承诺这一班的需求（W-49）：需求｜做完｜离封版｜预计。依据不完整的照 7.6 节的写法（D-165）：做完写“算不出（{阶段}还没分配）”，
- *  预计写“至少 {班次}”，排不出的写“还没排定”；离封版过了的写“过 N 个工作日”（同需求详情）。 */
+/** 承诺这一班的需求（W-49）：需求｜做完｜离封版｜预计。依据不完整的照 7.6 节的写法（D-165）：做完、离封版都写“算不出”，
+ *  做完下面小字“{阶段}还没分配”；预计写“至少 {班次}”，排不出的写“还没排定”；离封版过了的写“过 N 个工作日”（同需求详情）。
+ *  算得出的做完下面小字写谁最后做完（原型“测试 1 测完”）。 */
 export function previewItems(preview: Data, train: string) {
-  const rows: { name: string; finish: string; toSeal: string; forecast: string; moved: boolean }[] = (preview.items ?? []).map((item: Data) => {
+  const rows: { name: string; finish: string; finishBy: string; toSeal: string; forecast: string; moved: boolean }[] = (preview.items ?? []).map((item: Data) => {
     const pair = (now: unknown, after: unknown, show: (v: any) => string) => now === after ? show(now) : `${show(now)} → ${show(after)}`;
     const incomplete = item.incomplete ?? {};
+    const unknown = !!incomplete.now && !!incomplete.after;
     const missing = `${(item.missing ?? []).join('、') || '承接'}还没分配`;
-    const finish = incomplete.now && incomplete.after ? `算不出（${missing}）`
-      : item.finish?.now == null && item.finish?.after == null ? '算不出' : pair(item.finish.now, item.finish.after, (v) => v ? day(v) : '算不出');
+    const finish = unknown || item.finish?.now == null && item.finish?.after == null ? '算不出' : pair(item.finish.now, item.finish.after, (v) => v ? day(v) : '算不出');
+    const last = item.last;
+    const finishBy = unknown ? missing : finish !== '算不出' && last
+      ? `${last.names?.length ? last.names.join('、') : last.poolName ?? last.phase} ${last.phase === '测试' ? '测完' : '做完'}` : '';
     const gap = (n?: number | null) => n == null ? '算不出' : n < 0 ? `过 ${-n} 个工作日` : `${n} 个工作日`;
-    const toSeal = item.toSeal?.now == null && item.toSeal?.after == null ? '算不出'
+    const toSeal = unknown || item.toSeal?.now == null && item.toSeal?.after == null ? '算不出'
       : item.toSeal.now === item.toSeal.after ? gap(item.toSeal.now)
         : item.toSeal.now != null && item.toSeal.after != null && item.toSeal.now >= 0 && item.toSeal.after >= 0 ? `${item.toSeal.now} → ${item.toSeal.after} 个工作日`
           : `${gap(item.toSeal.now)} → ${gap(item.toSeal.after)}`;
@@ -396,7 +400,7 @@ export function previewItems(preview: Data, train: string) {
     const [now, after] = [show(item.forecast?.now, !!incomplete.now), show(item.forecast?.after, !!incomplete.after)];
     const moved = item.forecast?.now !== item.forecast?.after;
     const forecast = now === after ? `${now}，不变` : `${now} → ${after}`;
-    return { name: item.name as string, finish, toSeal, forecast, moved };
+    return { name: item.name as string, finish, finishBy, toSeal, forecast, moved };
   });
   const own = new Set((preview.items ?? []).map((item: Data) => item.id));
   const others = (preview.impact?.itemTrains ?? []).filter((row: Data) => !own.has(row.item) && row.from !== row.to);
@@ -419,16 +423,56 @@ export function previewCapacity(preview: Data, { workdays, people = true, also =
   return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans(overloads, workdays)];
 }
 
-/** 确认和记录（5.28 节）。 */
-export function previewConfirm(preview: Data, actor: string, today: string, body: Data): string[] {
+const shareWord: Record<string, string> = { 测试: '全量测试', 开发: '开发修问题' };
+const num = (value: number) => String(Math.round(value * 100) / 100);
+const arrow = (from: number | undefined, to: number) => from == null || from === to ? num(to) : `${num(from)} → ${num(to)}`;
+
+/** 调整班次的人力块（原型 v11-calendar.html 的 pv、err、clear）：全量测试、开发修问题摊到各池每天几人怎么变
+ *  （“全量测试 9 人天摊到 4 天：测试每天 3 → 2.25 人”；只是挪了日子的写“全量测试挪到 4 月 14～16 日，测试每天 3 人”），
+ *  再接各班还剩、新的超载（previewCapacity）；没有新的超载也写一句“没有超载”。preview.shared 是服务端给的这一班改前改后的分摊。 */
+export function adjustCapacity(preview: Data): string[] {
+  const shared = preview.shared ?? {};
+  const moved = (preview.dates ?? []).find((row: Data) => row.field === 'fullTestDays');
+  const shares: string[] = (shared.after ?? []).flatMap((after: Data) => {
+    const now = (shared.now ?? []).find((row: Data) => row.category === after.category);
+    const perDay = (row: Data | undefined, pool: string) => {
+      const one = row?.pools?.find((entry: Data) => entry.pool === pool);
+      return one && row!.days ? one.personDays / row!.days : 0;
+    };
+    const pools = (after.pools ?? []).map((one: Data) => ({ name: one.name, from: perDay(now, one.pool), to: perDay(after, one.pool) }))
+      .filter((one: Data) => one.from || one.to);
+    if (!pools.length) return [];
+    const each = pools.map((one: Data) => spaced(one.name, `每天 ${arrow(one.from, one.to)} 人`)).join('，');
+    if (!now || now.budget !== after.budget || now.days !== after.days || pools.some((one: Data) => one.from !== one.to)) {
+      // 天数变了的“会变的日子”已写，这里只写改后摊到几天（原型“9 人天摊到 4 天”）
+      return [`${shareWord[after.category]} ${arrow(now?.budget, after.budget)} 人天摊到 ${num(after.days)} 天：${each}`];
+    }
+    return after.category === '测试' && Array.isArray(moved?.after) ? [`全量测试挪到 ${daysText(moved.after)}，${each}`] : [];
+  });
+  const lines = [...shares, ...previewCapacity(preview)];
+  const calm = !(preview.impact?.newOverloads ?? []).some((row: Data) => row.date);
+  if (!lines.length) return ['各池还剩不变，没有超载。'];
+  return lines.map((line, index) => index === lines.length - 1 && calm ? `${line}，没有超载。` : `${line}。`);
+}
+
+/** 确认和记录（5.28 节）：确认状态，再一句“这次改动进改动记录：全量测试天数 3 天（默认）→ 4 天，原因照你填的。”
+ *  train 是 GET /calendar 里的这一班（改前的值和来源）。 */
+export function previewConfirm(preview: Data, actor: string, today: string, body: Data, train?: Data): string[] {
   const changed = Object.keys(body).filter((key) => key !== 'reason' && key !== 'baseVersion');
-  return (preview.confirmation ?? []).map((row: Data) => {
+  const confirm = (preview.confirmation ?? []).map((row: Data) => {
     const name = `${row.year} 年度的${groupTitle[row.group as Group]}`;
     if (row.status !== '已确认') return `${name}还没确认，保存以后照样未确认。`;
     const field = changed.find((key) => groupOf(key) === row.group);
     const value = field ? (body[field] == null ? '用默认值' : cellValue(field, body[field])) : '……';
-    return `${name}已确认：保存以后不撤销确认，这一格写“${row.byName} ${day(row.at)}确认后，${actor} ${day(today)}改为 ${value}”，这次改动进改动记录，不通知确认人。`;
+    return `${name}已确认：保存以后不撤销确认，这一格写“${row.byName} ${day(row.at)}确认后，${actor} ${day(today)}改为 ${value}”，不通知确认人。`;
   });
+  const fields = changed.filter((key) => fieldLabel[key] && !/Shares$/.test(key));
+  if (!train || !fields.length) return confirm;
+  const values = trainValues(train);
+  const was = (key: string) => `${cellValue(key, values[key])}${values[key] != null && !sourceSet(train.source?.[key]) && key !== 'devFixPersonDays' ? '（默认）' : ''}`;
+  // 原型“全量测试天数 3 天（默认）→ 4 天”：括号后面不空格
+  const record = fields.map((key) => `${fieldLabel[key]} ${was(key).replace(/([^）])$/, '$1 ')}→ ${body[key] == null ? '用默认值' : cellValue(key, body[key])}`).join('，');
+  return [...confirm, `这次改动进改动记录：${record}，原因照你填的。`];
 }
 
 /** 通知块：“通知 · N 人，每人一条”，按人列标题；标题一样的几个人并成一行。没人收的写“不发通知”。 */

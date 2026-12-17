@@ -2336,7 +2336,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
   const committedTrain = chosenTrain ?? hint.suggested;
   const calendarDays = calendar.value ? new Workdays(calendar.value.config).days : [];
   const block = trialBlock(result, rows, capacity.value, { verb: focus ? '确认以后' : accept ? '接纳以后' : '分配以后', committed: withTrain ? committedTrain || item.committedTrain : undefined,
-    pools: poolList, seal: { request: payload('trial').assignments, saved: item.assignments, removed, pools: poolList, trains: calendar.value?.trains, workdays: calendarDays } });
+    pools: poolList, withTrain, seal: { request: payload('trial').assignments, saved: item.assignments, removed, pools: poolList, trains: calendar.value?.trains, workdays: calendarDays } });
   const mine = (saved.value?.trials ?? []).filter((entry: Data) => entry.owner === env.actor?.id && entry.input?.itemId === item.id);
   const savedAt = (id: string) => stamp(history.value?.history.find((entry: Data) => entry.kind === 'trial.save' && entry.payload?.trialId === id)?.at);
   const invalidate = () => { revision.current++; setPending(true); };
@@ -2460,7 +2460,9 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
   const focusRow0 = focus ? rows.find((row) => row.id === focus) : undefined;
   const focusPool = focusRow0 && poolList.find((pool) => pool.id === focusRow0.pool);
   const intentLine = !focus && !legacy ? intentHint(rows, poolList, accept ? '接纳' : '分配', people.value?.people, finder) : '';
-  const cells = block ? [...block.cells, ...focus ? [] : intentCells(rows, poolList, capacity.value, { verb: accept ? '接纳以后' : '分配以后', train: trial?.train, shown: block.cells.map((cell) => cell.label) })] : [];
+  // 意向的池的还剩取承诺的那一班，同回执（R-20）；没选承诺的取试算的班
+  const cells = block ? [...block.cells, ...focus ? [] : intentCells(rows, poolList, capacity.value, { verb: accept ? '接纳以后' : '分配以后',
+    train: (withTrain && committedTrain) || trial?.train, shown: block.cells.map((cell) => cell.label) })] : [];
   const facts = accept ? [`${item.proposer ?? ''}提`, item.totalPersonDays != null && `估 ${amount(item.totalPersonDays)} 人天${(() => {
     const split = ['设计', '开发', '测试'].map((phase) => [phase, rows.filter((row) => row.phase === phase).reduce((sum, row) => sum + (row.personDays ?? 0), 0)] as const).filter(([, n]) => n > 0);
     return split.length ? `：${split.map(([phase, n]) => `${phase} ${amount(n)}`).join('、')}` : '';
@@ -2485,7 +2487,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
       {!legacy && (() => { const head = trialHead(block, pending);
         // 试算结论固定在抽屉顶上，往下滚时不动；依据不完整、预计延期也在这一条里（整个抽屉只这一处写预计延期）。
         return <div class={`verdbar num${head.pending ? ' busy' : ''}`} aria-live="polite"><div class="vb-line"><span class="muted">试算</span>
-          {head.estimate && <b>{head.estimate}</b>}<span class={head.pending ? 'faint' : head.bad ? 'bad' : ''}>{head.rest}{head.warn && <>：<span class="warn">{head.warn}</span></>}</span></div>
+          {head.estimate && <b class={head.tone || undefined}>{head.estimate}</b>}<span class={head.pending ? 'faint' : head.bad ? 'bad' : ''}>{head.rest}{head.warn && <>：<span class="warn">{head.warn}</span></>}</span></div>
           {!head.pending && block?.delay && <p class="bad">{block.delay}{!accept && <> <LevelButton env={env} level={3} action={(active) => active.drawer(<V2Recommit env={active} item={item}/>)}>改承诺</LevelButton></>}</p>}
           {!head.pending && block?.incomplete && <p class="warn">{block.incomplete}</p>}</div>; })()}
       {[focusRow0 ? focusHint(item, focusPool?.name) : ''].filter(Boolean).map((line) =>
@@ -2986,7 +2988,7 @@ function V2RosterEditor({ env, target, row, pools, people, deleting: removing = 
     {target === 'leaves' && !deleting && <p class="sub">看板里请假和借调是一回事：这几天这个人不算他所在的池。</p>}
     {deleting && <p class="sub">{[row!.person ?? row!.name ?? row!.type, row!.note, daySpan(row!.from, row!.to), '还没开始'].filter(Boolean).join(' · ')}</p>}
     <EditForm env={env} path={path} method={deleting ? 'DELETE' : row ? 'PATCH' : 'POST'} preview cancel fields={field} title={deleting ? `取消这条${target === 'leaves' ? '请假' : '并行任务'}` : '保存'} ownImpact
-      previewDetails={target === 'leaves' && !deleting ? (value, body) => <PreviewBlock {...leavePreview(value, body)} notices={value.notices}/>
+      previewDetails={target === 'leaves' && !deleting ? (value, body) => <PreviewBlock {...leavePreview(value, body, pools)} notices={value.notices}/>
         : (value) => <PreviewBlock lines={[...deleting ? ['这一条删掉；改动记录里留着原来的日子和说明。'] : [], ...previewCapacity(value).map((line) => `${line}。`)]} notices={value.notices}/>}
       receipt={async (value, body) => {
         const busy = { href: '#people', destination: '看人力' };

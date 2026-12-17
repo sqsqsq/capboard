@@ -156,6 +156,10 @@ export function focusConflict(conflicts: Data[] = []): string {
   return `没确认上：你打开以后，${first ? `${first.byName} ${String(first.at).slice(11, 16)} ` : ''}${what}。下面已换成新值，看一遍再确认。`;
 }
 
+/** 确认承接抽屉“负责人”下拉的初值：接口给的 owner 是算出来的负责人（没填的是池的组长），不在指定的人里的当“不填”，
+ *  下拉才选得中“不填（……）”那一项（原来值对不上任何一项，下拉显示空白）。 */
+export const ownerIn = (row: Data): string | null => row.named?.includes(row.owner) ? row.owner : null;
+
 /** 谁的“我的承接”多一条：负责人；没填的是指定的第一个人；一个人都没指定的是池的组长。 */
 function taker(row: Data, names: (id: string) => string, leader?: string) {
   return row.owner ? names(row.owner) : row.named?.length ? names(row.named[0]) : leader;
@@ -191,7 +195,8 @@ export function focusPreview({ item, row, cells, names, leader, pool, placed, im
     ...placed && row.people ? [`这一段算数了：${pool ? `${pool} ` : ''}${daySpan(placed.from, placed.to)}每天占 ${amount(row.people * (row.pct ?? 100) / 100)} 人${who}`
       + `${row.phase !== '配合测试' && row.personDays ? `，${amount(row.personDays)} 人天` : ''}。`] : [],
     ...cells.map((cell, index) => `${cell.label.replace(/^\S+以后 /, '')} ${amount(cell.before)} → ${amount(cell.after)} 人${index === 0 ? tail : ''}。`),
-    ...owner ? [`${spaced(owner, '的“我的承接”多一条。')}`] : [],
+    // 看预览的人就是负责人的写“你的”（原型 v11-intent.html 是组长在看、负责人是开发 6）
+    ...owner ? [viewer && owner === names(viewer) ? '你的“我的承接”多一条。' : `${spaced(owner, '的“我的承接”多一条。')}`] : [],
     ...waiting ? [waiting === viewer ? '你首页“要你处理的”里这一条没了。' : `${spaced(names(waiting), '首页“要你处理的”里这一条没了。')}`] : [],
     rest ? `${spaced(item.name, '还有')} ${rest} 段意向。` : `${spaced(item.name, '的承接都确认了。')}`,
   ];

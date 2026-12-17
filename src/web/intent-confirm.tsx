@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { predecessors } from '../core/assignment-forecast.ts';
 import { spaced } from '../core/wording.ts';
 import { canLevel, errorString, request, send, useResource, type Env } from './index.tsx';
-import { focusConflict, focusHint, focusPreview, focusReceipt, focusTitle, ownerHint, seatHint, startHint } from './intent-view.ts';
+import { focusConflict, focusHint, focusPreview, focusReceipt, focusTitle, ownerHint, ownerIn, seatHint, startHint } from './intent-view.ts';
 import { noticeBlock } from './roster-view.ts';
 import { people as amount, readable, trialBlock } from './v2-view.ts';
 
@@ -15,7 +15,7 @@ const toggle = (list: string[] = [], value: string) => list.includes(value) ? li
 
 export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data; focus: string }) {
   const opened = (item.assignments ?? []).find((row: Data) => row.id === focus) ?? {};
-  const [row, setRow] = useState<Data>(() => ({ ...opened, pool: opened.poolId, confirmed: true }));
+  const [row, setRow] = useState<Data>(() => ({ ...opened, pool: opened.poolId, owner: ownerIn(opened), confirmed: true }));
   const [result, setResult] = useState<Data>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,7 +78,7 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
       if ((failure as Data)?.status === 409) {
         const latest = await request(`/items/${encodeURIComponent(item.id)}`).catch(() => undefined);
         const fresh = latest?.item?.assignments?.find((one: Data) => one.id === focus);
-        if (fresh) setRow((current) => ({ ...fresh, pool: fresh.poolId, confirmed: current.confirmed }));
+        if (fresh) setRow((current) => ({ ...fresh, pool: fresh.poolId, owner: ownerIn(fresh), confirmed: current.confirmed }));
         setError(focusConflict((failure as Data).details?.conflicts));
       } else setError(errorString(failure));
     } finally { setBusy(false); }

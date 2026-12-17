@@ -155,13 +155,16 @@ test('F-57 / H-41 / R-05 登记借调', async (t) => {
   assert.deepEqual(preview.assignments.map(({ id, item, phase, from, to, days, overload }: any) => [id, item.name, phase, from, to, days.length, overload]),
     [['SW-0002-1', '年度专项', '开发', '2027-03-08', '2027-03-19', 10, 1]]);
   // 页面：只从哪个池扣人；说明里有“借调”的写借入的组不会多出人力；这几天的承接（9.2）
-  const page = leavePreview(preview, leave);
-  // R-05：照原型 v11-roster.html 的 lend 按人写“{人} {日子}不在”和池还剩几人（原型 27.03 3 → 2 人、27.04 4 → 3 人），个人超载另起小标题
-  assert.deepEqual(page.lines, ['开发 4 3 月 8～19 日不在，只从开发甲组扣人。', '27.03 开发甲组还剩 3 → 2 人。', '27.04 开发甲组还剩 4 → 3 人。',
-    '借入的组不会多出人力。要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。']);
-  assert.equal(page.loadHead, '开发 4 个人超载');
-  assert.deepEqual(page.load.map(({ what, days, overload }) => [what, days, overload]), [['年度专项的开发', '3 月 8～19 日', '1 人']]);
-  assert.deepEqual(leavePreview(preview, { ...leave, note: '年假' }).lines, ['开发 4 3 月 8～19 日不在，只从开发甲组扣人。', '27.03 开发甲组还剩 3 → 2 人。', '27.04 开发甲组还剩 4 → 3 人。']);
+  assert.deepEqual(preview.away, { workdays: 10, people: 1 });
+  const pools = (await ok('/pools')).pools;
+  const page = leavePreview(preview, leave, pools);
+  // 补截图时照原型 v11-roster.html 的 lend 改（原来断言各班一行、个人超载另起小标题列表）：“这 10 个工作日开发甲组每天少 1 人”，
+  // 各班还剩接在同一句；借入的组写“云组还是 4.5 人”；个人超载连成一句“3 月 8～19 日他会显示超载 1 人”，不再列表
+  assert.deepEqual(page.lines, ['开发 4 3 月 8～19 日不在，只从开发甲组扣人：这 10 个工作日开发甲组每天少 1 人。27.03 开发甲组还剩 3 → 2 人，27.04 4 → 3 人。',
+    '借入的组不会多出人力：云组还是 4.5 人。“说明”里写的去向只给人看，不算进云组。',
+    '要让云组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。',
+    '已分配给他的承接不会自动转给别人：年度专项的开发还写着他，还算在开发甲组；3 月 8～19 日他会显示超载 1 人（请假和已有安排冲突）。']);
+  assert.deepEqual(leavePreview(preview, { ...leave, note: '年假' }, pools).lines, [page.lines[0], page.lines[3]]);
   await ok('/pool/leaves', '开发组长甲', 'POST', leave);
   // 2 级的人看这条只看到“不在”
   const notes = async (user: string) => ((await ok('/pool', user)).leaves as any[]).filter(({ person }) => person === '开发 4').map(({ note }) => note);

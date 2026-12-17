@@ -1,4 +1,4 @@
-import { calculateCalendar, trainParamDefaults } from '../../core/calendar.ts';
+import { calculateCalendar, previousCivilDay, trainParamDefaults } from '../../core/calendar.ts';
 import { boardingRows, itemToSeal } from '../../core/assignment-forecast.ts';
 import type { CalendarConfig, Train } from '../../core/calendar.ts';
 import { confirmKey, confirmValues, fieldNames, groupFields, groupOf, trainYear, type ConfirmGroup } from '../../core/calendar-confirm.ts';
@@ -71,7 +71,7 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
         drafts: Object.keys(payload).length ? [{ kind: 'train.param', target, reason,
           payload: { ...payload, defaults: trainParamDefaults(config, train, Object.keys(payload), view.pooled ? 100 : 1) } }] : [],
         result: { oldTrain, train: next, blockers, ...trainDates(oldTrain, next), items: committedItems(view, after, train),
-          confirmation: confirmationOf(view, train, Object.keys(payload)) },
+          confirmation: confirmationOf(view, train, Object.keys(payload)), shared: { now: sharedOf(view, train), after: sharedOf(after, train) } },
       };
     },
   });
@@ -89,7 +89,8 @@ function trainDates(before: Train | undefined, after: Train | undefined) {
 }
 
 /** 承诺这一班的需求（W-49）：做完、离封版、预计，各写现在和改后。离封版同网页的离封版写法（itemToSeal）。
- *  依据不完整的（D-165，7.6 节）另带 incomplete 和还没分配的阶段 missing，网页照“依据不完整的写法”写“算不出”“至少 ……”。 */
+ *  依据不完整的（D-165，7.6 节）另带 incomplete 和还没分配的阶段 missing，网页照“依据不完整的写法”写“算不出”“至少 ……”。
+ *  last 是改后最晚做完的那段已确认上车承接（阶段、指定的人、池），网页写“测试 1 测完”。 */
 function committedItems(before: View, after: View, train: string) {
   const committed = [...before.state.items.values()].map(({ value }) => value).filter((item) => item.committedTrain === train
     && (item.decision ? item.decision === '已接纳' && !item.closed && !item.cancelledOn : item.status === '已接纳' || item.status === '进行中'));
@@ -103,13 +104,32 @@ function committedItems(before: View, after: View, train: string) {
     return { finish: summary?.finish, toSeal: itemToSeal(item, view.pooled.forecasts.get(item.id), dated, view.calendar.workdays),
       forecast: summary?.train, incomplete: !!summary?.incomplete };
   };
+  const lastOf = (item: Item) => {
+    const forecasts = after.pooled?.forecasts.get(item.id);
+    const rows = boardingRows(item).filter((row) => row.confirmed && forecasts?.get(row.id)?.to);
+    const row = rows.reduce<typeof rows[number] | undefined>((best, one) => !best || forecasts!.get(one.id)!.to! > forecasts!.get(best.id)!.to! ? one : best, undefined);
+    return row && { phase: row.phase, names: (row.named ?? []).map((id) => after.state.people.get(id)?.value.name ?? id),
+      poolName: row.poolId ? after.state.pools.get(row.poolId)?.value.name : undefined };
+  };
   return committed.map((item) => {
     const [now, next] = [measure(before, item), measure(after, item)];
     const missing = ['设计', '开发', '测试'].filter((phase) => boardingRows(item).some((row) => !row.confirmed && row.phase === phase));
     return { id: item.id, name: item.name, finish: { now: now.finish, after: next.finish },
       toSeal: { now: now.toSeal, after: next.toSeal }, forecast: { now: now.forecast, after: next.forecast },
-      incomplete: { now: now.incomplete, after: next.incomplete }, missing };
+      incomplete: { now: now.incomplete, after: next.incomplete }, missing, last: lastOf(item) };
   });
+}
+
+/** 这一班的全量测试、开发修问题怎么分到各池（人力块“全量测试 9 人天摊到 4 天：测试每天 3 → 2.25 人”）：
+ *  总人天、摊到几个工作日、各池分到的人天（单位人天）。日子同 pool-capacity 的分摊。 */
+function sharedOf(view: View, train: string) {
+  const dated = view.calendar.trains.find((value) => value.train === train);
+  if (!view.pooled || !dated || 'problem' in dated) return [];
+  const scale = 100;
+  const days = (category: string) => category === '测试' ? dated.fullTestDays.length
+    : dated.fullTestDays.length ? view.calendar.workdays.between(dated.fullTestDays[0], previousCivilDay(dated.release)).length : 0;
+  return view.pooled.shared.filter((row) => row.train === train).map((row) => ({ category: row.category, budget: row.budget / scale, days: days(row.category),
+    pools: Object.entries(row.totals).map(([pool, amount]) => ({ pool, name: view.state.pools.get(pool)?.value.name ?? pool, personDays: amount / scale })) }));
 }
 
 /** 这次改到的组的确认状态（“确认和记录”块）：已确认的保存以后不撤销，未确认的照样未确认。 */

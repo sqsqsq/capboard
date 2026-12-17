@@ -7,7 +7,7 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { auditHeader, auditTabs, batchSummary, changeParts, clientText, effectLine, historyItems, objectKind, whatLines, whoText } from '../src/web/audit-view.ts';
 import {
-  adjustHint, adjustReceipt, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
+  adjustCapacity, adjustHint, adjustReceipt, confirmAfterLines, previewConfirm, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
   previewCapacity, previewItems, saveConflictText, sourceLines, sourceText, trainValues, workDay,
 } from '../src/web/calendar-view.ts';
 import { Workdays } from '../src/core/calendar.ts';
@@ -163,7 +163,8 @@ test('F-57 / C-24 调整班次的预览和回执（页面）', async (t) => {
   assert.deepEqual(dates.rows[2], { name: '全量测试', now: '4 月 14～16 日，3 天', after: '4 月 13～16 日，4 天' });
   assert.match(dates.unchanged, /^不变：众测 4 月 19 日起、发布日 4 月 23 日 周五/);
   const items = previewItems(preview, '27.04');
-  assert.deepEqual(items.rows.find(({ name }) => name === '大需求 A'), { name: '大需求 A', finish: '4 月 9 日', toSeal: '2 → 1 个工作日', forecast: '27.04，不变', moved: false });
+  // 补截图时照原型加 finishBy：做完下面小字“测试 1 测完”
+  assert.deepEqual(items.rows.find(({ name }) => name === '大需求 A'), { name: '大需求 A', finish: '4 月 9 日', finishBy: '测试 1 测完', toSeal: '2 → 1 个工作日', forecast: '27.04，不变', moved: false });
   assert.deepEqual(items.notes, ['没有需求换班或延期。', '别的班次的需求不受影响。']);
   const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24 页面' });
   const receipt = adjustReceipt('27.04', { fullTestDays: 4, reason: '验收 C-24 页面' }, saved);
@@ -178,12 +179,13 @@ test('F-57 / C-24 调整班次的预览和回执（页面）', async (t) => {
 });
 
 test('R-03 调整班次预览：依据不完整的需求照 D-165 写“算不出”“至少”', async (t) => {
-  // 原型 v11-calendar.html：“算不出（开发、测试还没分配）｜算不出｜至少 27.03，不变”
+  // 原型 v11-calendar.html：“算不出 / 开发、测试还没分配（小字）｜算不出｜至少 27.03，不变”。
+  // 补截图时改：原来断言做完写“算不出（开发、测试还没分配）”、离封版照样写“9 个工作日”；原型离封版一格也是“算不出”，“还没分配”是做完下面的小字
   const preview = { items: [{ name: '需求 C', finish: { now: '2027-03-15', after: '2027-03-15' }, toSeal: { now: 9, after: 9 }, forecast: { now: '27.03', after: '27.03' },
     incomplete: { now: true, after: true }, missing: ['开发', '测试'] }] };
-  assert.deepEqual(previewItems(preview, '27.03').rows[0], { name: '需求 C', finish: '算不出（开发、测试还没分配）', toSeal: '9 个工作日', forecast: '至少 27.03，不变', moved: false });
+  assert.deepEqual(previewItems(preview, '27.03').rows[0], { name: '需求 C', finish: '算不出', finishBy: '开发、测试还没分配', toSeal: '算不出', forecast: '至少 27.03，不变', moved: false });
   const none = { items: [{ ...preview.items[0], toSeal: { now: null, after: null }, forecast: { now: null, after: null } }] };
-  assert.deepEqual(previewItems(none, '27.03').rows[0], { name: '需求 C', finish: '算不出（开发、测试还没分配）', toSeal: '算不出', forecast: '还没排定，不变', moved: false });
+  assert.deepEqual(previewItems(none, '27.03').rows[0], { name: '需求 C', finish: '算不出', finishBy: '开发、测试还没分配', toSeal: '算不出', forecast: '还没排定，不变', moved: false });
   // 过了封版写“过 N 个工作日”（同需求详情）
   assert.equal(previewItems({ items: [{ ...preview.items[0], incomplete: {}, toSeal: { now: 1, after: -2 } }] }, '27.03').rows[0].toSeal, '1 个工作日 → 过 2 个工作日');
   // 接口：每条带 incomplete、missing；D1 承诺 27.04 的大需求 A 依据完整
@@ -212,6 +214,30 @@ test('R-04 人力按池、按天写，单位是人', async (t) => {
   const real = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, fullTestPersonDays: 150, reason: 'R-04' });
   const lines = previewCapacity(real, { workdays });
   assert.ok(lines.length > 0 && lines.every((line) => !line.includes('人天') && / 人$/.test(line) || line.startsWith('另有')), JSON.stringify(lines));
+});
+
+test('F-57 / C-24 / W-31 调整班次预览（补截图）：人力块没超载也写、依据不完整的离封版算不出、做完小字、改动记录一句', async (t) => {
+  // 原型 v11-calendar.html 的 pv、err、clear
+  const { ok } = await d1(t);
+  const row = train(await ok('/calendar'), '27.04');
+  const body = { fullTestDays: 4, reason: '补截图' };
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', body);
+  // 服务端给这一班改前改后的分摊（单位人天）、每条需求最晚做完的那段
+  assert.deepEqual(preview.shared.after.find((one: any) => one.category === '测试'),
+    { category: '测试', budget: 9, days: 4, pools: [{ pool: 'P-002', name: '测试', personDays: 9 }, { pool: 'P-008', name: '测试二组', personDays: 0 }] });
+  const rows = previewItems(preview, '27.04').rows;
+  assert.deepEqual(rows.map(({ name, finish, finishBy, toSeal }) => [name, finish, finishBy, toSeal]),
+    [['大需求 A', '4 月 9 日', '测试 1 测完', '2 → 1 个工作日'], ['需求 C', '算不出', '开发、测试还没分配', '算不出']]);
+  assert.deepEqual(adjustCapacity(preview), ['全量测试 9 人天摊到 4 天：测试每天 3 → 2.25 人，没有超载。']);
+  assert.deepEqual(previewConfirm(preview, '测试组长甲', '2027-03-04', body, row),
+    ['2027 年度的测试和修问题的人天还没确认，保存以后照样未确认。', '这次改动进改动记录：全量测试天数 3 天（默认）→ 4 天，原因照你填的。']);
+  // 只挪了日子（发布日提前）：“全量测试挪到 ……，测试每天 3 人”
+  const moved = await ok('/calendar/trains/27.04?preview=true', '开发经理乙', 'PUT', { releaseDate: '2027-04-21', reason: '补截图' });
+  assert.deepEqual(adjustCapacity(moved), ['全量测试挪到 4 月 12～14 日，测试每天 3 人，没有超载。']);
+  // 加人天、有超载的不写“没有超载”；什么都没变的也写一句
+  const more = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestPersonDays: 12, reason: '补截图' });
+  assert.deepEqual(adjustCapacity(more), ['全量测试 9 → 12 人天摊到 3 天：测试每天 3 → 4 人。', '测试 4 月 14～16 日每天超载 1 人。']);
+  assert.deepEqual(adjustCapacity({}), ['各池还剩不变，没有超载。']);
 });
 
 test('F-60 / C-25 日历快到头的页顶（页面）', () => {

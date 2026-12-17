@@ -6,7 +6,7 @@ import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
   adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
   deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
-  previewCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
+  adjustCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
   trainYear, weekDay, whoCan, workDay, type Group,
 } from './calendar-view.ts';
 import { heads, type Permissions } from './roster-view.ts';
@@ -353,7 +353,7 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
               onInput={(event) => setShares({ ...shares, [name]: event.currentTarget.value })}/></div>;
         }))}</details>}
       <div class="field"><label for="cal-reason">原因（必填）</label><input id="cal-reason" required value={reason} onInput={(event) => setReason(event.currentTarget.value)}/></div>
-      {fresh && <AdjustPreview env={env} train={id} body={changes} preview={fresh}/>}
+      {fresh && <AdjustPreview env={env} train={id} row={train} body={changes} preview={fresh}/>}
       <div class="toolbar drawer-footer"><button type="button" onClick={() => env.drawer(null)}>取消</button>
         {fresh ? <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => void run(true)}>保存</button>
           : <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => void run(false)}>预览</button>}</div>
@@ -361,12 +361,12 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
   </div>;
 }
 
-function AdjustPreview({ env, train, body, preview }: { env: Env; train: string; body: Data; preview: Data }) {
+function AdjustPreview({ env, train, row, body, preview }: { env: Env; train: string; row: Data; body: Data; preview: Data }) {
   const dates = previewDates(preview);
   const explain = explainLine(body, preview);
   const items = previewItems(preview, train);
-  const capacity = previewCapacity(preview);
-  const confirm = previewConfirm(preview, env.actor?.name ?? '你', env.today ?? '', body);
+  const capacity = adjustCapacity(preview);
+  const confirm = previewConfirm(preview, env.actor?.name ?? '你', env.today ?? '', body, row);
   const notices = noticeBlock(preview.notices);
   return <div class="pv num">
     <div class="pv-h">会变的日子</div>
@@ -378,9 +378,9 @@ function AdjustPreview({ env, train, body, preview }: { env: Env; train: string;
     {!!preview.blockers?.length && <p class="nt bad">{preview.blockers.map((item: Data) => item.name).join('、')}承诺的是 {train}，请先改承诺。</p>}
     <div class="pv-h">承诺 {train} 的需求</div>
     {items.rows.length > 0 && <table class="tbl sm"><thead><tr><th>需求</th><th>做完</th><th>离 {train} 封版</th><th>预计</th></tr></thead>
-      <tbody>{items.rows.map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.finish}</td><td>{row.toSeal}</td><td class={row.moved ? 'bad' : undefined}>{row.forecast}</td></tr>)}</tbody></table>}
+      <tbody>{items.rows.map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.finish}{row.finishBy && <div class="src">{row.finishBy}</div>}</td><td>{row.toSeal}</td><td class={row.moved ? 'bad' : undefined}>{row.forecast}</td></tr>)}</tbody></table>}
     <p class="nt">{items.notes.map((note, i) => i === 0 && note === '没有需求换班或延期。' ? <b key={note}>{note}</b> : note)}</p>
-    {capacity.length > 0 && <><div class="pv-h">人力</div><ul>{capacity.map((line) => <li key={line}>{line}</li>)}</ul></>}
+    <div class="pv-h">人力</div><ul>{capacity.map((line) => <li key={line}>{line}</li>)}</ul>
     {confirm.length > 0 && <><div class="pv-h">确认和记录</div><ul>{confirm.map((line) => <li key={line}>{line}</li>)}</ul></>}
     <div class="pv-h">{notices.head}</div>
     {notices.lines.length > 0 && <ul>{notices.lines.map((line) => <li key={line}>{line}</li>)}</ul>}

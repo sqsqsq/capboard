@@ -5,11 +5,11 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { focusHint, focusPreview, focusReceipt, focusTitle, intentCells, intentHead, intentHint, intentNote, intentReceipt, intentStatus, ownerHint, rowFields, seatHint,
+import { focusHint, focusPreview, focusReceipt, focusTitle, intentCells, intentHead, intentHint, intentNote, intentReceipt, intentStatus, ownerHint, ownerIn, rowFields, seatHint,
   startHint } from '../src/web/intent-view.ts';
 import { assignFinder } from '../src/web/home-view.ts';
 import { gateLine, noticeBlock, type Permissions } from '../src/web/roster-view.ts';
-import { itemDates, itemDetail, todoRows } from '../src/web/v2-view.ts';
+import { itemDates, itemDetail, todoRows, trialBlock, trialHead } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
 
 /** D1 体验数据，今天 2027-03-04；返回按身份调接口的函数（带 data 是 POST）。 */
@@ -146,6 +146,37 @@ test('R-14 / R-20 接纳的意向提示和回执：组长不到 3 级换成能�
   assert.equal(receipt, `3 段承接已记为意向，不占人力：开发甲组、测试的还剩不变（${left('27.04', 'P-001')} 人、${left('27.04', 'P-002')} 人），预计还没排定。`
     + '开发经理乙、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
   assert.notEqual(left('27.04', 'P-001'), left('27.03', 'P-001'), 'D1 里两班的数不一样，才看得出取的是哪一班');
+});
+
+test('F-57 / H-45 补截图：确认承接抽屉负责人选中“不填”、看的人是负责人写“你的”；接纳框全是意向不挂“依据不完整”', async (t) => {
+  const get = await d1(t);
+  const [{ item }, { people }, { pools }] = await Promise.all([get('/items/SW-0007', '开发组长甲'), get('/people'), get('/pools')]);
+  // 需求 C 的开发意向：一个人都没指定，接口给的 owner 是池的组长（算出来的）。下拉只有“不填（开发组长甲，池的组长）”一项，初值要是“不填”
+  const dev = item.assignments.find((row: any) => row.phase === '开发' && row.poolId === 'P-001');
+  assert.deepEqual([dev.named ?? [], dev.owner], [[], '姓名:开发组长甲']);
+  assert.equal(ownerIn(dev), null);
+  assert.equal(ownerIn({ named: ['姓名:开发 6', '姓名:开发 7'], owner: '姓名:开发 7' }), '姓名:开发 7');
+  // 看预览的人就是负责人：写“你的‘我的承接’多一条”，不写他的名字；别人看照旧写名字
+  const names = (id: string) => people.find((person: { id: string }) => person.id === id)?.name ?? id;
+  const row = { ...dev, pool: dev.poolId, owner: ownerIn(dev), confirmed: true };
+  const mine = focusPreview({ item, row, cells: [], names, leader: '开发组长甲', viewer: '姓名:开发组长甲', waitingOn: '姓名:开发组长甲' });
+  assert.ok(mine.includes('你的“我的承接”多一条。') && !mine.includes('开发组长甲的“我的承接”多一条。'), JSON.stringify(mine));
+  assert.ok(focusPreview({ item, row, cells: [], names, leader: '开发组长甲', viewer: '姓名:开发经理乙', waitingOn: '姓名:开发组长甲' }).includes('开发组长甲的“我的承接”多一条。'));
+  // 接纳框三段都是意向（原型 v11-intent.html 的 only）：顶上琥珀“还没排定　还没有已确认的上车承接”，不挂“依据不完整：还有 2 条承接没分配”
+  const rows = intents.map((one) => ({ ...one, key: one.id }));
+  const trial = await get('/trials', '开发经理乙', { itemId: 'SW-0006', withTrain: true, variants: true, assignments: rows });
+  const block = trialBlock(trial, rows, undefined, { verb: '接纳以后', committed: '27.04', pools })!;
+  assert.deepEqual([trialHead(block, false).text, trialHead(block, false).tone, block.incomplete], ['试算　还没排定　还没有已确认的上车承接', 'warn', '']);
+  // 开发确认了、测试还是意向的照旧挂（7.6 节“能算出下限”）
+  const part = rows.map((one) => one.phase === '开发' ? { ...one, confirmed: true } : one);
+  const partBlock = trialBlock(await get('/trials', '开发经理乙', { itemId: 'SW-0006', withTrain: true, variants: true, assignments: part }), part, undefined,
+    { verb: '接纳以后', committed: '27.04', pools })!;
+  assert.equal(partBlock.incomplete, '依据不完整：还有 1 条承接没分配');
+  // 意向的池的还剩取承诺的那一班（同回执，R-20）：选了 27.04 写 27.04 的数
+  const capacity = await get('/capacity?level=pool');
+  const cells = intentCells(intents, pools, capacity, { verb: '接纳以后', train: '27.04' });
+  const left = capacity.windows.find((window: any) => window.train === '27.04').pools['P-001'].people;
+  assert.deepEqual([cells[0].label, cells[0].before], ['接纳以后 27.04 开发甲组还剩', left]);
 });
 
 test('R-06 / R-28 确认承接的预览：下一班不变、类别合计、首页那条没了、通知', async (t) => {

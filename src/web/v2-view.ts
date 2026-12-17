@@ -1219,8 +1219,10 @@ export function promiseLine(item: Data) {
 export function trialIdle(rows: Data[], pools: Data[] = []) {
   const side = (row: Data) => row.side ?? pools.find((pool) => pool.id === row.pool)?.side;
   const ready = (row: Data) => !!row.confirmed && !!row.pool && !!row.people && row.personDays > 0;
-  const idle = rows.filter((row) => boards({ ...row, side: side(row) }) && !ready(row));
-  return { count: idle.length, phases: stageOrder.filter((phase) => idle.some((row) => row.phase === phase)) };
+  const boarding = rows.filter((row) => boards({ ...row, side: side(row) }));
+  const idle = boarding.filter((row) => !ready(row));
+  // all：上车承接一条已确认的都没有（7.6 节“全是意向”）
+  return { count: idle.length, phases: stageOrder.filter((phase) => idle.some((row) => row.phase === phase)), all: idle.length > 0 && idle.length === boarding.length };
 }
 
 /** 承诺选择器的预填和下面那行提示（5.15 节“随火车、承诺”）：没分配的上车承接为 0 才预填。options 是能选的发车班次号。 */
@@ -1251,7 +1253,8 @@ export function trialCloud(trial: Data, { request, saved = [], removed = [], poo
 
 /** 接纳框、分配抽屉的结果块（5.15 节）：变了的池各一格，下一行，再下面做完那一句。capacity 是 /capacity?train=…（这一班的每天还剩）。
  *  预计、预计延期用预计写法，依据不完整取这次试算（trialIdle），不取已保存的需求；seal 给了的按截止侧写离封版。 */
-export function trialBlock(response: Data | undefined, rows: Data[], capacity: Data | undefined, { verb, committed, pools, seal }: { verb: string; committed?: string; pools?: Data[]; seal?: TrialSeal }) {
+export function trialBlock(response: Data | undefined, rows: Data[], capacity: Data | undefined,
+  { verb, committed, pools, seal, withTrain = true }: { verb: string; committed?: string; pools?: Data[]; seal?: TrialSeal; withTrain?: boolean }) {
   const trial = response?.result ?? response?.trial;
   if (!response || !trial) return undefined;
   const impact = response.ifAccepted ?? response.impact;
@@ -1288,23 +1291,26 @@ export function trialBlock(response: Data | undefined, rows: Data[], capacity: D
   const estimate = (to?: string) => !to ? '预计 排不上' : to === OUTSIDE ? OUTSIDE : `预计${idle.count ? '至少' : ''} ${to}`;
   const gap = trial.train && trial.train !== OUTSIDE && trial.margin != null
     ? sealText({ n: trial.margin, cloud: seal ? trialCloud(trial, seal) : false }) : undefined;
+  // 随火车、上车承接全是意向的（7.6 节“全是意向”，原型 v11-intent.html 的 only）：顶上写琥珀“还没排定　还没有已确认的上车承接”，
+  // 不另挂“依据不完整：还有 N 条承接没分配”——下面“N 段都是意向”的提示块已经说了
+  const intentsOnly = withTrain && idle.all && trial.feasible && !trial.finish;
   const done = trial.feasible && trial.finish
     ? { text: `${day(trial.finish)}做完 · ${estimate(trial.train)}${gap ? ` · ${gap.text}` : ''}`, warn: trial.train && trial.margin === 0 ? '晚一天就赶不上' : '' }
-    : { text: trial.feasible ? '还没有确认的承接，不占人' : (trial.problems ?? []).map((entry: Data) => readable(entry.message)).join('；'), warn: '' };
+    : { text: intentsOnly ? '还没有已确认的上车承接' : trial.feasible ? '还没有确认的承接，不占人' : (trial.problems ?? []).map((entry: Data) => readable(entry.message)).join('；'), warn: '' };
   // 抽屉顶上固定的那条（5.15 节“结果”，D-164）：试算　预计 27.03　3 月 15 日做完 · 离封版 0 个工作日：晚一天就赶不上。
-  const head = trial.feasible && trial.finish ? { estimate: estimate(trial.train), rest: `${day(trial.finish)}做完${gap ? ` · ${gap.text}` : ''}`, warn: done.warn }
-    : { estimate: '', rest: done.text, warn: '' };
+  const head = trial.feasible && trial.finish ? { estimate: estimate(trial.train), rest: `${day(trial.finish)}做完${gap ? ` · ${gap.text}` : ''}`, warn: done.warn, tone: '' }
+    : { estimate: intentsOnly ? '还没排定' : '', rest: done.text, warn: '', tone: intentsOnly ? 'warn' : '' };
   return { cells, done, head, bad: !trial.feasible,
-    incomplete: idle.count ? `依据不完整：还有 ${idle.count} 条承接没分配` : '',
+    incomplete: idle.count && !intentsOnly ? `依据不完整：还有 ${idle.count} 条承接没分配` : '',
     delay: words.delay, idle: idle.count,
     train: trial.train as string | undefined, variants: ((response.variants ?? []) as Data[]).map((row) => `${row.label}：${day(row.finish)}做完，${estimate(row.train)}`) };
 }
 
 /** 抽屉顶上的试算结论（5.15 节，D-164）：改了任何一格、新的试算还没回来时写灰字“正在重算……”。 */
 export function trialHead(block: ReturnType<typeof trialBlock>, pending: boolean) {
-  if (pending || !block) return { pending: true, estimate: '', rest: '正在重算……', warn: '', bad: false, text: '试算　正在重算……' };
-  const { estimate, rest, warn } = block.head;
-  return { pending: false, estimate, rest, warn, bad: block.bad, text: `试算　${estimate ? `${estimate}　` : ''}${rest}${warn ? `：${warn}` : ''}` };
+  if (pending || !block) return { pending: true, estimate: '', rest: '正在重算……', warn: '', bad: false, tone: '', text: '试算　正在重算……' };
+  const { estimate, rest, warn, tone } = block.head;
+  return { pending: false, estimate, rest, warn, bad: block.bad, tone, text: `试算　${estimate ? `${estimate}　` : ''}${rest}${warn ? `：${warn}` : ''}` };
 }
 
 /** 排序会“本周要处理”（5.6 节，D-164）：变更、超载（只看当前班的窗口，一个池一行，个人超载一个人一行）、预计延期。 */

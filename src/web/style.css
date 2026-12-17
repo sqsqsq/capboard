@@ -1168,6 +1168,12 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
   .mine-list .row > div:first-child { flex: 1 0 100%; }
   .mine-list .row .key { width: auto; text-align: left; }
   .mine-list .row .acts { width: auto; flex-wrap: wrap; }
+  /* 需求详情的承接行：标题和小字一行占满，状态、按钮折到下面（不和“未开始”压在一起，小字不挤成一字一行） */
+  .row-wrap > .row { flex-wrap: wrap; }
+  .row-wrap > .row > div:first-child { flex: 1 0 100%; }
+  .row-wrap > .row .acts { flex-wrap: wrap; }
+  /* 调整班次预览“做完”下面的小字（“开发、测试还没分配”）可以折行，不把需求名一列挤成一字一行 */
+  .cal-drawer .pv td .src { white-space: normal; }
   /* 当前班次卡、班次页人力卡：两列两行，卡脚折行 */
   .kc-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kc-row > div + div { border-left: none; }

@@ -253,7 +253,10 @@ function leavePreview(after: View, id: string): Body {
   const leave = after.state.leaves.get(id)?.value;
   const person = leave && findPerson([...after.state.people.values()].map(({ value }) => value), leave.person);
   if (!leave || !person) return {};
-  return { deductFrom: poolRef(after, person.poolId), assignments: personLoad(after, person.id, leave.from < after.today ? after.today : leave.from, leave.to) };
+  const from = leave.from < after.today ? after.today : leave.from;
+  // away：这几天有几个工作日、他每天占几人（网页写“这 10 个工作日开发甲组每天少 1 人”）
+  return { deductFrom: poolRef(after, person.poolId), assignments: personLoad(after, person.id, from, leave.to),
+    away: { workdays: after.calendar.workdays.between(from, leave.to).length, people: (person.pct ?? 100) / 100 } };
 }
 
 /** 他从 from 起（到 to 为止）已分配的承接、挂人的并行任务：哪几天、个人超载几人（取这几天里最多的一天）。 */

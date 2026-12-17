@@ -193,18 +193,8 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
   if (ratio) lines.push(`可投入比例：${pct(row.pct)} → ${pct(body.pct)}。`);
   // 按人写各班各池还剩几人（W-31，原型 v11-roster.html 的 pv、move）；调池的新池没变也写“{池} N 人不变”，有空档的括号写哪几天他还没算进去。个人超载另列在下面的表里
   if (ratio && !result.move?.gap) {
-    // 比例变了的：各班合成一句接在比例后面；同一个池第二班起不重写池名和“还剩”（原型 pv：“27.03 开发甲组还剩 3 → 3.5 人；27.04 4 → 4.5 人”）。
-    // 调池有空档的照下面一班一句写（原型 move）
-    const trains = (result.impact?.trains ?? []).map(({ train, pools = [] }: Data) => ({ train,
-      pools: pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b) })).filter(({ pools }: Data) => pools.length);
-    let last = '';
-    const parts: string[] = trains.slice(0, 2).map(({ train, pools }: Data) => {
-      const [one] = pools;
-      const same = pools.length === 1 && one.pool === last && one.people.every((n: number) => n >= 0);
-      last = pools.length === 1 ? one.pool : '';
-      return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还剩 /, '')}` : poolLeftLines([{ train, pools }])[0];
-    });
-    if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班的还剩也变了`);
+    // 比例变了的：各班合成一句接在比例后面（原型 pv：“27.03 开发甲组还剩 3 → 3.5 人；27.04 4 → 4.5 人”）。调池有空档的照下面一班一句写（原型 move）
+    const parts = leftParts(result.impact);
     if (parts.length) lines[lines.length - 1] += `${parts.join('；')}。`;
     lines.push(...previewCapacity({ impact: { newOverloads: result.impact?.newOverloads } }, { people: false }).map((line) => `${line}。`));
   } else {
@@ -280,19 +270,55 @@ export function historyNote(level: number, unified: boolean): string {
   return `请假和借调的说明、原因只给 3 级以上看，你看到的是“不在”${join ? `；${join}` : '。'}`;
 }
 
-/** 请假借调的预览：只从所在池扣人，按人写还剩几人（W-31，原型 v11-roster.html 的 lend）；说明里有“借调”的写借入的组不会多出人力（D-177 ②）；这几天的承接。 */
-export function leavePreview(result: Data, body: Data) {
+/** 各班还剩几人合成几段：同一个池第二班起不重写池名和“还剩”（“27.03 开发甲组还剩 3 → 2 人”“27.04 4 → 3 人”），最多两班，后面的一句带过。 */
+function leftParts(impact: Data | undefined): string[] {
+  const trains = (impact?.trains ?? []).map(({ train, pools = [] }: Data) => ({ train,
+    pools: pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b) })).filter(({ pools }: Data) => pools.length);
+  let last = '';
+  const parts: string[] = trains.slice(0, 2).map(({ train, pools }: Data) => {
+    const [one] = pools;
+    const same = pools.length === 1 && one.pool === last && one.people.every((n: number) => n >= 0);
+    last = pools.length === 1 ? one.pool : '';
+    return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还剩 /, '')}` : poolLeftLines([{ train, pools }])[0];
+  });
+  if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班的还剩也变了`);
+  return parts;
+}
+
+const num = (value: number) => String(Math.round(value * 100) / 100);
+
+/** 请假借调的预览（W-31，原型 v11-roster.html 的 lend）：只从所在池扣人、这几个工作日每天少几人、各班还剩；
+ *  说明里有“借调”的写借入的组不会多出人力（D-177 ②），说明里写了哪个池就写那个池“还是 N 人”；
+ *  已分配给他的承接不转走，个人超载连成一句“3 月 8～19 日他会显示超载 1 人”。pools 是池的列表（认说明里的池名）。 */
+export function leavePreview(result: Data, body: Data, pools: Data[] = []) {
   const lines: string[] = [];
   const who = body.person && body.from && body.to ? `${body.person} ${body.from === body.to ? md(body.from) : span(body.from, body.to)}不在，` : '';
-  if (result.deductFrom) lines.push(`${who}只从${result.deductFrom.name}扣人。`);
-  // 逐日的个人超载不列在这里（下面的表按承接列了）
-  lines.push(...previewCapacity(result, { people: false }).map((line) => `${line}。`));
-  if (String(body.note ?? '').includes('借调')) {
-    lines.push('借入的组不会多出人力。要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。');
+  const from = result.deductFrom?.name;
+  const away = result.away;
+  if (from) {
+    const less = away?.workdays ? `：这 ${away.workdays} 个工作日${spaced(from, `每天少 ${num(away.people)} 人`)}` : '';
+    const parts = leftParts(result.impact);
+    lines.push(`${who}只从${from}扣人${less}。${parts.length ? `${parts.join('，')}。` : ''}`);
+  } else lines.push(...previewCapacity(result, { people: false }).map((line) => `${line}。`));
+  // 池超载另列（个人超载在最后一句）
+  if (from) lines.push(...previewCapacity({ impact: { newOverloads: result.impact?.newOverloads } }, { people: false }).map((line) => `${line}。`));
+  const note = String(body.note ?? '');
+  if (note.includes('借调')) {
+    // 说明里写的池（名字长的先认，“测试二组”不认成“测试”）
+    const to = [...pools].sort((a, b) => b.name.length - a.name.length).find((pool) => pool.id !== result.deductFrom?.id && note.includes(pool.name));
+    const left = to && (result.impact?.trains ?? []).map((train: Data) => train.pools?.find((one: Data) => one.pool === to.id)?.people?.[0]).find((n: unknown) => typeof n === 'number');
+    lines.push(to ? `借入的组不会多出人力：${spaced(to.name, typeof left === 'number' ? `还是 ${num(left)} 人` : '不会因此多人')}。“说明”里写的去向只给人看，不算进${to.name}。` : '借入的组不会多出人力。');
+    lines.push(`要让${to?.name ?? '借入的组'}算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。`);
   }
   const load = loadRows(result.assignments);
-  return { lines, load, loadNote: load.length ? ['这几天他已分配的承接不转走，还写着他，算他个人超载。'] : [],
-    loadHead: load.some((row) => row.overload) && body.person ? spaced(body.person, '个人超载') : undefined };
+  if (load.length) {
+    const over: Data[] = (result.assignments ?? []).filter((row: Data) => row.overload);
+    const days = [...new Set(over.flatMap((row) => row.days ?? []))].sort() as string[];
+    const most = over.length ? Math.max(...over.map((row) => row.overload)) : 0;
+    lines.push(`已分配给他的承接不会自动转给别人：${list(load.map((row) => row.what))}还写着他${from ? `，还算在${from}` : ''}`
+      + `${most ? `；${dayList(days)}他会显示超载 ${num(most)} 人（请假和已有安排冲突）` : ''}。`);
+  }
+  return { lines };
 }
 
 // ---- 回执（5.23、5.26 节）----
