@@ -46,6 +46,16 @@ export function receiptAfter<T>(current: T | undefined, event: ReceiptEvent<T>):
   return event.type === 'tick' ? current : undefined;
 }
 
+type Clicked = { closest(selector: string): { getAttribute(name: string): string | null } | null } | null | undefined;
+/**
+ * 回执放哪一块（5.23 节）：在抽屉里做的，放打开抽屉的那一块（opener）；在块里做的，放那一块（带 data-receipt 的最近一层）；
+ * 都不是的返回 undefined，放页面顶部。clicked 是最近一次点的元素。打开抽屉时也用它记 opener（从抽屉里再开抽屉的，opener 不变）。
+ */
+export function receiptSpot(clicked: Clicked, opener?: string): string | undefined {
+  if (clicked?.closest('.drawer')) return opener;
+  return clicked?.closest('[data-receipt]')?.getAttribute('data-receipt') ?? undefined;
+}
+
 /** 统一账号模式下 3 级加人，默认角色达到门槛没给（2.3、5.12 节，D-166）；末尾的句号由回执加。 */
 export function withheldCaption(withheld: readonly { role: string; level: number }[] | undefined, person: string) {
   return (withheld ?? []).map(({ role, level }) => role + '现在是 ' + level + ' 级，要管理员批，没有给' + person + '：请他登录以后申请，或由管理员给').join('。');

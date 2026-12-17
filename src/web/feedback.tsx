@@ -1,5 +1,5 @@
-import { Fragment, type ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { createContext, Fragment, type ComponentChildren } from 'preact';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { isTabStop, wrapFocus } from './v2-view.ts';
 import { noticeLine, receiptSecondLine } from './roster-view.ts';
 
@@ -14,6 +14,17 @@ export interface Receipt {
   item?: string;
   accepted?: { name: string; train: string };
   people?: { train: string; pool: string };
+  /** 放在哪一块下面（5.23 节）：页面上带 data-receipt 的那一块；没有的放页面顶部。由 App 在写入时按点的地方填。 */
+  anchor?: string;
+}
+
+/** 当前的回执，给各块的 ReceiptSlot 用。 */
+export const ReceiptContext = createContext<{ receipt?: Receipt; impact: boolean; id: number; close: () => void } | undefined>(undefined);
+
+/** 块里放回执的地方：回执的 anchor 是这一块的才画。块的根元素要带同名的 data-receipt。 */
+export function ReceiptSlot({ anchor }: { anchor: string }) {
+  const current = useContext(ReceiptContext);
+  return current?.receipt?.anchor === anchor ? <ReceiptBar key={current.id} receipt={current.receipt} hasImpact={current.impact} onClose={current.close}/> : null;
 }
 
 export function HoverTip() {

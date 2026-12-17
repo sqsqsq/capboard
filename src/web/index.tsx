@@ -1,9 +1,9 @@
 import { writeMetric } from './receipt-metric.ts';
-import { calendarCaption, personCaption, receiptAfter, trialCaption, withheldCaption } from './receipt-caption.ts';
+import { calendarCaption, personCaption, receiptAfter, receiptSpot, trialCaption, withheldCaption } from './receipt-caption.ts';
 import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
-import { DrawerLayer, HoverTip, ReceiptBar, type Receipt } from './feedback.tsx';
+import { DrawerLayer, HoverTip, ReceiptBar, ReceiptContext, ReceiptSlot, type Receipt } from './feedback.tsx';
 import { changedRoles, heads, leavePreview, levelCanRows, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
   peopleQuery, personPreview, personReceipt, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
@@ -2163,7 +2163,7 @@ function RoleLevelsPage({ env, focus }: { env: Env; focus?: string }) {
   const accounts = unified(env.session);
   const head = env.actor ? heads.roleLevels(table, env.actor.level, accounts) : '';
   const edit = () => env.runLevel(5, (active) => active.drawer(<RoleLevelsDrawer key={value.dataVersion} env={active} levels={value.roleLevels} admins={value.admins ?? []}/>));
-  return <><Section title="角色和等级" right={canLevel(env, 5) && <button type="button" class="primary" onClick={edit}>改对应表</button>}>
+  return <><Section title="角色和等级" receipt="levels" right={canLevel(env, 5) && <button type="button" class="primary" onClick={edit}>改对应表</button>}>
     <p class="sub">这张表对所有人生效；只改某个人，<a class="link" href="#people/roster">去名单</a>。</p>
     {head && <p class="perm">{head}</p>}
     <Table headings={['角色', '等级', '名单里有']} rows={levelRows(table, accounts, value.admins ?? []).map((row) => [row.roles, <span class="lvtag">{row.level} 级</span>, row.people])}/>
@@ -2172,7 +2172,7 @@ function RoleLevelsPage({ env, focus }: { env: Env; focus?: string }) {
   <Section title="每级能做什么" right={<span class="faint">高一级包含低一级的全部</span>}>
     <Table headings={['等级', '角色', '能做什么']} rows={levelCanRows(table, accounts, me).map((row) => [
       <><span class="lvtag">{row.level} 级</span> {row.name}{row.me && <span class="lbl me">你</span>}</>, row.roles, <>{row.tag && <b class="what-tag">{row.tag}</b>}{row.can}</>])}/></Section>
-  <Section title="找运维的事" right={<span class="faint">不在网页上，不按等级</span>}><p class="perm">{opsLine}</p></Section>
+  <Section title="找运维的事" right={<span class="faint">不在网页上，不按等级</span>}><p class="perm">{opsLine(accounts)}</p></Section>
   <Section title="分自己的和别人的">
     <Table headings={['事情', '自己的', '别人的', '“自己的”指']} rows={ownOtherRows(table).map((row) => [row.what, row.own, row.other, row.means])}/>
     <p class="faint">没权限的按钮不显示；入口藏起来的地方，块头写一句要几级、哪些角色、你现在几级。</p></Section></>;
@@ -2742,7 +2742,8 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   return <><a class="link" href={sessionStorage.getItem(boardKey) ?? '#items'}>← 需求看板</a>
     <div class="detail-top"><h1>{item.name}</h1><V2ItemActions env={env} item={item}/></div>
     <p class="kicker num">{view.head}</p>
-    <div class="card item-card"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : view.tone === 'ok' ? ' positive' : ''}`}>{view.verdict}
+    {/* 卡上的“接纳”“分配”改的也是承接，回执放在承接那一块下面 */}
+    <div class="card item-card" data-receipt="assignments"><div class="part"><div class={`verdict num${view.tone === 'bad' ? ' negative' : view.tone === 'ok' ? ' positive' : ''}`}>{view.verdict}
         {view.tag && <span class="tg warn"><Term name="依据不完整"/></span>}</div>
       {view.cells.length > 0 && <div class="item-cells"><SummaryCard cells={view.cells} cols={`repeat(${view.cells.length}, minmax(0, 1fr))`} small/></div>}
       {item.decision === '待接纳' && !env.asOf && <div class="gap"><span>排序会上定接不接。</span>
@@ -2751,7 +2752,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
       {red && <div class="gap bad"><span class="bad">{red.text}</span><a class="button" href={red.href}>看人力</a></div>}</div>
       {dates.length > 0 && <div class="part"><SeatRows label={`${item.name}的承接`} rows={view.grid} dates={dates} labelWidth={80}/>
         <p class="faint grid-note">灰色是排定的日子；虚线是还没排日子的<Term name="意向"/>；最后一列 {slash(dates.at(-1)!)} {seal ? `是 ${seal.train} 封版日` : '是预计做完那天'}。</p></div>}</div>
-    <Block title={`承接 · ${view.lines.length}`} right={!view.gap && !ended && !env.asOf && item.decision === '已接纳' ? assign(false) : undefined}>
+    <Block title={`承接 · ${view.lines.length}`} receipt="assignments" right={!view.gap && !ended && !env.asOf && item.decision === '已接纳' ? assign(false) : undefined}>
       <ItemIntentHead env={env} item={item}/>
       <div class="list">{view.lines.map(({ row, title, sub, intent, status, tone, action, tags }) => {
         const label = action === 'start' ? '开始' : action === 'finish' ? '完成' : '';
@@ -2817,7 +2818,7 @@ function V2PoolSettings({ env }: { env: Env }) {
   const pools: Data[] = [...info.value.pools].sort((a: Data, b: Data) => Number(!!a.pending) - Number(!!b.pending));
   const edit = (pool?: Data) => env.runLevel(3, (active) => active.drawer(<V2PoolEditor env={active} pool={pool}/>));
   const head = env.actor && table ? heads.pools(table, env.actor.level, unified(env.session)) : '';
-  return <Block title="人力池" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => edit()}>建池</button>}>
+  return <Block title="人力池" receipt="pools" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => edit()}>建池</button>}>
     {head && <p class="perm">{head}</p>}
     {pools.length ? <div class="list">{pools.map((pool) => {
       const { buttons, note } = poolActions(pool, canLevel(env, 3) ? 3 : env.actor?.level ?? 0);
@@ -3028,22 +3029,22 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
     return row ? [sum[0] + Math.round(row.capacity * 100), sum[1] + Math.round(row.occupied * 100)] : sum;
   }, [0, 0]);
   const head = env.actor && table ? heads.roster(table, me, accounts) : '';
-  return <><Block title="名单" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => env.runLevel(3, (active) => person(active, undefined))}>加人</button>}>
+  return <><Block title="名单" receipt="roster" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => env.runLevel(3, (active) => person(active, undefined))}>加人</button>}>
     {head && <p class="perm">{head}</p>}
-    {groups.length ? groups.map((group) => <section key={group.id} id={`g-${group.id}`} class="roster-group" aria-labelledby={`gh-${group.id}`}>
+    {groups.length ? groups.map((group) => <section key={group.id} id={`g-${group.id}`} class="roster-group" aria-labelledby={`gh-${group.id}`} data-receipt={`group:${group.id}`}>
       <div class="pool-h"><span class="pn" id={`gh-${group.id}`}>{group.name}</span><span class="faint num">{group.head}</span></div>
       {group.cards.length ? <ul class="cards" aria-label={group.label}>{group.cards.map((card) => <li key={card.id} class="pc">
         <div class="nm">{card.name}<span class="faint num">{card.empNo}</span></div><div class="rl">{card.roles}</div>
         {card.marks.length > 0 && <div class="mk">{card.marks.join(' · ')}</div>}{card.warn && <div class="mk warn">{card.warn}</div>}
         <div class="ft">{card.buttons.map((button) => <button key={button.action} type="button" class={button.action === 'intake' ? 'sm primary' : 'sm'} aria-label={button.aria}
           onClick={() => click(button.action, people.find((row) => row.id === card.id)!)}>{button.label}</button>)}</div></li>)}</ul>
-        : <p class="sec-note">这个池还没有人。</p>}</section>)
+        : <p class="sec-note">这个池还没有人。</p>}<ReceiptSlot anchor={`group:${group.id}`}/></section>)
       : <p class="sec-note">还没有人。导入人员表或点“加人”以后，会按池列在这里。</p>}</Block>
-    <Section title="请假和借调"><LevelButton env={env} level={3} action={(active) => record(active, 'leaves')}>加请假借调</LevelButton>
+    <Section title="请假和借调" receipt="leaves"><LevelButton env={env} level={3} action={(active) => record(active, 'leaves')}>加请假借调</LevelButton>
       <Table empty="没有登记请假借调。登记以后，人力和班次的余量会跟着扣。" headings={['人员', '起止', '说明', '标记', '']} rows={data.value.leaves.map((row: Data) => [row.person, daySpan(row.from, row.to),
         blank(row.note), row.overloaded ? '超载' : '', actions(row, 'leaves', row.person)])}/>
       {env.actor && me < 3 && data.value.leaves.length > 0 && <p class="faint">说明只给 3 级以上看，你看到的是“不在”。</p>}</Section>
-    <Section title="并行任务"><LevelButton env={env} level={3} action={(active) => record(active, 'parallel')}>加并行任务</LevelButton>
+    <Section title="并行任务" receipt="parallel"><LevelButton env={env} level={3} action={(active) => record(active, 'parallel')}>加并行任务</LevelButton>
       <Table empty="没有登记并行任务。登记以后，人力和班次的余量会跟着扣。" headings={['任务', '人或池', '起止', '占用', '']} rows={data.value.parallel.map((row: Data) => {
         const who = row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId);
         return [row.name ?? row.type, who, daySpan(row.from, row.to),
@@ -3580,13 +3581,14 @@ function V2Queue({ env }: { env: Env }) {
 }
 
 /** 第二版的块：卡外的块标题，卡里放表或几行字（5.12 节公共写法）。 */
-function Section({ title, right, children }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren }) {
-  return <Block title={title} right={right}><div class="card pad">{children}</div></Block>;
+function Section({ title, right, children, receipt }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren; receipt?: string }) {
+  return <Block title={title} right={right} receipt={receipt}><div class="card pad">{children}</div></Block>;
 }
 
-function Block({ title, right, children, note }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren; note?: ComponentChildren }) {
-  return <section class="sec"><div class="sec-h"><span>{title}</span>{right && <span class="acts">{right}</span>}</div>
-    {children}{note && <div class="sec-note">{note}</div>}</section>;
+/** receipt：在这一块里做的事（含从这一块打开的抽屉），回执放在这一块下面（5.23 节）。 */
+function Block({ title, right, children, note, receipt }: { title: ComponentChildren; right?: ComponentChildren; children?: ComponentChildren; note?: ComponentChildren; receipt?: string }) {
+  return <section class="sec" data-receipt={receipt}><div class="sec-h"><span>{title}</span>{right && <span class="acts">{right}</span>}</div>
+    {children}{note && <div class="sec-note">{note}</div>}{receipt && <ReceiptSlot anchor={receipt}/>}</section>;
 }
 
 function Row({ title, sub, aside, children }: { title: ComponentChildren; sub?: ComponentChildren; aside?: ComponentChildren; children?: ComponentChildren }) {
@@ -3692,7 +3694,7 @@ function V2Mine({ env, primary = true, drawer = false }: { env: Env; primary?: b
   const href = `#people?${new URLSearchParams({ ...train ? { train } : {}, ...own ? { pool: own } : {} })}`;
   const note = rows.length > 0 && <>只列你名下的。<a class="link" href={href}>看全组的安排 →</a></>;
   return drawer ? <><h2 class="drawer-title">我的承接 · {rows.length}</h2>{content}{note && <div class="sec-note">{note}</div>}</>
-    : <Block title={<>我的<Term name="承接"/> · {rows.length}</>} note={note}>{content}</Block>;
+    : <Block title={<>我的<Term name="承接"/> · {rows.length}</>} note={note} receipt="mine">{content}</Block>;
 }
 
 function V2Home({ env, people }: { env: Env; people?: Data[] }) {
@@ -3766,7 +3768,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const head = todoHead(todo?.rows.length ?? 0, !!ready, todo?.empty ?? '');
   // 有意向行时块头先说意向那句（5.31 节），再接原来的说明
   const intentLead = todo?.rows.some((row: Data) => row.confirm) ? intentNote(env.actor, capacity.value.pools) : '';
-  const todoBlock = todo && <Block key="todo" title={head.title}
+  const todoBlock = todo && <Block key="todo" receipt="todo" title={head.title}
     note={intentLead + head.note || (roles.length === 1 && roles[0] === '管理员' ? <><a class="link" href="#settings">设置 →</a></> : undefined)}>
     {todo.rows.length > 0 && <div class="list">{todo.rows.map((row: Data) => {
       const isPrimary = !primaryUsed && (row.assign ? canLevel(env, 3) : true);
@@ -3792,7 +3794,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
     const waiting: Data[] = queue.value?.waiting ?? [];
     // 产品没有要处理的事时不出那一块，写在“我提的”标题旁边（5.11 节，D-164）。
     const quiet = !layout.blocks.includes('todo');
-    productBlock = <Block key="product" title={<>我提的 · {ordered.length}{quiet && <span class="sec-aside">要你处理的：没有</span>}</>} right={<>
+    productBlock = <Block key="product" receipt="product" title={<>我提的 · {ordered.length}{quiet && <span class="sec-aside">要你处理的：没有</span>}</>} right={<>
       <button type="button" onClick={() => env.drawer(<V2Estimate env={env}/>)}>先算一下</button>
       <LevelButton env={env} level={1} primary={layout.primary === 'product'} action={(active) => active.drawer(<V2CardForm env={active}/>)}>提需求</LevelButton></>}
       note={side.length > 0 && <>另有{[...new Set(side.map((item) => item.type))].join('、')} {side.length} 条：{side.map((item) => item.name).join('、')}，不上车。<a class="link" href="#items">看全部 →</a></>}>
@@ -4014,7 +4016,28 @@ function App() {
   if (fresh?.id !== drawn.current?.id) drawn.current = fresh;
   const actor = drawn.current;
   const stale = levelChange(drawn.current, fresh, { name: (people.value?.people ?? []).find((person: Data) => person.id === lastPush.current.by)?.name, at: lastPush.current.at });
-  const showDrawer = (value: ComponentChildren) => { if (value) setFeedback((previous) => receiptAfter(previous, { type: 'drawer' })); setDrawer(value); };
+  // 回执放在做这件事的那一块下面（5.23 节）：记最近一次点的元素和打开抽屉的那一块
+  const lastClick = useRef<Element | null>(null);
+  const opener = useRef<string>();
+  useEffect(() => {
+    const keep = (event: Event) => { lastClick.current = event.target instanceof Element ? event.target : null; };
+    document.addEventListener('click', keep, true);
+    return () => document.removeEventListener('click', keep, true);
+  }, []);
+  const showDrawer = (value: ComponentChildren) => {
+    if (value) { setFeedback((previous) => receiptAfter(previous, { type: 'drawer' })); opener.current = receiptSpot(lastClick.current, opener.current); }
+    setDrawer(value);
+  };
+  // 那一块重取数据时会短暂不在；隔一会儿看一眼，块真没了（如做完待办那一块不出了）才放回页面顶部
+  const [orphan, setOrphan] = useState(false);
+  const closeReceipt = () => setFeedback((previous) => receiptAfter(previous, { type: 'close' }));
+  useEffect(() => {
+    setOrphan(false);
+    const anchor = feedback?.receipt.anchor;
+    if (!anchor) return;
+    const timer = setInterval(() => setOrphan(!document.querySelector(`[data-receipt="${CSS.escape(anchor)}"]`)), 1000);
+    return () => clearInterval(timer);
+  }, [feedback]);
   const accounts = unified(identity.value);
   // 统一账号模式下不在名单里的人也有通知（驳回的 join-result，收件人键“账号:{工号}”）
   const inbox = !!actor || accounts && !!identity.value?.account;
@@ -4062,6 +4085,7 @@ function App() {
     const affected = hasImpact(impact);
     const normalize = (hash: string) => hash.replace(/^#/, '').split('?')[0].replace(/^people\/availability$/, 'people');
     if (receipt.href && normalize(receipt.href) === normalize(location.hash || '#home')) receipt = { ...receipt, href: undefined };
+    receipt = { ...receipt, anchor: receiptSpot(lastClick.current, opener.current) };
     setNotice(affected ? { text: '本次写入的影响', impact } : undefined);
     setFeedback((previous) => receiptAfter(previous, { type: 'write', receipt: { receipt, impact: affected, id: (previous?.id ?? 0) + 1 } }));
     setFlash(receipt);
@@ -4213,8 +4237,9 @@ function App() {
       {asOf && <p class="alert readonly-banner">正在看 {date(asOf)}的状态，只读 · <button class="link" onClick={() => setAsOf('')}>回到今天</button></p>}
       {notice && <div class={notice.text.startsWith('你选的身份') ? 'alert error' : 'alert good'} role="status"><div class="toolbar">{notice.text}<button class="link" onClick={() => setNotice(undefined)}>收起</button></div>
         {notice.impact && <Impact env={env} value={notice.impact}/>}</div>}
-      {feedback && <ReceiptBar key={feedback.id} receipt={feedback.receipt} hasImpact={feedback.impact} onClose={() => setFeedback((previous) => receiptAfter(previous, { type: 'close' }))}/>}
-      {content}
+      {/* 回执在那一块下面（ReceiptSlot）；没有那一块的放这里 */}
+      {feedback && (!feedback.receipt.anchor || orphan) && <ReceiptBar key={feedback.id} receipt={feedback.receipt} hasImpact={feedback.impact} onClose={closeReceipt}/>}
+      <ReceiptContext.Provider value={feedback && { ...feedback, close: closeReceipt }}>{content}</ReceiptContext.Provider>
     </main>
   </div>
   <DrawerLayer value={drawer} close={() => setDrawer(null)}/>

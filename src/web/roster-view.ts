@@ -345,7 +345,8 @@ export function ownOtherRows(table: Permissions) {
     : { what: action.name, own: `${action.own} 级`, other: `${action.other} 级`, means: action.ownMeans });
 }
 
-export const opsLine = '换日历文件；改服务器配置，包括谁是配置管理员；升级和备份。这些都在服务器上做，5 级也不能在网页上改，找运维。';
+/** 找运维的事（5.27 节）：选人模式没有配置管理员，去掉“，包括谁是配置管理员”。 */
+export const opsLine = (accounts: boolean) => `换日历文件；改服务器配置${accounts ? '，包括谁是配置管理员' : ''}；升级和备份。这些都在服务器上做，5 级也不能在网页上改，找运维。`;
 
 // ---- 权限变了（5.27 节，A-21）----
 

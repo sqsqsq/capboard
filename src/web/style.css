@@ -912,6 +912,8 @@ input.ro, select.ro { background: #f4f3f0; color: var(--ink-2); border-color: va
 select.on { border-color: var(--warn); background: #fdf3e1; }
 .ro-why { font-size: 12px; color: var(--ink-3); line-height: 1.5; }
 .rcpt { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 0 0 16px; padding: 9px 10px 9px 14px; border-radius: var(--r); background: #f6f6f4; border: 1px solid var(--accent-soft); border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.6; }
+/* 回执在做这件事的那一块下面（5.23 节） */
+[data-receipt] > .rcpt, [data-receipt] + .rcpt { margin: 12px 0 16px; }
 .rcpt .acts { display: flex; gap: 12px; align-items: center; flex: none; }
 .rcpt .rcpt-notices { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
 .stale { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; padding: 10px 12px 10px 16px; border-radius: var(--r); background: #fdf3e1; border: 1px solid #ecc98c; font-size: 14px; line-height: 1.6; }

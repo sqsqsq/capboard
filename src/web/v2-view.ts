@@ -190,15 +190,16 @@ function overloadRow(key: string, scope: Data[], load: Data, items: Data[]): Tod
 export const delayLine = (item: Data) => `${item.name} ${forecastWords(forecastInput(item)).late}`;
 
 /** 首页“要你处理的”有哪几行（5.11 节）。返回 undefined 表示这个人没有这一块。
- *  组长那几类按“是不是某个池的组长”给（W-03，5.26 节），测试经理照旧；finder 给不到 3 级的组长写“分配要 3 级，可以找 {人}”，传池的类别。 */
+ *  组长那几类按“是不是某个池的组长”给（W-03，5.26 节），测试经理照旧；finder 给不到 3 级的人在意向行上写“确认承接要 3 级，可以找 {人}”（intentRows）。 */
 export function todoRows({ roles, actor, pools, items, queue, load, finder }: {
-  roles: readonly string[]; actor: Data; pools: Data[]; items: Data[]; queue?: Data; load?: Data; finder?: (category: string) => string;
+  roles: readonly string[]; actor: Data; pools: Data[]; items: Data[]; queue?: Data; load?: Data; finder?: (category: string, leader?: string) => string;
 }): { rows: TodoRow[]; empty: string } | undefined {
   const manager = roles.includes('开发经理');
   const leader = roles.includes('测试经理') || pools.some((pool) => !pool.pending && pool.leader === actor.id);
-  const short = (actor.level ?? 3) < 3 && finder;
   const product = roles.includes('产品');
-  if (!manager && !leader && !product && !(roles.length === 1 && roles[0] === '管理员')) return;
+  // 意向一段一行，等负责人确认；负责人是不当组长的人也给（5.31 节“看的人不到 3 级”）
+  const intents = intentRows(actor, items, roles, pools, finder);
+  if (!manager && !leader && !product && !intents.length && !(roles.length === 1 && roles[0] === '管理员')) return;
   const rows: TodoRow[] = [];
   const add = (row?: TodoRow) => { if (row && !rows.some((entry) => entry.key === row.key)) rows.push(row); };
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -223,7 +224,7 @@ export function todoRows({ roles, actor, pools, items, queue, load, finder }: {
     if (longTerm && (longTerm.people.length || longTerm.pools.length)) add({ key: 'long', title: `长期超载：${longTerm.people.length} 人、${longTerm.pools.length} 个池`,
       sub: `最近 ${longTerm.windowDays} 个工作日里超载日不少于 ${longTerm.minDays} 天的人和池`, label: '看人力', href: '#people?focus=longterm' });
   }
-  for (const row of intentRows(actor, items, roles)) add(row); // 意向一段一行，等负责人确认（5.31 节）
+  for (const row of intents) add(row);
   if (leader) {
     const scope = pools.filter((pool) => pool.leader === actor.id || roles.includes('测试经理') && pool.category === '测试');
     const mine = (row: Data) => scope.some((pool) => pool.id === row.poolId) || roles.includes('测试经理') && !row.poolId && row.phase === '测试';

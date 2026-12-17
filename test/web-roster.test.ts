@@ -8,8 +8,8 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { identityLine } from '../src/web/accounts.ts';
-import { receiptAfter } from '../src/web/receipt-caption.ts';
-import { heads, levelChange, noticeBlock, noticeLine, peopleQuery, receiptSecondLine, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterGroups, type Permissions } from '../src/web/roster-view.ts';
+import { receiptAfter, receiptSpot } from '../src/web/receipt-caption.ts';
+import { heads, levelChange, noticeBlock, noticeLine, opsLine, peopleQuery, receiptSecondLine, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterGroups, type Permissions } from '../src/web/roster-view.ts';
 import { startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 
@@ -73,6 +73,7 @@ test('F-51 / H-29 逐页看入口', async (t) => {
 });
 
 test('F-51 / H-29 回执 10 秒后还在', async (t) => {
+  // 回执在那一块下面，10 秒后还在，打开别的抽屉以后收起（5.23 节）
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const get = await pickD1(t);
   // 改一次开发 5 的可投入比例：回执第二行写通知了几个人，“看谁收到什么”按人列
@@ -92,6 +93,14 @@ test('F-51 / H-29 回执 10 秒后还在', async (t) => {
   assert.equal(receiptAfter(shown, { type: 'page' }), undefined, '换页收起');
   const next = { text: '下一件' };
   assert.equal(receiptAfter<object>(shown, { type: 'write', receipt: next }), next, '做下一件写操作，换成新的');
+  // 回执在做这件事的那一块下面（5.23 节）：在块里点的放那一块；在抽屉里保存的放打开抽屉的那一块；从抽屉里再开抽屉的不换；都没有的放页面顶部
+  const at = (drawer: boolean, anchor?: string) => ({ closest: (selector: string) => selector === '.drawer' ? drawer ? { getAttribute: () => null } : null
+    : anchor ? { getAttribute: () => anchor } : null });
+  const opener = receiptSpot(at(false, 'group:P-001'));
+  assert.equal(opener, 'group:P-001', '名单那一组里点“编辑”打开抽屉');
+  assert.equal(receiptSpot(at(true), opener), 'group:P-001', '抽屉里保存，回执在那一组下面');
+  assert.equal(receiptSpot(at(false, 'leaves')), 'leaves', '请假借调表里点的');
+  assert.equal(receiptSpot(at(false)), undefined, '不在哪一块里的，放页面顶部');
   // 回执组件不再按时间收起
   if (!source.skip) {
     const feedback = readFileSync(join(web, 'feedback.tsx'), 'utf8');
@@ -99,6 +108,16 @@ test('F-51 / H-29 回执 10 秒后还在', async (t) => {
     assert.doesNotMatch(bar, /setTimeout/);
     assert.match(bar, />关闭<\/button>/);
     assert.match(bar, /看谁收到什么 →/);
+    // 页面上：块带 data-receipt，块下面放 ReceiptSlot；页面顶部只放没有那一块的（兜底）
+    const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+    assert.match(tsx, /<section class="sec" data-receipt=\{receipt\}>.*\{receipt && <ReceiptSlot anchor=\{receipt\}\/>\}<\/section>/s);
+    assert.match(tsx, /\{feedback && \(!feedback\.receipt\.anchor \|\| orphan\) && <ReceiptBar /);
+    assert.match(tsx, /receipt = \{ \.\.\.receipt, anchor: receiptSpot\(lastClick\.current, opener\.current\) \}/);
+    assert.match(tsx, /data-receipt=\{`group:\$\{group\.id\}`\}/);
+    assert.match(tsx, /<ReceiptSlot anchor=\{`group:\$\{group\.id\}`\}\/><\/section>/);
+    for (const block of ['todo', 'mine', 'leaves', 'parallel', 'pools', 'assignments']) assert.match(tsx, new RegExp(`receipt="${block}"`), block);
+    const calendar = readFileSync(join(web, 'calendar-page.tsx'), 'utf8');
+    for (const block of ['confirm', 'trains']) assert.match(calendar, new RegExp(`data-receipt="${block}"[\\s\\S]*<ReceiptSlot anchor="${block}"/>`), block);
   }
 });
 
@@ -146,6 +165,10 @@ test('F-55 / A-20 两种模式的复选框', async (t) => {
   assert.deepEqual(pick.boxes.filter(({ checked }) => checked).map(({ role }) => role), ['开发经理', '管理员']);
   assert.equal(pick.boxes.at(-1)!.level, 5);
   assert.equal(pick.configAdmin, false);
+  // 设置 › 角色和等级“找运维的事”：两种模式都出；选人模式没有配置管理员，去掉那半句（5.27 节）
+  assert.equal(opsLine(true), '换日历文件；改服务器配置，包括谁是配置管理员；升级和备份。这些都在服务器上做，5 级也不能在网页上改，找运维。');
+  assert.equal(opsLine(false), '换日历文件；改服务器配置；升级和备份。这些都在服务器上做，5 级也不能在网页上改，找运维。');
+  if (!source.skip) assert.match(readFileSync(join(web, 'index.tsx'), 'utf8'), /<Section title="找运维的事"[^\n]*\{opsLine\(accounts\)\}/);
 });
 
 test('F-55 / A-21 等级降了，不刷新就被拒', async (t) => {

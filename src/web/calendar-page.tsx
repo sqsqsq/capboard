@@ -1,6 +1,7 @@
 // 设置 · 日历参数（5.28 节，D-173、D-174、D-180）：日历来源、两张确认卡、班次表、调整班次抽屉、确认抽屉。句子都在 calendar-view.ts。
 
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
   adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
@@ -76,9 +77,10 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
       {years.length > 1 && <div class="seg num" role="group" aria-label="年度">{years.map((y) => <button key={y} type="button" class={y === shown ? 'on' : undefined}
         aria-pressed={y === shown} onClick={() => setYear(y)}>{y} 年度<span class={status(y) ? 'cf yes' : 'cf no'}>{status(y) ? '已确认' : '未确认'}</span></button>)}</div>}</div>
     {need && !lookback && <div class="perm need">{need}</div>}
-    <div class="grp2">{(['plan', 'test'] as Group[]).map((group) => <ConfirmGroup key={group} env={env} calendar={calendar} year={shown} group={group}
+    <div class="grp2" data-receipt="confirm">{(['plan', 'test'] as Group[]).map((group) => <ConfirmGroup key={group} env={env} calendar={calendar} year={shown} group={group}
       level={level} lookback={lookback} permissions={permissions.value}/>)}</div>
-    <div class="card tw"><table class="tbl ct num">
+    <ReceiptSlot anchor="confirm"/>
+    <div class="card tw" data-receipt="trains"><table class="tbl ct num">
       <thead><tr class="g"><th colSpan={2}></th><th class="gp" colSpan={3}>发布计划 · {threshold(permissions.value, 'plan')} 级</th>
         <th class="gp" colSpan={3}>测试和修问题的人天 · {threshold(permissions.value, 'test')} 级</th><th></th></tr>
         <tr><th>班次</th><th>日子（推出来的）</th><th>发布日</th><th>众测 · 云侧提前</th><th>是否发车</th><th>全量测试天数</th><th>全量测试人天</th><th>开发修问题人天</th><th><span class="sr-only">调整</span></th></tr></thead>
@@ -101,6 +103,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
           <td class="op">{canAdjust && !gone ? <button type="button" class="sm" onClick={() => openAdjust(train)}>调整班次</button>
             : <button type="button" class="link" onClick={() => openAdjust(train, 'history')}>历史</button>}</td></tr>;
       })}</tbody></table></div>
+    <ReceiptSlot anchor="trains"/>
     <p class="faint cal-note">{deriveLine(calendar.defaults)}</p>
     <CalendarShares env={env} value={calendar}/>
     {!ending && !lookback && to && <section class="sec"><div class="sec-h"><span>准备明年</span></div>

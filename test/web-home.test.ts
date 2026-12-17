@@ -252,11 +252,13 @@ test('F-57 / H-39 组长待办按池给', async (t) => {
   // 3 级：照旧
   const three = rows(leader);
   assert.ok(three.length > 0);
-  assert.doesNotMatch(three[0].sub!, /分配要 3 级/);
-  // 测试组长改成 2 级：照样有本池的组长待办，写“分配要 3 级，可以找 测试经理甲”
+  assert.doesNotMatch(three[0].sub!, /要 3 级/);
+  // 测试组长改成 2 级：照样有本池的组长待办，写“确认承接要 3 级，可以找 测试经理甲”
+  // 原断言写“ · 分配要 3 级……”：说明书 5.26 节、H-39 已改成“确认承接要 3 级”（1.1.0 意向改叫确认，2026-12-17 架构师补定），
+  // 组长待办并进了意向行，副行是“……意向不算数，确认以后才占人力。”一句，后面接这句
   const two = rows({ ...leader, level: 2 });
   assert.deepEqual(two.map((row) => row.title), three.map((row) => row.title));
-  assert.match(two[0].sub!, / · 分配要 3 级，可以找 测试经理甲$/);
+  assert.match(two[0].sub!, /。确认承接要 3 级，可以找 测试经理甲。$/);
   // 开发池的组长找开发经理
   assert.match(finder('开发'), /开发经理/);
   // 开发 3 加上开发组长角色（他不是任何池的组长）：没有组长待办

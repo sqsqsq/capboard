@@ -75,16 +75,24 @@ export function conclusionIntents(line: string, items: Data[]): string {
   return n ? `${n} 段意向` : '';
 }
 
-/** 组长首页的意向行（5.31 节）：负责人是你的（没指定人的意向算池的组长），一段一行，按钮“确认”。items 是 /board 的。 */
-export function intentRows(actor: Data, items: Data[], roles: readonly string[] = []): TodoRow[] {
-  // 没有负责人可算的（池未定、池没有组长）测试意向照旧给测试经理（5.11 节原来的“测试池的意向等你分配”），不然谁的首页都没有
-  const mine = (row: Data) => row.owner === actor.id || !row.owner && row.phase === '测试' && roles.includes('测试经理');
+/** 组长首页的意向行（5.31 节）：负责人是你的（没指定人的意向算池的组长），一段一行，按钮“确认”。items 是 /board 的，pools 是 /capacity 或 /pools 的。
+ *  看的人不到 3 级：行照列，副行末尾写“确认承接要 3 级，可以找 {人}”（H-39）；finder(类别, 够级的组长) 见 home-view 的 assignFinder。 */
+export function intentRows(actor: Data, items: Data[], roles: readonly string[] = [], pools: Data[] = [],
+  finder?: (category: string, leader?: string) => string): TodoRow[] {
+  const pool = (row: Data) => pools.find((entry) => entry.id === row.poolId && !entry.pending);
+  // 负责人没给的（接口一般已按池的组长补上）按池的组长算；没有负责人可算的（池未定、池没有组长）测试意向照旧给测试经理
+  const owner = (row: Data) => row.owner ?? pool(row)?.leader;
+  const mine = (row: Data) => owner(row) === actor.id || !owner(row) && row.phase === '测试' && roles.includes('测试经理');
+  const short = (actor.level ?? 3) < 3 && finder;
   return items.filter((item) => item.decision === '已接纳' && !['已完成', '已取消', '已发布'].includes(item.status))
     .flatMap((item) => intentsOf(item.assignments ?? []).filter(mine).map((row) => {
       // 原型那一行后半句“开发经理乙 3 月 4 日 09:22 接纳时记的”，/board 不带接纳的人和时间，没写
       const facts = [row.poolName ?? '池未定', row.people && `${row.people} 人`, row.phase === '配合测试' ? '跟测试的日子走' : row.personDays != null && `${amount(row.personDays)} 人天`];
+      // 池的组长够级就找组长（自己是组长的不算），不然从第 2 档起先列这一类池的经理（5.31、5.26 节）
+      const leader = pool(row)?.leader;
+      const gate = short ? `确认承接要 3 级，可以找 ${finder(pool(row)?.category ?? (row.phase === '测试' ? '测试' : '开发'), leader === actor.id ? undefined : leader)}。` : '';
       return { key: `confirm:${row.id}`, title: `${spaced(item.name, '的')}${row.phase}：意向，等你确认`,
-        sub: `${facts.filter(Boolean).join(' · ')}。${intentRule}。`, label: '确认', assign: item.id, confirm: row.id } as TodoRow;
+        sub: `${facts.filter(Boolean).join(' · ')}。${intentRule}。${gate}`, label: '确认', assign: item.id, confirm: row.id } as TodoRow;
     }));
 }
 

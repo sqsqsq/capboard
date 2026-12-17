@@ -133,13 +133,15 @@ export function maintainRows(level: number, five: string) {
   return { rows, note };
 }
 
-/** 不到 3 级的组长，待办上写“分配要 3 级，可以找 {人}”（5.26 节）：第 2 档里先列这一类池的经理，没有的列第 2 档，第 2 档没人的写配置管理员。
- *  permissions 是 GET /permissions，roster 是 GET /people（要角色）。 */
+/** 不到 3 级的人，意向行上写“确认承接要 3 级，可以找 {人}”（5.26、5.31 节）：池的组长够级就写组长（leader，看的人自己是组长的不传）；
+ *  不然第 2 档里先列这一类池的经理，没有的列第 2 档，第 2 档没人的写配置管理员。permissions 是 GET /permissions，roster 是 GET /people（要角色）。 */
 export function assignFinder(permissions: Data | undefined, roster: Data[]) {
   const levels: Data[] = permissions?.levels ?? [];
   const second: Data[] = levels.find((row) => row.level === 3)?.holders?.people ?? [];
   const admins: Data[] = levels.flatMap((row) => row.people ?? []).filter((person: Data) => person.configAdmin);
-  return (category: string) => {
+  return (category: string, leader?: string) => {
+    const enough = leader && second.find((holder) => holder.id === leader);
+    if (enough) return enough.name as string;
     const role = category === '测试' ? '测试经理' : '开发经理';
     const managers = second.filter((holder) => roster.find((person) => person.id === holder.id)?.roles?.includes(role));
     return names(managers.length ? managers : second.length ? second : admins);
