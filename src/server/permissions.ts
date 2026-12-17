@@ -152,8 +152,10 @@ export function leaveNote(person: Actor | undefined, note?: string): string | un
   return person && roleLevel(person.roles, person.roleLevels) >= 3 ? note : '不在';
 }
 
+/** 不到 3 级：请假和借调写入的说明、原因都写“不在”（2.5、5.29 节）。 */
 export function visibleEntry(entry: Entry, actor?: Actor): Entry {
   if (entry.target.type !== 'leave' || leaveNote(actor, '') !== '不在') return entry;
+  if (entry.reason != null) entry = { ...entry, reason: '不在' };
   if (Object.hasOwn(entry.payload, 'note')) return { ...entry, payload: { ...entry.payload, note: ['不在', '不在'] } };
   if (entry.kind === 'correction' && entry.payload.fields && typeof entry.payload.fields === 'object'
     && Object.hasOwn(entry.payload.fields, 'note')) {

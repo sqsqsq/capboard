@@ -191,7 +191,8 @@ test('F-58 / E-31 导入两次同一份班次参数表', async (t) => {
 test('F-58 / H-52 各级看到的改动记录', async (t) => {
   const { call, version } = await startAccounts(t, { admins: ['V001'], empNos: { 开发经理乙: 'V001', 测试经理甲: 'V310', '开发 1': 'V101', 开发组长甲: 'V104' } });
   assert.equal((await call('/join', ['V700', '庚'], 'POST', { baseVersion: await version(), roles: ['测试'] })).status, 200);
-  const created = await call('/pool/leaves', 'V104', 'POST', { baseVersion: await version(), person: '开发 6', from: '2027-03-22', to: '2027-03-26', note: '看牙' });
+  // 请假写入的原因（reason）也会写私事：不到 3 级同样写“不在”（5.29 节，2026-12-17 架构师补定）
+  const created = await call('/pool/leaves', 'V104', 'POST', { baseVersion: await version(), person: '开发 6', from: '2027-03-22', to: '2027-03-26', note: '看牙', reason: '他说要去看牙' });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const corrected = await call(`/pool/leaves/${created.body.id}`, 'V104', 'PATCH', { baseVersion: await version(), note: '看牙复诊' });
   assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
@@ -211,6 +212,13 @@ test('F-58 / H-52 各级看到的改动记录', async (t) => {
   assert.equal(leaves.length, 4);
   assert.equal(leaves[0].summary, '删除：3 月 8 日；说明：不在');
   assert.deepEqual(leaves[2].changes.find(({ field }: { field: string }) => field === 'note'), { field: 'note', label: '说明', before: '不在', after: '不在', text: '说明：不在 → 不在' });
+  assert.equal(leaves[3].reason, '不在', '请假写入的原因也写“不在”');
+  assert.equal(leaves[0].reason, '不在');
+  // GET /changes 照同一套
+  const changes = await call('/changes', 'V101');
+  assert.equal(changes.status, 200);
+  assert.ok(!JSON.stringify(changes.body).includes('看牙'), '2 级的 /changes 里也搜不到“看牙”');
+  assert.ok(JSON.stringify((await call('/changes', 'V310')).body).includes('他说要去看牙'), '3 级看得到原因');
   // 历史、别处的改动走同一套
   const ofPerson = JSON.stringify(await seen('V101', `?target=${encodeURIComponent('person:姓名:开发 6')}`));
   assert.ok(ofPerson.includes('LE-') && !ofPerson.includes('看牙'));
@@ -218,6 +226,7 @@ test('F-58 / H-52 各级看到的改动记录', async (t) => {
 
   const mid = await seen('V310');
   assert.ok(JSON.stringify(mid).includes('看牙复诊'), '3 级看得到请假说明');
+  assert.ok(JSON.stringify(mid).includes('他说要去看牙'), '3 级看得到请假写入的原因');
   assert.ok(!mid.rows.some((row: any) => row.kind?.startsWith('join.')));
   const top = await seen('V001', '?type=join');
   assert.deepEqual(top.rows.map((row: any) => row.kind), ['join.request']);

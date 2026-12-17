@@ -71,7 +71,7 @@ export interface AuditBatch {
 export interface AuditOptions {
   /** 只算 seq 大于它的（409 用）；重放照样从头。 */
   fromSeq?: number;
-  /** 不到 3 级的传 false：请假说明一律写“不在”（2.5 节）。 */
+  /** 不到 3 级的传 false：请假说明、请假写入的原因一律写“不在”（2.5、5.29 节）。 */
   leaveNotes?: boolean;
 }
 
@@ -396,7 +396,8 @@ export function buildAudit(entries: readonly Entry[], imports: readonly ImportRe
     const row: AuditRow = {
       seq: entry.seq, at: entry.at, by: entry.by, byName: entry.byName, level: entry.level ?? null, client: entry.client, kind: entry.kind,
       target: { type: entry.target.type, id: entry.target.id, name: targetName(entry, state, namer, bySeq) }, category: categoryOf(entry), refs: [],
-      changes, reason: entry.reason ?? null, importId: entry.importId, importRow: entry.importRow ?? null,
+      // 请假写入的原因也会写私事，和说明一起遮（5.29 节）
+      changes, reason: entry.reason == null ? null : maskNote && entry.target.type === 'leave' ? '不在' : entry.reason, importId: entry.importId, importRow: entry.importRow ?? null,
       effect: entry.importId === null ? summarizeEffect(entry.effect, namer) : null,
     };
     if (touched.length === 1 && !before[0] && after[0]) row.created = true;
