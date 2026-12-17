@@ -487,16 +487,18 @@ export function upgradeText(at: string): string {
   return `${dayText(at.slice(0, 10))} 升级到 1.1.0。再往前是 1.0.0 的记录：1.0.0 没记下当时日历的默认值，原来没指定的格子下面写“没指定”，不拿今天的默认值去推当时是多少。1.0.0 也没有确认。`;
 }
 
-/** 按筛选、对象取一页；新的在上。导入按批归成一行（看对象的历史时逐条列）。 */
+/** 按筛选、对象取一页；新的在上（按 seq 倒序）。导入按批归成一行（看对象的历史时逐条列）。 */
 export function auditPage(audit: { rows: AuditRow[]; batches: AuditBatch[] }, query: AuditQuery = {}) {
   const day = (at: string) => at.slice(0, 10);
   const matches = (row: { at: string; by: string }, category: () => boolean) => (!query.type || category())
     && (!query.by || (query.by === '系统' ? row.by.startsWith('系统:') : row.by === query.by))
     && (!query.from || day(row.at) >= query.from) && (!query.to || day(row.at) <= query.to);
   type Sortable = { at: string; seq: number | null; importId?: number | null };
-  // 同一时刻的两批（没有改动的那批没有 seq）按批次号
-  const newest = (a: Sortable, b: Sortable) => a.at !== b.at ? (a.at < b.at ? 1 : -1)
-    : a.importId && b.importId && a.importId !== b.importId ? b.importId - a.importId : (b.seq ?? 0) - (a.seq ?? 0);
+  // 按 seq 倒序，不按时间（5.29 节：体验实例的钟只固定日子，时分取本机时间）；
+  // 没有改动的那批没有 seq：和别的批次比批次号，和单条比时间
+  const newest = (a: Sortable, b: Sortable) => a.seq != null && b.seq != null ? b.seq - a.seq
+    : a.importId && b.importId && a.importId !== b.importId ? b.importId - a.importId
+    : a.at !== b.at ? (a.at < b.at ? 1 : -1) : 0;
   let list: AuditListRow[];
   let elsewhere: (AuditRow | AuditBatch)[] | undefined;
   if (query.target) {

@@ -18,8 +18,7 @@ import { config, schema2D1 } from './support/d1.ts';
 
 /** 选人模式的 D1（第二版，seq 1～73），今天 2027-03-04。 */
 async function d1(t: TestContext) {
-  // 钟定在北京时间 10:00：固定日子的钟取的是本机时分，D1 当天的记录到 09:30，
-  // 北京时间 09:30 以前跑的话测试里的写入排在 D1 记录下面（改动记录按时间新的在上）
+  // 钟定在北京时间 10:00：固定日子的钟取的是本机时分（改动记录已改成按 seq 倒序，这里留着不碍事）
   const clock = createClock('2027-03-04', () => new Date('2027-03-04T02:00:00Z'));
   const store = await SQLiteStore.open(':memory:', clock);
   const { entries, batch, supplement } = await demoData(config);
@@ -274,4 +273,17 @@ test('F-58 conflictsSince：打开以后改过这个对象的写入，带改前�
     { seq: 2, at: '2027-03-04T13:12:00+08:00', by: '姓名:开发组长甲', byName: '开发组长甲', field: 'poolId', label: '池', before: 'P-001', after: 'P-006', text: '池：P-001 → P-006' },
   ]);
   assert.deepEqual(conflictsSince(entries, [{ type: 'person', id: 'P1' }], 2), []);
+});
+
+test('F-58 改动记录按 seq 倒序，不按时间（5.29 节）', () => {
+  // 体验实例的钟只固定日子、时分取本机时间：后写的一条时间可能更早
+  const base = { by: '姓名:开发组长甲', byName: '开发组长甲', roles: [], client: 'web' as const, importId: null, reason: null, effect: null };
+  const entries: Entry[] = [
+    { ...base, seq: 1, at: '2027-03-04T09:30:00+08:00', baseVersion: 0, kind: 'person.upsert', target: { type: 'person', id: 'P1' }, payload: { name: [null, '开发 3'] } },
+    { ...base, seq: 2, at: '2027-03-04T08:10:00+08:00', baseVersion: 1, kind: 'person.upsert', target: { type: 'person', id: 'P2' }, payload: { name: [null, '开发 4'] } },
+    { ...base, seq: 3, at: '2027-03-04T08:20:00+08:00', baseVersion: 2, kind: 'person.upsert', target: { type: 'person', id: 'P1' }, payload: { name: '开发 5' } },
+  ];
+  const audit = buildAudit(entries);
+  assert.deepEqual(auditPage(audit).rows.map((row: any) => row.seq), [3, 2, 1]);
+  assert.deepEqual(auditPage(audit, { target: 'person:P1' }).rows.map((row: any) => row.seq), [3, 1]);
 });
