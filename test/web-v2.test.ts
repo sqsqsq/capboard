@@ -10,6 +10,7 @@ import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
 import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
+import { readinessView, todoHead } from '../src/web/home-view.ts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 import { writeMetric } from '../src/web/receipt-metric.ts';
@@ -112,6 +113,36 @@ test('F-43 / K-02 首页要你处理的：开发经理两行，接入组长一�
   const product = (await rows('产品甲'))!;
   assert.deepEqual(product.rows, []);
   assert.equal(product.empty, '没有。你提的需求要延期、超期或被退回时，会出现在这里。');
+  // 1.1.0（5.11 节“D1 下各角色的首页”表下，5.24 节）：D1 没有确认记录，3 级以上的人都有准备清单，放在原有的待办行后面，N 不数清单
+  const ready = async (name: string) => readinessView(await get('/readiness', name), { primary: !(await rows(name))?.rows.length, pools: capacity.pools })!;
+  const keys = (view: Awaited<ReturnType<typeof ready>>) => view.groups.flatMap((group) => group.items).map((item) => item.key);
+  const five = await ready('开发经理乙');
+  assert.ok(!five.collapsed);
+  assert.deepEqual([keys(five), five.count, five.perm], [['capacity', 'plan', 'test', 'leaders', 'intake', 'handover'], '必要 3 项还差 2 项', []]);
+  for (const name of ['开发经理甲', '开发组长甲', '组长乙', '接入组长甲']) {
+    const four = await ready(name);
+    assert.ok(!four.collapsed);
+    assert.deepEqual([keys(four), four.count], [['capacity', 'plan', 'test', 'leaders', 'intake'], '必要 3 项还差 2 项'], name);
+  }
+  for (const name of ['测试经理甲', '测试组长甲', 'SE 组长甲']) {
+    const three = await ready(name);
+    assert.ok(!three.collapsed);
+    assert.deepEqual([keys(three), three.count], [['capacity', 'test', 'leaders', 'intake'], '你能做的必要项还差 1 项'], name);
+    assert.match(three.perm[0], /^发布计划要 4 级确认：开发经理、开发组长（名单里有 .+）。你现在 3 级。$/);
+  }
+  // 有原有待办行的（开发经理乙）主按钮不挪，清单里没有主按钮
+  assert.ok(five.groups.every((group) => group.items.every((item) => item.actions.every((action) => !action.primary))));
+  assert.equal(todoHead(2, true, '').title, '要你处理的 · 2');
+  // SE 组长甲、测试组长甲原有的待办一行都没有：1.0.0 写“没有要你处理的。”；1.1.0 块里只有清单，最后一行改写“其余没有要处理的。”
+  // （tasks“怎么干活”写的那一处：随清单必然要改），主按钮给清单里测试那组的“确认”
+  for (const name of ['SE 组长甲', '测试组长甲']) {
+    const todo = (await rows(name))!;
+    assert.deepEqual([todo.rows, todo.empty], [[], '没有要你处理的。'], name);
+    assert.deepEqual(todoHead(todo.rows.length, true, todo.empty), { title: '要你处理的', note: '其余没有要处理的。', empty: '' });
+    const view = await ready(name);
+    assert.ok(!view.collapsed);
+    assert.deepEqual(view.groups.flatMap((group) => group.items).flatMap((item) => item.actions.filter((action) => action.primary).map((action) => `${item.key}:${action.label}`)), ['test:确认'], name);
+  }
 });
 
 test('F-08 首页我提的：下一行谁在做、上车写法', async (t) => {
@@ -1692,6 +1723,8 @@ test('F-43 / V-19 首页按角色：块的顺序和主按钮给谁（5.11 节）
   assert.deepEqual(homeLayout(['开发', '产品'], all), { blocks: ['todo', 'mine', 'product', 'card'], primary: 'todo' });
   // 兼开发和开发组长：按组长那一行排。
   assert.deepEqual(homeLayout(['开发', '开发组长'], { todo: false, mine: true, product: true }), { blocks: ['train', 'todo', 'mine'], primary: 'mine' });
+  // 1.1.0：“交给你维护的”跟在“要你处理的”下面（5.24 节），和它是同一个位置，块的顺序和主按钮不变
+  if (existsSync(web)) assert.match(readFileSync(join(web, 'index.tsx'), 'utf8'), /todo: <Fragment key="todo">\{todoBlock\}\{maintain && <MaintainBlock/);
 });
 
 test('F-40 / V-19 我的承接：右边单列做完日，配合测试的写法，“更多 ▾”按等级（5.18 节）', async (t) => {

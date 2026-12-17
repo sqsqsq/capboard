@@ -148,7 +148,7 @@ function ConfirmGroup({ env, calendar, year, group, level, lookback, permissions
 }
 
 /** 确认抽屉：逐格列要记下的值和来源；409 时换成新值、标出改过的格子。 */
-function ConfirmDrawer({ env, calendar: initial, year, group }: { env: Env; calendar: Data; year: number; group: Group }) {
+export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: Env; calendar: Data; year: number; group: Group }) {
   const [calendar, setCalendar] = useState(initial);
   const [error, setError] = useState('');
   const [changed, setChanged] = useState<string[]>([]);
