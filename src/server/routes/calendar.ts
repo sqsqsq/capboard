@@ -149,7 +149,7 @@ async function confirmCalendar(ctx: RequestContext, config: CalendarConfig): Pro
       const collisions = all.filter((entry) => entry.seq > baseVersion && entry.kind === 'train.param' && trains.includes(entry.target.id)
         && Object.keys(entry.payload).some((field) => groupFields[group].includes(field)));
       const trainOf = new Map(collisions.map((entry) => [entry.seq, entry.target.id]));
-      const conflicts = conflictRows(all, collisions).filter((row) => row.field && groupFields[group].includes(row.field))
+      const conflicts = conflictRows(all, collisions, [], actor, ctx.accounts).filter((row) => row.field && groupFields[group].includes(row.field))
         .map((row) => ({ ...row, field: row.field!, train: trainOf.get(row.seq)! }));
       if (conflicts.length) {
         const first = conflicts[0];

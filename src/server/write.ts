@@ -10,6 +10,7 @@ import { identify, type AccountRules } from '../core/role-levels.ts';
 import type { Clock } from './clock.ts';
 import { conflictsSince, type Conflict } from '../core/audit.ts';
 import type { Notice } from './providers.ts';
+import { recordVisibility } from './permissions.ts';
 
 export type Body = Record<string, unknown>;
 
@@ -63,11 +64,14 @@ function changedObject(entry: Entry, target: Target): boolean {
 /**
  * 409 的 `conflicts`（8.2 节，D-177）：`collisions` 每条写入按变了的字段一行，改前改后取改动记录的重放（`conflictsSince`，
  * 单位同 `GET /audit`）；另带 `kind`，网页据此写“纳入了”“留在不占池”。`all` 是全部写入（重放要从头算）。
+ * 脱敏和 GET /audit、GET /changes 同一套（`recordVisibility`）：`viewer` 是收到 409 的人。
  */
-export function conflictRows(all: readonly Entry[], collisions: readonly Entry[], targets: readonly Target[] = []): (Conflict & { kind: EntryKind })[] {
-  if (!collisions.length) return [];
-  const kinds = new Map(collisions.map((entry) => [entry.seq, entry.kind]));
-  return conflictsSince(all, [...targets, ...collisions.map((entry) => entry.target)], Math.min(...kinds.keys()) - 1)
+export function conflictRows(all: readonly Entry[], collisions: readonly Entry[], targets: readonly Target[], viewer: Person & Partial<Identity> | undefined,
+  rules?: AccountRules): (Conflict & { kind: EntryKind })[] {
+  const see = recordVisibility(viewer, rules);
+  const kinds = new Map(collisions.filter((entry) => see.joins || !entry.kind.startsWith('join.')).map((entry) => [entry.seq, entry.kind]));
+  if (!kinds.size) return [];
+  return conflictsSince(all, [...targets, ...collisions.map((entry) => entry.target)], Math.min(...kinds.keys()) - 1, { leaveNotes: see.leaveNotes })
     .flatMap((row) => kinds.has(row.seq) ? [{ ...row, kind: kinds.get(row.seq)! }] : []);
 }
 
@@ -109,7 +113,7 @@ export function createWriter(
       if (collision) throw new ApiError(
         409, 'VERSION_CONFLICT',
         `对象在你打开页面以后被 ${collision.byName} 改过（${collision.at}）。请刷新后再改。`,
-        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(all, collisions, options.targets) },
+        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(all, collisions, options.targets ?? [], currentActor ?? options.actor, rules) },
       );
       const { drafts, batch, result } = await options.prepare(view);
       const at = clock.now();

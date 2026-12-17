@@ -546,8 +546,8 @@ function effectFor(effect: AuditEffect, item: string): string {
 /** 409 的 conflicts（8.2 节，tasks 6.2）：baseVersion 以后改过这些对象的写入，每个变了的字段一条。 */
 export interface Conflict { seq: number; at: string; by: string; byName: string; field: string | null; label: string | null; before: unknown; after: unknown; text: string }
 
-export function conflictsSince(entries: readonly Entry[], targets: readonly Target[], baseVersion: number): Conflict[] {
-  const { rows } = buildAudit(entries, [], { fromSeq: baseVersion });
+export function conflictsSince(entries: readonly Entry[], targets: readonly Target[], baseVersion: number, options: Pick<AuditOptions, 'leaveNotes'> = {}): Conflict[] {
+  const { rows } = buildAudit(entries, [], { ...options, fromSeq: baseVersion });
   return rows.flatMap((row): Conflict[] => {
     const hit = targets.filter((target) => row.refs.includes(`${target.type}:${target.id}`));
     if (!hit.length) return [];

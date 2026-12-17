@@ -58,10 +58,18 @@ test('F-57 / H-39 加开发经理角色的预览', async (t) => {
   assert.equal((await ok(`${person('开发组长甲')}?preview=true`, '开发经理乙', 'PATCH', { pct: 100 })).roleDiff, undefined);
   const back = await ok(`${person('开发组长甲')}?preview=true`, '开发经理乙', 'PATCH', { roles: ['开发组长'] });
   assert.deepEqual([back.roleDiff.home.removed.length, back.roleDiff.notices], [5, { added: [], removed: ['train-dates'] }]);
+  assert.equal(diff.notes, undefined, '没有带条件的种类');
   // 开发 3（2 级）加上开发组长：等级 2 → 4，多了 4 级的那几类通知；他不是哪个池的组长
+  // 2026-12-17 架构师补：“交给你维护的”只给 3、4 级，准备清单没收起时才有；等着纳入的人（3 级以上）、没有组长的池超载（4 级以上）带条件列
   const lead = await ok(`${person('开发 3')}?preview=true`, '开发经理乙', 'PATCH', { roles: ['开发', '开发组长'] });
-  assert.deepEqual([lead.roleDiff.level, lead.roleDiff.leaderOf, lead.roleDiff.home], [{ now: 2, after: 4 }, [], { added: ['准备清单'], removed: [] }]);
-  assert.deepEqual(lead.roleDiff.notices.added, ['item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending']);
+  assert.deepEqual([lead.roleDiff.level, lead.roleDiff.leaderOf, lead.roleDiff.home], [{ now: 2, after: 4 }, [],
+    { added: ['准备清单', '交给你维护的（准备清单没做完时）'], removed: [] }]);
+  assert.deepEqual(lead.roleDiff.notices.added, ['intake', 'item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending', 'overload']);
+  assert.ok(!lead.roleDiff.notices.added.includes('role-added'));
+  assert.deepEqual(lead.roleDiff.notes, { intake: '等着纳入的人（3 级以上，按办理人顺序找到你时）', overload: '没有组长的池超载' });
+  // 5 级没有“交给你维护的”
+  const admin = await ok(`${person('开发 3')}?preview=true`, '开发经理乙', 'PATCH', { roles: ['开发', '管理员'] });
+  assert.deepEqual([admin.roleDiff.level.after, admin.roleDiff.home.added], [5, ['准备清单']]);
 });
 
 test('F-57 / H-40 调池有空档', async (t) => {

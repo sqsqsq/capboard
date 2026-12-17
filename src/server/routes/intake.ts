@@ -42,7 +42,7 @@ export async function intakeRoute(ctx: RequestContext): Promise<Body | undefined
         if (!start) invalid(`${person.name}不是等着纳入的人`);
         // 已经有人办了（或他不在册了）：谁、几点、怎么办的
         throw new ApiError(409, 'VERSION_CONFLICT', `${person.name}已经不是等着纳入的人了，请刷新后再看`, {
-          conflicts: conflictRows(entries, entries.filter((entry) => entry.seq > start.seq && entry.target.type === 'person' && entry.target.id === id), [target]),
+          conflicts: conflictRows(entries, entries.filter((entry) => entry.seq > start.seq && entry.target.type === 'person' && entry.target.id === id), [target], who, ctx.accounts),
         });
       }
       return { drafts: [{ kind: 'intake.keep', target, payload: { pool: open.pool?.id ?? null }, reason }], result: { id } };

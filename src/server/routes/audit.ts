@@ -2,7 +2,7 @@ import { auditPage, buildAudit } from '../../core/audit.ts';
 import type { StoreProvider } from '../../data/store.ts';
 import { badRequest } from '../errors.ts';
 import { dateValue, textValue, type RequestContext } from '../http.ts';
-import { leaveNote } from '../permissions.ts';
+import { recordVisibility } from '../permissions.ts';
 import { isJoinEntry } from './join.ts';
 
 /** 算过的留内存，不存库（7.22 节）：每个库按“数据版本号、今天、看不看得到请假说明”留最近几份。 */
@@ -20,9 +20,9 @@ export async function auditRoute(ctx: RequestContext): Promise<Record<string, un
   if (type && !types.includes(type)) return badRequest(`type 只能是 ${types.join('、')}`);
   const cursor = query.get('cursor');
   if (cursor != null && !/^\d+$/.test(cursor)) return badRequest('cursor 必须是非负整数');
-  const notes = leaveNote(ctx.who, '有') !== '不在';
-  // 加入申请的四种记录只给 5 级看（2.5 节，D-166）
-  const hideJoins = !!ctx.accounts && (ctx.who?.level ?? 0) < 5;
+  // 请假说明和原因 3 级以上看；加入申请的四种记录统一账号模式下只给 5 级看（2.5 节，D-166）
+  const { leaveNotes: notes, joins } = recordVisibility(ctx.who, ctx.accounts);
+  const hideJoins = !joins;
   const { view, store } = ctx;
   const key = `${view.state.version}:${view.today}:${notes}`;
   const byStore = cache.get(store) ?? new Map<string, Audit>();

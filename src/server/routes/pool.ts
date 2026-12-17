@@ -180,15 +180,20 @@ const roleHome: Partial<Record<Role, string[]>> = {
   产品: ['你提的需求延期、超期、被退回', '我提的'],
   开发: ['我的承接'], SE: ['我的承接'], 测试: ['我的承接'],
 };
-/** 按 4 级以上发的通知（5.10 节“第二版的通知”，D-142；日历快到头 D-180）。 */
-const levelFourKinds = ['item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending'];
+/** 按 4 级以上发的通知（5.10 节“第二版的通知”，D-142；日历快到头 D-180）；超载有组长的发组长，没有组长的池才发 4 级以上。 */
+const levelFourKinds = ['item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending', 'overload'];
+/** 带条件的几种，roleDiff 的 `notes` 写明（2026-12-17 架构师定）；role-added 不列。 */
+const kindNotes: Record<string, string> = { intake: '等着纳入的人（3 级以上，按办理人顺序找到你时）', overload: '没有组长的池超载' };
 
 /** 一个人按角色和等级拿到的首页块、通知种类；roleDiff 比改前改后两份。 */
 function reach(view: View, person: Person, rules: AccountRules | undefined) {
   const level = effectiveLevel(person, view.state.roleLevels, rules);
   const roles = effectiveRoles(person, rules);
-  const home = [...new Set([...roles.flatMap((role) => roleHome[role] ?? []), ...level >= 3 ? ['准备清单'] : []])];
+  // “交给你维护的”只给 3、4 级（5.24 节，D-175 ⑤），准备清单收起以后就没有
+  const home = [...new Set([...roles.flatMap((role) => roleHome[role] ?? []), ...level >= 3 ? ['准备清单'] : [],
+    ...level === 3 || level === 4 ? ['交给你维护的（准备清单没做完时）'] : []])];
   const kinds = [
+    ...level >= 3 ? ['intake'] : [],
     ...level >= 4 ? levelFourKinds : [],
     // 班次的日子变了按角色发给开发经理（D-179）；需求分到某组池模式下没有入口，不列（D-177 补定 ⑤）
     ...roles.includes('开发经理') ? ['train-dates'] : [],
@@ -210,10 +215,12 @@ function personPreview(before: View, after: View, draft: Draft, entries: readonl
   const result: Body = {};
   if (changed('roles') || changed('empNo')) {
     const [was, will] = [reach(before, old, rules), reach(after, now, rules)];
+    const notices = diff(was.kinds, will.kinds);
+    const notes = Object.fromEntries([...notices.added, ...notices.removed].flatMap((kind) => kindNotes[kind] ? [[kind, kindNotes[kind]]] : []));
     result.roleDiff = {
       level: { now: was.level, after: will.level },
       leaderOf: [...after.state.pools.values()].filter(({ value }) => value.leader === id).map(({ value }) => ({ id: value.id, name: value.name })),
-      home: diff(was.home, will.home), notices: diff(was.kinds, will.kinds),
+      home: diff(was.home, will.home), notices, ...Object.keys(notes).length ? { notes } : {},
     };
   }
   if (changed('poolId')) {

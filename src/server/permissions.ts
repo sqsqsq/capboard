@@ -152,6 +152,14 @@ export function leaveNote(person: Actor | undefined, note?: string): string | un
   return person && roleLevel(person.roles, person.roleLevels) >= 3 ? note : '不在';
 }
 
+/**
+ * 看写入记录的人能看到什么（2.5、5.29 节）：GET /audit、GET /changes、409 的 conflicts 共用这一套。
+ * `leaveNotes`：3 级以上才看得到请假说明和请假写入的原因；`joins`：统一账号模式下 5 级才看得到加入申请的四种记录（D-166）。
+ */
+export function recordVisibility(actor: Actor | undefined, rules: AccountRules | undefined) {
+  return { leaveNotes: leaveNote(actor, '有') !== '不在', joins: !rules || (actor?.level ?? 0) >= 5 };
+}
+
 /** 不到 3 级：请假和借调写入的说明、原因都写“不在”（2.5、5.29 节）。 */
 export function visibleEntry(entry: Entry, actor?: Actor): Entry {
   if (entry.target.type !== 'leave' || leaveNote(actor, '') !== '不在') return entry;

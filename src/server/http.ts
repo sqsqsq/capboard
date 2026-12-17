@@ -35,7 +35,7 @@ import { deliveryReviewRoute } from './routes/delivery-review.ts';
 import { auditRoute } from './routes/audit.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { errorTrace } from './ops/log.ts';
-import { isProposer, permissionTable, visibleEntry, withHolders } from './permissions.ts';
+import { isProposer, permissionTable, recordVisibility, visibleEntry, withHolders } from './permissions.ts';
 import { describePeopleOccupations } from './people-occupations.ts';
 import { withSavedTrials } from './saved-trials.ts';
 import { createViewReader, type View, type ViewReader } from './views.ts';
@@ -241,8 +241,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
       afterSeq: csvSince(url.searchParams.get('since')), untilTime: `${view.today}T23:59:59+08:00`,
     });
     // 加入申请的四种记录只给 5 级看（2.5 节，D-166）
-    const hidden = options.accounts && (ctx.who?.level ?? 0) < 5;
-    return { entries: entries.filter((entry) => !hidden || !isJoinEntry(entry.kind)).map((entry) => visibleEntry(entry, ctx.who)) };
+    const { joins } = recordVisibility(ctx.who, options.accounts);
+    return { entries: entries.filter((entry) => joins || !isJoinEntry(entry.kind)).map((entry) => visibleEntry(entry, ctx.who)) };
   }
   const audit = await auditRoute(ctx);
   if (audit) return audit;

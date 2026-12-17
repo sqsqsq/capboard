@@ -10,6 +10,7 @@ import { auditPage, buildAudit, conflictsSince, upgradeText } from '../src/core/
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import type { Entry } from '../src/data/store.ts';
 import { readWorkbook } from '../src/io/read-xlsx.ts';
+import { conflictRows } from '../src/server/write.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
@@ -301,6 +302,32 @@ test('F-58 conflictsSince：打开以后改过这个对象的写入，带改前�
     { seq: 2, at: '2027-03-04T13:12:00+08:00', by: '姓名:开发组长甲', byName: '开发组长甲', field: 'poolId', label: '池', before: 'P-001', after: 'P-006', text: '池：P-001 → P-006' },
   ]);
   assert.deepEqual(conflictsSince(entries, [{ type: 'person', id: 'P1' }], 2), []);
+});
+
+test('F-57 / A-06 409 的 conflicts 和改动记录同一套脱敏', () => {
+  const base = { by: '姓名:开发组长甲', byName: '开发组长甲', roles: [], client: 'web' as const, importId: null, effect: null };
+  const entries: Entry[] = [
+    { ...base, seq: 1, at: '2027-03-04T09:00:00+08:00', baseVersion: 0, reason: '他说要去看牙', kind: 'leave.upsert', target: { type: 'leave', id: 'LE-1' },
+      payload: { person: [null, '开发 4'], from: [null, '2027-03-08'], to: [null, '2027-03-09'], note: [null, '看牙复诊'] } },
+    { ...base, seq: 2, at: '2027-03-04T09:10:00+08:00', baseVersion: 1, reason: '他说还要多一天', kind: 'leave.upsert', target: { type: 'leave', id: 'LE-1' },
+      payload: { to: ['2027-03-09', '2027-03-10'], note: ['看牙复诊', '看牙复诊两天'] } },
+    { ...base, seq: 3, at: '2027-03-04T09:20:00+08:00', baseVersion: 2, reason: '附言', kind: 'join.request', target: { type: 'join', id: 'V601' },
+      payload: { empNo: [null, 'V601'], name: [null, '新同事丙'], roles: [null, ['开发组长']], granted: [null, []], pending: [null, ['开发组长']] } },
+  ];
+  const leave = [{ type: 'leave', id: 'LE-1' }];
+  const two = { id: '姓名:开发 5', name: '开发 5', pool: '开发' as const, roles: ['开发' as const], level: 2 as const };
+  const masked = conflictRows(entries, entries.slice(1, 2), leave, two);
+  // 不到 3 级：请假说明写“不在”，原因、说明的原文都搜不到
+  assert.deepEqual(masked.find(({ field }) => field === 'note'), { seq: 2, at: '2027-03-04T09:10:00+08:00', by: '姓名:开发组长甲', byName: '开发组长甲',
+    field: 'note', label: '说明', before: '不在', after: '不在', text: '说明：不在 → 不在', kind: 'leave.upsert' });
+  assert.ok(!/看牙|多一天/.test(JSON.stringify(masked)));
+  assert.equal(masked.find(({ field }) => field === 'to')?.after, '2027-03-10', '日子照写');
+  const three = { ...two, roles: ['测试经理' as const], level: 3 as const };
+  assert.equal(conflictRows(entries, entries.slice(1, 2), leave, three).find(({ field }) => field === 'note')?.after, '看牙复诊两天');
+  // 统一账号模式不到 5 级：不列 join.* 的内容
+  const rules = { admins: ['V900'], approveFromLevel: 3 as const };
+  assert.deepEqual(conflictRows(entries, entries.slice(2), [{ type: 'join', id: 'V601' }], three, rules), []);
+  assert.deepEqual(conflictRows(entries, entries.slice(2), [{ type: 'join', id: 'V601' }], { ...three, level: 5 }, rules).map(({ kind }) => kind), ['join.request']);
 });
 
 test('F-58 改动记录按 seq 倒序，不按时间（5.29 节）', () => {
