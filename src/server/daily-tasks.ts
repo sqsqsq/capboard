@@ -1,4 +1,5 @@
 import { daysBetween } from '../core/calendar-confirm.ts';
+import { intakeStarts, pendingIntakes } from '../core/intake.ts';
 import type { Person } from '../core/model.ts';
 import { effectiveLevel, type AccountRules } from '../core/role-levels.ts';
 import { spaced } from '../core/wording.ts';
@@ -13,8 +14,8 @@ type Log = (event: string, details: Record<string, unknown>) => void;
 
 export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier, log: Log,
   loadDate: () => string, saveDate: (date: string) => void, rules?: AccountRules,
-  /** 查通知表给“日历快到头”去重用；不给的不发这条提醒。 */
-  store?: Pick<StoreProvider, 'listNotifications'>) {
+  /** 查通知表给“日历快到头”去重用、给结束了的待纳入标已读；不给的不做这两样。 */
+  store?: Pick<StoreProvider, 'listNotifications' | 'listEntries' | 'markReadBySeq'>) {
   let active: Promise<void> | undefined;
   async function run(today: string, startup: boolean) {
     const view = await reader.read();
@@ -82,6 +83,14 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
           sent += notice.to.length;
         } catch (error) { log('notification-error', { message: String(error), date: today, kind: 'calendar-ending' }); }
       }
+    }
+    // 没有写入就结束了的待纳入（离池日到期、不在册了）：所有收件人那条 intake 算已读，同写入以后的口径（W-20）
+    if (store && rules) {
+      try {
+        const entries = await store.listEntries();
+        const still = new Set(pendingIntakes(view, entries, rules).map(({ seq }) => seq));
+        await store.markReadBySeq('intake', intakeStarts(entries).map(({ seq }) => seq).filter((seq) => !still.has(seq)));
+      } catch (error) { log('notification-error', { message: String(error), date: today, kind: 'intake' }); }
     }
     saveDate(today);
     log('daily-overdue', { date: today, startup, sent });

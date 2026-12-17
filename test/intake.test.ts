@@ -9,7 +9,8 @@ import { replay } from '../src/data/replay.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import type { NewEntry } from '../src/data/store.ts';
 import { createClock } from '../src/server/clock.ts';
-import { buildView } from '../src/server/views.ts';
+import { dailyTasks } from '../src/server/daily-tasks.ts';
+import { buildView, createViewReader } from '../src/server/views.ts';
 import { startAccounts } from './support/accounts.ts';
 import { approveAfter, approveLead, chosenPool, poolPickHint, poolPicks } from '../src/web/accounts.ts';
 import { config } from './support/d1.ts';
@@ -166,6 +167,26 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
   // ③ 重算办理人不补发：新同事甲收不到新同事丙的；管理员甲只收到新同事甲加入时那一条
   assert.deepEqual(await inbox('V602'), []);
   assert.deepEqual(await inbox('V900'), [['intake', '新同事甲等着纳入人力池']]);
+});
+
+test('F-54 / H-38 待纳入到期不在册，定时任务把 intake 标已读', async (t) => {
+  const { call, version, store, notifier } = await startAccounts(t, { empNos: { 开发组长甲: 'V101' } });
+  const joined = await call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await version(), roles: ['开发'], pool: 'P-001' });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  const unread = async () => (await store.listNotifications('姓名:开发组长甲')).filter(({ kind, readAt }) => kind === 'intake' && !readAt).length;
+  assert.equal(await unread(), 1);
+  // 离池日 3 月 5 日：到 3 月 8 日他不在册了，待纳入结束，中间没有写入
+  await store.appendEntries([{ at: '2027-03-04T10:00:00+08:00', by: '姓名:开发经理乙', byName: '开发经理乙', roles: ['开发经理'], level: 4,
+    client: 'web', baseVersion: await version(), kind: 'person.upsert', target: { type: 'person', id: 'V601' }, payload: { leaveDate: [null, '2027-03-05'] }, reason: null }]);
+  const rules = { admins: ['V900'], approveFromLevel: 3 as const };
+  const run = (day: string) => {
+    const clock = createClock(day, () => new Date(`${day}T02:00:00Z`));
+    return dailyTasks(clock, createViewReader(store, config, clock), notifier, () => {}, () => '', () => {}, rules, store)(true);
+  };
+  await run('2027-03-05');
+  assert.equal(await unread(), 1, '3 月 5 日还在册，还等着纳入');
+  await run('2027-03-08');
+  assert.equal(await unread(), 0, '不在册了：所有收件人那条 intake 算已读（同 W-20）');
 });
 
 test('F-54 / H-38 ④ / O-16 1.0.0 自己加入还不占池的人，升级以后补出待纳入', async (t) => {
