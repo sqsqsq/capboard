@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, WHEEL, barMoves, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 import { readinessView, todoHead } from '../src/web/home-view.ts';
 
@@ -183,6 +183,54 @@ test('F-08 / F-42 班次条：按离中线几块插值缩放和透明度，点�
   assert.deepEqual(look(-1, true), [0.86, 0.5, 1, 1]);
   assert.equal(wheel(0).c, 1);
   assert.equal(wheel(1).c, 0);
+});
+
+test('F-61 / H-55 班次条停在 27.05', () => {
+  // W-47 复现（2026-12-17，D1，无头 Chrome，CPU 降速 20 倍、取数随机慢 0.2～1.5 秒）：进 27.04 再点条上的 27.05，
+  // 地址先变 27.05，随后跳回 27.04。原因：按下鼠标把条记成“在滑”，点完平滑滚向 27.05 的途中页面忙着重画，
+  // 滚动事件隔了 160 毫秒以上，条当成滑停，按半路的位置（还靠 27.04）把班选了回去。点一班之后不再按滑停选。
+  const blocks = ['27.03', '27.04', '27.05', '27.06'].map((train) => ({ train, date: '', status: [], off: false, current: train === '27.03' }));
+  const picked: string[] = [];
+  const state = { blocks, sel: '27.04', armed: false, down: false, onSelect: (train: string) => picked.push(train) };
+  const sc = { scrollLeft: WHEEL.step as number, scrollTo: () => {} };   // 平滑滚动由浏览器做，这里停在半路不动
+  const moves = barMoves(state, () => sc, () => 'smooth', () => {});
+  state.armed = true;   // 按下鼠标（onPointerDown）
+  moves.go(2);          // 松开，点的是 27.05
+  sc.scrollLeft = WHEEL.step * 1.3;
+  moves.settle();       // 滚动途中隔了 160 毫秒的那一下
+  assert.deepEqual(picked, ['27.05']);
+  assert.equal(state.sel, '27.05');
+  // 自己滑（滚轮、拖动）停下的照旧按中线选班
+  state.armed = true;
+  sc.scrollLeft = WHEEL.step * 2.8;
+  moves.settle();
+  assert.deepEqual(picked, ['27.05', '27.06']);
+  // 先点一下条（聚焦，按下鼠标）再按键换班，一样途中停顿不选回去
+  state.armed = true;
+  moves.step(-1);
+  sc.scrollLeft = WHEEL.step * 2.9;
+  moves.settle();
+  assert.deepEqual(picked, ['27.05', '27.06', '27.05']);
+});
+
+test('F-61 / H-55 快速切页：晚回来的旧请求不写进新页面', source, () => {
+  // W-40 复现不了时固化的回归测试（2026-12-17，D1，无头 Chrome，取数随机慢 0.2～1.5 秒，CPU 降速 1、6、20 倍）：
+  // 首页、班次、需求、人力、排序会、设置之间连切 10 次，每次新页一画出来就点第一个按钮，10 次都第一次点击就生效；
+  // 换地址后第一帧起就是新页（标题加“正在读取数据…”），没有上一页的内容。靠的是下面这几处，改了要重新按 H-55 试。
+  const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+  const body = (name: string) => { const start = tsx.indexOf(`function ${name}(`); return tsx.slice(start, tsx.indexOf('\n}\n', start)); };
+  for (const name of ['useResource', 'useResources']) {
+    const hook = body(name);
+    // 每次取数各有一个 active，换页（卸载）、换地址参数时置 false，晚回来的结果和错误都丢掉
+    assert.match(hook, /let active = true;/, name);
+    assert.match(hook, /\.then\(\(result\) => \{ if \(active\) setValue\(result\); \}/, name);
+    assert.match(hook, /if \(active\) \{? ?(setValue\(undefined\); )?setError\(/, name);
+    assert.match(hook, /return \(\) => \{ active = false; \};/, name);
+  }
+  // 换了地址（含查看日期）先清掉上一份数，不拿上一份顶着
+  assert.match(body('useResource'), /if \(!keepOnRefresh \|\| resourceKey\.current !== next\) setValue\(undefined\);/);
+  // 切页：hashchange 里同步换 page、收起上一页的抽屉
+  assert.match(tsx, /const update = \(\) => \{ setPage\(currentPage\(\)\); setDrawer\(null\);/);
 });
 
 /** D1 的班次页要的几样：/overview、/board、每班的 /trains/{班次}、已发车的 report。 */

@@ -469,6 +469,47 @@ export const partsText = (parts: readonly Part[]) => parts.map((part) => part.te
 /** 班次条的一块。off 是点不了（不发车、日历没配全），gap 是日历没配全，why 是读屏读的原因（“27.01 不发车”）。 */
 export interface BarBlock { train: string; date: string; status: Part[]; off: boolean; current: boolean; tip?: string; gap?: boolean; why?: string }
 
+/** 班次条上放在 ref 里的状态（TrainBar 用）。armed 是用户自己在滑（滚轮、触摸、按下鼠标），滑停时按中线选班；down 是鼠标还按着。 */
+export interface BarState { blocks: BarBlock[]; sel?: string; armed: boolean; down: boolean; onSelect: (train: string) => void }
+interface BarScroller { scrollLeft: number; scrollTo: (options: ScrollToOptions) => void }
+/** 班次条换班的几步：点一班（go）、按键（step）、滑停（settle）。抽出来好测。
+ *  点一班、按键是直接选那一班，之前按下鼠标记的“在滑”作废：随后的平滑滚动途中页面忙（慢机器上换班重画），
+ *  滚动事件隔了 160 毫秒以上，也不当成滑停按半路的位置把班选回去（W-47，H-55）。 */
+export function barMoves(state: BarState, scroller: () => BarScroller | null | undefined, how: () => ScrollBehavior, setSel: (train: string) => void) {
+  const index = (train?: string) => state.blocks.findIndex((block) => block.train === train);
+  const ok = (i: number) => !!state.blocks[i] && !state.blocks[i].off;
+  function commit(i: number) {
+    const train = state.blocks[i]?.train;
+    if (!ok(i) || train === state.sel) return;
+    state.sel = train;
+    setSel(train);
+    state.onSelect(train);
+  }
+  function go(i: number) {
+    state.armed = false;
+    if (!ok(i)) { const at = index(state.sel); if (at >= 0) scroller()?.scrollTo({ left: at * WHEEL.step, behavior: how() }); return; }   // 点不了的不换班，条回到选中的那班
+    scroller()?.scrollTo({ left: i * WHEEL.step, behavior: how() });
+    commit(i);
+  }
+  const nearest = (i: number) => state.blocks.map((_, j) => j).filter(ok).sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0];
+  /** 滑停了：中线上的那块就是选中的班；停在点不了的班上，滑回最近一个能选的。 */
+  function settle() {
+    const sc = scroller();
+    if (!sc || state.down || !state.armed) return;
+    state.armed = false;
+    const i = Math.round(sc.scrollLeft / WHEEL.step);
+    if (ok(i)) commit(i);
+    else go(nearest(i));
+  }
+  const center = () => state.sel ? index(state.sel) : Math.round((scroller()?.scrollLeft ?? 0) / WHEEL.step);
+  const step = (k: number) => {
+    const on = state.blocks.map((_, j) => j).filter(ok);
+    const from = center();
+    go(k > 0 ? on.find((j) => j > from) ?? -1 : on.findLast((j) => j < from) ?? -1);
+  };
+  return { index, go, settle, step };
+}
+
 /** 两页一样的两种点不了的块：不发车、日历没配全（D-48、D-162）。 */
 function offBlock(train: Data, current: string | undefined): BarBlock | undefined {
   const base = { train: train.train, current: train.train === current, off: true };

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { barDot, WHEEL, wheel, type BarBlock } from './v2-view.ts';
+import { barDot, barMoves, WHEEL, wheel, type BarBlock } from './v2-view.ts';
 
 const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -15,9 +15,9 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
   const live = useRef({ blocks, sel, onSelect, far: false, down: false, moved: false, armed: false, x0: 0, s0: 0, raf: 0, quiet: undefined as ReturnType<typeof setTimeout> | undefined });
   Object.assign(live.current, { blocks, sel, onSelect });
   const current = blocks.find((block) => block.current);
-  const index = (train?: string) => live.current.blocks.findIndex((block) => block.train === train);
-  const ok = (i: number) => !!live.current.blocks[i] && !live.current.blocks[i].off;
   const how = (): ScrollBehavior => still() ? 'auto' : 'smooth';
+  // 换班的几步在 v2-view.ts（barMoves）；状态都在 live.current 里，事件监听里拿到的旧一次的也照样对。
+  const { index, go, settle, step } = barMoves(live.current, () => scroller.current, how, setSel);
 
   function draw() {
     const sc = scroller.current;
@@ -46,35 +46,6 @@ export function TrainBar({ blocks, selected, note, onSelect }: { blocks: BarBloc
     live.current.armed = false;
     draw();
   };
-  function commit(i: number) {
-    const train = live.current.blocks[i]?.train;
-    if (!ok(i) || train === live.current.sel) return;
-    live.current.sel = train;
-    setSel(train);
-    live.current.onSelect(train);
-  }
-  function go(i: number) {
-    if (!ok(i)) { const at = index(live.current.sel); if (at >= 0) scroller.current?.scrollTo({ left: at * WHEEL.step, behavior: how() }); return; }   // 点不了的不换班，条回到选中的那班
-    scroller.current?.scrollTo({ left: i * WHEEL.step, behavior: how() });
-    commit(i);
-  }
-  const nearest = (i: number) => live.current.blocks.map((_, j) => j).filter(ok).sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0];
-  /** 滑停了：中线上的那块就是选中的班；停在点不了的班上，滑回最近一个能选的。 */
-  function settle() {
-    const sc = scroller.current;
-    if (!sc || live.current.down || !live.current.armed) return;
-    live.current.armed = false;
-    const i = Math.round(sc.scrollLeft / WHEEL.step);
-    if (ok(i)) commit(i);
-    else go(nearest(i));
-  }
-  const center = () => live.current.sel ? index(live.current.sel) : Math.round((scroller.current?.scrollLeft ?? 0) / WHEEL.step);
-  const step = (k: number) => {
-    const on = live.current.blocks.map((_, j) => j).filter(ok);
-    const from = center();
-    go(k > 0 ? on.find((j) => j > from) ?? -1 : on.findLast((j) => j < from) ?? -1);
-  };
-
   // 别处带来另一班才挪；自己刚换的班（地址跟着变回来）不挪，免得打断平滑滚动。按日子看时条停在原处。
   const first = useRef(true);
   useLayoutEffect(() => {
