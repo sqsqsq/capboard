@@ -9,6 +9,7 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
+import { previewConfirm } from '../src/web/calendar-view.ts';
 import { config } from './support/d1.ts';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -180,6 +181,9 @@ test('F-56 / C-20 确认以后再改', async (t) => {
   const confirmerInbox = (await store.listNotifications('姓名:测试经理甲')).length;
   const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-20' });
   assert.deepEqual(preview.confirmation.map(({ year, group, status, byName }: any) => [year, group, status, byName]), [[2027, 'test', '已确认', '测试经理甲']]);
+  // 测试缺口：页面“确认和记录”那句用接口真返回的预览拼，断言原文（5.28 节）
+  assert.deepEqual(previewConfirm(preview, '测试组长甲', '2027-03-04', { fullTestDays: 4, reason: '验收 C-20' }), [
+    '2027 年度的测试和修问题的人天已确认：保存以后不撤销确认，这一格写“测试经理甲 3 月 4 日确认后，测试组长甲 3 月 4 日改为 4 天”，这次改动进改动记录，不通知确认人。']);
   await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-20' });
   let body = await ok('/calendar');
   let test = confirmation(body, 2027, 'test');

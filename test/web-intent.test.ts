@@ -7,7 +7,8 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { focusHint, focusPreview, focusReceipt, focusTitle, intentCells, intentHead, intentHint, intentNote, intentReceipt, intentStatus, ownerHint, rowFields, seatHint,
   startHint } from '../src/web/intent-view.ts';
-import { gateLine, type Permissions } from '../src/web/roster-view.ts';
+import { assignFinder } from '../src/web/home-view.ts';
+import { gateLine, noticeBlock, type Permissions } from '../src/web/roster-view.ts';
 import { itemDates, itemDetail, todoRows } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
 
@@ -129,4 +130,53 @@ test('F-57 / H-45 两段开发、一段没选池的配合测试，确认第二�
   assert.equal(after.length, 2, '第二段开发：补带一段');
   assert.deepEqual(after.filter((row: { supportFor?: string }) => row.supportFor).map(({ poolId, supportFor, confirmed }: any) => [poolId, supportFor, confirmed]),
     [['P-006', second.id, false]], '用第二段开发的池，是意向');
+});
+
+test('R-14 / R-20 接纳的意向提示和回执：组长不到 3 级换成能确认的人，还剩取承诺那一班', async (t) => {
+  const get = await d1(t);
+  const [{ pools }, { people }, capacity] = await Promise.all([get('/pools'), get('/people'), get('/capacity?level=pool')]);
+  // 只有一个第 2 档的人（开发经理乙）；开发组长甲不在 3 级里：开发甲组的意向写开发经理乙，测试组长甲够级照写
+  const permissions = { levels: [{ level: 3, holders: { people: [{ id: '姓名:开发经理乙', name: '开发经理乙' }, { id: '姓名:测试组长甲', name: '测试组长甲' }] } }] };
+  const finder = assignFinder(permissions, people);
+  assert.equal(intentHint(intents, pools, '接纳', people, finder), '3 段都是意向。意向不算数，确认以后才占人力：现在接纳，开发甲组、测试的还剩不变，预计还没排定。'
+    + '要现在就占人，把那一段切到“确认”；不切也行，开发经理乙、测试组长甲以后在首页确认。');
+  // R-20：承诺 27.04，括号里写 27.04 的还剩（原来写 27.03 的 3 人、2 人）
+  const left = (train: string, id: string) => capacity.windows.find((window: any) => window.train === train).pools[id].people;
+  const receipt = intentReceipt(intents, pools, capacity, people, { train: '27.04', finder });
+  assert.equal(receipt, `3 段承接已记为意向，不占人力：开发甲组、测试的还剩不变（${left('27.04', 'P-001')} 人、${left('27.04', 'P-002')} 人），预计还没排定。`
+    + '开发经理乙、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+  assert.notEqual(left('27.04', 'P-001'), left('27.03', 'P-001'), 'D1 里两班的数不一样，才看得出取的是哪一班');
+});
+
+test('R-06 / R-28 确认承接的预览：下一班不变、类别合计、首页那条没了、通知', async (t) => {
+  const get = await d1(t);
+  await get('/items/SW-0006/accept', '开发经理乙', { withTrain: true, committedTrain: '27.04', reason: '排序会接纳', assignments: intents });
+  const [{ item }, { people }, capacity] = await Promise.all([get('/items/SW-0006', '开发组长甲'), get('/people'), get('/capacity?level=pool')]);
+  const row = { ...item.assignments.find((one: any) => one.phase === '开发'), confirmed: true };
+  row.pool = row.poolId;
+  // 写入的预览不要求原因（同改剩余天数，预览不校验原因），带回影响和通知
+  const preview = await get('/items/SW-0006/assignments?preview=true', '开发组长甲', { assignments: [{ ...row, pool: row.poolId }] });
+  assert.ok(Array.isArray(preview.notices));
+  const names = (id: string) => people.find((person: { id: string }) => person.id === id)?.name ?? id;
+  const moved = preview.impact.trains.find((train: any) => train.pools.some((pool: any) => pool.pool === 'P-001' && pool.people[0] !== pool.people[1]));
+  const pool = moved.pools.find((one: any) => one.pool === 'P-001');
+  const cells = [{ label: `确认以后 ${moved.train} 开发甲组还剩`, before: pool.people[0], after: pool.people[1] }];
+  const lines = focusPreview({ item, row, cells, names, leader: '开发组长甲', impact: preview.impact, capacity, viewer: '姓名:开发组长甲', waitingOn: '姓名:开发组长甲' });
+  const windows = capacity.windows.map((window: any) => window.train);
+  const next = windows[windows.indexOf(moved.train) + 1];
+  const fmt = (n: number) => String(Math.round(n * 10) / 10);
+  const nextChanged = preview.impact.trains.some((train: any) => train.train === next && train.pools.some((one: any) => one.pool === 'P-001' && one.people[0] !== one.people[1]));
+  // 原型：“27.03 开发甲组还剩 3 → 1 人；27.04 不变（4 人）。开发合计 7.4 → 5.4 人。”
+  assert.equal(lines[0], `${moved.train} 开发甲组还剩 ${fmt(pool.people[0])} → ${fmt(pool.people[1])} 人`
+    + `${nextChanged ? '' : `；${next} 不变（${fmt(capacity.windows.find((window: any) => window.train === next).pools['P-001'].people)} 人）`}`
+    + `。开发合计 ${fmt(moved.dev.people[0])} → ${fmt(moved.dev.people[1])} 人。`);
+  assert.ok(lines.includes('你首页“要你处理的”里这一条没了。'));
+  // 看的人不是等着确认的人：写那个人的名字
+  assert.ok(focusPreview({ item, row, cells, names, impact: preview.impact, capacity, viewer: '姓名:开发经理乙', waitingOn: '姓名:开发组长甲' })
+    .includes('开发组长甲首页“要你处理的”里这一条没了。'));
+  // 回执不写这一句（没给看的人）
+  assert.ok(!focusReceipt({ item, row, pool: '开发甲组', cells, names, leader: '开发组长甲' }).includes('要你处理的'));
+  // 通知块：有人收的写“通知 · N 人，每人一条”，没人收的写“不发通知”
+  assert.equal(noticeBlock(preview.notices).head, preview.notices.length ? `通知 · ${preview.notices.length} 人，每人一条` : '不发通知');
+  assert.equal(noticeBlock([]).head, '不发通知');
 });

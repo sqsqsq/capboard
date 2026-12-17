@@ -11,6 +11,7 @@ import { demoData } from '../src/server/ops/demo.ts';
 import { previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
 import { spaced as spacedName } from '../src/core/wording.ts';
 import { downstreamLines, downstreamShifts, finishLine, movedSpans, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
+import { assignFinder } from '../src/web/home-view.ts';
 import { personPreview } from '../src/web/roster-view.ts';
 import { afterLine, followLine, mineMenu, mineRow, mineRows, mineSeal } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
@@ -45,7 +46,7 @@ async function d1(t: TestContext) {
 const dev = 'SW-0001-1';
 const find = (item: any, id: string) => item.assignments.find((row: any) => row.id === id);
 
-test('F-61 / H-43 改剩余天数：预填说明、新的做完日、预览、回执', async (t) => {
+test('F-61 / H-43 / R-02 改剩余天数：预填说明、新的做完日、预览、回执', async (t) => {
   const { ok, setToday } = await d1(t);
   const workdays = new Workdays((await ok('/calendar')).config);
   // ① 3 月 4 日打开，填 13
@@ -70,8 +71,12 @@ test('F-61 / H-43 改剩余天数：预填说明、新的做完日、预览、�
     '开发做完｜3 月 18 日｜3 月 23 日｜chg',
     `测试 · ${tester}｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg`,
     '配合测试 · 开发甲组｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg',
-    '离 27.04 封版｜17 个工作日｜14 个工作日｜chg',
+    // R-02：原来按这一段（开发）的做完日算成“17 → 14 个工作日”；架构师定按整条需求算（7.19 节），取最晚做完的测试：4 月 9 日 → 4 月 14 日，比 27.04 封版 4 月 13 日
+    '离 27.04 封版｜2 个工作日｜过 1 个工作日｜bad',
     '预计｜27.04｜27.05（承诺 27.04，预计延期）｜bad']);
+  // R-02：和调整班次预览、我的承接的离封版是同一个数
+  const train = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: 'R-02' });
+  assert.equal(train.items.find((one: any) => one.id === 'SW-0001').toSeal.now, preview.toFreeze.now);
   assert.equal(remainingReceipt(item, row, 13, preview).text, '已把大需求 A 的开发剩余天数改为 13 天。计划 3 月 23 日做完，预计 27.04 → 27.05。');
   // 页面对照（12.5）：预览里后面几段照原型写“{人}的测试 / 跟着顺延 N 个工作日：……（原来 ……）。配合测试跟着测试走。”，回执写“顺延 N 个工作日，到 ……，配合测试跟着”
   const shifts = downstreamShifts(preview, item, workdays);
@@ -95,7 +100,7 @@ test('F-61 / H-43 改剩余天数：预填说明、新的做完日、预览、�
   assert.equal(prefillHint(friday, workdays), '3 月 5 日记的是 9 天');
 });
 
-test('F-57 / H-44 没开工的承接：行上没有“改剩余天数”，写说明', async (t) => {
+test('F-57 / H-44 / R-15 没开工的承接：行上没有“改剩余天数”，写说明', async (t) => {
   const { call, ok } = await d1(t);
   const mine = (await ok('/me/assignments', '测试 1')).assignments;
   const row = mine.find((one: any) => one.itemId === 'SW-0001' && one.phase === '测试');
@@ -104,8 +109,12 @@ test('F-57 / H-44 没开工的承接：行上没有“改剩余天数”，写�
   assert.deepEqual(mineMenu(row, 2, () => true), []);
   const leader = (await ok('/pools')).pools.find((pool: any) => pool.id === row.poolId).leaderName;
   const level = (await ok('/people')).people.find((person: any) => person.name === '测试 1').level;
-  assert.deepEqual(notStartedNote(level, leader), ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
-    '你现在 2 级：改预估要 3 级，找组长 测试组长甲。', '提前开工：点“开始”，以后就能改剩余天数。']);
+  // R-15：规格的新句子是“可以找 {人}”（原来写“找组长 {组长}”）；组长够 3 级写组长
+  const finder = assignFinder(await ok('/permissions', '测试 1'), (await ok('/people')).people);
+  const pool = (await ok('/pools')).pools.find((one: any) => one.id === row.poolId);
+  assert.equal(finder(pool.category, pool.leader), leader, '测试组长甲够 3 级，写组长');
+  assert.deepEqual(notStartedNote(level, finder(pool.category, pool.leader)), ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
+    '你现在 2 级：改预估要 3 级，可以找 测试组长甲。', '提前开工：点“开始”，以后就能改剩余天数。']);
   assert.equal(notStartedNote(3, leader).length, 3, '3 级的不写“你现在 N 级”');
   // 页面对照（12.5，原型 v11-remaining）：没开工的行写跟在谁后面、离封版几个工作日；说明里加“日子跟着开发走”
   const calendar = await ok('/calendar');
@@ -145,7 +154,8 @@ function bare(lines: string[]): string[] {
   return lines.flatMap((line) => {
     const text = line.replace(/\d{4} 年/g, '').replace(/\d+ 月 \d+(?:[、～]\d+)* 日/g, '·').replace(/\d+(?:[、～]\d+)* 日/g, '·')
       .replace(/\d\d\.\d\d/g, '·').replace(/(开发|测试|SE|配置|需求) \d+/g, '·').replace(/\d\d:\d\d/g, '·');
-    return [...text.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])(?!\s*(?:→|人天|人|天|个工作日|工作日|%|级|条|段|个))/g)].map((match) => `${match[0]} 在“${line}”`);
+    // “另有 N 班的还剩也变了”（R-05 名单预览只写最先变的两班）：班也是单位
+    return [...text.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])(?!\s*(?:→|人天|人|天|个工作日|工作日|%|级|条|段|个|班))/g)].map((match) => `${match[0]} 在“${line}”`);
   });
 }
 
@@ -189,6 +199,20 @@ test('F-55 / A-16 / F-61 / H-43 原因格：看预览不要先填原因，保存
   assert.ok(form.indexOf('{cancel && previewBlock}') < form.indexOf('{tail}') && form.indexOf('{tail}') < form.indexOf('drawer-footer'), '原因格在预览下面、底栏上面');
   assert.match(form, /value="preview" formNoValidate=\{!!previewDetails\}/);
 });
+test('R-06 写操作的预览都有通知块；建池写“不发通知”', { skip: !existsSync(join(process.cwd(), 'src', 'web')) && '没有源码' }, async (t) => {
+  const web = (name: string) => readFileSync(join(process.cwd(), 'src', 'web', name), 'utf8');
+  const index = web('index.tsx');
+  const form = index.split('function EditForm(')[1].split('\nfunction ')[0];
+  assert.match(form, /!ownImpact && !ownNotices && Array\.isArray\(previewResult\.value\.notices\) && <div class="pv"><NoticeBlock/, '没自己写通知块的预览，在最后补一块');
+  const pool = index.split('function V2PoolEditor(')[1].split('\nfunction ')[0];
+  assert.equal(pool.match(/<NoticeBlock notices=\{result\.notices\}\/>/g)?.length, 2, '建池、改池的预览都有通知块');
+  assert.match(web('intent-confirm.tsx'), /noticeBlock\(preview\?\.notices\)/, '确认承接的预览有通知块');
+  // 建池的预览不发通知
+  const { ok } = await d1(t);
+  const created = await ok('/pools?preview=true', '开发经理乙', 'POST', { name: '开发丙组', category: '开发', side: '端侧', source: '按成员', reason: 'R-06' });
+  assert.deepEqual(created.notices, []);
+});
+
 test('F-61 / H-43 我的承接：记过剩余天数的写记的那天', async (t) => {
   // 规格 assignments“我的承接”的场景“记过剩余天数的写记的那天”（2026-12-17 架构师补定）
   const { ok } = await d1(t);

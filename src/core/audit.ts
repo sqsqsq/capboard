@@ -1,7 +1,7 @@
 import { changes, replay, type Snapshot } from '../data/replay.ts';
 import type { Entry, ImportRecord, Target, TrainConfirmPayload } from '../data/store.ts';
 import type { Assignment, Level } from './model.ts';
-import { spaced } from './wording.ts';
+import { overloadSpans, poolLeftLines, spaced } from './wording.ts';
 
 /** 改动记录（5.29、7.22 节，D-178）：从写入记录按 seq 重放算改前改后，不存库。 */
 
@@ -287,45 +287,33 @@ function summarizeEffect(effect: Record<string, unknown> | null | undefined, nam
     return remaining[0] !== remaining[1] || people[0] !== people[1]
       ? [{ train: String(row.train), category, remaining: [remaining[0], remaining[1]] as [number, number], people }] : [];
   }));
-  if (!items.length && !delays.length && !overloads.length && !trains.length) return null;
+  // 班次的日子怎么变（write.ts 落库时记的 trainDates）：“27.04 封版 4 月 9 日 → 4 月 8 日，云侧封版 4 月 2 日 → 4 月 1 日”（5.29 节，原型 v11-changes.html）
+  const dateNames: Record<string, string> = { seal: '封版', cloudSeal: '云侧封版', crowd: '众测', release: '发布日' };
+  const byTrain = new Map<string, string[]>();
+  for (const row of (effect.trainDates ?? []) as { train: string; field: string; from: unknown; to: unknown }[]) {
+    const show = (value: unknown) => typeof value === 'string' ? dayText(value) : '没有';
+    byTrain.set(row.train, [...byTrain.get(row.train) ?? [], row.field === 'depart' ? row.to ? '恢复发车' : '停发'
+      : `${dateNames[row.field] ?? row.field} ${show(row.from)} → ${show(row.to)}`]);
+  }
+  const dateLines = [...byTrain].map(([train, parts]) => `${train} ${parts.join('，')}`);
+  // 人力按池写每天至少还剩几人（W-31，同预览和回执）；日子变了的那几条，带来的写日子就够了（原型），不再列还剩
+  const pools = dateLines.length ? [] : poolLeftLines(((effect.trains ?? []) as { train: string; pools?: { pool: string; name?: string; people: [number | null, number | null] }[] }[])
+    .map((row) => ({ train: String(row.train), pools: (row.pools ?? []).map((pool) => ({ ...pool, name: pool.name ?? namer.pool(pool.pool) })) })));
+  if (!items.length && !delays.length && !overloads.length && !pools.length && !dateLines.length) return null;
   const lines = overloadLines(overloads);
-  const trainLines = trainChangeLines(trains);
   const parts = [
+    ...dateLines.slice(0, 2), ...(dateLines.length > 2 ? [`另有 ${dateLines.length - 2} 班的日子变了`] : []),
     ...items.map(({ name, from, to }) => `${name} 预计 ${from ?? '未定'} → ${to ?? '未定'}`),
     ...delays.map(({ name }) => `${name} 预计延期`),
     ...lines.slice(0, 3), ...(lines.length > 3 ? [`另有 ${lines.length - 3} 处超载`] : []),
-    ...trainLines.slice(0, 2), ...(trainLines.length > 2 ? [`另有 ${trainLines.length - 2} 班的还剩变了`] : []),
+    ...pools.slice(0, 2), ...(pools.length > 2 ? [`另有 ${pools.length - 2} 班的还剩变了`] : []),
   ];
   return { items, delays, overloads, trains, text: parts.join('；') };
 }
 
-const amount = (value: number) => String(Math.round(value * 100) / 100);
-
-/** 一班一句：“27.04 开发还剩 196 → 183.5 人天、测试还剩 76 → 71 人天”；每天至少还剩几人变了的，跟在那一类后面。 */
-function trainChangeLines(trains: AuditEffect['trains']): string[] {
-  const byTrain = new Map<string, AuditEffect['trains']>();
-  for (const row of trains) byTrain.set(row.train, [...byTrain.get(row.train) ?? [], row]);
-  return [...byTrain].map(([train, rows]) => `${train} ${rows.map(({ category, remaining: [from, to], people: [was, now] }) =>
-    `${spaced(category, '还剩')} ${amount(from)} → ${amount(to)} 人天${was !== now && was != null && now != null ? `（每天至少 ${amount(was)} → ${amount(now)} 人）` : ''}`).join('、')}`);
-}
-
-/** 同一个池（人）、同样缺多少的日子并成一句：“测试 4 月 7～9 日超载 1 人”。 */
+/** 同一个池（人）、同样缺多少、连着的日子并成一句：“测试 4 月 7～9 日每天超载 1 人”（同预览，overloadSpans）。 */
 function overloadLines(overloads: AuditEffect['overloads']): string[] {
-  const groups = new Map<string, string[]>();
-  for (const { name, date, shortage } of overloads) {
-    const key = `${name}\u0000${shortage}`;
-    groups.set(key, [...groups.get(key) ?? [], date]);
-  }
-  // ponytail: 首尾两天之间当连续的写，中间断开的也并成一段
-  return [...groups].map(([key, dates]) => {
-    const [name, shortage] = key.split('\u0000');
-    const sorted = dates.filter(Boolean).sort();
-    const first = sorted[0];
-    const last = sorted.at(-1);
-    const range = !first ? '' : first === last ? dayText(first)
-      : first.slice(0, 7) === last!.slice(0, 7) ? `${dayText(first).replace(/ 日$/, '')}～${Number(last!.slice(8))} 日` : `${dayText(first)}～${dayText(last!)}`;
-    return `${name} ${range}超载 ${shortage} 人`;
-  });
+  return overloadSpans(overloads.filter(({ date }) => date).map(({ name, date, shortage }) => ({ pool: name, poolName: name, date, shortage })));
 }
 
 /** 影响里列了哪些需求（需求的“别处的改动”按它找）。 */

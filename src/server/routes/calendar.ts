@@ -1,5 +1,5 @@
 import { calculateCalendar, trainParamDefaults } from '../../core/calendar.ts';
-import { workdaysToSeal } from '../../core/assignment-forecast.ts';
+import { boardingRows, itemToSeal } from '../../core/assignment-forecast.ts';
 import type { CalendarConfig, Train } from '../../core/calendar.ts';
 import { confirmKey, confirmValues, fieldNames, groupFields, groupOf, trainYear, type ConfirmGroup } from '../../core/calendar-confirm.ts';
 import type { Item, TrainParam } from '../../core/model.ts';
@@ -88,32 +88,27 @@ function trainDates(before: Train | undefined, after: Train | undefined) {
   return { dates: rows.filter((row) => !same(row)), unchanged: rows.filter(same).map(({ field, name, now }) => ({ field, name, value: now })) };
 }
 
-/** 承诺这一班的需求（W-49）：做完、离封版、预计，各写现在和改后。离封版同网页的离封版写法：已确认的上车承接里最紧的那条，云侧比云侧封版。 */
+/** 承诺这一班的需求（W-49）：做完、离封版、预计，各写现在和改后。离封版同网页的离封版写法（itemToSeal）。
+ *  依据不完整的（D-165，7.6 节）另带 incomplete 和还没分配的阶段 missing，网页照“依据不完整的写法”写“算不出”“至少 ……”。 */
 function committedItems(before: View, after: View, train: string) {
   const committed = [...before.state.items.values()].map(({ value }) => value).filter((item) => item.committedTrain === train
     && (item.decision ? item.decision === '已接纳' && !item.closed && !item.cancelledOn : item.status === '已接纳' || item.status === '进行中'));
   const measure = (view: View, item: Item) => {
     if (!view.pooled) {
       const forecast = view.capacity.forecasts.get(item.id);
-      return { finish: forecast?.test.at(-1) ?? forecast?.dev.at(-1), toSeal: forecast?.margin ?? null, forecast: forecast?.train };
+      return { finish: forecast?.test.at(-1) ?? forecast?.dev.at(-1), toSeal: forecast?.margin ?? null, forecast: forecast?.train, incomplete: false };
     }
     const dated = view.calendar.trains.find((value) => value.train === train);
-    const forecasts = view.pooled.forecasts.get(item.id);
-    let toSeal: number | null = null;
-    for (const row of item.assignments ?? []) {
-      const to = forecasts?.get(row.id)?.to;
-      if (!dated || 'problem' in dated || !to || !row.confirmed || row.phase === '配合测试' || row.side === '不限' || row.cancelledOn) continue;
-      const seal = row.side === '云侧' ? dated.cloudSeal : dated.seal;
-      const n = workdaysToSeal(view.calendar.workdays, to, seal);
-      toSeal = toSeal === null ? n : Math.min(toSeal, n);
-    }
     const summary = view.pooled.items.get(item.id);
-    return { finish: summary?.finish, toSeal, forecast: summary?.train };
+    return { finish: summary?.finish, toSeal: itemToSeal(item, view.pooled.forecasts.get(item.id), dated, view.calendar.workdays),
+      forecast: summary?.train, incomplete: !!summary?.incomplete };
   };
   return committed.map((item) => {
     const [now, next] = [measure(before, item), measure(after, item)];
+    const missing = ['设计', '开发', '测试'].filter((phase) => boardingRows(item).some((row) => !row.confirmed && row.phase === phase));
     return { id: item.id, name: item.name, finish: { now: now.finish, after: next.finish },
-      toSeal: { now: now.toSeal, after: next.toSeal }, forecast: { now: now.forecast, after: next.forecast } };
+      toSeal: { now: now.toSeal, after: next.toSeal }, forecast: { now: now.forecast, after: next.forecast },
+      incomplete: { now: now.incomplete, after: next.incomplete }, missing };
   });
 }
 

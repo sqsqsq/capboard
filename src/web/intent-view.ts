@@ -14,33 +14,45 @@ const unique = (values: (string | undefined | null)[]) => [...new Set(values.fil
 export const intentsOf = (rows: Data[]) => rows.filter((row) => !row.confirmed && !row.cancelledOn && !row.actualStart && !row.forecast?.finished);
 const poolId = (row: Data) => row.pool ?? row.poolId;
 
-/** 意向的池（待确认池、没选的不算）和等谁确认：指定了负责人的是负责人，没指定的是池的组长（5.31 节）。pools 是 GET /pools 的。 */
-function who(intents: Data[], pools: Data[], people: Data[] = []) {
+/** finder(类别, 负责人或组长的 id)：够 3 级的返回他的名字，不够的按 5.31 节“看的人不到 3 级”那一行取能确认的人（home-view 的 assignFinder）。 */
+export type Finder = (category: string, leader?: string) => string;
+
+/** 意向的池（待确认池、没选的不算）和等谁确认：指定了负责人的是负责人，没指定的是池的组长（5.31 节）。pools 是 GET /pools 的。
+ *  给了 finder 的，负责人（组长）不到 3 级就换成能确认的人（2026-12-17 检视后架构师定）。 */
+function who(intents: Data[], pools: Data[], people: Data[] = [], finder?: Finder) {
   const pool = (row: Data) => pools.find((entry) => entry.id === poolId(row) && !entry.pending);
   const name = (id?: string) => id && (people.find((person) => person.id === id)?.name ?? id);
+  const leader = (row: Data) => {
+    const id = row.owner ?? pool(row)?.leader;
+    if (finder && id) return finder(pool(row)?.category ?? (row.phase === '测试' ? '测试' : '开发'), id);
+    return row.owner ? row.ownerName ?? name(row.owner) : pool(row)?.leaderName ?? name(pool(row)?.leader);
+  };
   return {
     pools: unique(intents.map((row) => pool(row)?.name)),
     ids: unique(intents.map((row) => pool(row)?.id)),
-    leaders: unique(intents.map((row) => row.owner ? row.ownerName ?? name(row.owner) : pool(row)?.leaderName ?? name(pool(row)?.leader))),
+    leaders: unique(intents.map(leader)),
   };
 }
 
 /** 接纳框、分配抽屉的意向提示块（W-66）。verb 是“接纳”“分配”。没有意向的返回空。 */
-export function intentHint(rows: Data[], pools: Data[], verb: string, people: Data[] = []): string {
+export function intentHint(rows: Data[], pools: Data[], verb: string, people: Data[] = [], finder?: Finder): string {
   const intents = intentsOf(rows);
   if (!intents.length) return '';
   const all = intents.length === rows.filter((row) => !row.cancelledOn && !row.forecast?.finished).length;
-  const { pools: names, leaders } = who(intents, pools, people);
+  const { pools: names, leaders } = who(intents, pools, people, finder);
   return `${intents.length} 段${all ? '都' : ''}是意向。${intentRule}：现在${verb}，${names.length ? `${list(names)}的` : ''}还剩不变${all ? '，预计还没排定' : ''}。`
     + `要现在就占人，把那一段切到“确认”；不切也行，${leaders.length ? `${list(leaders)}以后在首页确认` : '以后再确认'}。`;
 }
 
-/** 某个池在这一班窗口里每天至少还剩几人。capacity 是 GET /capacity?level=pool（windows、days[].pools[id].remaining）。 */
+/** 某个池在这一班窗口里每天至少还剩几人。capacity 是 GET /capacity?level=pool（windows、days[].pools[id].remaining）。
+ *  给了班次而 capacity 里没有这一班的，不拿别的班顶（R-20：承诺 27.04 不能写 27.03 的数）；逐日的数取不到时用窗口的 pools[id].people。 */
 export function poolLeft(capacity: Data | undefined, id: string, train?: string): number | undefined {
-  const window = capacity?.windows?.find((row: Data) => !train || row.train === train) ?? capacity?.windows?.[0];
-  const values = (capacity?.days ?? []).filter((row: Data) => window?.days?.includes(row.date)).map((row: Data) => row.pools?.[id]?.remaining)
+  const window = train ? capacity?.windows?.find((row: Data) => row.train === train) : capacity?.windows?.[0];
+  if (!window) return undefined;
+  const values = (capacity?.days ?? []).filter((row: Data) => window.days?.includes(row.date)).map((row: Data) => row.pools?.[id]?.remaining)
     .filter((value: unknown) => typeof value === 'number') as number[];
-  return values.length ? Math.round(Math.min(...values) * 10) / 10 : undefined;
+  const fallback = window.pools?.[id]?.people;
+  return values.length ? Math.round(Math.min(...values) * 10) / 10 : typeof fallback === 'number' ? Math.round(fallback * 10) / 10 : undefined;
 }
 
 /** 变化块里给意向的池补的格子：还剩不变，下一行“不变：意向不占人”（第一格）或“不变”。已有格子的池不补。 */
@@ -57,12 +69,13 @@ export function intentCells(rows: Data[], pools: Data[], capacity: Data | undefi
 }
 
 /** 接纳回执里意向的一句（W-72）：“3 段承接已记为意向，不占人力：开发甲组、测试的还剩不变（3 人、2 人），预计还没排定。……” */
-export function intentReceipt(rows: Data[], pools: Data[], capacity?: Data, people: Data[] = []): string {
+export function intentReceipt(rows: Data[], pools: Data[], capacity?: Data, people: Data[] = [], { train, finder }: { train?: string; finder?: Finder } = {}): string {
   const intents = intentsOf(rows);
   if (!intents.length) return '';
   const all = intents.length === rows.filter((row) => !row.cancelledOn && !row.forecast?.finished).length;
-  const { pools: names, ids, leaders } = who(intents, pools, people);
-  const left = ids.map((id) => poolLeft(capacity, id));
+  const { pools: names, ids, leaders } = who(intents, pools, people, finder);
+  // 括号里的还剩取承诺那一班（R-20）
+  const left = ids.map((id) => poolLeft(capacity, id, train));
   const counts = left.every((value) => value !== undefined) && left.length ? `（${list(left.map((value) => `${amount(value)} 人`))}）` : '';
   return `${intents.length} 段承接已记为意向，不占人力：${names.length ? `${list(names)}的` : ''}还剩不变${counts}${all ? '，预计还没排定' : ''}。`
     + (leaders.length ? `${list(leaders)}确认以后才占人，${leaders.length > 1 ? '他们' : '他'}首页“要你处理的”里有${intents.length > 1 ? '这几条' : '这一条'}。` : '');
@@ -148,9 +161,13 @@ function taker(row: Data, names: (id: string) => string, leader?: string) {
   return row.owner ? names(row.owner) : row.named?.length ? names(row.named[0]) : leader;
 }
 
-/** 确认承接的预览“确认以后”（5.31 节）：这一段排在哪几天、占几人（排上了才写，原型）；{班次}{池}还剩变化；谁的“我的承接”多一条；这条需求还有几段意向。 */
-export function focusPreview({ item, row, cells, names, leader, pool, placed }: {
+/** 确认承接的预览“确认以后”（5.31 节，原型 v11-intent.html）：这一段排在哪几天、占几人（排上了才写）；{班次}{池}还剩变化，接“；{下一班} 不变（N 人）”
+ *  和“{类别}合计 a → b 人”；谁的“我的承接”多一条；首页“要你处理的”里这一条没了；这条需求还有几段意向。
+ *  impact 是 POST /items/{id}/assignments?preview=true 的影响（各班类别合计），capacity 是 GET /capacity?level=pool（windows 里各班各池还剩几人）。
+ *  viewer 是看的人的 id，waitingOn 是这一段等谁确认（打开时的负责人，没有的是池的组长）：是看的人写“你首页”，不是的写那个人的名字。 */
+export function focusPreview({ item, row, cells, names, leader, pool, placed, impact, capacity, viewer, waitingOn }: {
   item: Data; row: Data; cells: { label: string; before: number; after: number }[]; names: (id: string) => string; leader?: string; pool?: string; placed?: { from: string; to: string };
+  impact?: Data; capacity?: Data; viewer?: string; waitingOn?: string;
 }) {
   const rest = intentsOf((item.assignments ?? []).filter((one: Data) => one.id !== row.id)).length;
   const owner = taker(row, names, leader);
@@ -158,11 +175,24 @@ export function focusPreview({ item, row, cells, names, leader, pool, placed }: 
   // 指定的人少于人数的，另几人先占待定席位（原型“开发 6、开发 7 和 1 个待定席位”）
   const seats = Math.max(0, Math.ceil(row.people ?? 0) - named.length);
   const who = named.length ? `（${seats ? `${list(named)} 和 ${seats} 个待定席位` : spaced(list(named), named.length > 1 ? '各一人' : '一人')}${owner ? `，${spaced(owner, '负责')}` : ''}）` : '';
+  // 下一班不变、类别合计（原型“27.04 不变（4 人）。开发合计 7.4 → 5.4 人。”）
+  const key = row.phase === '设计' ? 'se' : row.phase === '测试' ? 'test' : 'dev';
+  const changed = (train: Data) => train.pools?.some((one: Data) => one.pool === row.pool && one.people?.[0] !== one.people?.[1]);
+  const moved: Data | undefined = (impact?.trains ?? []).find(changed);
+  const windows: Data[] = capacity?.windows ?? [];
+  const next = moved && windows[windows.findIndex((window) => window.train === moved.train) + 1];
+  const nextLeft = next && !(impact?.trains ?? []).some((train: Data) => train.train === next.train && changed(train)) ? next.pools?.[row.pool]?.people : undefined;
+  const total = moved?.[key]?.people as [number | null, number | null] | undefined;
+  const tail = [typeof nextLeft === 'number' ? `；${next!.train} 不变（${amount(nextLeft)} 人）` : '',
+    total && total[0] != null && total[1] != null && total[0] !== total[1] ? `。${({ se: 'SE ', dev: '开发', test: '测试' } as Data)[key]}合计 ${amount(total[0])} → ${amount(total[1])} 人` : ''].join('');
+  // 等谁确认：打开时的负责人；没指定负责人的是池的组长（5.31 节）。那个人首页“要你处理的”里这一条没了
+  const waiting = viewer ? waitingOn : undefined;
   return [
     ...placed && row.people ? [`这一段算数了：${pool ? `${pool} ` : ''}${daySpan(placed.from, placed.to)}每天占 ${amount(row.people * (row.pct ?? 100) / 100)} 人${who}`
       + `${row.phase !== '配合测试' && row.personDays ? `，${amount(row.personDays)} 人天` : ''}。`] : [],
-    ...cells.map((cell) => `${cell.label.replace(/^\S+以后 /, '')} ${amount(cell.before)} → ${amount(cell.after)} 人。`),
+    ...cells.map((cell, index) => `${cell.label.replace(/^\S+以后 /, '')} ${amount(cell.before)} → ${amount(cell.after)} 人${index === 0 ? tail : ''}。`),
     ...owner ? [`${spaced(owner, '的“我的承接”多一条。')}`] : [],
+    ...waiting ? [waiting === viewer ? '你首页“要你处理的”里这一条没了。' : `${spaced(names(waiting), '首页“要你处理的”里这一条没了。')}`] : [],
     rest ? `${spaced(item.name, '还有')} ${rest} 段意向。` : `${spaced(item.name, '的承接都确认了。')}`,
   ];
 }

@@ -1,4 +1,4 @@
-import { boardingRows, forecastsFor, itemSummary, maxDate, missedCandidate, predecessors, remainingPrefill, workdaysToSeal } from '../../core/assignment-forecast.ts';
+import { boardingRows, forecastsFor, itemSummary, itemToSeal, maxDate, missedCandidate, predecessors, remainingPrefill } from '../../core/assignment-forecast.ts';
 import { trialAssignments } from '../../core/assignment-trial.ts';
 import { departingTrains, OUTSIDE_CALENDAR } from '../../core/calendar.ts';
 import type { Assignment, AssignmentPhase, Item, Person } from '../../core/model.ts';
@@ -543,7 +543,8 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
         if (next.withTrain && next.decision === '已接纳' && !boardingRows(next).length) invalid('随火车发布至少需要一条上车承接');
         const changed = itemSummary(next, forecastsFor(next, view.calendar, view.today), undefined, missedCandidate(view.calendar, view.state.boarding.get(id)));
         const oldTrain = view.pooled?.items.get(id)?.train;
-        const note = reason(accept || !!force || !!oldTrain && oldTrain !== changed.train);
+        // 预览不校验原因，保存时才要（同改剩余天数，2026-12-17 架构师补定）：确认承接抽屉要先看通知
+        const note = reason(!ctx.preview && (accept || !!force || !!oldTrain && oldTrain !== changed.train));
         const kind = accept ? 'item.accept' : force ? 'assign.force' : 'assign.save';
         const payload = { ...fieldChanges({ ...item }, { withTrain: next.withTrain, committedTrain: next.committedTrain,
           preconditions: body.preconditions === undefined ? item.preconditions : textValue(body.preconditions, '前提条件') }),
@@ -668,7 +669,7 @@ function prefill(ctx: RequestContext, id: string): Body {
 }
 
 /**
- * 改剩余天数的预览（5.32 节）：这一段的做完日、离封版（到承诺那一班的封版，截止侧同 7.6 节）、需求的预计，各写现在和改后；
+ * 改剩余天数的预览（5.32 节）：这一段的做完日、离封版（整条需求到承诺那一班的封版，截止侧同 7.6 节）、需求的预计，各写现在和改后；
  * 后面几段承接（前置链上排在它后面的，配合测试跟测试）的日子。
  */
 function remainingPreview(before: View, after: View, id: string): Body {
@@ -678,11 +679,10 @@ function remainingPreview(before: View, after: View, id: string): Body {
   if (!item || !row || !before.pooled || !after.pooled) return {};
   const at = (view: View, key: string) => view.pooled?.forecasts.get(itemId)?.get(key);
   const pair = <T>(read: (view: View) => T) => ({ now: read(before), after: read(after) });
+  // 离封版按整条需求算（7.19 节，2026-12-17 检视后架构师定）：同需求详情、调整班次的预览，不按这一段的做完日
   const toFreeze = (view: View) => {
-    const dated = view.calendar.trains.find((value) => value.train === item.committedTrain);
-    const end = at(view, id)?.planEnd;
-    if (!dated || 'problem' in dated || !end || row.side === '不限' || row.phase === '配合测试') return null;
-    return workdaysToSeal(view.calendar.workdays, end, row.side === '云侧' ? dated.cloudSeal : dated.seal);
+    const changed = view.state.items.get(itemId)?.value;
+    return changed ? itemToSeal(changed, view.pooled?.forecasts.get(itemId), view.calendar.trains.find((value) => value.train === item.committedTrain), view.calendar.workdays) : null;
   };
   const rows = item.assignments ?? [];
   const later = new Set([id]);

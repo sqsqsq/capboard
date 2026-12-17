@@ -55,7 +55,7 @@ async function d1(t: TestContext) {
 
 const texts = (row: any) => row.changes.map(({ text }: { text: string }) => text);
 
-test('F-58 / H-50 改前改后、重排、删除', async (t) => {
+test('F-58 / H-50 / R-10 改前改后、重排、删除', async (t) => {
   const { call } = await d1(t);
   const people = (await call('/people')).people as { id: string; name: string }[];
   const dev5 = people.find(({ name }) => name === '开发 5')!.id;
@@ -93,8 +93,9 @@ test('F-58 / H-50 改前改后、重排、删除', async (t) => {
   assert.ok(remaining.effect.text, JSON.stringify(remaining.effect));
   assert.match(remaining.effect.text, /^大需求 A 预计 27\.04 → 27\.05；/);
   assert.equal(effectLine(remaining), `带来的：${remaining.effect.text}`);
-  // 没挪需求的写入（开发 5 的比例），带来的也写各班的还剩（7.8 节）
-  assert.match(pct.effect?.text ?? '', /；27\.\d\d 开发还剩 [\d.]+ → [\d.]+ 人天（每天至少 [\d.]+ → [\d.]+ 人）/, JSON.stringify(pct.effect));
+  // 没挪需求的写入（开发 5 的比例），带来的也写各班的还剩（7.8 节）。
+  // R-10：原来的断言把“开发还剩 x → y 人天（每天至少 a → b 人）”当对的；检视定按池写人、按天写超载（W-31，原型 v11-changes.html）
+  assert.equal(pct.effect?.text, '开发 5 3 月 4～10 日每天超载 0.2 人；27.03 开发甲组还剩 3 → 2.8 人；27.04 开发甲组还剩 4 → 3.8 人；另有 8 班的还剩变了', JSON.stringify(pct.effect));
   assert.ok(pct.effect.trains.every(({ remaining: [from, to], people: [was, now] }: any) => from !== to || was !== now));
   // 排队重排每条位置变了的需求一行
   assert.deepEqual(reorder.changes.map(({ item }: { item: string }) => item).sort(), [...waiting].sort(), JSON.stringify(texts(reorder)));

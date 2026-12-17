@@ -5,6 +5,7 @@ import { predecessors } from '../core/assignment-forecast.ts';
 import { spaced } from '../core/wording.ts';
 import { canLevel, errorString, request, send, useResource, type Env } from './index.tsx';
 import { focusConflict, focusHint, focusPreview, focusReceipt, focusTitle, ownerHint, seatHint, startHint } from './intent-view.ts';
+import { noticeBlock } from './roster-view.ts';
 import { people as amount, readable, trialBlock } from './v2-view.ts';
 
 type Data = Record<string, any>;
@@ -37,14 +38,20 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
       personDays: row.personDays ?? null, side: row.side, confirmed, named: row.named ?? [], owner: row.owner ?? null, predecessors: row.predecessors,
       follows: row.follows, span: row.span, manualStart: row.manualStart ?? null }] });
   const ready = !!row.pool && !!row.people && (followed ? !!row.follows?.length : row.personDays > 0);
+  // 写入的预览（不落库）：拿各班类别合计和通知（R-06、R-28：“开发合计 a → b 人”“通知 · N 人，每人一条”）。预览不校验原因
+  const [preview, setPreview] = useState<Data>();
   useEffect(() => {
     const asked = ++revision.current;
     const timer = setTimeout(() => {
       send('/trials', { ...body(!!row.confirmed && ready), baseVersion: env.version })
         .then((value) => { if (revision.current === asked) setResult(value); }, (failure) => { if (revision.current === asked) setError(errorString(failure)); });
+      if (row.confirmed && ready) send(`/items/${encodeURIComponent(item.id)}/assignments?preview=true`, { ...body(true), baseVersion: env.version })
+        .then((value) => { if (revision.current === asked) setPreview(value); }, () => { if (revision.current === asked) setPreview(undefined); });
+      else setPreview(undefined);
     }, 300);
     return () => clearTimeout(timer);
   }, [JSON.stringify(row)]);
+  const notice = noticeBlock(preview?.notices);
   const update = (fields: Data) => { setError(''); setRow((current) => ({ ...current, ...fields })); };
   const block = trialBlock(result, rows, capacity.value, { verb: '确认以后', committed: item.withTrain ? item.committedTrain : undefined, pools: poolList });
   const spot = trial?.assignments?.find((entry: Data) => (entry.key ?? entry.id) === focus);
@@ -115,7 +122,9 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
     {moving && <div class="field"><label for="ic-reason">原因（必填：预计班次会变）</label><input id="ic-reason" value={reason} onInput={(event) => setReason(event.currentTarget.value)}/></div>}
     {problem && <p class="bad num">{readable(problem.message)}</p>}
     {row.confirmed && <div class="pv num"><div class="pv-h">确认以后</div>
-      <ul>{focusPreview({ item, row, cells: block?.cells ?? [], names, leader, pool: pool?.name, placed: spot }).map((line) => <li key={line}>{line}</li>)}</ul></div>}
+      <ul>{focusPreview({ item, row, cells: block?.cells ?? [], names, leader, pool: pool?.name, placed: spot, impact: preview?.impact, capacity: capacity.value,
+        viewer: env.actor?.id, waitingOn: opened.owner ?? options.find((entry) => entry.id === opened.poolId)?.leader }).map((line) => <li key={line}>{line}</li>)}</ul>
+      {preview && <><div class="pv-h">{notice.head}</div>{notice.lines.length > 0 && <ul>{notice.lines.map((line) => <li key={line}>{line}</li>)}</ul>}</>}</div>}
     <div class="toolbar drawer-footer"><button type="button" onClick={() => env.drawer(null)}>取消</button>
       {canLevel(env, 3) && <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => env.runLevel(3, (active) => void save(active))}>{row.confirmed ? '确认' : '保存意向'}</button>}</div>
   </div>;

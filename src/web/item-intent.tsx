@@ -1,5 +1,6 @@
 // 需求详情承接行上的零件（5.31、5.32 节）：不到 3 级的块头、行上的“确认”“改剩余天数”、没开工的说明。
 import { unified } from './accounts.ts';
+import { assignFinder } from './home-view.ts';
 import { LevelButton, useResource, type Env } from './index.tsx';
 import { IntentConfirmDrawer } from './intent-confirm.tsx';
 import { intentHead, intentsOf } from './intent-view.ts';
@@ -34,9 +35,15 @@ export function RowExtras({ env, row, item, ended }: { env: Env; row: Data; item
 export function NotStartedNote({ env, row, rows = [] }: { env: Env; row: Data; rows?: Data[] }) {
   const pools = useResource('/pools', env, true);
   const me = env.actor;
+  const short = (me?.level ?? 3) < 3;
+  // 可以找谁：组长够 3 级写组长，不够的按 5.31 节“看的人不到 3 级”取人（R-15，2026-12-17 架构师定）
+  const permissions = useResource(short ? '/permissions' : undefined, env, true);
+  const people = useResource(short ? '/people' : undefined, env, true);
   if (!me || env.asOf || !row.confirmed || row.actualStart || row.cancelledOn || row.forecast?.finished || row.phase === '配合测试') return null;
   if (row.owner !== me.id && !(row.named ?? []).includes(me.id)) return null;
-  const leader = pools.value?.pools?.find((pool: Data) => pool.id === row.poolId)?.leaderName;
-  const [head, ...rest] = notStartedNote(me.level, leader, followLine(row, rows));
+  const pool = pools.value?.pools?.find((entry: Data) => entry.id === row.poolId);
+  const who = permissions.value && people.value ? assignFinder(permissions.value, people.value.people ?? [])(pool?.category ?? (row.phase === '测试' ? '测试' : '开发'),
+    pool?.leader === me.id ? undefined : pool?.leader) : pool?.leaderName;
+  const [head, ...rest] = notStartedNote(me.level, who, followLine(row, rows));
   return <div class="why-box num"><b>{head}</b><ul>{rest.map((line) => <li key={line}>{line}</li>)}</ul></div>;
 }

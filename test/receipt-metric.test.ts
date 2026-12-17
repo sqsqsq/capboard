@@ -68,9 +68,12 @@ test('F-13 第二版：两个池都变取新值小的，一样小按 SE、开发
   assert.equal(metric([pool('test', '测试', 4, 2), pool('dev-a', '开发甲组', 5, 2), pool('se', 'SE 组', 3, 2)]), '27.04 SE 组还剩 3 → 2 人');
 });
 
-test('F-13 第二版：新值负数照写', () => {
+// R-19：原来的断言把负的还剩“还剩 0.4 → −0.1 人”当对的；检视定负的写成超载（W-31）
+test('F-13 第二版 / R-19：新值是负数写超载', () => {
   assert.equal(poolReceiptMetric({ ...none, trains: [{ train: '27.03', pools: [pool('access', '接入组', 0.4, -0.1)] }] }, { train: '27.03', pools }),
-    '接入组还剩 0.4 → −0.1 人');
+    '接入组还剩 0.4 人 → 超载 0.1 人');
+  assert.equal(poolReceiptMetric({ ...none, trains: [{ train: '27.03', pools: [pool('dev-a', '开发甲组', 0, -1)] }] }, { pools }),
+    '27.03 开发甲组还剩 0 人 → 超载 1 人', '借调回执原来写“还剩 0 → −1 人”');
 });
 
 test('F-13 第二版：只有池超载写哪个池哪几天超载多少', () => {

@@ -1,4 +1,5 @@
 import type { Impact } from '../core/impact.ts';
+import { leftChange, spaced } from '../core/wording.ts';
 import { peopleDateSpan } from './people-conclusion.ts';
 import { people as amount } from './v2-view.ts';
 
@@ -75,7 +76,8 @@ export function poolReceiptMetric(impact: PoolImpactLike | undefined, { item, tr
       .sort((a, b) => a.people[1]! - b.people[1]! || rank(a.pool)[0] - rank(b.pool)[0] || rank(a.pool)[1] - rank(b.pool)[1]);
     if (changed.length) {
       const { name, pool, people: [from, to] } = changed[0];
-      return `${train === row.train ? '' : row.train + ' '}${name ?? pool}还剩 ${amount(from)} → ${amount(to)} 人`;
+      // 负的还剩写超载（W-31）：“还剩 0 人 → 超载 1 人”，不写“还剩 0 → −1 人”
+      return `${train === row.train ? '' : row.train + ' '}${spaced(name ?? pool, leftChange(from!, to!, amount))}`;
     }
   }
   const delay = impact.newDelays.find((id) => !exclude.includes(id));

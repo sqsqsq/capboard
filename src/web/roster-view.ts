@@ -1,5 +1,6 @@
 // 1.1.0 名单、人员抽屉、权限说明的字（5.23、5.26、5.27 节，D-170～D-172、D-177）。只拼字，门槛和规则都从接口来。
 import { spaced } from '../core/wording.ts';
+import { previewCapacity } from './calendar-view.ts';
 import { defaultRoleLevels, toolRoles } from '../core/role-levels.ts';
 
 type Data = Record<string, any>;
@@ -177,14 +178,20 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     const to = move.to?.name;
     const joinFrom = move.joinFrom;
     const now = `今天（${md(today)}）`;
+    // 空档里有几天是工作日（原型 v11-roster.html 的 move：“其中 3 月 4、5 日是工作日”）
+    const workdays: string[] = move.gap?.workdays ?? [];
+    const gapDays = move.gap ? Math.round((Date.parse(move.gap.to) - Date.parse(move.gap.from)) / 86_400_000) + 1 : 0;
+    const which = !move.gap || workdays.length === gapDays ? '' : workdays.length ? `，其中 ${dayList(workdays)}是工作日` : '，这几天都不是工作日';
     if (from && to) {
-      lines.push(move.gap ? `${now}起不算${from}，${md(joinFrom)}起算进${to}，${span(move.gap.from, move.gap.to)}他不算任何池。`
+      lines.push(move.gap ? `${now}起不算${from}，${md(joinFrom)}起算进${to}，${span(move.gap.from, move.gap.to)}他不算任何池${which}。`
         : `${now}起不算${from}，算进${to}。`);
     } else if (to) lines.push(`${joinFrom === today ? now : md(joinFrom)}起算进${to}。`);
     else lines.push(`${now}起不算${from}，不占池。`);
-    if (move.gap) lines.push(`不想要空档：入池日空着，${md(joinFrom)}当天再改。`);
   }
   if (Object.hasOwn(body, 'pct') && body.pct !== (row.pct ?? 100)) lines.push(`可投入比例：${pct(row.pct)} → ${pct(body.pct)}。`);
+  // 按人写各班各池还剩几人（W-31，原型 v11-roster.html 的 pv、move）；调池的新池没变也写“{池} N 人不变”。个人超载另列在下面的表里
+  lines.push(...previewCapacity(result, { people: false, also: result.move?.to?.id ? [result.move.to.id] : [] }).map((line) => `${line}。`));
+  if (result.move?.gap) lines.push(`不想要空档：入池日空着，${md(result.move.joinFrom)}当天再改。`);
   if (body.roles) {
     const diff = result.roleDiff;
     const was = list(shownRoles({ roles: row.roles }, unified)) || '没有';
@@ -221,10 +228,11 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
   const from = result.move?.from?.name;
   const loadNote = load.length ? [
     `已分配给他的承接不会自动转给别人：下面这几段还指定给他，还算在${from}、算他个人超载。`,
-    '没开始的承接可以先在分配抽屉改指定的人；已开始的不能换人；配合测试沿用开发指定的人。最稳的是等做完再调；调早了可以调回，只改以后。',
+    `这是他一个人超载，和上面${from}整池还剩几人分开算。没开始的承接可以先在分配抽屉改指定的人；已开始的不能换人；配合测试沿用开发指定的人。最稳的是等做完再调；调早了可以调回，只改以后。`,
     ...result.move.gap ? [`入池日往后填不管用：今天就离开${from}。`] : [],
   ] : [];
-  return { lines, load, loadNote, levelAt };
+  // 个人超载单独一块，小标题“{人} 个人超载”（原型 v11-roster.html 的 move）
+  return { lines, load, loadNote, levelAt, loadHead: load.some((row) => row.overload) ? spaced(name, '个人超载') : undefined };
 }
 
 /** 名单顶上“按姓名或工号找”（原型 v11-roster.html）：只留对得上的卡片，一张都没有的组不列；空着照旧全列。 */
@@ -249,15 +257,19 @@ export function historyNote(level: number, unified: boolean): string {
   return `请假和借调的说明、原因只给 3 级以上看，你看到的是“不在”${join ? `；${join}` : '。'}`;
 }
 
-/** 请假借调的预览：只从所在池扣人；说明里有“借调”的写借入的组不会多出人力（D-177 ②）；这几天的承接。 */
+/** 请假借调的预览：只从所在池扣人，按人写还剩几人（W-31，原型 v11-roster.html 的 lend）；说明里有“借调”的写借入的组不会多出人力（D-177 ②）；这几天的承接。 */
 export function leavePreview(result: Data, body: Data) {
   const lines: string[] = [];
-  if (result.deductFrom) lines.push(`只从${result.deductFrom.name}扣人。`);
+  const who = body.person && body.from && body.to ? `${body.person} ${body.from === body.to ? md(body.from) : span(body.from, body.to)}不在，` : '';
+  if (result.deductFrom) lines.push(`${who}只从${result.deductFrom.name}扣人。`);
+  // 逐日的个人超载不列在这里（下面的表按承接列了）
+  lines.push(...previewCapacity(result, { people: false }).map((line) => `${line}。`));
   if (String(body.note ?? '').includes('借调')) {
     lines.push('借入的组不会多出人力。要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。');
   }
   const load = loadRows(result.assignments);
-  return { lines, load, loadNote: load.length ? ['这几天他已分配的承接不转走，还写着他，算他个人超载。'] : [] };
+  return { lines, load, loadNote: load.length ? ['这几天他已分配的承接不转走，还写着他，算他个人超载。'] : [],
+    loadHead: load.some((row) => row.overload) && body.person ? spaced(body.person, '个人超载') : undefined };
 }
 
 // ---- 回执（5.23、5.26 节）----

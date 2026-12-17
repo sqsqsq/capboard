@@ -120,6 +120,22 @@ export function workdaysToSeal(workdays: CalendarResult['workdays'], finish: Dat
   return finish <= seal ? workdays.between(nextCivilDay(finish), seal).length : -workdays.between(nextCivilDay(seal), finish).length;
 }
 
+/** 离封版按整条需求算（7.6 节“离封版的写法”，7.19 节）：已确认的上车承接里最晚做完的那条，各比自己截止侧的封版（云侧比云侧封版），
+ *  算到封版的工作日数，过了的是负数；没有已确认的上车承接、班次没有封版的返回 null。需求详情、调整班次、改剩余天数的预览共用。 */
+export function itemToSeal(item: Item, forecasts: ReadonlyMap<string, AssignmentForecast> | undefined, dated: CalendarResult['trains'][number] | undefined,
+  workdays: CalendarResult['workdays']): number | null {
+  if (!dated || 'problem' in dated) return null;
+  const train = dated;
+  let gap: number | null = null;
+  for (const row of item.assignments ?? []) {
+    const to = forecasts?.get(row.id)?.to;
+    if (!to || !row.confirmed || row.phase === '配合测试' || row.side === '不限' || row.cancelledOn) continue;
+    const n = workdaysToSeal(workdays, to, row.side === '云侧' ? train.cloudSeal ?? train.seal : train.seal);
+    gap = gap === null ? n : Math.min(gap, n);
+  }
+  return gap;
+}
+
 export function boardingRows(item: Item): Assignment[] {
   return (item.assignments ?? []).filter((row) => !row.cancelledOn && row.phase !== '配合测试' && (!item.withTrain || row.side !== '不限'));
 }

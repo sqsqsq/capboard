@@ -122,11 +122,11 @@ export function remainingReceipt(item: Data, row: Data, n: number, preview?: Dat
   return { text: `已把${what}。计划 ${day(f.after)}做完，${train}。`, actual: actual || undefined };
 }
 
-/** 没开工的承接（5.32 节）：没有“改剩余天数”，状态旁的说明，第一句加粗。leader 是这条承接所在池的组长。
+/** 没开工的承接（5.32 节）：没有“改剩余天数”，状态旁的说明，第一句加粗。who 是能改预估的人：组长够 3 级写组长，不够的按 5.31 节规则取（assignFinder）。
  *  follow 是 v2-view 的 followLine（“日子跟着开发走：……不用你改。”，原型），跟在前面哪段后面的才有。 */
-export function notStartedNote(level: number, leader?: string, follow = ''): string[] {
+export function notStartedNote(level: number, who?: string, follow = ''): string[] {
   return ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
-    ...level < 3 ? [`你现在 ${level} 级：改预估要 3 级，找组长 ${leader ?? '池的组长'}。`] : [], ...follow ? [follow] : [], '提前开工：点“开始”，以后就能改剩余天数。'];
+    ...level < 3 ? [`你现在 ${level} 级：改预估要 3 级，可以找 ${who ?? '池的组长'}。`] : [], ...follow ? [follow] : [], '提前开工：点“开始”，以后就能改剩余天数。'];
 }
 
 /** 409（5.32 节）：“没保存上：你打开以后，{人} {时:分} 把剩余天数改成了 12 天。……” */

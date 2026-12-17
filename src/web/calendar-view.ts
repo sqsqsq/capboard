@@ -2,6 +2,7 @@
 // 数据取 GET /calendar、GET /permissions、PUT /calendar/trains/{班次}?preview=true、POST /calendar/confirm 的 409。
 
 import { Workdays } from '../core/calendar.ts';
+import { overloadSpans, poolLeftLines } from '../core/wording.ts';
 
 type Data = Record<string, any>;
 export type Group = 'plan' | 'test';
@@ -370,15 +371,24 @@ export function explainLine(body: Data, preview: Data): string {
   return '';
 }
 
-/** 承诺这一班的需求（W-49）：需求｜做完｜离封版｜预计。 */
+/** 承诺这一班的需求（W-49）：需求｜做完｜离封版｜预计。依据不完整的照 7.6 节的写法（D-165）：做完写“算不出（{阶段}还没分配）”，
+ *  预计写“至少 {班次}”，排不出的写“还没排定”；离封版过了的写“过 N 个工作日”（同需求详情）。 */
 export function previewItems(preview: Data, train: string) {
   const rows: { name: string; finish: string; toSeal: string; forecast: string; moved: boolean }[] = (preview.items ?? []).map((item: Data) => {
     const pair = (now: unknown, after: unknown, show: (v: any) => string) => now === after ? show(now) : `${show(now)} → ${show(after)}`;
-    const finish = item.finish?.now == null && item.finish?.after == null ? '算不出' : pair(item.finish.now, item.finish.after, (v) => v ? day(v) : '算不出');
+    const incomplete = item.incomplete ?? {};
+    const missing = `${(item.missing ?? []).join('、') || '承接'}还没分配`;
+    const finish = incomplete.now && incomplete.after ? `算不出（${missing}）`
+      : item.finish?.now == null && item.finish?.after == null ? '算不出' : pair(item.finish.now, item.finish.after, (v) => v ? day(v) : '算不出');
+    const gap = (n?: number | null) => n == null ? '算不出' : n < 0 ? `过 ${-n} 个工作日` : `${n} 个工作日`;
     const toSeal = item.toSeal?.now == null && item.toSeal?.after == null ? '算不出'
-      : item.toSeal.now === item.toSeal.after ? `${item.toSeal.now} 个工作日` : `${item.toSeal.now ?? '算不出'} → ${item.toSeal.after ?? '算不出'} 个工作日`;
+      : item.toSeal.now === item.toSeal.after ? gap(item.toSeal.now)
+        : item.toSeal.now != null && item.toSeal.after != null && item.toSeal.now >= 0 && item.toSeal.after >= 0 ? `${item.toSeal.now} → ${item.toSeal.after} 个工作日`
+          : `${gap(item.toSeal.now)} → ${gap(item.toSeal.after)}`;
+    const show = (value: string | null | undefined, floor: boolean) => !value ? floor ? '还没排定' : '未定' : floor ? `至少 ${value}` : value;
+    const [now, after] = [show(item.forecast?.now, !!incomplete.now), show(item.forecast?.after, !!incomplete.after)];
     const moved = item.forecast?.now !== item.forecast?.after;
-    const forecast = moved ? `${item.forecast.now ?? '未定'} → ${item.forecast.after ?? '未定'}` : `${item.forecast?.now ?? '未定'}，不变`;
+    const forecast = now === after ? `${now}，不变` : `${now} → ${after}`;
     return { name: item.name as string, finish, toSeal, forecast, moved };
   });
   const own = new Set((preview.items ?? []).map((item: Data) => item.id));
@@ -392,14 +402,14 @@ export function previewItems(preview: Data, train: string) {
 
 const overloadLine = (row: Data) => `${row.poolName ?? row.personName ?? row.pool ?? row.person} ${day(String(row.date ?? row.from))}超载 ${row.shortage} 人`;
 
-/** 人力：各班开发、测试、SE 的还剩怎么变；新的超载。 */
-export function previewCapacity(preview: Data): string[] {
-  const names: Record<string, string> = { dev: '开发', test: '测试', se: 'SE' };
-  const lines = (preview.impact?.trains ?? []).flatMap((row: Data) => Object.entries(names).flatMap(([key, name]) => {
-    const [now, after] = row[key]?.remaining ?? [];
-    return now != null && now !== after ? [`${row.train} ${name}${/[A-Z]$/.test(name) ? ' ' : ''}还剩 ${now} → ${after} 人天`] : [];
-  }));
-  return [...lines, ...(preview.impact?.newOverloads ?? []).map(overloadLine)];
+/** 人力（W-31，5.23 节“会变的”）：按池、按天写，单位是人——各班各池每天至少还剩几人怎么变，新的超载按池（人）并成几段。
+ *  people: false 的不列个人超载（人员抽屉、请假借调的预览另有承接和个人超载的表）。workdays 是完整的工作日日历，给了的按它并段。 */
+export function previewCapacity(preview: Data, { workdays, people = true, also = [] }: { workdays?: readonly string[]; people?: boolean; also?: string[] } = {}): string[] {
+  const impact = preview.impact ?? {};
+  const overloads = (impact.newOverloads ?? []).filter((row: Data) => row.date && (people || !row.person));
+  // 原型只写最先变的两班；后面的班一句带过（同改动记录的“带来的”）
+  const left = poolLeftLines(impact.trains ?? [], also);
+  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans(overloads, workdays)];
 }
 
 /** 确认和记录（5.28 节）。 */

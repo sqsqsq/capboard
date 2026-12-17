@@ -61,7 +61,11 @@ export function comparePools(before: PoolCapacity | undefined, after: PoolCapaci
   });
   const newDelays = [...after.items].filter(([id, summary]) => summary.delayed && !before?.items.get(id)?.delayed).map(([id]) => id);
   const prior = new Map(overloads(before, state, today).map((row) => [JSON.stringify([row.date, row.pool, row.person]), row.shortage]));
-  const newOverloads = overloads(after, state, today).filter((row) => row.shortage > (prior.get(JSON.stringify([row.date, row.pool, row.person])) ?? 0));
+  // 原来就超载、这次更多的带上原来超几人（was），预览写“超载 1 → 2 人”（W-31）
+  const newOverloads = overloads(after, state, today).flatMap((row) => {
+    const was = prior.get(JSON.stringify([row.date, row.pool, row.person])) ?? 0;
+    return row.shortage > was ? [was ? { ...row, was } : row] : [];
+  });
   return { trains, itemTrains, newDelays, newOverloads };
 }
 

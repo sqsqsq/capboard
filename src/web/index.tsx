@@ -15,6 +15,7 @@ import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinHints, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
   rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { CalendarPage, ConfirmDrawer } from './calendar-page.tsx';
+import { previewCapacity } from './calendar-view.ts';
 import { assignFinder, cardFoot, emptyCard, fiveNames, intakeRows, maintainRows, newcomerBlock,
   poolCreateLines, poolCreateReceipt, readinessView, todoHead, type ReadyAction } from './home-view.ts';
 import { IntakeDrawer } from './intake-drawer.tsx';
@@ -1127,7 +1128,7 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
   return { ...formatted, text: formatted.text + tail };
 }
 
-function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, tail, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText, quietImpact }: {
+function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, tail, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText, quietImpact, ownImpact, ownNotices }: {
   env: Env; path: string; method?: string; fields: (form: FormData) => Data; title?: string;
   disabled?: boolean; children: ComponentChildren; preview?: boolean;
   /** 放在预览下面、底栏上面的格子（改对应表的“原因（必填）”，原型 v11-levels.html）。 */
@@ -1143,6 +1144,10 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
   errorText?: (error: unknown) => string | undefined;
   /** 影响为空时不写“没有影响”：预览块自己写了“建好以后”的（建池，5.30 节）。 */
   quietImpact?: boolean;
+  /** 预览块自己按人写了人力和通知的（名单的抽屉，W-31），不再接 1.0.0 的余量表。 */
+  ownImpact?: boolean;
+  /** 预览块自己写了“通知”块的；别的写操作的预览在最后补一块“通知 · N 人，每人一条”或“不发通知”（5.23 节）。 */
+  ownNotices?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1161,7 +1166,8 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     } catch (error) { const text = errorText?.(error) ?? errorString(error); setError(text); onError?.(text); }
     finally { setBusy(false); }
   };
-  const previewBlock = previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}<Impact env={env} value={previewResult.value.impact} quiet={!!previewDetails || quietImpact}/></>;
+  const previewBlock = previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}{!ownImpact && <Impact env={env} value={previewResult.value.impact} quiet={!!previewDetails || quietImpact}/>}
+    {!ownImpact && !ownNotices && Array.isArray(previewResult.value.notices) && <div class="pv"><NoticeBlock notices={previewResult.value.notices}/></div>}</>;
   return <form noValidate={validateAfterFields} onSubmit={(event) => {
     event.preventDefault();
     if (disabled || busy) return;
@@ -2152,7 +2158,7 @@ function RoleLevelsDrawer({ env, levels, admins }: { env: Env; levels: Record<st
         {value.levelChanges.length > 0 && <table class="tbl sm"><thead><tr><th>人</th><th>角色</th><th>现在</th><th>改后</th></tr></thead><tbody>
           {value.levelChanges.map((row: Data) => <tr key={row.id}><td>{row.name}</td><td>{row.roles.join('、')}</td><td>{row.now} 级</td><td class="warn">{row.after} 级</td></tr>)}</tbody></table>}
         {value.consequences.length > 0 && <><div class="pv-h">还会怎样</div><ul>{value.consequences.map((line: string) => <li key={line}>{line}</li>)}</ul></>}
-        <div class="pv-h">{noticeBlock(value.notices).head}</div></div>}
+        <NoticeBlock notices={value.notices}/></div>} ownNotices
       receipt={(value) => ({ text: roleLevelReceipt(levels, value.roleLevels ?? next, value.levelChanges), href: '#settings/changes', destination: '看改动记录' })}>
       <table class="tbl sm"><thead><tr><th>角色</th><th>等级</th><th/></tr></thead><tbody>
         {rows.map(({ role, level }) => <tr key={role}><td>{role}</td><td><select aria-label={`${role}的等级`} value={String(level)} class={level !== levels[role] ? 'on' : undefined}
@@ -2315,6 +2321,9 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
   const pools = useResource('/pools', env, true);
   const people = useResource('/people', env, true);
   const calendar = useResource('/calendar', env, true);
+  // 等谁确认：组长不到 3 级的换成能确认的人（R-14，取人同 5.31 节“看的人不到 3 级”）
+  const permissions = useResource(!legacy && !focus ? '/permissions' : undefined, env, true);
+  const finder = permissions.value ? assignFinder(permissions.value, people.value?.people ?? []) : undefined;
   const saved = useResource(env.actor && !legacy ? '/trials/saved' : undefined, env, true);
   const history = useResource(accept && item.id ? `/items/${encodeURIComponent(item.id)}` : undefined, env, true);
   const trial = result?.result ?? result?.trial;
@@ -2424,7 +2433,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
           return;
         }
         // 接纳时留成意向的，回执接一句（W-72）
-        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people) : '';
+        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder }) : '';
         active.refresh({ ...await poolReceipt(kept ? `${text}。${kept.replace(/。$/, '')}` : text, response, { item: id, name, train,
           ...legacy ? { href: itemLinkV2(id), destination: '看需求' } : mode === 'force' ? { href: '#people', destination: '看人力' }
             : train ? { href: trainHref(train), destination: `看 ${train}` } : { href: itemLinkV2(id), destination: '看需求' } }), ...flash }, response.impact);
@@ -2450,7 +2459,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
   // 确认承接抽屉（5.31 节）：从首页或需求详情的“确认”打开，只显示那一段
   const focusRow0 = focus ? rows.find((row) => row.id === focus) : undefined;
   const focusPool = focusRow0 && poolList.find((pool) => pool.id === focusRow0.pool);
-  const intentLine = !focus && !legacy ? intentHint(rows, poolList, accept ? '接纳' : '分配', people.value?.people) : '';
+  const intentLine = !focus && !legacy ? intentHint(rows, poolList, accept ? '接纳' : '分配', people.value?.people, finder) : '';
   const cells = block ? [...block.cells, ...focus ? [] : intentCells(rows, poolList, capacity.value, { verb: accept ? '接纳以后' : '分配以后', train: trial?.train, shown: block.cells.map((cell) => cell.label) })] : [];
   const facts = accept ? [`${item.proposer ?? ''}提`, item.totalPersonDays != null && `估 ${amount(item.totalPersonDays)} 人天${(() => {
     const split = ['设计', '开发', '测试'].map((phase) => [phase, rows.filter((row) => row.phase === phase).reduce((sum, row) => sum + (row.personDays ?? 0), 0)] as const).filter(([, n]) => n > 0);
@@ -2797,13 +2806,13 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
 function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
   const people = useResource('/people', env, true);
   const [source, setSource] = useState(pool?.source ?? '按成员');
-  return <><h2>{pool ? '改池' : '建池'}</h2><EditForm env={env} path={pool ? `/pools/${pool.id}` : '/pools'} method={pool ? 'PATCH' : 'POST'} preview cancel quietImpact={!pool}
+  return <><h2>{pool ? '改池' : '建池'}</h2><EditForm env={env} path={pool ? `/pools/${pool.id}` : '/pools'} method={pool ? 'PATCH' : 'POST'} preview cancel quietImpact={!pool} ownNotices
     fields={(form) => ({ name: str(form, 'name'), category: str(form, 'category'), side: str(form, 'side'), source,
       leader: str(form, 'leader') || null, reason: str(form, 'reason'), tiers: source === '按人数' ? str(form, 'tiers').split(/[,，]/).map((entry) => {
         const [people, pct] = entry.split(/[×x*]/).map((part) => Number(part.trim().replace('%', '')));
         return { people, pct };
-      }) : undefined })} previewDetails={(result, body) => pool ? <p>每天产能 {peopleAmount(result.capacityChange)} 人</p>
-        : <div class="pv"><div class="pv-h">建好以后</div><ul>{poolCreateLines(result, body).map((line) => <li key={line}>{line}</li>)}</ul></div>}
+      }) : undefined })} previewDetails={(result, body) => pool ? <><p>每天产能 {peopleAmount(result.capacityChange)} 人</p><NoticeBlock notices={result.notices}/></>
+        : <div class="pv"><div class="pv-h">建好以后</div><ul>{poolCreateLines(result, body).map((line) => <li key={line}>{line}</li>)}</ul><NoticeBlock notices={result.notices}/></div>}
     receipt={(value, body) => {
       if (!pool) return poolReceipt(poolCreateReceipt(value, body).text, value, { metric: false });
       const labels: Data = { name: '名称', category: '类别', side: '端侧或云侧', leader: '组长', source: '产能来源' };
@@ -2850,12 +2859,18 @@ function V2PoolSettings({ env }: { env: Env }) {
       : <p class="sec-note">还没有池。点右上“建池”建一个。</p>}</Block>;
 }
 
-/** 抽屉里的预览块（5.23 节）：会变的、承接和个人超载、通知。 */
-function PreviewBlock({ lines, load = [], loadNote = [], notices, levelAt }: { lines: string[]; load?: LoadRow[]; loadNote?: string[]; notices?: Data[]; levelAt?: number }) {
+/** 预览的“通知”块（5.23 节）：“通知 · N 人，每人一条”，按人列；没人收的写“不发通知”。 */
+function NoticeBlock({ notices }: { notices?: Data[] }) {
+  const notice = noticeBlock(notices);
+  return <><div class="pv-h">{notice.head}</div>{notice.lines.length > 0 && <ul>{notice.lines.map((line) => <li key={line}>{line}</li>)}</ul>}</>;
+}
+
+/** 抽屉里的预览块（5.23 节）：会变的、承接和个人超载（有超载的另起小标题“{人} 个人超载”，原型 v11-roster.html）、通知。 */
+function PreviewBlock({ lines, load = [], loadNote = [], loadHead, notices, levelAt }: { lines: string[]; load?: LoadRow[]; loadNote?: string[]; loadHead?: string; notices?: Data[]; levelAt?: number }) {
   const notice = noticeBlock(notices);
   return <div class="pv"><div class="pv-h">保存以后</div>{lines.length > 0 && <ul>{lines.map((line, index) => <li key={line}>{line}
     {index === levelAt && <a class="link" href="#settings/levels">每级能做什么 →</a>}</li>)}</ul>}
-    {load.length > 0 && <><table class="tbl sm num"><thead><tr><th>承接</th><th>日子</th><th>超几人</th></tr></thead>
+    {load.length > 0 && <>{loadHead && <div class="pv-h" style={{ color: 'var(--warn)' }}>{loadHead}</div>}<table class="tbl sm num"><thead><tr><th>承接</th><th>日子</th><th>超几人</th></tr></thead>
       <tbody>{load.map((row) => <tr key={row.what + row.days}><td>{row.what}{row.started && '（已开始）'}</td><td>{row.days}</td><td class="warn">{row.overload}</td></tr>)}</tbody></table>
       {loadNote.map((line) => <p key={line} class="sub">{line}</p>)}</>}
     <div class="pv-h">{notice.head}</div>{notice.lines.length > 0 && <ul>{notice.lines.map((line) => <li key={line}>{line}</li>)}</ul>}</div>;
@@ -2918,12 +2933,12 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false }: { env: Env
     {tab === 'history' ? history.value ? <><PersonHistory rows={historyRows}/>
       <p class="faint hist-note">{historyNote(level, accounts)}<a class="link" href="#settings/changes?type=person" onClick={() => env.drawer(null)}>看全部改动记录 →</a></p></>
       : <Loading error={history.error}/> : <>
-      <EditForm env={env} path={`/pool/people${row ? `/${encodeURIComponent(row.id)}` : ''}`} method={row ? 'PATCH' : 'POST'} preview cancel fields={field} disabled={readOnly}
+      <EditForm env={env} path={`/pool/people${row ? `/${encodeURIComponent(row.id)}` : ''}`} method={row ? 'PATCH' : 'POST'} preview cancel fields={field} disabled={readOnly} ownImpact
         receipt={receipt || ((value, body) => writeReceipt('/pool/people', 'POST', value, { ...body, pool: poolName(body.poolId) }))}
         previewDetails={row ? (value, body) => {
           seen.current = { value, body };
           return <PreviewBlock {...personPreview(value, body, row, today, accounts)} notices={value.notices}/>;
-        } : (value) => <PreviewBlock lines={[]} notices={value.notices}/>}>
+        } : (value) => <PreviewBlock lines={previewCapacity(value).map((line) => `${line}。`)} notices={value.notices}/>}>
         <div class="pair">
           <label>姓名<input name="name" defaultValue={row?.name} required readOnly={readOnly} class={ro}/></label>
           <label>工号<input name="empNo" defaultValue={row?.empNo} readOnly={empNoReadOnly} class={empNoReadOnly ? 'ro' : undefined}/></label>
@@ -2970,9 +2985,9 @@ function V2RosterEditor({ env, target, row, pools, people, deleting: removing = 
   return <><h2>{deleting ? `取消一条${title}` : row ? `修改${title}` : target === 'leaves' ? '登记请假和借调' : '加并行任务'}</h2>
     {target === 'leaves' && !deleting && <p class="sub">看板里请假和借调是一回事：这几天这个人不算他所在的池。</p>}
     {deleting && <p class="sub">{[row!.person ?? row!.name ?? row!.type, row!.note, daySpan(row!.from, row!.to), '还没开始'].filter(Boolean).join(' · ')}</p>}
-    <EditForm env={env} path={path} method={deleting ? 'DELETE' : row ? 'PATCH' : 'POST'} preview cancel fields={field} title={deleting ? `取消这条${target === 'leaves' ? '请假' : '并行任务'}` : '保存'}
+    <EditForm env={env} path={path} method={deleting ? 'DELETE' : row ? 'PATCH' : 'POST'} preview cancel fields={field} title={deleting ? `取消这条${target === 'leaves' ? '请假' : '并行任务'}` : '保存'} ownImpact
       previewDetails={target === 'leaves' && !deleting ? (value, body) => <PreviewBlock {...leavePreview(value, body)} notices={value.notices}/>
-        : (value) => <PreviewBlock lines={deleting ? ['这一条删掉；改动记录里留着原来的日子和说明。'] : []} notices={value.notices}/>}
+        : (value) => <PreviewBlock lines={[...deleting ? ['这一条删掉；改动记录里留着原来的日子和说明。'] : [], ...previewCapacity(value).map((line) => `${line}。`)]} notices={value.notices}/>}
       receipt={async (value, body) => {
         const busy = { href: '#people', destination: '看人力' };
         const receipt = await writeReceipt(path, deleting ? 'DELETE' : row ? 'PATCH' : 'POST', value,

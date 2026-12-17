@@ -136,9 +136,19 @@ export function createWriter(
         try { notices = plan?.(view, after, generated, impact, options.actor, batch, all) ?? []; }
         catch (error) { log?.('notification-error', { message: String(error), version: after.state.version }); }
       }
+      // 改动记录的“带来的”要写班次的日子怎么变（5.29 节，原型 v11-changes.html）：只记在落库的 effect 上，接口返回的 impact 不变
+      const trainDates = after.calendar.trains.flatMap((next) => {
+        const old = view.calendar.trains.find(({ train }) => train === next.train);
+        if (!old) return [];
+        const read = (train: typeof next, field: 'seal' | 'cloudSeal' | 'crowd' | 'release') => 'seal' in train ? train[field] : undefined;
+        return [...old.depart !== next.depart ? [{ train: next.train, field: 'depart', from: old.depart, to: next.depart }] : [],
+          ...(['seal', 'cloudSeal', 'crowd', 'release'] as const).flatMap((field) => read(old, field) === read(next, field) ? []
+            : [{ train: next.train, field, from: read(old, field) ?? null, to: read(next, field) ?? null }])];
+      });
+      const effect = { ...impact, ...trainDates.length ? { trainDates } : {} };
       const persisted = options.preview ? undefined : await store.appendEntries(
-        entries.map((entry) => ({ ...entry, effect: { ...impact } })),
-        batch ? { ...batch, at, effect: entries.length ? { ...impact } : null } : undefined,
+        entries.map((entry) => ({ ...entry, effect: { ...effect } })),
+        batch ? { ...batch, at, effect: entries.length ? { ...effect } : null } : undefined,
       );
       if (persisted && drafts.length) reader.remember(after);
       for (const entry of persisted?.entries ?? []) log?.('entry', { seq: entry.seq, kind: entry.kind, target: entry.target });

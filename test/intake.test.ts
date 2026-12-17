@@ -13,6 +13,7 @@ import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { buildView, createViewReader } from '../src/server/views.ts';
 import { leaderEmpNos, startAccounts } from './support/accounts.ts';
 import { approveAfter, approveLead, chosenPool, poolPickHint, poolPicks } from '../src/web/accounts.ts';
+import { intakeConflict } from '../src/web/home-view.ts';
 import { config } from './support/d1.ts';
 
 // 第 4 组断言接口和推算；H-35～H-38 里 intake、intake-done、role-added 的通知表和已读是第 7 组（tasks 7.3）补的
@@ -263,6 +264,10 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   const moved = late.body.error.details.conflicts.find(({ field }: { field: string }) => field === 'poolId');
   assert.deepEqual([moved.seq, moved.by, moved.byName, moved.kind, moved.before, moved.after], [opened + 1, '姓名:开发经理乙', '开发经理乙', 'person.upsert', null, 'P-001']);
   assert.match(moved.at, /^2027-03-04T/);
+  // 测试缺口：纳入抽屉 409 的原文用接口真返回的 conflicts 拼（原型 v11-join.html 的 err）
+  const pools = (await call('/pools', 'V101')).body.pools;
+  assert.match(intakeConflict({ status: 409, details: late.body.error.details }, '新同事丙', pools, 100)!,
+    /^没纳入上：你打开以后，开发经理乙 \d\d:\d\d 已经把新同事丙纳入了开发甲组（3 月 4 日起，可投入比例 100%）。这一条已经办完，从你的待办里去掉了。$/);
   assert.deepEqual(((await call('/intake', 'V101')).body.intakes as any[]).map(({ person }) => person.id), ['V612'], '纳入以后从各人那里消失');
   assert.equal((await call('/session', 'V601')).body.intake, null);
   // 7.3（第 7 组补）：V601 收到 intake-done；所有收件人那条 intake 算已读，V612 的还没读

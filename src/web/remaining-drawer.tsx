@@ -53,7 +53,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
       // 服务端预览不校验原因（预计班次会变时保存才要，上面已拦）
       const result = await send(`/assignments/${encodeURIComponent(row.id)}/remaining${save ? '' : '?preview=true'}`, { ...body, baseVersion: env.version });
       if (!save) { setPreview({ key, value: result }); return; }
-      const receipt = remainingReceipt(sibling, row, n, fresh, (fresh?.impact?.newOverloads ?? []).length ? previewCapacity({ impact: { newOverloads: fresh!.impact.newOverloads } }) : [], workdays);
+      const receipt = remainingReceipt(sibling, row, n, fresh, (fresh?.impact?.newOverloads ?? []).length ? previewCapacity({ impact: { newOverloads: fresh!.impact.newOverloads } }, { workdays: workdays.days }) : [], workdays);
       // 挪了日子的后面几段：“我的承接”那一行写“原来 ……”
       const moved = movedSpans(fresh);
       env.drawer(null);
@@ -71,7 +71,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
     } finally { setBusy(false); }
   };
   const notices = fresh && noticeBlock(fresh.notices);
-  const capacity = fresh ? previewCapacity(fresh) : [];
+  const capacity = fresh ? previewCapacity(fresh, { workdays: workdays.days }) : [];
   const later = fresh ? downstreamShifts(fresh, sibling, workdays) : [];
   return <div class="cal-drawer">
     <h2>改剩余天数 · {item.name} · {row.phase}</h2>
