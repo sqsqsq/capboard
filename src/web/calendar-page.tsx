@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
-  adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
+  adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
   deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
   previewCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
-  trainYear, weekDay, whoCan, type Group,
+  trainYear, weekDay, whoCan, workDay, type Group,
 } from './calendar-view.ts';
 import { heads, type Permissions } from './roster-view.ts';
 import { unified } from './accounts.ts';
@@ -31,6 +31,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
   const pools = useResource('/pools', env, true);
   const query = new URLSearchParams(search);
   const [year, setYear] = useState<number>();
+  const [howto, setHowto] = useState(false);
   const opened = useRef('');
   const calendar = data.value;
   const level: number | undefined = env.actor?.level;
@@ -69,7 +70,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
     <div class="card calinfo">
       <div class="kv"><span class="k">日历</span><span>{lines.head}</span><span></span></div>
       <div class="kv"><span class="k">默认值</span><span>{lines.defaults}</span>
-        <span class="faint small">{calendar.calendarSource?.from === 'file' ? '默认值在日历文件里，找运维改' : ''}</span></div>
+        <span class="faint small">默认值在日历文件里，找运维改</span></div>
       <div class="kv"><span class="k">最近一次正式导入</span><span class="num">{lines.imported}</span>
         {lines.importId != null && !lookback ? <a class="link" href="#settings/changes?type=import">看这一批 →</a> : <span></span>}</div>
     </div>
@@ -77,8 +78,10 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
       {years.length > 1 && <div class="seg num" role="group" aria-label="年度">{years.map((y) => <button key={y} type="button" class={y === shown ? 'on' : undefined}
         aria-pressed={y === shown} onClick={() => setYear(y)}>{y} 年度<span class={status(y) ? 'cf yes' : 'cf no'}>{status(y) ? '已确认' : '未确认'}</span></button>)}</div>}</div>
     {need && !lookback && <div class="perm need">{need}</div>}
+    {/* 一页一个主按钮（原型）：发布计划那张给了主按钮，测试那张就用次按钮 */}
     <div class="grp2" data-receipt="confirm">{(['plan', 'test'] as Group[]).map((group) => <ConfirmGroup key={group} env={env} calendar={calendar} year={shown} group={group}
-      level={level} lookback={lookback} permissions={permissions.value}/>)}</div>
+      level={level} lookback={lookback} permissions={permissions.value}
+      secondary={group === 'test' && !!confirmCard(calendar, shown, 'plan', { level, lookback, permissions: permissions.value }).button?.primary}/>)}</div>
     <ReceiptSlot anchor="confirm"/>
     <div class="card tw" data-receipt="trains"><table class="tbl ct num">
       <thead><tr class="g"><th colSpan={2}></th><th class="gp" colSpan={3}>发布计划 · {threshold(permissions.value, 'plan')} 级</th>
@@ -92,8 +95,8 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
         const amount = cellOf(calendar, train, 'fullTestPersonDays');
         return <tr key={train.train} class={gone || off ? 'past' : undefined}>
           <td class="tn">{train.train}{off ? <span class="lbl">不发车</span> : train.train === current ? <span class="lbl me">当前</span> : gone ? <span class="lbl">已过</span> : null}</td>
-          <td class="dd"><div class="v">封版 {weekDay(train.seal)}</div><div class="sm2">云侧封版 {day(train.cloudSeal)}</div>
-            {off ? <div class="sm2">不发车：没有全量测试和众测</div> : <><div class="sm2">全量测试 {daysText(train.fullTestDays ?? [])}</div><div class="sm2">众测 {day(train.crowd)}起</div></>}</td>
+          <td class="dd"><div class="v">封版 {weekDay(train.seal)}</div><div class="sm2">云侧封版 {workDay(train.cloudSeal)}</div>
+            {off ? <div class="sm2">不发车：没有全量测试和众测</div> : <><div class="sm2">全量测试 {daysText(train.fullTestDays ?? [])}</div><div class="sm2">众测 {workDay(train.crowd)}起</div></>}</td>
           <Cell {...cellOf(calendar, train, 'releaseDate')}/>
           <Cell value={`${crowd.value} · ${ahead.value}`} source={crowd.source === ahead.source ? crowd.source : `${crowd.source} · ${ahead.source}`} set={crowd.set || ahead.set}/>
           <Cell {...cellOf(calendar, train, 'depart')}/>
@@ -107,18 +110,20 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
     <p class="faint cal-note">{deriveLine(calendar.defaults)}</p>
     <CalendarShares env={env} value={calendar}/>
     {!ending && !lookback && to && <section class="sec"><div class="sec-h"><span>准备明年</span></div>
-      <div class="list"><div class="row"><div><div class="title">日历到 {fullDay(to)}，最后一班 {lastTrain}</div><div class="sub">{prepareLine}</div></div></div></div></section>}
+      <div class="list"><div class="row"><div><div class="title">日历到 {fullDay(to)}，最后一班 {lastTrain}</div><div class="sub">{prepareLine}</div></div>
+        <button type="button" class="link" aria-expanded={howto} onClick={() => setHowto(!howto)}>怎么分工 →</button></div></div>
+      {howto && <Ending calendar={calendar} permissions={permissions.value}/>}</section>}
   </div>;
 }
 
-/** 日历快到头（10.8 节）：两种人各做什么。 */
-function Ending({ calendar, ending, permissions }: { calendar: Data; ending: NonNullable<ReturnType<typeof endingBlock>>; permissions?: Data }) {
+/** 日历快到头（10.8 节）：两种人各做什么。没快到头时由“准备明年”的“怎么分工 →”展开，不带页顶那条和提醒那句。 */
+function Ending({ calendar, ending, permissions }: { calendar: Data; ending?: NonNullable<ReturnType<typeof endingBlock>>; permissions?: Data }) {
   const to: string = calendar.calendarSource.range.to;
   const next = Number(to.slice(0, 4)) + 1;
   const plan = threshold(permissions, 'plan');
   const admins = permissions?.levels?.find((row: Data) => row.level === 5)?.holders?.text;
   return <section class="sec ending"><div class="card">
-    <div class="warnbar"><b>{ending.title}</b><span class="faint num">{calendar.trains.at(-1)?.train} 是最后一班 · {next} 年的班次还没有</span></div>
+    {ending && <div class="warnbar"><b>{ending.title}</b><span class="faint num">{calendar.trains.at(-1)?.train} 是最后一班 · {next} 年的班次还没有</span></div>}
     <div class="who2">
       <div><div class="t">能维护发布计划的人（{plan} 级）</div><div class="s">{whoCan(permissions, plan)}</div>
         <ol><li>定 {next} 年哪几班不发车、各班大概哪天发布。</li><li>连同 {next} 年的放假通知，交给运维。</li>
@@ -128,11 +133,11 @@ function Ending({ calendar, ending, permissions }: { calendar: Data; ending: Non
           <li>新文件里 {to.slice(0, 4)} 年的部分照抄现在的，{to.slice(0, 4)} 年的日子和人天就不变。</li><li>重启看板。</li></ol></div>
     </div>
     <div class="kc-foot"><span class="l">{next} 年的班次出来以后，{threshold(permissions, 'test')} 级的人确认 {next} 年度的测试和修问题的人天。</span><span class="r faint">现在看板里加不了新一年的班次。</span></div>
-  </div><p class="faint num cal-note">{ending.sent}</p></section>;
+  </div>{ending && <p class="faint num cal-note">{ending.sent}</p>}</section>;
 }
 
-function ConfirmGroup({ env, calendar, year, group, level, lookback, permissions }: {
-  env: Env; calendar: Data; year: number; group: Group; level?: number; lookback: boolean; permissions?: Data;
+function ConfirmGroup({ env, calendar, year, group, level, lookback, permissions, secondary }: {
+  env: Env; calendar: Data; year: number; group: Group; level?: number; lookback: boolean; permissions?: Data; secondary?: boolean;
 }) {
   const card = confirmCard(calendar, year, group, { level, lookback, permissions });
   const yearLine = group === 'test' ? defaultYearLine(calendar, year) : undefined;
@@ -146,7 +151,7 @@ function ConfirmGroup({ env, calendar, year, group, level, lookback, permissions
     <div class="ds faint num">{groupSummary(calendar, year, group)}</div>
     {card.defaultsChanged.map((line) => <div key={line} class="ds faint num">{line}</div>)}
     {yearLine && <div class="ds num"><span class="warn">{yearLine.split('：')[0]}</span>：{yearLine.split('：').slice(1).join('：')}</div>}
-    {card.button ? <div class="ac"><button type="button" class={card.button.primary ? 'primary sm' : 'sm'} onClick={open}>{card.button.label}</button></div>
+    {card.button ? <div class="ac"><button type="button" class={card.button.primary && !secondary ? 'primary sm' : 'sm'} onClick={open}>{card.button.label}</button></div>
       : card.status === '已确认' && <div class="ac"><a class="link" href="#settings/changes?type=train">看改动记录 →</a></div>}
     {card.perm && <div class="perm">{card.perm}</div>}
   </div>;
@@ -193,7 +198,8 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
           })}</tr>;
       })}</tbody></table>
     <div class="pv"><div class="pv-h">确认以后</div>
-      <ul>{confirmAfterLines(group, env.actor?.name ?? '你', today, gone).map((line) => <li key={line}>{line}</li>)}</ul></div>
+      <ul>{confirmAfterLines(group, env.actor?.name ?? '你', today, gone, year,
+        trains.find((train: Data) => train.depart && !gone.includes(train.train))?.train).map((line) => <li key={line}>{line}</li>)}</ul></div>
     <div class="toolbar drawer-footer"><button type="button" onClick={() => env.drawer(null)}>取消</button>
       <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => void confirm()}>{text.button}</button></div>
   </div>;
@@ -280,7 +286,8 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
       if (!save) { setPreview({ key, value }); return; }
       const receipt = adjustReceipt(id, payload, value, calendar.defaults);
       env.drawer(null);
-      env.refresh({ text: receipt.line, actual: receipt.actual, href: '#settings/changes?type=train', destination: '看改动记录' });
+      env.refresh({ text: receipt.line, actual: receipt.actual, href: '#settings/changes?type=train', destination: '看改动记录',
+        links: [{ href: `#overview/${encodeURIComponent(id)}`, label: `看 ${id}` }] });
     } catch (failure) {
       if ((failure as Data).status === 409) await onConflict(failure as Data);
       else setError(errorString(failure));
@@ -290,11 +297,12 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
     const source = train.source?.[name];
     const now = trainValues(train)[name];
     const changedHere = (values[name] ?? '') !== (base[name] ?? '');
-    const defaultHint = name === 'releaseDate' ? '' : name === 'devFixPersonDays' ? '' : calendar.defaults?.[name] != null ? ` · 默认 ${cellValue(name, calendar.defaults[name])}` : '';
+    const category = name === 'fullTestPersonDays' ? '测试' : name === 'devFixPersonDays' ? '开发' : '';
     const hint = conflict[name] ? <span class="warn">{conflict[name]}</span>
       : changedHere ? (values[name] === '' ? <><span class="warn">清空了</span> · 原来 {cellValue(name, now)}（{sourceText(name, source, calendar, id, now)}）</>
         : <>原来 {cellValue(name, now)}（{sourceText(name, source, calendar, id, now)}）</>)
-        : <>{sourceText(name, source, calendar, id, now)}{defaultHint}</>;
+        : adjustHint(name, calendar, train, { shared: calendar.shared?.find((row: Data) => row.train === id && row.category === category),
+          poolName: (pool) => (pools?.pools ?? []).find((entry: Data) => entry.id === pool)?.name ?? pool });
     const cls = [!editable && 'ro', (changedHere || conflict[name]) && 'on'].filter(Boolean).join(' ') || undefined;
     const set = (value: string) => setValues({ ...values, [name]: value });
     const control = name === 'depart'

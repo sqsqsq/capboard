@@ -7,8 +7,8 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { auditHeader, auditTabs, batchSummary, changeParts, clientText, effectLine, historyItems, objectKind, whatLines, whoText } from '../src/web/audit-view.ts';
 import {
-  adjustReceipt, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
-  previewItems, saveConflictText, sourceLines, sourceText, trainValues,
+  adjustHint, adjustReceipt, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
+  previewItems, saveConflictText, sourceLines, sourceText, trainValues, workDay,
 } from '../src/web/calendar-view.ts';
 import { heads } from '../src/web/roster-view.ts';
 import { config } from './support/d1.ts';
@@ -70,7 +70,14 @@ test('F-56 / C-17 确认卡（页面）', async (t) => {
   // 确认抽屉的标题、lead、按钮
   const drawer = confirmDrawerText(calendar, 2027, 'test');
   assert.deepEqual([drawer.title, drawer.button], ['确认 2027 年度的测试和修问题的人天', '确认 2027 年度测试人天']);
-  assert.equal(drawer.lead, '27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。这一组 3 级就能确认，发布计划另由 4 级确认。');
+  // 页面对照（12.5）改：测试那组的 lead、“确认以后”照原型 cft
+  assert.equal(drawer.lead, '27.01～27.12。这一组 3 级就能确认，发布计划另由 4 级确认。确认就是说这些数对：各班 9 人天是第 1 批导入的，不对先去调整班次。');
+  assert.equal(confirmDrawerText(calendar, 2027, 'plan').lead, '27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。');
+  assert.deepEqual(confirmAfterLines('test', '测试组长甲', '2027-03-04', ['27.01', '27.02'], 2027, '27.03').slice(0, 4), [
+    '2027 年度的测试和修问题的人天标成已确认：测试组长甲，3 月 4 日。', '数都不变。27.03 起各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。',
+    '27.01、27.02 已经过去：确认记在今天，回看那几天照旧是未确认。', '确认不改分摊的结果，各池分到多少不变。']);
+  assert.deepEqual(confirmAfterLines('plan', '开发经理乙', '2027-03-04', ['27.01', '27.02'], 2027).slice(0, 2),
+    ['2027 年度的发布计划标成已确认：开发经理乙，3 月 4 日。', '班次的日子、还剩、超载都不变。']);
   // ① 开发经理乙确认发布计划：卡上“已确认 · 开发经理乙 3 月 4 日确认”，不再给按钮
   const confirmed = await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
   assert.equal(confirmReceipt(confirmed.year, 'plan', confirmed.trains), '已确认 2027 年度的发布计划（27.01～27.12）。确认时的值都记下了，班次的日子和还剩没变。');
@@ -125,6 +132,13 @@ test('F-56 / C-13 各格的来源和日历来源块（页面）', async (t) => {
   assert.equal(text('27.04', 'releaseDate'), '开发经理乙 3 月 4 日改');
   assert.equal(text('27.05', 'fullTestDays'), '用默认值（测试经理甲 3 月 4 日清空）');
   assert.equal(text('27.06', 'devFixPersonDays'), '不扣');
+  // 页面对照（12.5）：调整抽屉里的小字照原型——手工改过的接默认值，全量测试人天写现在怎么分摊，开发修问题没指定写“没指定，不扣”
+  const hint = (id: string, field: string) => adjustHint(field, calendar, train(calendar, id), {
+    shared: calendar.shared?.find((row: any) => row.train === id && row.category === '测试'), poolName: (pool) => ({ 'P-002': '测试' } as any)[pool] ?? pool });
+  assert.equal(hint('27.04', 'releaseDate'), '开发经理乙 3 月 4 日改 · 默认 4 月 23 日');
+  assert.equal(hint('27.06', 'crowdDays'), '内置默认');
+  assert.equal(hint('27.06', 'devFixPersonDays'), '没指定，不扣');
+  assert.match(hint('27.04', 'fullTestPersonDays'), /^第 1 批导入 · 现在都给测试。没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。$/);
   const lines = sourceLines(calendar, '2027-03-04');
   assert.equal(lines.head, '程序内置的日历 · 2026 年 12 月 1 日～2027 年 12 月 31 日 · 节假日按 国办发明电〔2026〕10 号 · 起排日 2027 年 1 月 4 日');
   assert.equal(lines.defaults, '每月 25 日发布，遇周末、节假日提前 · 众测 4 天 · 云侧提前 4 天 · 全量测试 3 天、120 人天 · 开发修问题不扣 · 27.01 不发车');
@@ -153,6 +167,11 @@ test('F-57 / C-24 调整班次的预览和回执（页面）', async (t) => {
   assert.equal(receipt.text, '已把 27.04 的全量测试天数改为 4 天。');
   assert.equal(receipt.second, `真改了的：27.04 云侧封版 4 月 7 日 周三 → 4 月 6 日 周二，封版 4 月 13 日 周二 → 4 月 12 日 周一，全量测试改成 4 月 13～16 日。没有需求换班或延期。通知了 ${saved.notices.length} 人，每人一条。`);
   assert.equal(daysText(['2027-04-09', '2027-04-12', '2027-04-13', '2027-04-14']), '4 月 9 日、12～14 日');
+  // 页面对照（12.5）：只连两天的拆开写，照原型“5 月 14、17、18 日”；落在周末的工作日写“（调休上班）”
+  assert.equal(daysText(['2027-05-14', '2027-05-17', '2027-05-18']), '5 月 14、17、18 日');
+  assert.equal(daysText(['2027-10-14', '2027-10-15', '2027-10-18']), '10 月 14、15、18 日');
+  assert.equal(workDay('2027-05-08'), '5 月 8 日（调休上班）');
+  assert.equal(workDay('2027-05-07'), '5 月 7 日');
 });
 
 test('F-60 / C-25 日历快到头的页顶（页面）', () => {

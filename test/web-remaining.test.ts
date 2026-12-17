@@ -7,9 +7,10 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
-import { downstreamLines, finishLine, notStartedNote, prefillHint, reasonLabel, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
+import { spaced as spacedName } from '../src/core/wording.ts';
+import { downstreamLines, downstreamShifts, finishLine, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
 import { personPreview } from '../src/web/roster-view.ts';
-import { mineMenu, mineRow } from '../src/web/v2-view.ts';
+import { afterLine, followLine, mineMenu, mineRow, mineSeal } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
 
 /** D1 体验数据，今天可以换；call 返回状态和内容。 */
@@ -50,25 +51,38 @@ test('F-61 / H-43 改剩余天数：预填说明、新的做完日、预览、�
   const row = find(item, dev);
   const prefill = await ok(`/assignments/${dev}/prefill?date=2027-03-04`, '开发 1');
   assert.equal(prefill.prefill, 10);
-  assert.equal(remainingNow(row, prefill), '开发：计划 3 月 18 日做完；3 月 3 日记的剩余 11 天');
-  assert.equal(prefillHint(prefill, workdays), '按计划到 3 月 4 日还剩 10 天；3 月 3 日记的是 11 天。');
+  // 页面对照（12.5，原型 v11-remaining）：“现在记的”写谁记的；预填说明前面写“预填 N，是计划推算：”，改了数写“原来预填”
+  const { history } = await ok('/items/SW-0001');
+  assert.equal(remainingNow(row, prefill, remainingBy(history, dev)), `还剩 11 天（3 月 3 日${remainingBy(history, dev) ? `，${remainingBy(history, dev)} ` : ''}记）· 计划 3 月 18 日做完`);
+  assert.equal(remainingNow(row, prefill, '开发 1'), '还剩 11 天（3 月 3 日，开发 1 记）· 计划 3 月 18 日做完');
+  assert.equal(remainingBy([{ kind: 'assign.remaining', target: { id: dev }, at: '2027-03-03T10:00', byName: '开发 1' },
+    { kind: 'assign.remaining', target: { id: dev }, at: '2027-03-04T10:20', byName: '开发组长甲' }, { kind: 'assign.remaining', target: { id: 'x' }, at: '2027-03-05T10:00', byName: '别人' }], dev), '开发组长甲');
+  assert.equal(prefillHint(prefill, workdays), '预填 10，是计划推算：按计划到 3 月 4 日还剩 10 天；3 月 3 日记的是 11 天。');
+  assert.equal(prefillHint(prefill, workdays, '13'), '原来预填 10，是计划推算：按计划到 3 月 4 日还剩 10 天；3 月 3 日记的是 11 天。');
   assert.equal(finishLine(13, '2027-03-04', workdays), '3 月 23 日是从 3 月 5 日起数第 13 个工作日。');
   const preview = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04', reason: '预览' });
   assert.equal(reasonLabel(preview), '原因（必填：预计班次会变）');
+  // 页面对照（12.5）：后面那段指定了人的写人名（原型“测试 · 测试 1”），配合测试照旧写池名
+  const tester = find(item, preview.downstream.find((next: any) => next.phase === '测试').id).names?.join('、') ?? '测试';
   assert.deepEqual(remainingTable(preview, row, item).map(({ name, now, after, tone }) => `${name}｜${now}｜${after}｜${tone}`), [
     '开发做完｜3 月 18 日｜3 月 23 日｜chg',
-    '测试 · 测试｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg',
+    `测试 · ${tester}｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg`,
     '配合测试 · 开发甲组｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg',
     '离 27.04 封版｜17 个工作日｜14 个工作日｜chg',
     '预计｜27.04｜27.05（承诺 27.04，预计延期）｜bad']);
   assert.equal(remainingReceipt(item, row, 13, preview).text, '已把大需求 A 的开发剩余天数改为 13 天。计划 3 月 23 日做完，预计 27.04 → 27.05。');
+  // 页面对照（12.5）：预览里后面几段照原型写“{人}的测试 / 跟着顺延 N 个工作日：……（原来 ……）。配合测试跟着测试走。”，回执写“顺延 N 个工作日，到 ……，配合测试跟着”
+  const shifts = downstreamShifts(preview, item, workdays);
+  assert.deepEqual(shifts.map(({ head, lead, amount, rest }) => `${head}｜${lead} ${amount}${rest}`),
+    [`${spacedName(tester, '的')}测试｜跟着顺延 3 个工作日：3 月 24 日开始，4 月 14 日测完（原来 3 月 19 日～4 月 9 日）。配合测试跟着测试走。`]);
+  assert.match(remainingReceipt(item, row, 13, preview, [], workdays).actual ?? '', /^.+的测试顺延 3 个工作日，到 3 月 24 日～4 月 14 日，配合测试跟着$/);
   // ② 3 月 5 日记过剩 9 天；3 月 8 日打开，预填 8，中间隔了周末
   setToday('2027-03-05');
   await ok(`/assignments/${dev}/remaining`, '开发 1', 'POST', { remaining: 9, remainingAsOf: '2027-03-05' });
   setToday('2027-03-08');
   const monday = await ok(`/assignments/${dev}/prefill?date=2027-03-08`, '开发 1');
   assert.equal(monday.prefill, 8);
-  assert.equal(prefillHint(monday, workdays), '按计划到 3 月 8 日还剩 8 天；3 月 5 日记的是 9 天。中间的周六、周日不算，只少了 1 天。');
+  assert.equal(prefillHint(monday, workdays), '预填 8，是计划推算：按计划到 3 月 8 日还剩 8 天；3 月 5 日记的是 9 天。中间的周六、周日不算，只少了 1 天。'); // 页面对照（12.5）加前缀，同上
   const same = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 8, remainingAsOf: '2027-03-08' });
   assert.deepEqual([same.finish.now, same.finish.after, same.notices.length], ['2027-03-18', '2027-03-18', 0]);
   assert.equal(reasonLabel(same), '原因（选填：预计班次不变）');
@@ -91,6 +105,19 @@ test('F-57 / H-44 没开工的承接：行上没有“改剩余天数”，写�
   assert.deepEqual(notStartedNote(level, leader), ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
     '你现在 2 级：改预估要 3 级，找组长 测试组长甲。', '提前开工：点“开始”，以后就能改剩余天数。']);
   assert.equal(notStartedNote(3, leader).length, 3, '3 级的不写“你现在 N 级”');
+  // 页面对照（12.5，原型 v11-remaining）：没开工的行写跟在谁后面、离封版几个工作日；说明里加“日子跟着开发走”
+  const calendar = await ok('/calendar');
+  const siblings = board.items.find((one: any) => one.id === 'SW-0001').assignments;
+  const view = mineRow(row, board.items, '2027-03-04', { seal: mineSeal(row, board.items, calendar.trains, new Workdays(calendar.config).days) });
+  assert.match(view.sub, /^测试 · .+ · 跟在开发后面：开发 1 等 \d 人计划 3 月 18 日做完$/);
+  // D1 的 27.04 封版是 4 月 13 日（原型画的是 4 月 9 日、0 个工作日），4 月 9 日测完离它 2 个工作日
+  assert.deepEqual(view.key, { main: '3 月 19 日～4 月 9 日', sub: '离 27.04 封版 2 个工作日' });
+  assert.equal(afterLine(row, siblings), '跟在开发后面：开发 1 等 3 人计划 3 月 18 日做完');
+  const follow = followLine(row, siblings);
+  assert.equal(follow, '日子跟着开发走：开发 1 他们改了剩余天数，你的测试自动顺延，不用你改。');
+  assert.deepEqual(notStartedNote(level, leader, follow).slice(-2), [follow, '提前开工：点“开始”，以后就能改剩余天数。']);
+  // 改完剩余天数挪了日子的行写“原来 ……”
+  assert.deepEqual(mineRow(row, board.items, '2027-03-04', { seal: '离 27.04 封版 0 个工作日', moved: '3 月 19 日～4 月 9 日' }).key.sub, '原来 3 月 19 日～4 月 9 日');
   assert.equal((await call(`/assignments/${row.id}/prefill?date=2027-03-04`, '测试 1')).status, 422);
   assert.equal((await call(`/assignments/${row.id}/remaining`, '测试 1', 'POST', { remaining: 5, remainingAsOf: '2027-03-04' })).status, 422);
 });
@@ -120,7 +147,8 @@ test('F-57 / H-54 ③ 预览里的数都带单位', async (t) => {
   const { item } = await ok('/items/SW-0001');
   const row = find(item, dev);
   const remaining = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04', reason: '预览' });
-  const remainingLines = [...remainingTable(remaining, row, item).flatMap(({ now, after }) => [now, after]), ...downstreamLines(remaining), ...previewCapacity(remaining)];
+  const remainingLines = [...remainingTable(remaining, row, item).flatMap(({ now, after }) => [now, after]), ...downstreamLines(remaining), ...previewCapacity(remaining),
+    ...downstreamShifts(remaining, item, new Workdays((await ok('/calendar')).config)).map(({ lead, amount, rest }) => `${lead} ${amount}${rest}`)];
   assert.deepEqual(bare(remainingLines), []);
   // 调池
   const person = (await ok('/pool')).people.find(({ name }: any) => name === '开发 5');

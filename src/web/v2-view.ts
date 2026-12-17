@@ -1,5 +1,6 @@
 // 第二版页面上要写的字和数。只放纯函数，测试直接引。
 
+import { predecessors } from '../core/assignment-forecast.ts';
 import { poolPhase } from '../core/wording.ts';
 import { intentRows, intentRule, intentStatus } from './intent-view.ts';
 
@@ -280,19 +281,47 @@ const compactNames = (names: string[]) => {
     ? `${names[0]}、${names.slice(1).map((name) => name.slice(prefix.length).trim()).join('、')}` : names.join('、');
 };
 
-/** 我的承接一行：两行字、状态、标记、该出哪个按钮（5.18 节）。 */
-export function mineRow(row: Data, items: Data[] = [], today = '') {
+/** 没开工的承接跟在哪段后面（原型 v11-remaining）：前置里最晚做完的那段。rows 是这条需求的全部承接。 */
+function leading(row: Data, rows: Data[]): Data | undefined {
+  const before = predecessors(row as never, rows as never);
+  return rows.filter((one) => before.includes(one.id) && one.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
+}
+const crowd = (one: Data) => one.names?.length ? one.names.length > 1 ? `${one.names[0]} 等 ${one.names.length} 人` : one.names[0] : one.poolName ?? '';
+
+/** “跟在开发后面：开发 1 等 3 人计划 3 月 18 日做完”。 */
+export function afterLine(row: Data, rows: Data[]): string {
+  const lead = leading(row, rows);
+  return lead && !lead.forecast.finished ? `跟在${lead.phase}后面：${spaced(crowd(lead))}计划 ${day(lead.forecast.to)}做完` : '';
+}
+
+/** 没开工的说明里那句（原型）：“日子跟着开发走：开发 1 他们改了剩余天数，你的测试自动顺延，不用你改。” */
+export function followLine(row: Data, rows: Data[]): string {
+  const lead = leading(row, rows);
+  if (!lead || lead.forecast.finished) return '';
+  const who = lead.names?.length ? `${lead.names[0]}${lead.names.length > 1 ? ' 他们' : ''}` : lead.poolName ?? lead.phase;
+  return `日子跟着${lead.phase}走：${spaced(who)}改了剩余天数，你的${row.phase}自动顺延，不用你改。`;
+}
+
+/** 我的承接一行：两行字、状态、标记、该出哪个按钮（5.18 节）。
+ *  seal 是这条需求承诺那班的封版，没开工的行右边写“离 27.04 封版 N 个工作日”（原型）；moved 是改剩余天数以后这段原来的日子。 */
+export function mineRow(row: Data, items: Data[] = [], today = '', { seal, moved }: { seal?: string; moved?: string } = {}) {
   const forecast = row.forecast ?? {};
   const followed = row.phase === '配合测试';
   const test = followed && items.flatMap((item) => item.assignments ?? []).find((entry: Data) => row.follows?.includes(entry.id));
   const left = row.remaining != null ? row.remaining * (row.people ?? 1) * (row.pct ?? 100) / 100 : row.personDays;
+  const siblings: Data[] = items.find((item) => item.id === row.itemId)?.assignments ?? [];
+  const after = !followed && !row.actualStart && !forecast.finished ? afterLine(row, siblings) : '';
   const sub = followed
     ? `跟${spaced(test?.names?.length ? compactNames(test.names) : '测试')}测${row.itemName}，测试结束后自动结束，不用单独点`
-    : [row.poolName, row.people != null && `${row.people} 人 × ${row.pct}%`, row.actualStart ? `${day(row.actualStart)}开始` : ''].filter(Boolean).join(' · ');
+    : [row.poolName, row.people != null && `${row.people} 人 × ${row.pct}%`, row.actualStart ? `${day(row.actualStart)}开始` : '', after].filter(Boolean).join(' · ');
   // 右边单列（D-164）：做完日一行，下一行进行中写还剩、没开始写几号开始；配合测试写日子。
-  const key = followed ? { main: daySpan(forecast.from, forecast.to), sub: '' }
+  // 1.1.0 页面对照（原型 v11-remaining）：记过剩余天数的写“还剩 4 天（3 月 4 日记）”；没记过的照旧折成人天。
+  // 没开工的写“{从}～{到}”和“离 {班} 封版 N 个工作日”；改剩余天数挪了日子的写“原来 ……”。
+  const recorded = row.remaining != null && row.remainingAsOf ? `还剩 ${row.remaining} 天（${day(row.remainingAsOf)}记）` : '';
+  const key = followed ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : '' }
     : forecast.finished ? { main: row.actualFinish ? `${day(row.actualFinish)}做完` : '已做完', sub: '' }
-    : { main: `计划 ${day(forecast.to)}做完`, sub: forecast.finished ? '' : row.actualStart ? left != null ? `还剩 ${people(left)} 人天` : '' : `${day(forecast.from)}开始` };
+    : !row.actualStart && seal ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : seal }
+    : { main: `计划 ${day(forecast.to)}做完`, sub: row.actualStart ? recorded || (left != null ? `还剩 ${people(left)} 人天` : '') : `${day(forecast.from)}开始` };
   const pendingActual = followed && forecast.finished && row.actualPersonDays == null;
   const status = forecast.finished ? '已完成' : followed ? (today && forecast.from && today >= forecast.from ? '进行中' : '还没开始') : row.actualStart ? '进行中' : '未开始';
   const tags: { text: string; tone: 'warn' | 'bad' }[] = [
@@ -304,8 +333,16 @@ export function mineRow(row: Data, items: Data[] = [], today = '') {
     first: forecast.overdue || forecast.late || pendingActual ? 0 : 1, start: forecast.from ?? '' };
 }
 
-export function mineRows(rows: Data[], items: Data[] = [], today = '') {
-  return rows.map((row) => ({ row, view: mineRow(row, items, today) }))
+/** 没开工的那行右边的“离 27.04 封版 N 个工作日”：拿这一段的做完日比它承诺那班的封版（截止侧不限、随不随火车不算的不写）。 */
+export function mineSeal(row: Data, items: Data[], trains: Data[] = [], workdays: readonly string[] = []): string | undefined {
+  const item = items.find((one) => one.id === row.itemId);
+  if (!item?.withTrain || !item.committedTrain || row.actualStart) return undefined;
+  const train = trains.find((one) => one.train === item.committedTrain);
+  return sealText(sealGap([{ ...row, to: row.forecast?.to, confirmed: true }], train, workdays), item.committedTrain)?.text;
+}
+
+export function mineRows(rows: Data[], items: Data[] = [], today = '', extra: { trains?: Data[]; workdays?: readonly string[]; moved?: Record<string, string> } = {}) {
+  return rows.map((row) => ({ row, view: mineRow(row, items, today, { seal: extra.trains && mineSeal(row, items, extra.trains, extra.workdays), moved: extra.moved?.[row.id] }) }))
     .sort((a, b) => a.view.first - b.view.first || a.view.start.localeCompare(b.view.start));
 }
 
@@ -1019,7 +1056,9 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
   const waiting = item.decision === '待接纳';
   // 第一句用预计写法（7.6 节“依据不完整的写法”）。
   const words = !waiting && item.withTrain ? forecastWords(forecastInput(item)) : undefined;
-  const verdict = waiting ? `还没接纳，排第 ${item.queueOrder ?? '—'}` : !words ? `不随火车，预计 ${day(item.finish)}做完` : words.detail;
+  // 1.1.0 页面对照（5.31 节原型）：依据不完整的写“还有 N 段承接是意向”，不写“没分配”
+  const verdict = waiting ? `还没接纳，排第 ${item.queueOrder ?? '—'}` : !words ? `不随火车，预计 ${day(item.finish)}做完`
+    : ['floor', 'intents'].includes(words.kind) ? `还有 ${words.unassigned} 段承接是意向，说不准能不能赶上 ${item.committedTrain}` : words.detail;
   // 做完一格、预计一格的离封版（离封版写法，比预计班次）。
   const target = trains.find((train) => train.train === item.train);
   const gapToSeal = item.withTrain && target ? sealGap(sealRows(rows), target, workdays) : undefined;
@@ -1036,14 +1075,17 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
   const gap = !waiting && idle.length && item.decision === '已接纳' && item.withTrain
     ? `${words && ['floor', 'intents'].includes(words.kind) ? '意向' : `还有 ${idle.length} 段意向`}：${pools}。${intentRule}，也才算进预计。` : '';
   const cells = waiting ? [] : conclusionCells(item, history, { words, rows, sure, idle, last, seal, gapToSeal, trains, workdays });
+  // 页面对照（12.5，原型 v11-intent）：同一阶段分在几个池的，行名写池名（“开发甲组”“云组”），确认前后一样；
+  // 别的写阶段名，配合测试的意向不再写成它所在的池名。名字照原型缩写（“开发 6、7”）
+  const label = (row: Data) => known(row) && rows.some((other) => other !== row && other.phase === row.phase && other.poolId !== row.poolId) ? row.poolName : row.phase;
   const grid: GridRow[] = rows.map((row) => {
-    if (!row.confirmed) return { name: known(row) ? row.poolName : row.phase, cells: dates.map(() => ({ fill: -1, tip: '意向，还没排' })),
+    if (!row.confirmed) return { name: label(row), cells: dates.map(() => ({ fill: -1, tip: '意向，还没排' })),
       tail: known(row) ? `意向${row.people ? ` ${row.people} 人` : ''}，还没排` : '意向，池未定' };
     const on = new Set<string>(row.forecast?.days ?? []);
     const to = row.forecast?.to;
     const range = !to ? '' : (row.forecast.from <= dates[0] ? `到 ${slash(to)}` : slashSpan(row.forecast.from, to));
-    return { name: row.phase, cells: dates.map((date) => ({ fill: on.has(date) ? Math.min(100, (row.people ?? 1) * row.pct) : 0, tip: on.has(date) ? `${row.phase} ${who(row)}`.trim() : '空着' })),
-      tail: [who(row) || row.poolName, range].filter(Boolean).join('，') };
+    return { name: label(row), cells: dates.map((date) => ({ fill: on.has(date) ? Math.min(100, (row.people ?? 1) * row.pct) : 0, tip: on.has(date) ? `${row.phase} ${who(row)}`.trim() : '空着' })),
+      tail: [compactNames(row.names ?? []) || row.poolName, range].filter(Boolean).join('，') };
   });
   const lines = rows.map((row) => {
     if (!row.confirmed) {
@@ -1083,14 +1125,18 @@ function conclusionCells(item: Data, history: Data[], { words, rows, sure, idle,
     : words?.kind === 'lateFloor' ? `${words.missing}，可能更晚`
     : !sure.length ? rows.some((row) => row.phase === '配合测试' && !row.cancelledOn) ? '配合测试不算，它跟着测试走' : ''
     : last ? `${last.names?.length ? last.names.join('、') : last.poolName} ${last.phase}，${day(last.forecast.to)}做完` : '';
-  const assigned: SummaryCell = { label: '已分配', value: String(sure.length), unit: `/ ${sure.length + idle.length} 条`, sub };
+  // 1.1.0 页面对照（5.31 节原型）：“已确认 1 / 4 段”；预计一格“只按已确认的设计、开发甲组的开发算”（同阶段有几个池的带上池名）
+  const assigned: SummaryCell = { label: '已确认', value: String(sure.length), unit: `/ ${sure.length + idle.length} 段`, sub };
+  const counted = [...sure, ...idle];
+  const basis = [...new Set(stageOrder.flatMap((phase) => sure.filter((row) => row.phase === phase).map((row) =>
+    counted.some((other) => other.phase === phase && other.poolId !== row.poolId) && row.poolName ? `${row.poolName}的${phase}` : phase)))].join('、');
   const done: SummaryCell = { label: '做完', value: item.finish ? day(item.finish) : '—', sub: item.withTrain ? seal?.text ?? '' : '', subTone: seal?.bad ? 'bad' : '' };
   if (!words || words.kind === 'ok') return [done, assigned];
   const promise = history.filter((entry) => entry.kind === 'item.accept' || entry.kind === 'item.recommit').at(-1);
   const commit: SummaryCell = { label: '承诺', value: item.committedTrain ?? '—', sub: promise?.kind === 'item.recommit' ? '改承诺时定的' : '排序会接纳时定的' };
   const late = () => delayReason(item, history, sure, trains, workdays);
   const estimate: SummaryCell = {
-    floor: { label: '预计', value: `至少 ${words.floor}`, tone: 'warn' as const, sub: `只按排定的${stageOrder.filter((phase) => sure.some((row) => row.phase === phase)).join('、')}算` },
+    floor: { label: '预计', value: `至少 ${words.floor}`, tone: 'warn' as const, sub: `只按已确认的${basis}算` },
     intents: { label: '预计', value: '—', sub: '还没有已确认的上车承接' },
     lateFloor: { label: '预计', value: `至少 ${words.floor}`, tone: 'bad' as const, sub: late() },
     delayed: { label: '预计', value: words.floor, tone: 'bad' as const, sub: late() },

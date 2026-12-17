@@ -20,13 +20,14 @@ import { assignFinder, cardFoot, emptyCard, fiveNames, intakeRows, maintainRows,
 import { IntakeDrawer } from './intake-drawer.tsx';
 import { EmptyTrainCard, MaintainBlock, NewcomerBlock, ReadinessBlock } from './home-page.tsx';
 import { ItemIntentHead, NotStartedNote, RowExtras } from './item-intent.tsx';
+import { IntentConfirmDrawer } from './intent-confirm.tsx';
 import { RemainingDrawer } from './remaining-drawer.tsx';
 import { ImportPlacements } from './import-placements.tsx';
 import { JoinAfter, JoinPoolPick } from './join-parts.tsx';
 import { conclusionIntents, focusConflict, focusHint, focusTitle, focusPreview, focusReceipt, intentCells, intentHint, intentNote, intentReceipt, intentsOf, rowFields } from './intent-view.ts';
 import { AuditPage, HistoryBlock } from './history.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
 
 type Data = Record<string, any>;
@@ -2772,7 +2773,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
           {more.length > 0 && <More>{more}</More>}
           <RowExtras env={env} row={row} item={item} ended={ended}/>
           {label && !env.asOf && !ended && <LevelButton env={env} level={level} action={(active) => execute(active, row, action, label)}>{label}</LevelButton>}</Row>
-          <NotStartedNote env={env} row={row}/>
+          <NotStartedNote env={env} row={row} rows={item.assignments}/>
           {open.includes(row.id) && <div class="row-more">{[
             ['指定的人', (row.names ?? []).join('、')], ['负责人', row.ownerName], ['工期', row.days && `${row.days} 天`], ['截止侧', row.side],
             ['前置', (row.predecessors ?? []).join('、')], ['确认状态', row.confirmed ? '已确认' : '意向'], ['首次计划', row.planned && daySpan(row.planned.from, row.planned.to)],
@@ -3681,7 +3682,11 @@ function MineList({ env, rows, items, primary }: { env: Env; rows: Data[]; items
   let first = primary;
   const open = (active: Env, row: Data, action: string, label: string) => active.drawer(<V2AssignmentExecution env={active} row={row} item={{ name: row.itemName }} action={action} label={label}/>);
   const idle = rows.find((row) => row.confirmed && !row.actualStart && !row.forecast?.finished && row.phase !== '配合测试');
-  return <><div class="list mine-list">{mineRows(rows, items, env.today ?? '').map(({ row, view }) => {
+  // 没开工的行写离封版几个工作日；刚改完剩余天数的，挪了日子的行写“原来 ……”（回执带来的，原型 v11-remaining）
+  const calendar = useResource('/calendar', env, true).value;
+  const shown = useContext(ReceiptContext)?.receipt;
+  const extra = { trains: calendar?.trains, workdays: calendar ? new Workdays(calendar.config).days : [], moved: shown?.moved };
+  return <><div class="list mine-list">{mineRows(rows, items, env.today ?? '', extra).map(({ row, view }) => {
     const level = env.actor?.id === row.owner || !env.actor ? 2 : 3;
     const label = view.action === 'start' ? '开始' : view.action === 'finish' ? '完成' : view.action === 'actual' ? '确认实际人天' : '';
     const isPrimary = !!label && canLevel(env, level) && first;
@@ -3695,7 +3700,7 @@ function MineList({ env, rows, items, primary }: { env: Env; rows: Data[]; items
       {more.length > 0 && <More>{more}</More>}
       {view.remaining && <LevelButton env={env} level={level} action={(active) => active.drawer(<RemainingDrawer env={active} row={row} item={items.find((entry) => entry.id === row.itemId) ?? { id: row.itemId, name: row.itemName }}/>)}>改剩余天数</LevelButton>}
       {label && <LevelButton env={env} level={level} primary={isPrimary} action={(active) => open(active, row, view.action!, label)}>{label}</LevelButton>}</Row>;
-  })}</div>{idle && <NotStartedNote env={env} row={idle}/>}</>;
+  })}</div>{idle && <NotStartedNote env={env} row={idle} rows={items.find((item) => item.id === idle.itemId)?.assignments}/>}</>;
 }
 
 function V2Mine({ env, primary = true, drawer = false }: { env: Env; primary?: boolean; drawer?: boolean }) {
@@ -3798,7 +3803,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
         // 意向行看的人不到 3 级：“确认”灰掉，旁边写找谁（5.31 节）
         : item && row.gate && !canLevel(env, 3) ? <><button type="button" disabled>{row.label}</button><span class="why">{row.gate}</span></>
         : item ? <LevelButton env={env} level={3} primary={isPrimary}
-        action={(active) => active.drawer(<V2AssignDrawer env={active} item={item} focus={row.confirm}/>)}>{row.label}</LevelButton>
+        action={(active) => active.drawer(<IntentConfirmDrawer env={active} item={item} focus={row.confirm}/>)}>{row.label}</LevelButton>
         : <a class={`button${isPrimary ? ' primary' : ''}`} href={row.href}>{row.label}</a>}</Row>;
     })}</div>}
     {ready && <ReadinessBlock view={ready} onAction={onReady}/>}

@@ -5,7 +5,8 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { focusHint, focusPreview, focusReceipt, focusTitle, intentCells, intentHead, intentHint, intentNote, intentReceipt, rowFields } from '../src/web/intent-view.ts';
+import { focusHint, focusPreview, focusReceipt, focusTitle, intentCells, intentHead, intentHint, intentNote, intentReceipt, intentStatus, ownerHint, rowFields, seatHint,
+  startHint } from '../src/web/intent-view.ts';
 import { gateLine, type Permissions } from '../src/web/roster-view.ts';
 import { itemDates, itemDetail, todoRows } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
@@ -87,4 +88,15 @@ test('F-57 / H-45 三段都是意向', async (t) => {
   assert.equal(after.assignments.find((row: { phase: string }) => row.phase === '配合测试').confirmed, true);
   assert.equal(focusReceipt({ item: fresh, row: confirmed, pool: '开发甲组', cells: [], names, leader: '开发组长甲' }),
     '已确认 15 人天的新事务在开发甲组的配合测试：3 人 × 100%，开始占人。开发组长甲的“我的承接”多一条。15 人天的新事务还有 1 段意向。');
+  // 页面对照（12.5）：确认承接抽屉只针对这一段，字照原型——预览先写“这一段算数了”，指定的人少于人数的写待定席位；
+  // “指定的人”“负责人”“最早开始”下面的小字；名字后面带数字的“等开发 7 确认”要空格
+  const dev = { id: 'X-1', phase: '开发', people: 2, pct: 100, personDays: 10, named: ['姓名:开发 6', '姓名:开发 7'], confirmed: true };
+  const placed = { from: '2027-03-09', to: '2027-03-15' };
+  assert.equal(focusPreview({ item: fresh, row: dev, cells: [], names, pool: '开发甲组', placed })[0], '这一段算数了：开发甲组 3 月 9～15 日每天占 2 人（开发 6、开发 7 各一人，开发 6 负责），10 人天。');
+  assert.equal(focusPreview({ item: fresh, row: { ...dev, people: 3 }, cells: [], names, pool: '开发甲组', placed })[0],
+    '这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和 1 个待定席位，开发 6 负责），10 人天。');
+  assert.equal(seatHint(2), '只列这几天空着的。不选也行：先占 2 个待定席位，以后再派人。');
+  assert.equal(ownerHint, '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，算池的组长。');
+  assert.equal(startHint(dev, [{ id: 'D-1', phase: '设计', confirmed: true, forecast: { to: '2027-03-08' } }], ['D-1'], '2027-03-09'), '设计 3 月 8 日做完，开发从 3 月 9 日起。');
+  assert.equal(intentStatus({ poolId: 'P-001', poolName: '开发甲组', owner: '姓名:开发 7', ownerName: '开发 7' }), '等开发 7 确认');
 });

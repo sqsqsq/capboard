@@ -1,6 +1,8 @@
 // 设置 · 日历参数（5.28 节，D-173、D-174、D-180）：页面上的句子都在这里拼，纯函数，方便单测。
 // 数据取 GET /calendar、GET /permissions、PUT /calendar/trains/{班次}?preview=true、POST /calendar/confirm 的 409。
 
+import { Workdays } from '../core/calendar.ts';
+
 type Data = Record<string, any>;
 export type Group = 'plan' | 'test';
 
@@ -25,22 +27,35 @@ export const weekDay = (date: string) => `${day(date)} 周${weekdays[new Date(`$
 export const clock = (at: string) => at.slice(11, 16);
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-/** 几天连着的并成一段：“4 月 9 日、12～14 日”；同一个月后面几段不再写月份。 */
+/** 连着三天以上的并成一段，单天挨着写（原型）：“4 月 9 日、12～14 日”“5 月 14、17、18 日”；同一个月后面几段不再写月份。 */
 export function daysText(days: readonly string[]): string {
   const runs: string[][] = [];
   for (const date of [...days].sort()) {
     const run = runs.at(-1);
     if (run && addDays(run.at(-1)!, 1) === date) run.push(date); else runs.push([date]);
   }
+  // 只连两天的拆成单天；同一个月挨着的单天并成“14、17、18 日”
+  const parts: string[][] = runs.flatMap((run) => run.length < 3 ? run.map((date) => [date]) : [run]);
+  const groups: { singles: string[]; range?: string[] }[] = [];
+  for (const part of parts) {
+    const last = groups.at(-1);
+    if (part.length === 1 && last && !last.range && last.singles[0].slice(0, 7) === part[0].slice(0, 7)) last.singles.push(part[0]);
+    else groups.push(part.length === 1 ? { singles: [part[0]] } : { singles: [], range: part });
+  }
   let month = '';
-  return runs.map((run) => {
-    const [first, last] = [run[0], run.at(-1)!];
-    const head = first.slice(0, 7) === month ? `${Number(first.slice(8))}` : `${Number(first.slice(5, 7))} 月 ${Number(first.slice(8))}`;
+  const num = (date: string) => `${Number(date.slice(8))}`;
+  return groups.map(({ singles, range }) => {
+    const first = range?.[0] ?? singles[0];
+    const last = range?.at(-1) ?? singles.at(-1)!;
+    const head = first.slice(0, 7) === month ? '' : `${Number(first.slice(5, 7))} 月 `;
     month = last.slice(0, 7);
-    if (first === last) return `${head} 日`;
-    return first.slice(0, 7) === last.slice(0, 7) ? `${head}～${Number(last.slice(8))} 日` : `${head} 日～${day(last)}`;
+    if (!range) return `${head}${singles.map(num).join('、')} 日`;
+    return first.slice(0, 7) === last.slice(0, 7) ? `${head}${num(first)}～${num(last)} 日` : `${head}${num(first)} 日～${day(last)}`;
   }).join('、');
 }
+
+/** 周六、周日的工作日是调休上班（日子都是工作日，落在周末的只能是调休）：“5 月 8 日（调休上班）”。 */
+export const workDay = (date: string) => `${day(date)}${[0, 6].includes(new Date(`${date.slice(0, 10)}T00:00:00Z`).getUTCDay()) ? '（调休上班）' : ''}`;
 
 /** 一格的值，带单位（W-31）。人天是接口的单位（9 = 9 人天）。没有值的写“没指定”。 */
 export function cellValue(field: string, value: unknown, week = false): string {
@@ -216,10 +231,15 @@ export function groupSummary(calendar: Data, year: number, group: Group): string
 // —— 确认抽屉（5.28 节）——
 
 export function confirmDrawerText(calendar: Data, year: number, group: Group) {
-  const trains = (calendar.trains ?? []).filter((train: Data) => trainYear(train.train) === year).map((train: Data) => train.train);
-  const range = trains.length ? `${trains[0]}～${trains.at(-1)}，${trains.length} 班。` : '';
-  const lead = `${range}确认只是标记：记下你、今天、每一格现在的值，不改任何数。`
-    + (group === 'test' ? '这一组 3 级就能确认，发布计划另由 4 级确认。' : '')
+  const rows: Data[] = (calendar.trains ?? []).filter((train: Data) => trainYear(train.train) === year);
+  const trains = rows.map((train: Data) => train.train);
+  const span = trains.length ? `${trains[0]}～${trains.at(-1)}` : '';
+  // 测试那组照原型 cft：说清确认就是说这些数对；各班全量测试人天一样的，点明是哪来的
+  const amounts = [...new Set(rows.filter((train) => train.depart).map((train) =>
+    `${cellValue('fullTestPersonDays', train.params?.fullTestPersonDays)}是${sourceText('fullTestPersonDays', train.source?.fullTestPersonDays, calendar, train.train)}`))];
+  const lead = (group === 'test'
+    ? `${span ? `${span}。` : ''}这一组 3 级就能确认，发布计划另由 4 级确认。确认就是说这些数对${amounts.length === 1 ? `：各班 ${amounts[0]}的` : ''}，不对先去调整班次。`
+    : `${span ? `${span}，${trains.length} 班。` : ''}确认只是标记：记下你、今天、每一格现在的值，不改任何数。`)
     + (calendar.calendarSource?.from === 'file' ? '默认值来自运维配的日历文件，不是程序内置的。' : '');
   return {
     title: `确认 ${year} 年度的${groupTitle[group]}`,
@@ -228,16 +248,47 @@ export function confirmDrawerText(calendar: Data, year: number, group: Group) {
   };
 }
 
-/** 确认以后（确认抽屉的说明块）。 */
-export function confirmAfterLines(group: Group, who: string, today: string, pastTrains: string[]): string[] {
-  const lines = [`标成已确认：${who}，${day(today)}。`, '日子、还剩、超载都不变。'];
-  if (pastTrains.length) lines.push(`${pastTrains.join('、')} 已经过去：确认记在今天，回看以前的日子照旧是未确认。`);
-  lines.push(`以后有人再改，不撤销确认；那一格写“${who} ${day(today)}确认后，某人某日改为 ……”，这次改动进改动记录。`, '准备清单这一项打勾，管理员那里也打勾。');
-  if (group === 'test') lines.push('还剩、超载上“按未确认的全量测试人天算”的标去掉。', '确认不改分摊的结果。',
-    '分摊这样算：手工指定了的池按指定的；没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。'
+/** 分摊的实际算法（7.16 节），确认抽屉、调整抽屉共用。 */
+export const shareRule = '没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。';
+
+/** 确认以后（确认抽屉的说明块），条目和写法照原型 cfm、cft。from 是第一个没过去的班（测试那组“27.03 起各班”用）。 */
+export function confirmAfterLines(group: Group, who: string, today: string, pastTrains: string[], year: number, from?: string): string[] {
+  const past = pastTrains.length ? [`${pastTrains.join('、')} 已经过去：确认记在今天，回看那几天照旧是未确认。`] : [];
+  const ready = '准备清单这一项打勾，管理员那里也打勾。';
+  const head = `${year} 年度的${groupTitle[group]}标成已确认：${who}，${day(today)}。`;
+  if (group === 'plan') return [head, '班次的日子、还剩、超载都不变。', ...past,
+    `以后有人再改，不撤销确认；那一格写“${who} ${day(today)}确认后，某人某日改为 …”，这次改动进改动记录。`, ready];
+  return [head, `数都不变。${pastTrains.length && from ? `${from} 起` : ''}各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。`, ...past,
+    '确认不改分摊的结果，各池分到多少不变。',
+    `分摊照旧这样算：手工指定了的池按指定的；${shareRule}`
     + '相应承接：测试池看测试承接，开发池看开发承接。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。'
-    + '不是按人数：比例、请假、按人数的池都会让产能和人数不同。');
-  return lines;
+    + '不是按人数：比例、请假、按人数的池都会让产能和人数不同。',
+    '以后有人再改，不撤销确认；改的那一格写明是谁、哪天改的。', ready];
+}
+
+/** 调整抽屉里一格下面的小字（原型 pv）：来源；手工改过的接“默认 {值}”；全量测试人天、开发修问题人天写现在怎么分摊。
+ *  shared 是 GET /calendar 的 shared 里这一班这一类的那行，poolName 取池名。 */
+export function adjustHint(field: string, calendar: Data, train: Data, { shared, poolName }: { shared?: Data; poolName?: (id: string) => string } = {}): string {
+  const value = trainValues(train)[field];
+  const source = train.source?.[field];
+  const text = sourceText(field, source, calendar, train.train, value);
+  if (field === 'devFixPersonDays' && value == null) return '没指定，不扣';
+  if (/PersonDays$/.test(field)) {
+    const parts = Object.entries((shared?.totals ?? {}) as Record<string, number>).filter(([, n]) => n)
+      .map(([id, n]) => ({ name: poolName?.(id) ?? id, n: Math.round(n) / 100 }));
+    const now = parts.length === 1 ? `现在都给${parts[0].name}` : parts.length ? `现在${parts.map(({ name, n }) => `${name} ${n} 人天`).join('、')}` : '';
+    return `${text}${now ? ` · ${now}` : ''}。${shareRule}`;
+  }
+  if (!sourceSet(source)) return text;
+  const fallback = field === 'releaseDate' ? defaultRelease(calendar, train.train) : field === 'depart' ? !(calendar.defaults?.noDepartTrains ?? []).includes(train.train) : calendar.defaults?.[field];
+  return fallback == null ? text : `${text} · 默认 ${cellValue(field, fallback)}`;
+}
+
+/** 这一班的默认发布日：每月的默认发布日，遇周末、节假日提前（7.2 节）。 */
+export function defaultRelease(calendar: Data, train: string): string | undefined {
+  const year = trainYear(train);
+  if (!year || !calendar.config || calendar.defaults?.releaseDay == null) return undefined;
+  return new Workdays(calendar.config).atOrBefore(`${year}-${train.slice(3)}-${String(calendar.defaults.releaseDay).padStart(2, '0')}`);
 }
 
 /** 确认抽屉里不发车的班（测试那组）：“不发车，没有全量测试（导入的 9 人天不扣）”。 */

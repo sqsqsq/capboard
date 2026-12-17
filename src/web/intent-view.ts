@@ -1,6 +1,6 @@
 // 意向和确认承接（5.31 节，W-66、W-72）：接纳框、分配抽屉的提示、回执，组长首页的意向行，需求详情的写法，确认承接抽屉的预览和回执。纯函数。
 import { spaced } from '../core/wording.ts';
-import { daySpan, people as amount, type TodoRow } from './v2-view.ts';
+import { day, daySpan, people as amount, type TodoRow } from './v2-view.ts';
 
 type Data = Record<string, any>;
 
@@ -107,7 +107,7 @@ export function intentNote(actor: Data, pools: Data[]): string {
 
 /** 需求详情承接行的状态：等你确认、等{组长}确认；池未定的“确认时选池”。 */
 export const intentStatus = (row: Data, me?: string) => !row.poolId || /待确认/.test(row.poolName ?? '') ? '确认时选池'
-  : row.owner && row.owner === me ? '等你确认' : `等${row.ownerName ?? '组长'}确认`;
+  : row.owner && row.owner === me ? '等你确认' : `等${spaced(row.ownerName ?? '组长', '确认')}`;
 
 /** 不到 3 级的块头（5.31 节）：插进“下面 N 段意向一个人都没指定，算池的组长的。” gate 是 roster-view 的 gateLine 拼好的一句。 */
 export function intentHead(gate: string, rows: Data[]): string {
@@ -123,6 +123,18 @@ export const focusTitle = (item: Data, row: Data) => `确认承接 · ${spaced(i
 /** 确认承接抽屉的意向提示：“这一段现在是意向。意向不算数，确认以后才占人力：现在它不占{池}的人，也不算进{需求}的预计。” */
 export const focusHint = (item: Data, pool?: string) => `这一段现在是意向。${intentRule}：现在它不占${pool ? `${pool}的人` : '人'}，也不算进${spaced(lead(item.name), '的预计')}。`;
 
+/** 确认承接抽屉“指定的人”“负责人”下面的小字（5.31 节）。 */
+export const seatHint = (people?: number | null) => `只列这几天空着的。不选也行：先占 ${people ?? 0} 个待定席位，以后再派人。`;
+export const ownerHint = '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，算池的组长。';
+
+/** “最早开始”下面那句（原型）：“设计 3 月 8 日做完，开发从 3 月 9 日起。”前面已确认、排上了的段里取最晚做完的；
+ *  没有的写需求卡上的可开工日。before 是 core 的 predecessors 算出的前置编号，start 是试算排的开始日。 */
+export function startHint(row: Data, rows: Data[], before: string[], start?: string, earliest?: string): string {
+  const done = rows.filter((one) => before.includes(one.id) && one.confirmed && one.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
+  if (done) return `${done.phase} ${day(done.forecast.to)}做完${start ? `，${row.phase}从 ${day(start)}起` : ''}。`;
+  return earliest ? `需求卡上写 ${day(earliest)}起可开工${start ? `，试算从 ${day(start)}起` : ''}。` : '';
+}
+
 /** 确认承接撞上 409（5.31 节）：“没确认上：你打开以后，开发经理乙 10:12 把这段意向改成了 3 人、15 人天。下面已换成新值，看一遍再确认。” */
 export function focusConflict(conflicts: Data[] = []): string {
   const changes = conflicts.filter((row) => ['people', 'personDays'].includes(row.field));
@@ -136,11 +148,19 @@ function taker(row: Data, names: (id: string) => string, leader?: string) {
   return row.owner ? names(row.owner) : row.named?.length ? names(row.named[0]) : leader;
 }
 
-/** 确认承接的预览“确认以后”（5.31 节）：{班次}{池}还剩变化；谁的“我的承接”多一条；这条需求还有几段意向。 */
-export function focusPreview({ item, row, cells, names, leader }: { item: Data; row: Data; cells: { label: string; before: number; after: number }[]; names: (id: string) => string; leader?: string }) {
+/** 确认承接的预览“确认以后”（5.31 节）：这一段排在哪几天、占几人（排上了才写，原型）；{班次}{池}还剩变化；谁的“我的承接”多一条；这条需求还有几段意向。 */
+export function focusPreview({ item, row, cells, names, leader, pool, placed }: {
+  item: Data; row: Data; cells: { label: string; before: number; after: number }[]; names: (id: string) => string; leader?: string; pool?: string; placed?: { from: string; to: string };
+}) {
   const rest = intentsOf((item.assignments ?? []).filter((one: Data) => one.id !== row.id)).length;
   const owner = taker(row, names, leader);
+  const named = (row.named ?? []).map(names);
+  // 指定的人少于人数的，另几人先占待定席位（原型“开发 6、开发 7 和 1 个待定席位”）
+  const seats = Math.max(0, Math.ceil(row.people ?? 0) - named.length);
+  const who = named.length ? `（${seats ? `${list(named)} 和 ${seats} 个待定席位` : spaced(list(named), named.length > 1 ? '各一人' : '一人')}${owner ? `，${spaced(owner, '负责')}` : ''}）` : '';
   return [
+    ...placed && row.people ? [`这一段算数了：${pool ? `${pool} ` : ''}${daySpan(placed.from, placed.to)}每天占 ${amount(row.people * (row.pct ?? 100) / 100)} 人${who}`
+      + `${row.phase !== '配合测试' && row.personDays ? `，${amount(row.personDays)} 人天` : ''}。`] : [],
     ...cells.map((cell) => `${cell.label.replace(/^\S+以后 /, '')} ${amount(cell.before)} → ${amount(cell.after)} 人。`),
     ...owner ? [`${spaced(owner, '的“我的承接”多一条。')}`] : [],
     rest ? `${spaced(item.name, '还有')} ${rest} 段意向。` : `${spaced(item.name, '的承接都确认了。')}`,

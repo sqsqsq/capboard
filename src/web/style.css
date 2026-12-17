@@ -1147,3 +1147,4 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
   .page-tabs a { white-space: nowrap; }
   .drawer .pair { grid-template-columns: 1fr; }
 }
+.intent-drawer .xp { display: flex; align-items: center; gap: 6px; } .intent-drawer .xp input { width: 72px; }
