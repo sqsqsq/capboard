@@ -16,7 +16,7 @@ import type { Entry } from '../src/data/store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { readConfig } from '../src/server/config.ts';
 import { createApplication } from '../src/server/http.ts';
-import { selfcheck, verify } from '../src/server/ops/commands.ts';
+import { manualBackup, selfcheck, verify } from '../src/server/ops/commands.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { migrateV1 } from '../src/server/ops/migrate-v1.ts';
 import { poolMode } from '../src/web/v2-view.ts';
@@ -146,7 +146,26 @@ test('F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000
   await assert.rejects(captured(t, () => verify(passing, newerFile, trial)), /数据库是新版本建的，请用新版本，或用升级前的备份恢复/);
 });
 
-test('F-62 / O-17 migrate-v1 出库结构 3', { timeout: 90_000 }, async (t) => {
+test('F-62 / O-14 ④ backup 不建库、不升级', async (t) => {
+  const dir = await workspace(t);
+  // 空数据目录：报错，不建库、不建 backups/
+  const empty = join(dir, 'empty');
+  await mkdir(empty);
+  const emptyFile = await configFile(dir, 'empty', { instance: '正式', data: { dir: empty } });
+  await assert.rejects(captured(t, () => manualBackup(readConfig(emptyFile, emptyFile))), /正式库还没有/);
+  assert.deepEqual(await readdir(empty), []);
+  // 库结构 2：照原样备份，原库和备份都还是 2（升级前手动备份出来的仍是库结构 2）
+  const old = join(dir, 'old');
+  await schema2D1(join(old, 'capboard.db'));
+  const oldFile = await configFile(dir, 'old', { instance: '正式', data: { dir: old } });
+  await captured(t, () => manualBackup(readConfig(oldFile, oldFile)));
+  assert.deepEqual(versions(join(old, 'capboard.db')), [2]);
+  const copies = await readdir(join(old, 'backups'));
+  assert.equal(copies.length, 1);
+  assert.deepEqual(versions(join(old, 'backups', copies[0])), [2]);
+});
+
+test('F-62 / O-17 migrate-v1 出库结构 3',{ timeout: 90_000 }, async (t) => {
   const dir = await workspace(t);
   const data = join(dir, 'data');
   await mkdir(data);

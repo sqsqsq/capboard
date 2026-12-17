@@ -9,7 +9,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { holders, minimum, ownMinimum } from '../src/server/permissions.ts';
-import { config } from './support/d1.ts';
+import { config, d1Entries } from './support/d1.ts';
 import { peopleWorkbook, startAccounts } from './support/accounts.ts';
 
 const path = (id: string) => `/pool/people/${encodeURIComponent(id)}`;
@@ -56,6 +56,7 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   assert.ok(first.levels.every(({ people }: any) => !people.length));
   // 管理员加一个开发组长，再把开发组长改成 3 级：对应表和每一级的人变，门槛不变
   await call('/session', ['V900', '管理员甲']);
+  const loggedIn = (await call('/permissions')).body;
   const added = await call('/pool/people', 'V900', 'POST', { baseVersion: 1, name: '开发组长丙', empNo: 'V301', pool: '不占池', roles: ['开发组长'] });
   assert.equal(added.status, 200, JSON.stringify(added.body));
   const before = (await call('/permissions')).body;
@@ -69,6 +70,11 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   assert.deepEqual([names(after, 4), names(after, 3)], [[], ['开发组长丙']]);
   const thresholds = (body: any) => body.actions.map(({ action, minimum, own, other }: any) => [action, minimum, own, other]);
   assert.deepEqual(thresholds(after), thresholds(first));
+  // 名单里有了人、还没建池：两个旧接口照 1.0.0 可用，但网页画第二版，三项照旧 false、说明表不列（2026-12-17 架构师补定）
+  for (const body of [loggedIn, before, after]) {
+    for (const row of body.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), `${row.action} 管理员登录以后`);
+    assert.ok(body.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
+  }
 });
 
 test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {
@@ -79,6 +85,23 @@ test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {
   const table = (await call('/permissions')).body;
   for (const row of table.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), row.action);
   assert.ok(table.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
+  // 还没建池、名单里有人（第一版的 D1 灌进库结构 3）：旧接口照 1.0.0 可用，网页照样画第二版，三项照旧 false（2026-12-17 架构师补定）
+  const clock = createClock('2027-03-04');
+  const store = await SQLiteStore.open(':memory:', clock);
+  const initial = await d1Entries();
+  await store.appendEntries(initial, { at: initial[0].at, client: 'web', by: initial[0].by, byName: initial[0].byName, reason: '导入演示数据 D1',
+    fileName: 'd1.xlsx', fileSize: 0, fileSha256: 'test', baseVersion: 0, issues: [], summary: {} });
+  const server = createApplication({ store, clock, calendar: config, instance: '体验' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.close(); server.closeAllConnections(); await once(server, 'close'); store.close(); });
+  const api = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1`;
+  const legacy = await fetch(`${api}/items/SW-0001/remaining`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('版本经理甲') },
+    body: JSON.stringify({ baseVersion: initial.length, remainingAsOf: '2027-03-04', devDaysEach: 1, testDaysEach: 1, reason: 'A-15' }) });
+  assert.notEqual(legacy.status, 404, '没建池时旧接口照旧');
+  const first = await (await fetch(`${api}/permissions`)).json() as any;
+  for (const row of first.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), `${row.action} 没建池`);
+  assert.ok(first.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
 });
 
 test('F-55 / A-15 同级的本人和别人', async (t) => {

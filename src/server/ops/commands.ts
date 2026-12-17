@@ -113,10 +113,12 @@ export async function selfcheck(config: Config, nodeWarning?: string) {
   (await checkedStore(config, nodeWarning))?.close();
 }
 
+/** 手动备份：只读打开，不建库、不升级；库结构 2 的照原样备份（2026-12-17 架构师定）。 */
 export async function manualBackup(config: Config) {
-  const store = await openStore(config.db, createClock(config.fixedToday), false, config.roleLevels);
-  try { console.log(await store.backup(join(config.dataDir, 'backups'))); }
-  finally { await store.close(); }
+  const opened = SQLiteStore.inspect(config.db, createClock(config.fixedToday));
+  if (!opened) throw new Error('正式库还没有');
+  try { console.log(await opened.store.backup(join(config.dataDir, 'backups'))); }
+  finally { opened.store.close(); }
 }
 
 export async function resetDemo(config: Config) {

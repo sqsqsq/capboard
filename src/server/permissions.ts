@@ -1,6 +1,7 @@
 import type { Identity, Item, Level, Person, RoleLevels } from '../core/model.ts';
 import type { Entry } from '../data/store.ts';
 import { defaultRoleLevels, effectiveLevel, effectiveRoleLevels, missingRequiredLevels, roleLevel, toolRole, toolRoles, type AccountRules } from '../core/role-levels.ts';
+import { SCHEMA_VERSION } from '../version.ts';
 import { ApiError, invalid } from './errors.ts';
 import type { View } from './views.ts';
 
@@ -56,7 +57,7 @@ const ownMeans: Record<keyof typeof ownMinimum, string> = {
   remainingDevelopment: '不分本人', remainingTesting: '不分本人', acceptance: '在这条需求的测试名单里的人',
 };
 
-/** 说明书 5.27 节“每级能做什么”的原文；没建池时（第一版的库）2、3 级多一句旧接口的事。 */
+/** 说明书 5.27 节“每级能做什么”的原文；`legacy`（网页画第一版）时 2、3 级多一句旧接口的事，库结构 3 的程序不会用到。 */
 const levelNames = ['只看', '提需求', '执行', '接纳分配', '统筹', '管理'] as const;
 function levelCan(level: Level, legacy: boolean): string {
   return [
@@ -111,7 +112,8 @@ export function withHolders(error: unknown, view: Pick<View, 'state' | 'today'>,
 
 /** GET /permissions：权限表原样下发，网页不另写一份（2.3、5.27、8.2 节，D-171）。 */
 export function permissionTable(view: View, rules?: AccountRules) {
-  const legacy = legacyItemRoutes(view);
+  // reachable 只看网页画不画第二版（同网页 poolMode：库结构 >= 2），不跟旧接口的池模式判断走（2026-12-17 架构师补定）
+  const legacy = SCHEMA_VERSION < 2;
   const roster = onRoster(view);
   return {
     actions: [

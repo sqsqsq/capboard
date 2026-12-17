@@ -18,7 +18,9 @@ import { config, schema2D1 } from './support/d1.ts';
 
 /** 选人模式的 D1（第二版，seq 1～73），今天 2027-03-04。 */
 async function d1(t: TestContext) {
-  const clock = createClock('2027-03-04');
+  // 钟定在北京时间 10:00：固定日子的钟取的是本机时分，D1 当天的记录到 09:30，
+  // 北京时间 09:30 以前跑的话测试里的写入排在 D1 记录下面（改动记录按时间新的在上）
+  const clock = createClock('2027-03-04', () => new Date('2027-03-04T02:00:00Z'));
   const store = await SQLiteStore.open(':memory:', clock);
   const { entries, batch, supplement } = await demoData(config);
   await store.resetDemo(entries, batch, supplement);
