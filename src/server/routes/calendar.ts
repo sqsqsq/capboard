@@ -1,14 +1,17 @@
-import { calculateCalendar, trainParamDefaults } from '../../core/calendar.ts';
-import type { CalendarConfig } from '../../core/calendar.ts';
-import type { TrainParam } from '../../core/model.ts';
+import { calculateCalendar, nextCivilDay, trainParamDefaults } from '../../core/calendar.ts';
+import type { CalendarConfig, Train } from '../../core/calendar.ts';
+import { confirmKey, confirmValues, fieldNames, groupFields, groupOf, trainYear, type ConfirmGroup } from '../../core/calendar-confirm.ts';
+import type { Item, TrainParam } from '../../core/model.ts';
 import { requireIdentity } from '../auth.ts';
-import { badRequest, invalid } from '../errors.ts';
+import { ApiError, badRequest, invalid } from '../errors.ts';
 import { dateValue, numeric, object, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
 import { requirePermission } from '../permissions.ts';
+import { buildView, type View } from '../views.ts';
 import { fieldChanges, reasonText, writeBase, type Body } from '../write.ts';
 
 export async function calendarMutation(ctx: RequestContext, config: CalendarConfig): Promise<Body | undefined> {
   const [resource, group, train] = ctx.path;
+  if (ctx.request.method === 'POST' && resource === 'calendar' && group === 'confirm' && !train) return confirmCalendar(ctx, config);
   if (ctx.request.method !== 'PUT' || resource !== 'calendar' || group !== 'trains' || !train) return undefined;
   const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
@@ -48,7 +51,8 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
         }
       }
       const params = new Map(view.state.trainParams);
-      params.set(train, { value: { ...existing?.value, ...values, train } as TrainParam,
+      // 清空的字段同重放一样去掉（改后的整套数要算分摊，null 进不了分摊）
+      params.set(train, { value: Object.fromEntries(Object.entries({ ...existing?.value, ...values, train }).filter(([, value]) => value != null)) as unknown as TrainParam,
         sourceRef: { seq: view.state.version + 1 }, fieldSources: {} });
       const result = calculateCalendar(config, params, view.pooled ? 100 : 1);
       const oldProblems = new Set(view.calendar.problems.map((entry) => entry.message));
@@ -60,12 +64,100 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
           : value.status === '已接纳' || value.status === '进行中'))
         .map(({ value }) => ({ id: value.id, name: value.name })) : [];
       if (blockers.length && !ctx.preview) invalid(`${blockers.map((item) => item.name).join('、')}承诺的是 ${train}，请先改承诺`, { blockers });
+      const oldTrain = view.calendar.trains.find((value) => value.train === train);
+      const after = buildView({ ...view.state, trainParams: params }, config, view.today);
       return {
         drafts: Object.keys(payload).length ? [{ kind: 'train.param', target, reason,
           payload: { ...payload, defaults: trainParamDefaults(config, train, Object.keys(payload), view.pooled ? 100 : 1) } }] : [],
-        result: { oldTrain: view.calendar.trains.find((value) => value.train === train), train: next, blockers },
+        result: { oldTrain, train: next, blockers, ...trainDates(oldTrain, next), items: committedItems(view, after, train),
+          confirmation: confirmationOf(view, train, Object.keys(payload)) },
       };
     },
   });
   return { ...out.result, dataVersion: out.version, impact: out.impact };
+}
+
+/** 预览“会变的日子”（W-48）：封版、云侧封版、全量测试、众测、发布日，以及云侧众测、云侧发布；变了的进 dates，没变的进 unchanged。 */
+const dateNames = [['cloudSeal', '云侧封版'], ['seal', '封版'], ['fullTestDays', '全量测试'], ['crowd', '众测'], ['release', '发布日'],
+  ['cloudCrowd', '云侧众测'], ['cloudRelease', '云侧发布']] as const;
+function trainDates(before: Train | undefined, after: Train | undefined) {
+  const read = (train: Train | undefined, field: typeof dateNames[number][0]) => train && !('problem' in train) ? train[field] : undefined;
+  const rows = dateNames.map(([field, name]) => ({ field, name, now: read(before, field), after: read(after, field) }));
+  const same = (row: typeof rows[number]) => JSON.stringify(row.now) === JSON.stringify(row.after);
+  return { dates: rows.filter((row) => !same(row)), unchanged: rows.filter(same).map(({ field, name, now }) => ({ field, name, value: now })) };
+}
+
+/** 承诺这一班的需求（W-49）：做完、离封版、预计，各写现在和改后。离封版同网页的离封版写法：已确认的上车承接里最紧的那条，云侧比云侧封版。 */
+function committedItems(before: View, after: View, train: string) {
+  const committed = [...before.state.items.values()].map(({ value }) => value).filter((item) => item.committedTrain === train
+    && (item.decision ? item.decision === '已接纳' && !item.closed && !item.cancelledOn : item.status === '已接纳' || item.status === '进行中'));
+  const measure = (view: View, item: Item) => {
+    if (!view.pooled) {
+      const forecast = view.capacity.forecasts.get(item.id);
+      return { finish: forecast?.test.at(-1) ?? forecast?.dev.at(-1), toSeal: forecast?.margin ?? null, forecast: forecast?.train };
+    }
+    const dated = view.calendar.trains.find((value) => value.train === train);
+    const forecasts = view.pooled.forecasts.get(item.id);
+    let toSeal: number | null = null;
+    for (const row of item.assignments ?? []) {
+      const to = forecasts?.get(row.id)?.to;
+      if (!dated || 'problem' in dated || !to || !row.confirmed || row.phase === '配合测试' || row.side === '不限' || row.cancelledOn) continue;
+      const seal = row.side === '云侧' ? dated.cloudSeal : dated.seal;
+      const n = to <= seal ? view.calendar.workdays.between(nextCivilDay(to), seal).length : -view.calendar.workdays.between(nextCivilDay(seal), to).length;
+      toSeal = toSeal === null ? n : Math.min(toSeal, n);
+    }
+    const summary = view.pooled.items.get(item.id);
+    return { finish: summary?.finish, toSeal, forecast: summary?.train };
+  };
+  return committed.map((item) => {
+    const [now, next] = [measure(before, item), measure(after, item)];
+    return { id: item.id, name: item.name, finish: { now: now.finish, after: next.finish },
+      toSeal: { now: now.toSeal, after: next.toSeal }, forecast: { now: now.forecast, after: next.forecast } };
+  });
+}
+
+/** 这次改到的组的确认状态（“确认和记录”块）：已确认的保存以后不撤销，未确认的照样未确认。 */
+function confirmationOf(view: View, train: string, fields: readonly string[]) {
+  const year = trainYear(train);
+  const groups = [...new Set(fields.flatMap((field) => groupOf(field) ?? []))];
+  return year ? groups.map((group) => {
+    const confirm = view.state.confirmations.get(confirmKey(year, group));
+    return confirm ? { year, group, status: '已确认', seq: confirm.seq, by: confirm.by, byName: confirm.byName, at: confirm.at }
+      : { year, group, status: '未确认' };
+  }) : [];
+}
+
+/** POST /calendar/confirm（7.20 节，8.2 节）：确认某一年度的一组，写一条 train.confirm，只是标记，不改数，不发通知。
+ *  baseVersion 以后这一年度这一组的格子被改过（网页、CLI、导入）的 409，带 conflicts；另一组改了不冲突。 */
+async function confirmCalendar(ctx: RequestContext, config: CalendarConfig): Promise<Body> {
+  const actor = requireIdentity(ctx);
+  const body = await readJson(ctx.request);
+  const group = body.group as ConfirmGroup;
+  if (group !== 'plan' && group !== 'test') return badRequest('group 请填 plan 或 test');
+  requirePermission(actor, group === 'plan' ? 'train' : 'trainTesting', group === 'plan' ? '确认发布计划' : '确认测试和修问题的人天');
+  const year = Number(body.year);
+  if (!Number.isSafeInteger(year)) return badRequest('year 请填年度，如 2027');
+  const baseVersion = writeBase(body);
+  const out = await ctx.writer({
+    actor, client: ctx.client, baseVersion, preview: ctx.preview,
+    async prepare(view) {
+      const trains = view.calendar.trains.map((value) => value.train).filter((value) => trainYear(value) === year);
+      if (!trains.length) invalid(`日历里没有 ${year} 年度的班次`);
+      const conflicts = (await ctx.store.listEntries({ afterSeq: baseVersion }))
+        .filter((entry) => entry.kind === 'train.param' && trains.includes(entry.target.id))
+        .flatMap((entry) => Object.entries(entry.payload).filter(([field]) => groupFields[group].includes(field)).map(([field, pair]) => ({
+          seq: entry.seq, at: entry.at, by: entry.by, byName: entry.byName, train: entry.target.id, field,
+          ...(Array.isArray(pair) && pair.length === 2 ? { before: pair[0], after: pair[1] } : {}),
+        })));
+      if (conflicts.length) {
+        const first = conflicts[0];
+        throw new ApiError(409, 'VERSION_CONFLICT', `没确认上：你打开以后，${first.byName} 改过 ${first.train} 的${fieldNames[first.field] ?? first.field}。`
+          + '确认要记下你看过的值，请看一遍再确认。', { conflicts });
+      }
+      const values = confirmValues(config, view.state.trainParams, trains, group, view.pooled ? 100 : 1);
+      return { drafts: [{ kind: 'train.confirm', target: { type: 'calendar-year', id: String(year) }, payload: { group, values }, reason: reasonText(body) }],
+        result: { year, group, trains, values } };
+    },
+  });
+  return { ...out.result, dataVersion: out.version };
 }

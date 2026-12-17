@@ -14,7 +14,8 @@ import { errorTrace } from './ops/log.ts';
 export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' | 'train-changed' | 'miss-risk'
   | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
   | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board'
-  | 'join-request' | 'join-result';
+  | 'join-request' | 'join-result'
+  | 'calendar-ending';
 
 export interface Notifier {
   send(notice: {

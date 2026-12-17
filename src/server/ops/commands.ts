@@ -175,7 +175,7 @@ export async function serve(config: Config, nodeWarning?: string) {
     }, (date) => {
       writeFileSync(`${taskDate}.tmp`, date);
       renameSync(`${taskDate}.tmp`, taskDate);
-    }, rules);
+    }, rules, store);
     await runDaily(true);
     const server = createApplication({
       store, clock, identity: plugin?.identity, plugin: plugin?.info, accounts: rules, calendar: config.calendar,

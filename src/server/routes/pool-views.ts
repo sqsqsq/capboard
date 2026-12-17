@@ -1,4 +1,5 @@
 import { departingTrains } from '../../core/calendar.ts';
+import { fullTestMark } from '../../core/calendar-confirm.ts';
 import type { Assignment, Item } from '../../core/model.ts';
 import { overloads, poolShortages } from '../../core/pool-impact.ts';
 import { poolCapacity } from '../../core/pool-capacity.ts';
@@ -11,6 +12,8 @@ import { ownerOf } from './assignments.ts';
 import { releasedOn } from './delivery-review.ts';
 
 const fraction = (amount: number) => amount / 100;
+/** 未确认的全量测试人天的标记（7.20 节，D-174）：有就带 `unconfirmedFullTest: true`，没有就不带这个字段。 */
+const flag = (marked: boolean) => marked ? { unconfirmedFullTest: true as const } : {};
 
 function savedOverlay(view: View) {
   const items = new Map(view.state.items);
@@ -119,13 +122,18 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
       remaining: fraction(row.remaining), capacity: fraction(row.capacity), occupied: fraction(row.capacity - row.remaining),
       people: row.people == null ? null : fraction(row.people),
     });
-    const summary = (window?: typeof view.pooled.windows[number]) => window && ({
-      se: measure(window.categories.SE), dev: measure(window.categories.开发), test: measure(window.categories.测试),
-      pools: Object.entries(window.pools).map(([id, row]) => ({ id, name: view.state.pools.get(id)?.value.name, ...measure(row),
-        alwaysFree: row.alwaysFree, shortageDays: row.shortageDays })),
-    });
-    return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train)),
-      hypothetical: summary(alternatives.get(train.train)),
+    const testPools = [...view.state.pools.values()].filter(({ value }) => value.category === '测试').map(({ value }) => value.id);
+    const summary = (window: typeof view.pooled.windows[number] | undefined, capacity: { daily: typeof view.pooled.daily }) => {
+      const marked = fullTestMark(capacity.daily, view.state.confirmations);
+      const hit = (id: string) => !!window?.days.some((date) => marked(date, id));
+      return window && ({
+        se: measure(window.categories.SE), dev: measure(window.categories.开发), test: { ...measure(window.categories.测试), ...flag(testPools.some(hit)) },
+        pools: Object.entries(window.pools).map(([id, row]) => ({ id, name: view.state.pools.get(id)?.value.name, ...measure(row),
+          alwaysFree: row.alwaysFree, shortageDays: row.shortageDays, ...flag(hit(id)) })),
+      });
+    };
+    return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train), view.pooled!),
+      hypothetical: overlay && summary(alternatives.get(train.train), overlay.capacity),
       workdays: byTrain.get(train.train)?.days,
       bottlenecks: poolShortages(overlay?.capacity ?? view.pooled!, view.state, byTrain.get(train.train)?.days ?? []),
       releasedOn: releasedOn(view, train.train), awaitingRelease: train.depart && !('problem' in train) && view.today > train.release && !releasedOn(view, train.train),
@@ -142,6 +150,8 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
   const wd = view.calendar.workdays;
   const people = [...view.state.people.values()].map(({ value }) => value);
   const pools = [...view.state.pools.values()].map(({ value }) => value);
+  const marked = fullTestMark(capacity.daily, view.state.confirmations);
+  const markOverload = <T extends { date: string; pool: string; person?: string }>(row: T) => ({ ...row, ...flag(!row.person && marked(row.date, row.pool)) });
   if (id === 'load' && !operation) {
     const requested = Number(url.searchParams.get('days') ?? 10);
     if (!Number.isSafeInteger(requested) || requested < 1) return badRequest('days 须为正整数');
@@ -178,8 +188,9 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
         occupied: sum.occupied + (day.pools[pool.id]?.occ ?? 0) }), { capacity: 0, occupied: 0 });
       const affected = incidents.filter((row) => row.pool === pool.id);
       return { id: pool.id, name: pool.name, ...totals, load: totals.capacity ? totals.occupied / totals.capacity : null,
-        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ pool: id }) => id === pool.id) };
-    }), days: rows.map(([day]) => day), overloads: incidents, longTerm: { ...longTerm, observedDays: observedDates.length,
+        overloadDays: [...new Set(affected.map(({ date }) => date))], soon: upcoming.some(({ pool: id }) => id === pool.id),
+        ...flag(rows.some(([date]) => marked(date, pool.id))) };
+    }), days: rows.map(([day]) => day), overloads: incidents.map(markOverload), longTerm: { ...longTerm, observedDays: observedDates.length,
       people: qualifying(byPerson, (id) => view.state.people.get(id)?.value.name), pools: qualifying(byPool, (id) => view.state.pools.get(id)?.value.name) } };
   }
   if (id) return undefined;
@@ -197,17 +208,22 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
       occupied: total.occupied + row.occ, remaining: total.remaining + row.rem }), { capacity: 0, occupied: 0, remaining: 0 });
     return { date, capacity: fraction(totals.capacity), occupied: fraction(totals.occupied), remaining: fraction(totals.remaining), sources: values.sources,
       pools: Object.fromEntries(Object.entries(values.pools).map(([pool, row]) => [pool,
-        { capacity: fraction(row.cap), occupied: fraction(row.occ), remaining: fraction(row.rem), overdue: row.overdue }])),
+        { capacity: fraction(row.cap), occupied: fraction(row.occ), remaining: fraction(row.rem), overdue: row.overdue, ...flag(marked(date, pool)) }])),
       persons: level !== 'person' ? undefined : Object.fromEntries(Object.entries(values.persons).map(([id, row]) => [id,
         { cap: row.cap, poolId: row.poolId, unavailable: row.unavailable, occupied: row.occ.reduce((sum, source) => sum + source.pct, 0), occ: row.occ }])),
     };
   });
-  const capacityWindows = capacity.windows.map((window) => ({ ...window,
-    categories: Object.fromEntries(Object.entries(window.categories).map(([category, row]) => [category,
-      { remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people) }])),
-    pools: Object.fromEntries(Object.entries(window.pools).map(([pool, row]) => [pool,
-      { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people) }])),
-  }));
+  const testPools = pools.filter((pool) => pool.category === '测试').map((pool) => pool.id);
+  const capacityWindows = capacity.windows.map((window) => {
+    const hit = (pool: string) => window.days.some((date) => marked(date, pool));
+    return { ...window,
+      categories: Object.fromEntries(Object.entries(window.categories).map(([category, row]) => [category,
+        { remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people),
+          ...flag(category === '测试' && testPools.some(hit)) }])),
+      pools: Object.fromEntries(Object.entries(window.pools).map(([pool, row]) => [pool,
+        { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people), ...flag(hit(pool)) }])),
+    };
+  });
   const aggregate = (ids: string[]) => {
     const parts = days.map((day) => {
       const rows = ids.flatMap((id) => day.pools[id] ? [day.pools[id]] : []);
@@ -217,10 +233,11 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
     const capacity = parts.reduce((sum, row) => sum + row.capacity, 0);
     const occupied = parts.reduce((sum, row) => sum + row.occupied, 0);
     return { capacity: fraction(capacity), occupied: fraction(occupied), remaining: fraction(capacity - occupied),
-      minimum: parts.length ? fraction(Math.min(...parts.map((row) => row.capacity - row.occupied))) : null };
+      minimum: parts.length ? fraction(Math.min(...parts.map((row) => row.capacity - row.occupied))) : null,
+      ...flag(days.some((day) => ids.some((id) => marked(day.date, id)))) };
   };
   const categories = Object.fromEntries(['SE', '开发', '测试'].map((category) => [category, aggregate(pools.filter((pool) => pool.category === category).map((pool) => pool.id))]));
   const poolTotals = Object.fromEntries(pools.map(({ id }) => [id, aggregate([id])]));
-  return { from, to, level, days, pools, people, overloads: incidents, windows: capacityWindows, freeSoon: current.freeSoon, categories, poolTotals,
+  return { from, to, level, days, pools, people, overloads: incidents.map(markOverload), windows: capacityWindows, freeSoon: current.freeSoon, categories, poolTotals,
     trains: departingTrains(view.calendar), shared: capacity.shared, trialOccupations: overlay?.trials };
 }

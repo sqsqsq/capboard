@@ -1,4 +1,5 @@
 import type { Impact } from '../core/impact.ts';
+import { fullTestMark } from '../core/calendar-confirm.ts';
 import type { PoolImpact } from '../core/pool-impact.ts';
 import { effectiveLevel, roleLevel, type AccountRules } from '../core/role-levels.ts';
 import { freeSoon } from '../core/capacity.ts';
@@ -90,13 +91,16 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     if (item) add([...to.proposer(item), ...to.versions], 'newDelays' in impact ? 'delay' : 'miss-risk',
       `${item.name}${'newDelays' in impact ? '预计延期' : '新增误车风险'}${context}`, itemLink(id));
   }
+  // 用到未确认的全量测试人天的新超载，标题末尾加一句（7.20 节，D-174）
+  const unconfirmed = after.pooled && fullTestMark(after.pooled.daily, after.state.confirmations);
   for (const issue of impact.newOverloads) {
+    const marked = unconfirmed && 'date' in issue && !issue.person && unconfirmed(issue.date, issue.pool) ? '（按未确认的全量测试人天算）' : '';
     const pool = after.state.pools.get(issue.pool)?.value;
     const owner = pool?.leader && after.state.people.get(pool.leader)?.value;
     const recipients = pool ? owner && to.people.some(({ id }) => id === owner.id) ? [owner] : to.versions
       : [...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')];
     const when = 'date' in issue ? `${issue.date} ${issue.cause}` : `${issue.from}～${issue.to} ${issue.type}`;
-    add(recipients, 'overload', `${'personName' in issue ? issue.personName ?? issue.person ?? pool?.name ?? issue.pool : issue.person ?? `${issue.pool}池`} ${when}${context}`, '/#people/availability');
+    add(recipients, 'overload', `${'personName' in issue ? issue.personName ?? issue.person ?? pool?.name ?? issue.pool : issue.person ?? `${issue.pool}池`} ${when}${context}${marked}`, '/#people/availability');
   }
   if (after.pooled) for (const { value: item } of after.state.items.values()) {
     if (after.pooled.items.get(item.id)?.status === '待上车' && before.pooled?.items.get(item.id)?.status !== '待上车') {

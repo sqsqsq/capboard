@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readAsset } from '../assets.ts';
 import { validDate, type CalendarConfig } from '../core/calendar.ts';
+import { calendarDetails } from '../core/calendar-confirm.ts';
 import { calculateCapacity, freeSoon, usedSources } from '../core/capacity.ts';
 import { compareCapacity, type Impact } from '../core/impact.ts';
 import type { Identity, Item, Person, Sourced } from '../core/model.ts';
@@ -269,7 +270,11 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   }
   if (method === 'POST' && resource === 'trials' && !id) return formatTrial(await readJson(request), view);
   if (method === 'GET' && resource === 'calendar' && !id) return {
-    config: options.calendar, trains: view.calendar.trains, problems: view.calendar.problems,
+    config: options.calendar, problems: view.calendar.problems,
+    // trains 每一班加 source；顶层加 calendarSource、defaults、confirmations、lastImport、endsInDays（7.20 节，8.2 节）
+    ...calendarDetails(options.calendar, view.calendar, view.state.trainParams,
+      await store.listEntries({ untilTime: `${view.today}T23:59:59+08:00` }), await store.listImports({ untilTime: `${view.today}T23:59:59+08:00` }),
+      view.today, view.pooled ? 100 : 1),
     ...(view.pooled ? { shared: view.pooled.shared, shares: Object.fromEntries([...view.state.trainParams].map(([train, { value }]) => [train, {
       fullTestShares: value.fullTestShares, devFixShares: value.devFixShares,
     }])) } : {}),

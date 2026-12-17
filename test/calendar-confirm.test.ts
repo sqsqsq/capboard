@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test, type TestContext } from 'node:test';
+import type { CalendarConfig } from '../src/core/calendar.ts';
+import { SQLiteStore } from '../src/data/sqlite-store.ts';
+import { createClock } from '../src/server/clock.ts';
+import { dailyTasks } from '../src/server/daily-tasks.ts';
+import { createApplication } from '../src/server/http.ts';
+import { demoData } from '../src/server/ops/demo.ts';
+import { createNotifier } from '../src/server/providers.ts';
+import { createViewReader } from '../src/server/views.ts';
+import { config } from './support/d1.ts';
+
+const marker = '（按未确认的全量测试人天算）';
+const fileCalendar = (fullTestDays: number, extra: Partial<CalendarConfig['defaults']> = {}): CalendarConfig =>
+  ({ ...config, from: 'file', defaults: { ...config.defaults, fullTestDays, ...extra } });
+
+/** 选人模式的实例：demo 为真灌 D1（今天 3 月 4 日）；setToday 换今天。restart 换日历配置重开一个服务（同一个库）。 */
+async function start(t: TestContext, { demo = true, date = '2027-03-04', calendar = config } = {}) {
+  let today = date;
+  const clock = createClock(undefined, () => new Date(`${today}T02:00:00Z`));
+  const store = await SQLiteStore.open(':memory:', clock);
+  t.after(() => store.close());
+  if (demo) {
+    const { entries, batch, supplement } = await demoData(config);
+    await store.resetDemo(entries, batch, supplement);
+  }
+  async function serve(calendar: CalendarConfig) {
+    const server = createApplication({ store, clock, calendar, instance: '体验', logError: (_, error) => t.diagnostic(String(error)) });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const stop = async () => { if (!server.listening) return; server.close(); server.closeAllConnections(); await once(server, 'close'); };
+    t.after(stop);
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const api = `http://127.0.0.1:${address.port}/api/v1`;
+    async function call(url: string, user?: string, method = 'GET', body?: object) {
+      const response = await fetch(api + url, { method, body: body ? JSON.stringify({ baseVersion: await store.currentVersion(), ...body }) : undefined,
+        headers: { ...(user ? { 'X-Capboard-User': encodeURIComponent(user) } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+      return { status: response.status, body: await response.json() as any };
+    }
+    async function ok(url: string, user?: string, method = 'GET', body?: object) {
+      const result = await call(url, user, method, body);
+      assert.equal(result.status, 200, `${method} ${url} ${JSON.stringify(result.body.error)}`);
+      return result.body;
+    }
+    return { call, ok, stop };
+  }
+  const first = await serve(calendar);
+  return { ...first, store, clock, serve, setToday: (value: string) => { today = value; } };
+}
+
+const train = (body: any, id: string) => body.trains.find((row: any) => row.train === id);
+const confirmation = (body: any, year: number, group: string) => body.confirmations.find((row: any) => row.year === year && row.group === group);
+const confirm = (group: 'plan' | 'test', extra: object = {}) => ({ year: 2027, group, ...extra });
+const strip = (body: unknown) => JSON.parse(JSON.stringify(body, (key, value) =>
+  ['unconfirmedFullTest', 'dataVersion', 'asOf', 'version', 'lastWriteAt'].includes(key) ? undefined : value));
+
+test('F-56 / C-13 各种来源', async (t) => {
+  const { ok } = await start(t);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-22', reason: '验收 C-13' });
+  await ok('/calendar/trains/27.05', '测试经理甲', 'PUT', { fullTestDays: 4, reason: '验收 C-13' });
+  await ok('/calendar/trains/27.05', '测试经理甲', 'PUT', { fullTestDays: null, reason: '验收 C-13' });
+  const body = await ok('/calendar');
+  // 没覆盖的：内置默认
+  assert.deepEqual(train(body, '27.06').source.crowdDays, { kind: 'builtin' });
+  // 导入的：第 1 批导入，带写入人和时间；原有的 sources 照旧
+  const imported = train(body, '27.06').source.fullTestPersonDays;
+  assert.deepEqual([imported.kind, imported.importId, imported.importRow, imported.at], ['import', 1, '班次参数!7', '2027-03-03T18:30:00+08:00']);
+  assert.ok(imported.by && imported.byName && imported.seq);
+  assert.deepEqual(train(body, '27.06').sources.fullTestPersonDays, { seq: imported.seq, importId: 1, importRow: '班次参数!7' });
+  // 网页改的：{人} 3 月 4 日改
+  const manual = train(body, '27.04').source.releaseDate;
+  assert.deepEqual([manual.kind, manual.by, manual.byName, manual.at.slice(0, 10), manual.importId], ['manual', '姓名:开发经理乙', '开发经理乙', '2027-03-04', undefined]);
+  // 清空了的：用默认值（{人} 3 月 4 日清空）
+  const cleared = train(body, '27.05').source.fullTestDays;
+  assert.deepEqual([cleared.kind, cleared.cleared.by, cleared.cleared.byName, cleared.cleared.at.slice(0, 10), cleared.seq], ['builtin', '姓名:测试经理甲', '测试经理甲', '2027-03-04', undefined]);
+  assert.equal(train(body, '27.05').params.fullTestDays, 3);
+  // 开发修问题没覆盖：没有值（网页写“没指定，不扣”）
+  assert.deepEqual([train(body, '27.06').source.devFixPersonDays, train(body, '27.06').params.devFixPersonDays], [{ kind: 'builtin' }, undefined]);
+  // 顶层：日历来源、默认值、最近一次正式导入、确认状态、离日历最后一天
+  assert.deepEqual(body.calendarSource, { from: 'builtin', range: config.range, scheduleFrom: config.scheduleFrom, basis: config.source });
+  assert.deepEqual([body.defaults.from, body.defaults.fullTestDays, body.defaults.fullTestPersonDays, body.defaults.devFixPersonDays, body.defaults.noDepartTrains],
+    ['builtin', 3, 120, null, ['27.01']]);
+  assert.deepEqual([body.lastImport.id, body.lastImport.at, body.lastImport.trainParams.length], [1, '2027-03-03T18:30:00+08:00', 12]);
+  assert.ok(body.lastImport.byName && body.lastImport.trainParams[0].fields.includes('fullTestPersonDays'));
+  assert.deepEqual(body.confirmations, [{ year: 2027, group: 'plan', status: '未确认' }, { year: 2027, group: 'test', status: '未确认' }]);
+  assert.equal(body.endsInDays, 302);
+});
+
+test('F-56 / C-15 日历文件的默认值', async (t) => {
+  const { ok } = await start(t, { demo: false, date: '2026-12-17', calendar: fileCalendar(3, { fullTestPersonDays: 30 }) });
+  const body = await ok('/calendar');
+  assert.equal(body.calendarSource.from, 'file');
+  assert.equal(body.defaults.from, 'file');
+  for (const row of body.trains) {
+    for (const field of ['releaseDate', 'crowdDays', 'fullTestDays', 'fullTestPersonDays']) assert.deepEqual(row.source[field], { kind: 'file' }, `${row.train} ${field}`);
+    assert.deepEqual([row.source.devFixPersonDays, row.params.devFixPersonDays, row.params.fullTestPersonDays], [{ kind: 'file' }, undefined, 30]);
+  }
+  assert.deepEqual([body.lastImport, body.endsInDays], [null, 379]);
+});
+
+test('F-56 / C-17 确认发布计划', async (t) => {
+  const { ok, call, store } = await start(t);
+  const people = (await ok('/people')).people.map(({ id }: any) => id);
+  const inbox = async () => (await Promise.all(people.map((id: string) => store.listNotifications(id)))).flat().length;
+  const notices = await inbox();
+  const numbers = async () => strip([await ok('/capacity?from=2027-03-04&to=2027-12-31'), (await ok('/calendar')).trains.map(({ source, ...row }: any) => row)]);
+  const before = await numbers();
+  const version = await store.currentVersion();
+  const preview = await ok('/calendar/confirm?preview=true', '开发经理乙', 'POST', confirm('plan'));
+  assert.equal(await store.currentVersion(), version);
+  assert.deepEqual(Object.keys(preview.values), ['27.01', '27.02', '27.03', '27.04', '27.05', '27.06', '27.07', '27.08', '27.09', '27.10', '27.11', '27.12']);
+  for (const cells of Object.values(preview.values) as any[]) assert.deepEqual(Object.keys(cells), ['releaseDate', 'crowdDays', 'cloudAheadDays', 'depart']);
+  assert.deepEqual(preview.values['27.01'].depart, { value: '否', from: 'builtin' });
+  assert.deepEqual(preview.values['27.04'], { releaseDate: { value: '2027-04-23', from: 'builtin' }, crowdDays: { value: 4, from: 'builtin' },
+    cloudAheadDays: { value: 4, from: 'builtin' }, depart: { value: '是', from: 'builtin' } });
+  await ok('/calendar/confirm', '开发经理乙', 'POST', confirm('plan'));
+  const written = (await store.listEntries()).at(-1)!;
+  assert.deepEqual([written.kind, written.target, written.payload.group, written.by], ['train.confirm', { type: 'calendar-year', id: '2027' }, 'plan', '姓名:开发经理乙']);
+  assert.deepEqual(written.payload.values, preview.values);
+  const plan = confirmation(await ok('/calendar'), 2027, 'plan');
+  assert.deepEqual([plan.status, plan.byName, plan.at.slice(0, 10), plan.changedCount, plan.defaultsChanged], ['已确认', '开发经理乙', '2027-03-04', 0, []]);
+  // 日子、还剩不变；确认不发通知
+  assert.deepEqual(await numbers(), before);
+  assert.equal(await inbox(), notices);
+  // ② 3 级确认发布计划
+  const denied = await call('/calendar/confirm', '测试经理甲', 'POST', confirm('plan'));
+  assert.equal(denied.status, 403);
+  assert.match(denied.body.error.message, /确认发布计划需要 4 级/);
+});
+
+test('F-56 / C-18 打开以后被改过', async (t) => {
+  const { ok, call, store } = await start(t);
+  const opened = await store.currentVersion();
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { fullTestPersonDays: 12, reason: '验收 C-18' });
+  const conflict = await call('/calendar/confirm', '测试经理甲', 'POST', confirm('test', { baseVersion: opened }));
+  assert.equal(conflict.status, 409);
+  const [row, ...rest] = conflict.body.error.details.conflicts;
+  assert.deepEqual(rest, []);
+  assert.deepEqual([row.by, row.byName, row.train, row.field, row.before, row.after, row.at.slice(0, 10), row.seq],
+    ['姓名:开发经理乙', '开发经理乙', '27.04', 'fullTestPersonDays', 900, 1200, '2027-03-04', opened + 1]);
+  assert.match(conflict.body.error.message, /^没确认上：你打开以后，开发经理乙 改过 27.04 的全量测试人天/);
+  assert.ok(!(await store.listEntries()).some((entry) => entry.kind === 'train.confirm'));
+  // 看一遍再点
+  await ok('/calendar/confirm', '测试经理甲', 'POST', confirm('test'));
+  assert.equal(confirmation(await ok('/calendar'), 2027, 'test').status, '已确认');
+  // 另做一次：打开以后别人只改了发布日（另一组），确认测试那组直接成功；发布计划那组照样冲突
+  const reopened = await store.currentVersion();
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-22', reason: '验收 C-18' });
+  await ok('/calendar/confirm', '测试经理甲', 'POST', confirm('test', { baseVersion: reopened }));
+  const plan = await call('/calendar/confirm', '开发经理乙', 'POST', confirm('plan', { baseVersion: reopened }));
+  assert.deepEqual([plan.status, plan.body.error.details.conflicts.map(({ field }: any) => field)], [409, ['releaseDate']]);
+});
+
+test('F-56 / C-19 只确认了一组', async (t) => {
+  const { ok } = await start(t);
+  await ok('/calendar/confirm', '开发经理乙', 'POST', confirm('plan'));
+  const body = await ok('/calendar');
+  assert.deepEqual([confirmation(body, 2027, 'plan').status, confirmation(body, 2027, 'test').status], ['已确认', '未确认']);
+  const capacity = await ok('/capacity?from=2027-03-15&to=2027-03-19');
+  assert.equal(capacity.categories.测试.unconfirmedFullTest, true);
+});
+
+test('F-56 / C-20 确认以后再改', async (t) => {
+  const { ok, store } = await start(t);
+  await ok('/calendar/confirm', '测试经理甲', 'POST', confirm('test'));
+  const confirmerInbox = (await store.listNotifications('姓名:测试经理甲')).length;
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-20' });
+  assert.deepEqual(preview.confirmation.map(({ year, group, status, byName }: any) => [year, group, status, byName]), [[2027, 'test', '已确认', '测试经理甲']]);
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-20' });
+  let body = await ok('/calendar');
+  let test = confirmation(body, 2027, 'test');
+  assert.deepEqual([test.status, test.byName, test.changedCount, test.defaultsChanged], ['已确认', '测试经理甲', 1, []]);
+  const source = train(body, '27.04').source.fullTestDays;
+  assert.deepEqual([source.kind, source.byName, source.afterConfirm, source.at.slice(0, 10)], ['manual', '测试组长甲', true, '2027-03-04']);
+  assert.equal(train(body, '27.04').params.fullTestDays, 4);
+  // 确认人不因为确认、别人再改收到通知
+  assert.equal((await store.listNotifications('姓名:测试经理甲')).length, confirmerInbox);
+  // 改回 3 以后仍是“确认后改过 1 格”
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 3, reason: '验收 C-20' });
+  body = await ok('/calendar');
+  test = confirmation(body, 2027, 'test');
+  assert.deepEqual([test.status, test.changedCount, train(body, '27.04').source.fullTestDays.afterConfirm], ['已确认', 1, true]);
+  assert.equal(train(body, '27.05').source.fullTestDays.afterConfirm, undefined);
+});
+
+test('F-56 / C-21 换了日历文件', async (t) => {
+  const { ok, store, stop, serve } = await start(t, { demo: false, date: '2026-12-17', calendar: fileCalendar(3) });
+  await store.appendEntries([{ at: '2026-12-17T09:00:00+08:00', by: '系统:建库', byName: '建库', roles: [], client: 'web', baseVersion: 0,
+    kind: 'person.upsert', target: { type: 'person', id: '测试经理丙' },
+    payload: { id: [null, '测试经理丙'], name: [null, '测试经理丙'], pool: [null, '不占池'], roles: [null, ['测试经理']] } }]);
+  await ok('/calendar/confirm', '测试经理丙', 'POST', confirm('test'));
+  // 换一份全量测试默认 4 天的日历文件，重启
+  await stop();
+  const restarted = await serve(fileCalendar(4));
+  const body = await restarted.ok('/calendar');
+  const test = confirmation(body, 2027, 'test');
+  assert.deepEqual([test.status, test.byName, test.changedCount], ['已确认', '测试经理丙', 0]);
+  assert.equal(test.defaultsChanged.length, 12);
+  assert.deepEqual(test.defaultsChanged[0], { train: '27.01', field: 'fullTestDays', before: 3, beforeFrom: 'file', after: 4, from: 'file' });
+  assert.ok(test.defaultsChanged.every(({ field, before, after }: any) => field === 'fullTestDays' && before === 3 && after === 4));
+  assert.deepEqual(train(body, '27.04').source.fullTestDays, { kind: 'file' });
+});
+
+test('F-56 / C-26 回看确认以前', async (t) => {
+  const { ok, setToday } = await start(t);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-22', reason: '验收 C-26' });
+  await ok('/calendar/confirm', '开发经理乙', 'POST', confirm('plan'));
+  setToday('2027-03-05');
+  const past = await ok('/calendar?asOf=2027-03-03');
+  assert.equal(confirmation(past, 2027, 'plan').status, '未确认');
+  assert.deepEqual(train(past, '27.04').source.releaseDate, { kind: 'builtin' });
+  assert.equal(train(past, '27.06').source.fullTestPersonDays.kind, 'import');
+  assert.equal(past.endsInDays, 303);
+  const now = await ok('/calendar');
+  assert.deepEqual([confirmation(now, 2027, 'plan').status, train(now, '27.04').source.releaseDate.kind], ['已确认', 'manual']);
+});
+
+test('F-56 / C-23 全量测试那几天才标', async (t) => {
+  const { ok, store } = await start(t);
+  const range = '/capacity?from=2027-03-04&to=2027-04-30';
+  const share = (day: any, pool: string) => (day.sources?.[pool] ?? []).some(({ id, amount }: any) => /-全量测试$/.test(id) && amount > 0);
+  let capacity = await ok(range);
+  const pools = new Map(capacity.pools.map((pool: any) => [pool.id, pool.category]));
+  let marked = 0;
+  for (const day of capacity.days) for (const [pool, row] of Object.entries(day.pools) as [string, any][]) {
+    // 只有那几天分到全量测试人天的测试池带字段，别的日子、别的池不带（不写 false）
+    assert.equal(Object.hasOwn(row, 'unconfirmedFullTest'), share(day, pool), `${day.date} ${pool}`);
+    if (row.unconfirmedFullTest) { assert.equal(pools.get(pool), '测试'); marked++; }
+  }
+  assert.ok(marked > 0);
+  const day = (date: string) => capacity.days.find((row: any) => row.date === date);
+  assert.equal(day('2027-03-16').pools['P-002'].unconfirmedFullTest, true);
+  assert.equal(Object.hasOwn(day('2027-03-15').pools['P-002'], 'unconfirmedFullTest'), false);
+  assert.equal(capacity.categories.测试.unconfirmedFullTest, true);
+  assert.equal(Object.hasOwn(capacity.categories.开发, 'unconfirmedFullTest'), false);
+  assert.equal(capacity.poolTotals['P-002'].unconfirmedFullTest, true);
+  assert.equal(Object.hasOwn(capacity.poolTotals['P-001'], 'unconfirmedFullTest'), false);
+  const window = capacity.windows.find((row: any) => row.days.includes('2027-03-16'));
+  assert.deepEqual([window.categories.测试.unconfirmedFullTest, window.pools['P-002'].unconfirmedFullTest, Object.hasOwn(window.categories.开发, 'unconfirmedFullTest')],
+    [true, true, false]);
+  const overview = await ok('/overview');
+  const card = overview.trains.find((row: any) => row.train === window.train).capacity;
+  assert.deepEqual([card.test.unconfirmedFullTest, card.pools.find(({ id }: any) => id === 'P-002').unconfirmedFullTest, Object.hasOwn(card.dev, 'unconfirmedFullTest')],
+    [true, true, false]);
+  const load = await ok('/capacity/load?from=2027-03-15&to=2027-03-19');
+  assert.deepEqual([load.pools.find(({ id }: any) => id === 'P-002').unconfirmedFullTest, Object.hasOwn(load.pools.find(({ id }: any) => id === 'P-001'), 'unconfirmedFullTest')],
+    [true, false]);
+  // 3 级把 27.03 的全量测试人天调大：全量测试那几天测试池新超载，超载和通知标题都带标记
+  await ok('/calendar/trains/27.03', '测试经理甲', 'PUT', { fullTestPersonDays: 60, reason: '验收 C-23' });
+  capacity = await ok(range);
+  const overload = capacity.overloads.find((row: any) => row.date === '2027-03-16' && row.pool === 'P-002' && !row.person);
+  assert.equal(overload?.unconfirmedFullTest, true);
+  assert.ok(capacity.overloads.every((row: any) => Object.hasOwn(row, 'unconfirmedFullTest') === (!row.person && share(day(row.date) ?? capacity.days.find((d: any) => d.date === row.date), row.pool))));
+  const loaded = await ok('/capacity/load?from=2027-03-15&to=2027-03-19');
+  assert.ok(loaded.overloads.some((row: any) => row.pool === 'P-002' && row.unconfirmedFullTest));
+  const titles = (await store.listNotifications('姓名:测试组长甲')).filter(({ kind }) => kind === 'overload').map(({ title }) => title);
+  assert.ok(titles.some((title) => title.includes('2027-03-16') && title.endsWith(marker)), titles.join('\n'));
+  assert.ok(titles.every((title) => !title.includes('2027-03-15') || !title.endsWith(marker)));
+  // 确认以后标去掉，字段也不带了，数不变
+  const before = await Promise.all([range, '/overview', '/capacity/load?from=2027-03-15&to=2027-03-19'].map((path) => ok(path)));
+  await ok('/calendar/confirm', '测试经理甲', 'POST', confirm('test'));
+  const after = await Promise.all([range, '/overview', '/capacity/load?from=2027-03-15&to=2027-03-19'].map((path) => ok(path)));
+  assert.ok(!JSON.stringify(after).includes('unconfirmedFullTest'));
+  assert.deepEqual(strip(after), strip(before));
+});
+
+test('F-55 / A-17 3 级改测试字段，发布计划和备注 403', async (t) => {
+  const { ok, call, store } = await start(t);
+  await ok('/calendar/trains/27.04', '测试经理甲', 'PUT', { fullTestDays: 4, reason: '验收 A-17' });
+  const written = (await store.listEntries()).at(-1)!;
+  assert.deepEqual([written.kind, written.payload.fullTestDays, written.payload.defaults], ['train.param', [null, 4], { fullTestDays: { value: 3, from: 'builtin' } }]);
+  for (const body of [{ releaseDate: '2027-04-22' }, { note: '备注' }]) {
+    const denied = await call('/calendar/trains/27.04', '测试经理甲', 'PUT', { ...body, reason: '验收 A-17' });
+    assert.equal(denied.status, 403, JSON.stringify(body));
+    assert.match(denied.body.error.message, /需要 4 级.*你现在是 3 级/);
+  }
+});
+
+test('F-57 / C-22 清空发布日', async (t) => {
+  const { ok, store } = await start(t);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-21', reason: '验收 C-22' });
+  const version = await store.currentVersion();
+  const preview = await ok('/calendar/trains/27.04?preview=true', '开发经理乙', 'PUT', { releaseDate: null, reason: '验收 C-22' });
+  assert.equal(await store.currentVersion(), version);
+  // 发布日和由它推出的众测、全量测试、封版、云侧封版（还有云侧众测、云侧发布）每一处都列（7.2 节）
+  assert.deepEqual(preview.dates.map(({ name }: any) => name), ['云侧封版', '封版', '全量测试', '众测', '发布日', '云侧众测', '云侧发布']);
+  assert.deepEqual(preview.unchanged, []);
+  const byField = Object.fromEntries(preview.dates.map((row: any) => [row.field, [row.now, row.after]]));
+  assert.deepEqual(byField.release, ['2027-04-21', '2027-04-23']);
+  assert.deepEqual(byField.seal, [preview.oldTrain.seal, preview.train.seal]);
+  assert.deepEqual(byField.fullTestDays, [preview.oldTrain.fullTestDays, preview.train.fullTestDays]);
+  // 承诺 27.04 的需求逐条写离封版、预计
+  assert.ok(preview.items.length);
+  for (const item of preview.items) assert.ok(item.id && item.name && 'now' in item.toSeal && 'after' in item.forecast, JSON.stringify(item));
+  const big = preview.items.find(({ name }: any) => name === '大需求 A');
+  assert.deepEqual([big.toSeal.now, big.toSeal.after, big.forecast.now, big.forecast.after], [0, 2, '27.04', '27.04']);
+  assert.deepEqual(preview.confirmation, [{ year: 2027, group: 'plan', status: '未确认' }]);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: null, reason: '验收 C-22' });
+  const source = train(await ok('/calendar'), '27.04').source.releaseDate;
+  assert.deepEqual([source.kind, source.cleared.byName, source.cleared.at.slice(0, 10)], ['builtin', '开发经理乙', '2027-03-04']);
+});
+
+test('F-57 / C-24 全量测试天数改成 4 的预览', async (t) => {
+  const { ok, store } = await start(t);
+  const version = await store.currentVersion();
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24' });
+  assert.equal(await store.currentVersion(), version);
+  // 会变的日子：封版、云侧封版、全量测试，各写现在和改后（W-48）
+  assert.deepEqual(preview.dates.map(({ name }: any) => name), ['云侧封版', '封版', '全量测试']);
+  assert.deepEqual(preview.unchanged.map(({ name }: any) => name), ['众测', '发布日', '云侧众测', '云侧发布']);
+  const [cloud, seal, full] = preview.dates;
+  assert.deepEqual([cloud.now, cloud.after, seal.now, seal.after], [preview.oldTrain.cloudSeal, preview.train.cloudSeal, preview.oldTrain.seal, preview.train.seal]);
+  assert.ok(seal.after < seal.now && cloud.after < cloud.now);
+  assert.deepEqual([full.now.length, full.after.length, full.after.slice(1)], [3, 4, full.now]);
+  // 承诺 27.04 的需求：做完、离封版、预计各写现在和改后（W-49）；封版提前一天，离封版少一天
+  const big = preview.items.find(({ name }: any) => name === '大需求 A');
+  assert.ok(big.finish.now && big.finish.now === big.finish.after);
+  assert.equal(big.toSeal.after, big.toSeal.now - 1);
+  assert.deepEqual(preview.confirmation, [{ year: 2027, group: 'test', status: '未确认' }]);
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24' });
+  assert.deepEqual((await store.listEntries()).at(-1)!.payload.defaults, { fullTestDays: { value: 3, from: 'builtin' } });
+});
+
+test('F-60 / C-25 90 天的边界', async (t) => {
+  const { ok, store, clock, setToday, stop, serve } = await start(t);
+  const people = (await ok('/people')).people as { id: string; level: number }[];
+  const levels = Object.fromEntries((await ok('/permissions')).levels.map(({ level, people }: any) => [level, people.map(({ id }: any) => id)]));
+  assert.ok(levels[4].length && levels[5].length);
+  const endings = async () => (await Promise.all(people.map(async ({ id }) => (await store.listNotifications(id))
+    .filter(({ kind }) => kind === 'calendar-ending').map((row) => ({ ...row, toId: id }))))).flat();
+  let last = '';
+  const runner = (calendar: CalendarConfig, loaded = () => last) => dailyTasks(clock, createViewReader(store, calendar, clock), createNotifier(store, clock),
+    () => {}, loaded, (date) => { last = date; }, undefined, store);
+  const daily = runner(config);
+  setToday('2027-10-02');
+  await daily(true);
+  assert.deepEqual(await endings(), [], '10 月 2 日正好差 90 天，不发');
+  setToday('2027-10-03');
+  await daily(true);
+  const sent = await endings();
+  assert.deepEqual(sent.filter(({ title }) => title === '日历只剩 90 天：准备 2028 年的发布计划').map(({ toId }) => toId).sort(), [...levels[4]].sort());
+  assert.deepEqual(sent.filter(({ title }) => title === '日历只剩 90 天：请运维换日历文件').map(({ toId }) => toId).sort(), [...levels[5]].sort());
+  assert.equal(sent.length, levels[4].length + levels[5].length);
+  assert.ok(sent.every(({ link }) => link === '/#settings/calendar?ends=2027-12-31'));
+  assert.match(sent.find(({ toId }) => toId === levels[4][0])!.body, /^日历到 2027 年 12 月 31 日。定 2028 年哪几班不发车/);
+  assert.equal((await ok('/calendar')).endsInDays, 89);
+  // 10 月 3 日重启（当天的记号丢了也一样）、10 月 4 日都不再发
+  await runner(config, () => '')(true);
+  setToday('2027-10-04');
+  await daily(true);
+  assert.equal((await endings()).length, sent.length);
+  // 换一份到 2028 年底的日历文件：不再提示
+  const longer: CalendarConfig = { ...config, from: 'file', range: { from: config.range.from, to: '2028-12-31' }, trainYears: [2027, 2028] };
+  setToday('2027-10-05');
+  await runner(longer)(true);
+  assert.equal((await endings()).length, sent.length);
+  await stop();
+  assert.equal((await (await serve(longer)).ok('/calendar')).endsInDays, 453);
+});

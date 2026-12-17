@@ -195,8 +195,9 @@ async function d1(t: TestContext, calendar = config) {
 
 test('F-56 / C-16 新记录种类不改数', async (t) => {
   const { store, call } = await d1(t);
+  // 第 3 组起确认测试那组会去掉 unconfirmedFullTest 标记（7.20 节，D-174）；这条只比数，不比这个标记
   const numbers = async () => JSON.stringify([await call('/capacity'), await call('/overview'), await call('/board?types=需求,专项,穿刺')],
-    (key, value) => ['dataVersion', 'version', 'lastWriteAt'].includes(key) ? undefined : value);
+    (key, value) => ['dataVersion', 'version', 'lastWriteAt', 'unconfirmedFullTest'].includes(key) ? undefined : value);
   const before = await numbers();
   const base = await store.currentVersion();
   const writer = { at: '2027-03-04T10:30:00+08:00', by: '姓名:开发经理乙', byName: '开发经理乙', roles: ['开发经理', '管理员'], level: 5 as const,

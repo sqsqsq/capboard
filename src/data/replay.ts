@@ -13,6 +13,8 @@ export interface Snapshot {
   leaves: Map<string, Sourced<Leave>>;
   parallel: Map<string, Sourced<Parallel>>;
   trainParams: Map<string, Sourced<TrainParam>>;
+  /** 每个年度每一组最新的一条 train.confirm，键是“2027:test”（7.20 节）；只是标记，不改数。 */
+  confirmations: Map<string, Entry>;
   savedTrials: Map<string, Entry>;
   bufferUses: Sourced<BufferUse>[];
   boarding: Map<string, Entry>;
@@ -100,7 +102,7 @@ export function replay(entries: readonly Entry[]): Snapshot {
     version: latest?.seq ?? 0, lastWriteAt: latest?.at ?? null, people: new Map(), items: new Map(),
     pooled: ordered.some(({ kind, payload }) => kind === 'pool.upsert' || kind === 'person.upsert' && Object.hasOwn(payload, 'pct')
       || kind === 'item.create' && Object.hasOwn(payload, 'decision')),
-    leaves: new Map(), parallel: new Map(), trainParams: new Map(), savedTrials: new Map(), bufferUses: [],
+    leaves: new Map(), parallel: new Map(), trainParams: new Map(), confirmations: new Map(), savedTrials: new Map(), bufferUses: [],
     boarding: new Map(), reports: new Map(), returnedCardChanges: new Set(),
     roleLevels: { ...defaultRoleLevels },
     pools: new Map(), firstCommits: new Map(), joins: new Map(),
@@ -117,6 +119,8 @@ export function replay(entries: readonly Entry[]): Snapshot {
       if (first) state.firstCommits.set(id, first);
       else if (typeof train === 'string' && train) state.firstCommits.set(id, { train, at: entry.at, by: entry.by, importId: entry.importId });
     }
+    // 确认只记最新的一条，不改任何数（未确认的标记用，7.20 节）
+    if (entry.kind === 'train.confirm') state.confirmations.set(`${id}:${String(payload.group)}`, entry);
     switch (entry.kind) {
       case 'rolelevel.set':
         state.roleLevels = updateRoleLevels(changes(payload), state.roleLevels);

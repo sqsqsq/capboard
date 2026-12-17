@@ -1,4 +1,7 @@
-import type { AccountRules } from '../core/role-levels.ts';
+import { daysBetween } from '../core/calendar-confirm.ts';
+import type { Person } from '../core/model.ts';
+import { effectiveLevel, type AccountRules } from '../core/role-levels.ts';
+import type { StoreProvider } from '../data/store.ts';
 import type { Clock } from './clock.ts';
 import { recipients } from './notifications.ts';
 import type { Notifier } from './providers.ts';
@@ -8,7 +11,9 @@ import { ownerOf } from './routes/assignments.ts';
 type Log = (event: string, details: Record<string, unknown>) => void;
 
 export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier, log: Log,
-  loadDate: () => string, saveDate: (date: string) => void, rules?: AccountRules) {
+  loadDate: () => string, saveDate: (date: string) => void, rules?: AccountRules,
+  /** 查通知表给“日历快到头”去重用；不给的不发这条提醒。 */
+  store?: Pick<StoreProvider, 'listNotifications'>) {
   let active: Promise<void> | undefined;
   async function run(today: string, startup: boolean) {
     const view = await reader.read();
@@ -54,6 +59,28 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
           link: `/#items/${encodeURIComponent(id)}` });
         sent += unique.length;
       } catch (error) { log('notification-error', { message: String(error), date: today, item: id }); }
+    }
+    // 日历快到头（10.8 节，D-180）：最后一天减今天小于 90 天时提醒一次；按日历最后一天去重，换了日历文件、最后一天变了再提醒
+    const last = view.calendar.workdays.range.to;
+    const link = `/#settings/calendar?ends=${last}`;
+    // ponytail: 逐人查收件箱去重（每天一次、几十人）；人多了再给存储加按 kind 和 link 查的方法
+    if (store && daysBetween(today, last) < 90 && !(await Promise.all([...view.state.people.keys()].map((id) => store.listNotifications(id))))
+      .some((rows) => rows.some((row) => row.kind === 'calendar-ending' && row.link === link))) {
+      const level = (person: Person) => effectiveLevel(person, view.state.roleLevels, rules);
+      const [year, month, day] = last.split('-').map(Number);
+      const lastDay = `${year} 年 ${month} 月 ${day} 日`;
+      const notices = [
+        { to: to.people.filter((person) => level(person) === 4), title: `日历只剩 90 天：准备 ${year + 1} 年的发布计划`,
+          body: `日历到 ${lastDay}。定 ${year + 1} 年哪几班不发车、大概哪天发布，交给运维换日历文件；换好以后在 设置 › 日历参数 调整、确认 ${year + 1} 年度。` },
+        { to: to.people.filter((person) => level(person) >= 5), title: '日历只剩 90 天：请运维换日历文件',
+          body: `日历到 ${lastDay}。请运维替换服务器上的日历文件（加上 ${year + 1} 年），再重启看板。${year + 1} 年的发布计划由 4 级的人定。` },
+      ];
+      for (const notice of notices) if (notice.to.length) {
+        try {
+          await notifier.send({ ...notice, kind: 'calendar-ending', link });
+          sent += notice.to.length;
+        } catch (error) { log('notification-error', { message: String(error), date: today, kind: 'calendar-ending' }); }
+      }
     }
     saveDate(today);
     log('daily-overdue', { date: today, startup, sent });

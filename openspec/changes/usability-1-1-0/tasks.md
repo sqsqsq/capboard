@@ -121,7 +121,7 @@
 
 依据：说明书 5.28、7.20、8.2、10.8 节；D-173、D-174、D-180；train-calendar 的全部 ADDED 和两条 MODIFIED。
 
-- [ ] 3.1 每一格的来源
+- [x] 3.1 每一格的来源
   - 文件：`src/server/routes/calendar.ts`（`GET /calendar`）；`src/core` 里算日历的地方；`src/data/replay.ts`。
   - 核对（现状）：`GET /calendar` 每格已有 `sources`（`seq`、`importId`、`importRow`）；没有 `kind`、`by`、`at`、`cleared`、`afterConfirm`，也没有 `calendarSource`、`defaults`、`confirmations`、`lastImport`、`endsInDays`。
   - 做法：按 seq 重放到“今天”（回看时到那天）逐格算来源，照 7.20 节的表；不存。顶层字段照 8.2 节。
@@ -129,7 +129,7 @@
   - 测试：“F-56 / C-13 各种来源”“F-56 / C-15 日历文件的默认值”。
   - 功能：F-56。
 
-- [ ] 3.2 `POST /calendar/confirm`
+- [x] 3.2 `POST /calendar/confirm`
   - 文件：`src/server/routes/calendar.ts`。
   - 门槛：`plan` 用已有的 `train`（4 级），`test` 用已有的 `trainTesting`（3 级）；不加新的操作（2.3 节：等级和门槛都不变；8.2 节，2026-12-17 架构师定）。
   - 做法：请求体 `{ baseVersion, year, group }`；支持 `preview=true`，返回要记下的每一格；写一条 `train.confirm`，`values` 照 6.12 节；不发通知。409：`baseVersion` 以后这一年度这一组的格子被改过（网页、CLI、导入）的才冲突，带 `conflicts`；同一年度另一组改了不冲突。同一组可以重复确认，以最新一条为准。已经过去的班一起记。
@@ -137,14 +137,14 @@
   - 测试：“F-56 / C-17 确认发布计划”“F-56 / C-18 打开以后被改过”“F-56 / C-19 只确认了一组”“F-56 / C-21 换了日历文件”。
   - 功能：F-56。
 
-- [ ] 3.3 确认状态、“确认后改过 N 格”、默认值变了的格子
+- [x] 3.3 确认状态、“确认后改过 N 格”、默认值变了的格子
   - 文件：同 3.1。
   - 做法：`confirmations` 每个年度每一组：状态（没有确认记录是“未确认”）、谁、哪天、确认后改过几格（同一格改几次算一格，改了又改回也算）、默认值变了的格子（没有覆盖值、现在的默认值和确认时记的不同，不算进 N）。来源带 `afterConfirm`。回看时按那天以前的记录算。
   - 验收：C-20、C-21、C-26。
   - 测试：“F-56 / C-20 确认以后再改”“F-56 / C-26 回看确认以前”。
   - 功能：F-56。
 
-- [ ] 3.4 未确认的全量测试人天的标记
+- [x] 3.4 未确认的全量测试人天的标记
   - 文件：`src/server/routes/pool-views.ts`（池模式的 `GET /capacity`、`GET /overview`、`GET /capacity/load`）；`src/core/pool-capacity.ts`（每天每池的数从这里来）；超载通知（`src/server/notifications.ts`）。
   - 核对（现状）：池模式下网页取人力的数只走这三个接口；第一版的 `/people-view` 池模式下 404（`pool-views.ts` 第 113 行），`/trains/{班次}` 返回的是第一版的 `capacity.windows`，都不加。
   - 做法：某一天某个测试池的还剩或超载里含有全量测试分摊（7.16 节，那一班全量测试那几天），而那一班所在年度测试组未确认的，带 `unconfirmedFullTest: true`（字段名 2026-12-17 架构师定，说明书 8.2 节“已有接口新加的字段”）：
@@ -156,14 +156,14 @@
   - 测试：“F-56 / C-23 全量测试那几天才标”：断言 `days[].pools` 里只有那几天分到全量测试人天的测试池带字段，别的日子、别的池不带；确认测试那组以后都不带，数逐数相同。
   - 功能：F-56。
 
-- [ ] 3.5 调整班次：预览新字段和 `defaults`
+- [x] 3.5 调整班次：预览新字段和 `defaults`
   - 文件：`src/server/routes/calendar.ts`（`PUT /calendar/trains/{train}`）。
   - 做法：预览加 `dates`（含云侧封版）、`unchanged`、`items`（承诺这一班的需求：做完、离封版现在和改后、预计现在和改后）、`confirmation`；清空覆盖值同样列。写入时 payload 加 `defaults`。门槛照旧按字段（3 级测试和修问题、4 级发布计划和备注）。
   - 验收：A-17、C-22、C-24 的接口部分。
   - 测试：“F-55 / A-17 3 级改测试字段，发布计划和备注 403”“F-57 / C-22 清空发布日”“F-57 / C-24 全量测试天数改成 4 的预览”（通知块在第 6、7 组补断言）。
   - 功能：F-56、F-57、F-61（W-48）。
 
-- [ ] 3.6 日历快到头的提醒
+- [x] 3.6 日历快到头的提醒
   - 文件：每天 0 点 5 分的定时任务（到期未验收用的那一个，D-93）；`src/server/providers.ts` 的 `NoticeKind` 加 `calendar-ending`。
   - 做法：照 10.8 节：日历最后一天减今天小于 90 天时发；去重按通知表里已有 `calendar-ending`、链接里是这个最后一天的不再发；5 级收管理员那一版、4 级收 4 级那一版，一人一条；启动补跑也查。不加表、不加列。
   - 验收：C-25。
