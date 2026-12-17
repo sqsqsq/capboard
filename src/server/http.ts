@@ -30,6 +30,7 @@ import { workPoolsRoute } from './routes/work-pools.ts';
 import { assignmentsRoute } from './routes/assignments.ts';
 import { poolViewsRoute } from './routes/pool-views.ts';
 import { deliveryReviewRoute } from './routes/delivery-review.ts';
+import { auditRoute } from './routes/audit.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { errorTrace } from './ops/log.ts';
 import { isProposer, permissionTable, visibleEntry, withHolders } from './permissions.ts';
@@ -240,6 +241,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
     const hidden = options.accounts && (ctx.who?.level ?? 0) < 5;
     return { entries: entries.filter((entry) => !hidden || !isJoinEntry(entry.kind)).map((entry) => visibleEntry(entry, ctx.who)) };
   }
+  const audit = await auditRoute(ctx);
+  if (audit) return audit;
   if (method === 'GET' && resource === 'downloads' && id === 'cli' && !action && cliDownload) {
     return { data: cliDownload, fileName: 'capboard.cjs', type: 'application/octet-stream' };
   }

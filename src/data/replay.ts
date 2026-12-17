@@ -95,7 +95,11 @@ function accept(payload: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-export function replay(entries: readonly Entry[]): Snapshot {
+/**
+ * 按 seq 重放。`observe` 给改动记录用（7.22 节）：每条记录调一次，`run()` 把这条应用到 state 上，
+ * 调用方在 run 前后各取一次对象的值就是改前、改后（apply 每次换新对象，旧的引用不变）。
+ */
+export function replay(entries: readonly Entry[], observe?: (entry: Entry, state: Snapshot, run: () => void) => void): Snapshot {
   const ordered = [...entries].sort((a, b) => a.seq - b.seq);
   const latest = ordered.at(-1);
   const state: Snapshot = {
@@ -109,7 +113,15 @@ export function replay(entries: readonly Entry[]): Snapshot {
   };
   const revoked = new Set(ordered.filter((entry) => entry.kind === 'entry.revoke').map((entry) => entry.payload.seq));
   for (const entry of ordered) {
-    if (revoked.has(entry.seq)) continue;
+    const run = () => { if (!revoked.has(entry.seq)) applyEntry(state, entry); };
+    if (observe) observe(entry, state, run);
+    else run();
+  }
+  return state;
+}
+
+function applyEntry(state: Snapshot, entry: Entry): void {
+  {
     const id = entry.target.id;
     const { payload } = entry;
     const date = entry.at.slice(0, 10);
@@ -286,6 +298,5 @@ export function replay(entries: readonly Entry[]): Snapshot {
         break;
     }
   }
-  return state;
 }
 
