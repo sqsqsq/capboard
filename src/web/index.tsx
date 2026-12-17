@@ -4,19 +4,20 @@ import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, ReceiptBar, ReceiptContext, ReceiptSlot, type Receipt } from './feedback.tsx';
-import { changedRoles, heads, leavePreview, levelCanRows, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
-  peopleQuery, personPreview, personReceipt, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
+import { changedRoles, heads, historyNote, leavePreview, levelCanRows, rosterHints, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
+  peopleQuery, personPreview, personReceipt, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterFilter, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, type BoardFilters, defaultCell, tabCell, moveCell, type CellAt, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, poolMode, cellText, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
-import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
+import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinHints, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
   rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { CalendarPage, ConfirmDrawer } from './calendar-page.tsx';
-import { assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePoolHint, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows, newcomerBlock,
+import { assignFinder, cardFoot, emptyCard, fiveNames, intakeRows, maintainRows, newcomerBlock,
   poolCreateLines, poolCreateReceipt, readinessView, todoHead, type ReadyAction } from './home-view.ts';
+import { IntakeDrawer } from './intake-drawer.tsx';
 import { EmptyTrainCard, MaintainBlock, NewcomerBlock, ReadinessBlock } from './home-page.tsx';
 import { ItemIntentHead, NotStartedNote, RowExtras } from './item-intent.tsx';
 import { RemainingDrawer } from './remaining-drawer.tsx';
@@ -205,6 +206,7 @@ function Status({ value }: { value: string }) {
   return <span class={`status ${statusColors[value] ?? ''}`}><i aria-hidden="true"/>{value}</span>;
 }
 
+/** quiet：预览块自己写了“保存以后”的，没有影响时不再补一行“没有影响”（1.1.0 页面对照）。 */
 function Impact({ value, env, quiet = false }: { value: Data; env: Env; quiet?: boolean }) {
   const trains = value.trains ?? [];
   const pooled = 'newDelays' in value;
@@ -1156,6 +1158,7 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     } catch (error) { const text = errorText?.(error) ?? errorString(error); setError(text); onError?.(text); }
     finally { setBusy(false); }
   };
+  const previewBlock = previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}<Impact env={env} value={previewResult.value.impact} quiet={!!previewDetails || quietImpact}/></>;
   return <form noValidate={validateAfterFields} onSubmit={(event) => {
     event.preventDefault();
     if (disabled || busy) return;
@@ -1163,10 +1166,12 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     void submit(event.currentTarget, isPreview);
   }}>
     <div class="form-grid">{children}</div>
+    {/* 抽屉里预览放在底栏上面（原型的 .pv 都在 .foot 前）；不是抽屉的照旧放按钮下面 */}
+    {cancel && previewBlock}
     {!disabled && <div class={cancel ? "toolbar drawer-footer" : "toolbar"}>{cancel && <button type="button" onClick={() => env.drawer(null)}>取消</button>}{preview && <button value="preview" formNoValidate={!!previewDetails} aria-busy={busy}>预览影响</button>}
       <button class="primary" aria-busy={busy}>{title}</button></div>}
     {error && <p class="alert error" role="alert">{error}</p>}
-    {previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}<Impact env={env} value={previewResult.value.impact} quiet={quietImpact}/></>}
+    {!cancel && previewBlock}
   </form>;
 }
 
@@ -2142,13 +2147,13 @@ function RoleLevelsDrawer({ env, levels, admins }: { env: Env; levels: Record<st
           {value.levelChanges.map((row: Data) => <tr key={row.id}><td>{row.name}</td><td>{row.roles.join('、')}</td><td>{row.now} 级</td><td class="warn">{row.after} 级</td></tr>)}</tbody></table>}
         {value.consequences.length > 0 && <><div class="pv-h">还会怎样</div><ul>{value.consequences.map((line: string) => <li key={line}>{line}</li>)}</ul></>}
         <div class="pv-h">{noticeBlock(value.notices).head}</div></div>}
-      receipt={(value) => ({ text: roleLevelReceipt(levels, value.roleLevels ?? next, value.levelChanges), href: '#settings/levels' })}>
+      receipt={(value) => ({ text: roleLevelReceipt(levels, value.roleLevels ?? next, value.levelChanges), href: '#settings/changes', destination: '看改动记录' })}>
       <table class="tbl sm"><thead><tr><th>角色</th><th>等级</th><th/></tr></thead><tbody>
         {rows.map(({ role, level }) => <tr key={role}><td>{role}</td><td><select aria-label={`${role}的等级`} value={String(level)} class={level !== levels[role] ? 'on' : undefined}
           onChange={(event) => setNext((current) => ({ ...current, [role]: Number(event.currentTarget.value) }))}>
           {(accounts ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5]).map((option) => <option key={option} value={option}>{option} 级</option>)}</select></td>
           <td class="warn">{level !== levels[role] ? `原来 ${levels[role]} 级` : ''}</td></tr>)}
-        {accounts && <tr><td>管理员（配置）</td><td>5 级</td><td class="faint">{admins.length ? adminsLine(admins) + ' · ' : ''}由服务器配置给，找运维改</td></tr>}
+        {accounts && <tr><td>管理员（配置）</td><td>5 级</td><td class="faint">{admins.some((admin) => admin.name) ? adminsLine(admins.filter((admin) => admin.name)) + ' · ' : ''}由服务器配置给，找运维改</td></tr>}
       </tbody></table>
       {accounts && <p class="faint">管理员以外的角色最高 4 级。</p>}
       <label>原因<input name="reason" required/></label></EditForm></>;
@@ -2841,9 +2846,10 @@ function V2PoolSettings({ env }: { env: Env }) {
 }
 
 /** 抽屉里的预览块（5.23 节）：会变的、承接和个人超载、通知。 */
-function PreviewBlock({ lines, load = [], loadNote = [], notices }: { lines: string[]; load?: LoadRow[]; loadNote?: string[]; notices?: Data[] }) {
+function PreviewBlock({ lines, load = [], loadNote = [], notices, levelAt }: { lines: string[]; load?: LoadRow[]; loadNote?: string[]; notices?: Data[]; levelAt?: number }) {
   const notice = noticeBlock(notices);
-  return <div class="pv"><div class="pv-h">保存以后</div>{lines.length > 0 && <ul>{lines.map((line) => <li key={line}>{line}</li>)}</ul>}
+  return <div class="pv"><div class="pv-h">保存以后</div>{lines.length > 0 && <ul>{lines.map((line, index) => <li key={line}>{line}
+    {index === levelAt && <a class="link" href="#settings/levels">每级能做什么 →</a>}</li>)}</ul>}
     {load.length > 0 && <><table class="tbl sm num"><thead><tr><th>承接</th><th>日子</th><th>超几人</th></tr></thead>
       <tbody>{load.map((row) => <tr key={row.what + row.days}><td>{row.what}{row.started && '（已开始）'}</td><td>{row.days}</td><td class="warn">{row.overload}</td></tr>)}</tbody></table>
       {loadNote.map((line) => <p key={line} class="sub">{line}</p>)}</>}
@@ -2860,9 +2866,9 @@ function PersonHistory({ rows }: { rows: Data[] }) {
 /**
  * 人员抽屉（5.26 节）：“编辑”（3 级）和“看详情”（只读）打开同一个；“资料”“历史”两个页签。
  * 工具角色是复选框，只在改了时提交；工号统一账号模式不到 5 级只读；预览按接口的 roleDiff、move、revert、configAdmin 写；回执每项都写。
- * intake 是名单上“纳入”打开的（5.25 节）：预选他选的池，另有“保持不占池”。
+ * “纳入”另有纳入抽屉（intake-drawer.tsx）。“看详情”的格子都灰显只读。
  */
-function V2PersonDrawer({ env, row, pools, table, readOnly = false, intake }: { env: Env; row?: Data; pools: Data[]; table?: Permissions; readOnly?: boolean; intake?: Data }) {
+function V2PersonDrawer({ env, row, pools, table, readOnly = false }: { env: Env; row?: Data; pools: Data[]; table?: Permissions; readOnly?: boolean }) {
   const accounts = unified(env.session);
   const level = env.actor?.level ?? 0;
   const today = env.today ?? '';
@@ -2871,10 +2877,10 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false, intake }: { 
   const boxes = roleBoxes(row, accounts, table?.roleLevels ?? {});
   const initial = boxes.boxes.filter((box) => box.checked).map((box) => box.role);
   const [checked, setChecked] = useState(initial);
-  const [poolId, setPoolId] = useState(intake ? intake.pool?.id ?? '' : row?.poolId ?? '');
-  const [joinDate, setJoinDate] = useState(intake ? '' : row?.joinDate ?? '');
-  const [keepError, setKeepError] = useState('');
+  const [poolId, setPoolId] = useState(row?.poolId ?? '');
+  const [joinDate, setJoinDate] = useState(row?.joinDate ?? '');
   const seen = useRef<{ value: Data; body: Data }>();
+  const ro = readOnly ? 'ro' : undefined;
   const editRoles = !readOnly && level >= 5;
   const empNoReadOnly = readOnly || (accounts && !!row && level < 5);
   const poolName = (id?: string | null) => pools.find((pool) => pool.id === id)?.name ?? '不占池';
@@ -2886,54 +2892,44 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false, intake }: { 
       leaveDate: str(form, 'leaveDate') || null, ...(roles ? { roles } : {}), reason: str(form, 'reason') };
   };
   const receipt = row && (async (value: Data, body: Data) => {
-    const preview = seen.current && JSON.stringify(seen.current.body) === JSON.stringify(body) ? seen.current.value : undefined;
-    let after: number | undefined;
-    if (body.roles && !preview?.roleDiff) {
-      try { after = (await request('/pool')).people.find((person: Data) => person.id === row.id)?.level; } catch { /* 写入已经成功，回执少写一个数 */ }
-    }
+    // 保存的返回里带 roleDiff、move（和预览同算法）：没点“预览影响”直接保存的，回执也每项都写
+    const preview = value.roleDiff || value.move ? value : seen.current && JSON.stringify(seen.current.body) === JSON.stringify(body) ? seen.current.value : undefined;
     const capacity = ['poolId', 'pct', 'joinDate', 'leaveDate'].some((key) => (body[key] ?? null) !== (row[key] ?? (key === 'pct' ? 100 : null)));
-    if (intake && body.poolId) return { text: intakeReceipt(value, body, row, pools.find((pool) => pool.id === body.poolId)!, today), href: '#people', destination: '看人力' };
-    const text = personReceipt({ row, body, pools, today, preview, unified: accounts, level: after }).replace(/。$/, '');
+    const text = personReceipt({ row, body, pools, today, preview, unified: accounts }).replace(/。$/, '');
     const out = await poolReceipt(text, value, { href: '#people', destination: '看人力', metric: capacity });
     return { ...out, text: out.text + overloadSentence(row.name, preview) };
   });
-  const conflict = (error: unknown) => intake && row ? intakeConflict(error as Data, row.name, pools) : undefined;
-  const keep = async () => {
-    setKeepError('');
-    try {
-      await send(`/intake/${encodeURIComponent(row!.id)}/keep`, { baseVersion: env.version });
-      env.refresh(keepReceipt(row!.name).replace(/。$/, ''));
-    } catch (error) { setKeepError(conflict(error) ?? errorString(error)); }
-  };
-  const real = pools.filter((pool) => !pool.pending);
   const roHead = (kind: 'empNo' | 'roles') => table && (env.actor || accounts) ? heads[kind](table, level, accounts) : '';
   const historyRows: Data[] = history.value?.rows ?? [];
-  return <><h2>{intake ? `纳入 ${row!.name}` : !row ? '加人' : readOnly ? row.name : `编辑 ${row.name}`}</h2>
-    {intake ? <p class="sub num">{intakeLead(row!, intake)}</p> : lead && <p class="sub">{lead}</p>}
-    {intake && !real.length && <div class="perm need">还没有池，现在纳入不了。先建池，再回来纳入。<a class="button sm" href="#settings/pools">去建池</a></div>}
+  // 格子提示照原型 v11-roster.html：所在池、离池日、比例（不占池时）；“看详情”的只读，不写提示
+  const hint = (text: string) => !readOnly && <small>{text}</small>;
+  return <><h2>{!row ? '加人' : readOnly ? row.name : `编辑 ${row.name}`}</h2>
+    {lead && <p class="sub">{lead}</p>}
     {row && <div class="seg" role="tablist"><button type="button" role="tab" aria-selected={tab === 'info'} class={tab === 'info' ? 'on' : undefined} onClick={() => setTab('info')}>资料</button>
       <button type="button" role="tab" aria-selected={tab === 'history'} class={tab === 'history' ? 'on' : undefined} onClick={() => setTab('history')}>历史{history.value ? ` · ${history.value.total}` : ''}</button></div>}
-    {tab === 'history' ? history.value ? <PersonHistory rows={historyRows}/> : <Loading error={history.error}/> : <>
+    {tab === 'history' ? history.value ? <><PersonHistory rows={historyRows}/>
+      <p class="faint hist-note">{historyNote(level, accounts)}<a class="link" href="#settings/changes?type=person" onClick={() => env.drawer(null)}>看全部改动记录 →</a></p></>
+      : <Loading error={history.error}/> : <>
       <EditForm env={env} path={`/pool/people${row ? `/${encodeURIComponent(row.id)}` : ''}`} method={row ? 'PATCH' : 'POST'} preview cancel fields={field} disabled={readOnly}
-        title={intake ? poolId ? `纳入${poolName(poolId)}` : '保存' : '保存'} errorText={conflict}
         receipt={receipt || ((value, body) => writeReceipt('/pool/people', 'POST', value, { ...body, pool: poolName(body.poolId) }))}
         previewDetails={row ? (value, body) => {
           seen.current = { value, body };
-          const target = intake && real.find((pool) => pool.id === body.poolId);
-          if (target) return <div class="pv"><div class="pv-h">纳入以后</div><ul>{intakePreview(value, body, row, target, today).map((line) => <li key={line}>{line}</li>)}</ul></div>;
           return <PreviewBlock {...personPreview(value, body, row, today, accounts)} notices={value.notices}/>;
         } : (value) => <PreviewBlock lines={[]} notices={value.notices}/>}>
-        <label>姓名<input name="name" defaultValue={row?.name} required readOnly={readOnly}/></label>
-        <label>工号<input name="empNo" defaultValue={row?.empNo} readOnly={empNoReadOnly} class={empNoReadOnly ? 'ro' : undefined}/>
-          {empNoReadOnly && !readOnly && <small class="ro-why">{roHead('empNo') || '改已有人员的工号要 5 级。'}</small>}</label>
-        <label>所在池<select value={poolId} disabled={readOnly} onChange={(event) => { setPoolId(event.currentTarget.value); setJoinDate(''); }}>
+        <div class="pair">
+          <label>姓名<input name="name" defaultValue={row?.name} required readOnly={readOnly} class={ro}/></label>
+          <label>工号<input name="empNo" defaultValue={row?.empNo} readOnly={empNoReadOnly} class={empNoReadOnly ? 'ro' : undefined}/></label>
+        </div>
+        {empNoReadOnly && !readOnly && <small class="ro-why">{roHead('empNo') || '改已有人员的工号要 5 级。'}</small>}
+        <label>所在池<select value={poolId} disabled={readOnly} class={ro} onChange={(event) => { setPoolId(event.currentTarget.value); setJoinDate(''); }}>
           <option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select>
-          {intake && <small>{intakePoolHint(intake)}</small>}
-          {row && poolId !== (row.poolId ?? '') && !intake && <small class="warn">原来 {poolName(row.poolId)}</small>}</label>
-        <label>入池日<input name="joinDate" type="date" value={joinDate} readOnly={readOnly} onInput={(event) => setJoinDate(event.currentTarget.value)}/>
-          {!readOnly && <small>{intake && !joinDate ? '系统默认：今天。' : ''}空着就是今天（{date(today)}）起。{row?.poolId && poolId && poolId !== row.poolId ? `填将来的日子：今天就离开${poolName(row.poolId)}，到那天才算进${poolName(poolId)}。` : ''}</small>}</label>
-        <label>可投入比例（%）<input type="number" name="pct" min="10" max="100" step="10" defaultValue={row?.pct ?? 100} required readOnly={readOnly}/>{intake && <small>系统默认</small>}</label>
-        <label>离池日<input name="leaveDate" type="date" defaultValue={row?.leaveDate} readOnly={readOnly}/></label>
+          {row && poolId !== (row.poolId ?? '') ? <small class="warn">原来 {poolName(row.poolId)}</small> : hint(rosterHints.pool)}</label>
+        <div class="pair">
+          <label>入池日<input name="joinDate" type="date" value={joinDate} readOnly={readOnly} class={ro} onInput={(event) => setJoinDate(event.currentTarget.value)}/>
+            {hint(`空着就是今天（${date(today)}）起。${row?.poolId && poolId && poolId !== row.poolId ? `填将来的日子：今天就离开${poolName(row.poolId)}，到那天才算进${poolName(poolId)}。` : ''}`)}</label>
+          <label>离池日<input name="leaveDate" type="date" defaultValue={row?.leaveDate} readOnly={readOnly} class={ro}/>{hint(rosterHints.leaveDate)}</label>
+        </div>
+        <label>可投入比例<input type="number" name="pct" min="10" max="100" step="10" defaultValue={row?.pct ?? 100} required readOnly={readOnly} class={ro}/>{!poolId && hint(rosterHints.pct)}</label>
         <div class="field"><span class="field-h" id={`roles-${row?.id ?? 'new'}`}>工具角色</span>
           {editRoles ? <div class="cbs" role="group" aria-labelledby={`roles-${row?.id ?? 'new'}`}>{boxes.boxes.map((box) => {
             const on = checked.includes(box.role);
@@ -2945,9 +2941,7 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false, intake }: { 
           {boxes.legacy && <small>库里存的是旧的“版本经理”，按开发经理显示和算。</small>}
           {boxes.unknown.map((role) => <div key={role} class="cfg"><span class="lbl dash">{role}</span><span>库里还存着这个值，看板不认识，不算等级。只读标在这里，保存不会删掉。</span></div>)}</div>
         {!readOnly && <label>原因<input name="reason" placeholder="改入池、离池这类日子时必填"/></label>}
-      </EditForm>
-      {intake && <div class="toolbar"><button type="button" onClick={() => void keep()}>保持不占池</button></div>}
-      {keepError && <p class="alert error" role="alert">{keepError}</p>}</>}</>;
+      </EditForm></>}</>;
 }
 
 /** 请假借调、并行任务的抽屉；“取消”打开的直接是删除（5.23 节）。 */
@@ -2998,6 +2992,7 @@ function V2RosterEditor({ env, target, row, pools, people, deleting: removing = 
 /** 人力 · 名单和请假（5.26 节）：名单按池分组的卡片；请假借调、并行任务的表加一列操作（5.23 节）。 */
 function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null }) {
   const [month, setMonth] = useState(env.today?.slice(0, 7) ?? '');
+  const [query, setQuery] = useState('');
   const data = useResource(`/pool${month ? `?month=${month}` : ''}`, env);
   const pools = useResource('/pools', env);
   const permissions = useResource('/permissions', env, true);
@@ -3015,14 +3010,19 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
   const people: Data[] = data.value.people;
   const table = permissions.value as Permissions | undefined;
   const poolName = (id: string) => allPools.find((pool) => pool.id === id)?.name ?? '';
-  const person = (active: Env, row: Data | undefined, extra: { readOnly?: boolean; intake?: Data } = {}) => active.drawer(
-    <V2PersonDrawer key={`${row?.id}-${!!extra.readOnly}-${!!extra.intake}`} env={active} row={row} pools={allPools} table={table} {...extra}/>);
+  const person = (active: Env, row: Data | undefined, extra: { readOnly?: boolean } = {}) => active.drawer(
+    <V2PersonDrawer key={`${row?.id}-${!!extra.readOnly}`} env={active} row={row} pools={allPools} table={table} {...extra}/>);
+  const intake = (active: Env, row: Data) => {
+    const entry = intakes.value?.intakes.find((one: Data) => one.person?.id === row.id);
+    active.drawer(entry ? <IntakeDrawer key={`intake-${row.id}`} env={active} row={row} intake={entry} pools={allPools} table={table}/> : null);
+  };
   const record = (active: Env, target: 'leaves' | 'parallel', row?: Data, deleting = false) => active.drawer(
     <V2RosterEditor key={`${row?.id}-${deleting}`} env={active} target={target} row={row} pools={allPools} people={people} deleting={deleting}/>);
   const can = (level: number) => canLevel(env, level) ? level : me;
-  const groups = rosterGroups({ people, pools: allPools, leaves: data.value.leaves, intakes: intakes.value?.intakes, today: env.today ?? '', level: can(3), unified: accounts });
+  const all = rosterGroups({ people, pools: allPools, leaves: data.value.leaves, intakes: intakes.value?.intakes, today: env.today ?? '', level: can(3), unified: accounts });
+  const groups = rosterFilter(all, query);
   const click = (action: string, row: Data) => action === 'view' ? person(env, row, { readOnly: true })
-    : env.runLevel(3, (active) => person(active, row, action === 'intake' ? { intake: intakes.value?.intakes.find((entry: Data) => entry.person?.id === row.id) } : {}));
+    : env.runLevel(3, (active) => action === 'intake' ? intake(active, row) : person(active, row));
   const actions = (row: Data, target: 'leaves' | 'parallel', who: string) => {
     const need = row.type === '缓冲' ? 4 : 3;
     const { buttons, note } = recordActions(row, env.today ?? '', can(need));
@@ -3035,8 +3035,14 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
     return row ? [sum[0] + Math.round(row.capacity * 100), sum[1] + Math.round(row.occupied * 100)] : sum;
   }, [0, 0]);
   const head = env.actor && table ? heads.roster(table, me, accounts) : '';
-  return <><Block title="名单" receipt="roster" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => env.runLevel(3, (active) => person(active, undefined))}>加人</button>}>
+  // 顶上一条：按姓名或工号找；加人、加请假借调、加并行任务并排（原型 v11-roster.html）。按钮各带自己那一块的 data-receipt，回执照旧放那一块下面
+  return <><div class="roster-tools"><input type="search" placeholder="按姓名或工号找" aria-label="按姓名或工号找" value={query} onInput={(event) => setQuery(event.currentTarget.value)}/>
+    <span class="sp"/>
+    <span data-receipt="roster"><LevelButton env={env} level={3} action={(active) => person(active, undefined)}>加人</LevelButton></span>
+    <span data-receipt="leaves"><LevelButton env={env} level={3} action={(active) => record(active, 'leaves')}>加请假借调</LevelButton></span>
+    <span data-receipt="parallel"><LevelButton env={env} level={3} action={(active) => record(active, 'parallel')}>加并行任务</LevelButton></span></div>
     {head && <p class="perm">{head}</p>}
+    <section class="sec" data-receipt="roster">
     {groups.length ? groups.map((group) => <section key={group.id} id={`g-${group.id}`} class="roster-group" aria-labelledby={`gh-${group.id}`} data-receipt={`group:${group.id}`}>
       <div class="pool-h"><span class="pn" id={`gh-${group.id}`}>{group.name}</span><span class="faint num">{group.head}</span></div>
       {group.cards.length ? <ul class="cards" aria-label={group.label}>{group.cards.map((card) => <li key={card.id} class="pc">
@@ -3045,12 +3051,13 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
         <div class="ft">{card.buttons.map((button) => <button key={button.action} type="button" class={button.action === 'intake' ? 'sm primary' : 'sm'} aria-label={button.aria}
           onClick={() => click(button.action, people.find((row) => row.id === card.id)!)}>{button.label}</button>)}</div></li>)}</ul>
         : <p class="sec-note">这个池还没有人。</p>}<ReceiptSlot anchor={`group:${group.id}`}/></section>)
-      : <p class="sec-note">还没有人。导入人员表或点“加人”以后，会按池列在这里。</p>}</Block>
-    <Section title="请假和借调" receipt="leaves"><LevelButton env={env} level={3} action={(active) => record(active, 'leaves')}>加请假借调</LevelButton>
+      : <p class="sec-note">{all.length ? `没有叫“${query.trim()}”的人。换个姓名或工号试试。` : '还没有人。导入人员表或点“加人”以后，会按池列在这里。'}</p>}
+      <ReceiptSlot anchor="roster"/></section>
+    <Section title="请假和借调" receipt="leaves">
       <Table empty="没有登记请假借调。登记以后，人力和班次的余量会跟着扣。" headings={['人员', '起止', '说明', '标记', '']} rows={data.value.leaves.map((row: Data) => [row.person, daySpan(row.from, row.to),
         blank(row.note), row.overloaded ? '超载' : '', actions(row, 'leaves', row.person)])}/>
       {env.actor && me < 3 && data.value.leaves.length > 0 && <p class="faint">说明只给 3 级以上看，你看到的是“不在”。</p>}</Section>
-    <Section title="并行任务" receipt="parallel"><LevelButton env={env} level={3} action={(active) => record(active, 'parallel')}>加并行任务</LevelButton>
+    <Section title="并行任务" receipt="parallel">
       <Table empty="没有登记并行任务。登记以后，人力和班次的余量会跟着扣。" headings={['任务', '人或池', '起止', '占用', '']} rows={data.value.parallel.map((row: Data) => {
         const who = row.personId ? people.find(({ id }) => id === row.personId)?.name : poolName(row.poolId);
         return [row.name ?? row.type, who, daySpan(row.from, row.to),
@@ -3700,7 +3707,7 @@ function V2Mine({ env, primary = true, drawer = false }: { env: Env; primary?: b
   const rows: Data[] = data.value.assignments;
   const train = capacity.value?.windows[0]?.train;
   const content = rows.length ? <MineList env={env} rows={rows} items={board.value?.items ?? []} primary={primary}/>
-    : <p class="sec-note">你名下没有承接。组长分配给你以后，会列在这里。</p>;
+    : <p class="sec-note">你名下还没有承接。组长分配给你以后，会列在这里。</p>;
   const own = capacity.value?.people?.find((person: Data) => person.id === env.actor?.id)?.poolId;
   const href = `#people?${new URLSearchParams({ ...train ? { train } : {}, ...own ? { pool: own } : {} })}`;
   const note = rows.length > 0 && <>只列你名下的。<a class="link" href={href}>看全组的安排 →</a></>;
@@ -3731,14 +3738,14 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const summary = homeLayout(roles, { todo: false, mine: false, product: false }).blocks.includes('card');
   const card = <V2TrainCard key="card" env={env} capacity={capacity.value} items={board.value?.items} summary={summary} readiness={readiness.value}/>;
   if (accounts && !env.actor && env.session?.account) return <><HomeJoin env={env} people={people}/>{card}</>;
-  if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title={accounts ? '登录后，这里显示要你处理的事' : '选身份后，这里显示要你处理的事'}>
+  if (!env.actor) return <>{card}<Block title="要你处理的"><div class="list"><Row title={accounts ? '登录以后，这里显示要你处理的事' : '选身份后，这里显示要你处理的事'} sub={accounts ? '看各页不用登录。' : undefined}>
     <button type="button" class="primary" onClick={env.choose}>{accounts ? '登录' : '选身份'}</button></Row></div></Block></>;
   if (!board.value || !mine.value || !capacity.value) return <>{!summary && card}<Loading error={board.error || mine.error || capacity.error}/></>;
   const items: Data[] = board.value.items;
   let todo = todoRows({ roles, actor: env.actor, pools: capacity.value.pools, items, queue: queue.value, load: load.value,
     finder: assignFinder(permissions.value, people) });
   // 管理员的加入申请合成一行，放最前（5.11 节，D-166）
-  const joinRow = joinTodo(joins.value?.requests ?? []);
+  const joinRow = joinTodo(joins.value?.requests ?? [], permissions.value?.roleLevels);
   if (joinRow) todo = { rows: [joinRow, ...todo?.rows ?? []], empty: todo?.empty ?? '' };
   // 准备清单（5.24 节）：放在原有的待办行后面；收起以后，等着纳入的人单独一行（5.25 节）
   const readyOptions = { pools: capacity.value.pools, roster: people, me: env.actor?.id, builtin: calendarInfo.value?.defaults?.from === 'file' ? '日历文件默认' : '内置默认' };
@@ -3760,7 +3767,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
     const entry = intakes.value?.intakes.find((row: Data) => row.person?.id === id);
     const person = people.find((row) => row.id === id);
     if (!entry || !person) { location.hash = '#people/roster'; return; }
-    active.drawer(<V2PersonDrawer env={active} row={person} pools={capacity.value!.pools} table={permissions.value as Permissions | undefined} intake={entry}/>);
+    active.drawer(<IntakeDrawer key={`intake-${id}`} env={active} row={person} pools={capacity.value!.pools} table={permissions.value as Permissions | undefined} intake={entry}/>);
   };
   const onReady = (action: ReadyAction) => {
     if (action.open === 'plan' || action.open === 'test') {
@@ -3886,12 +3893,23 @@ function JoinDrawer({ env, session, people, onDone }: { env: Env; session: Data;
   const [checked, setChecked] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  if (!levels.value) return <Loading error={levels.error}/>;
+  const [preview, setPreview] = useState<Data>();
   const apply = !!session.person;
-  const threshold: number = session.approveFromLevel;
   const name: string | undefined = session.person?.name ?? session.account?.name;
   const same = !apply && !!name && people.some((person) => person.name === name);
+  // “提交以后”取提交的预览（POST /join?preview=true）：马上生效的、等批的、待纳入通知给谁
+  useEffect(() => {
+    setPreview(undefined);
+    if (!checked.length || same) return;
+    let active = true;
+    send('/join?preview=true', { roles: checked, ...(!apply && pool ? { pool } : {}), ...(name ? {} : { name: '预览' }), baseVersion: env.version })
+      .then((value) => { if (active) setPreview(value); }, () => undefined);
+    return () => { active = false; };
+  }, [checked.join(','), pool]);
+  if (!levels.value) return <Loading error={levels.error}/>;
+  const threshold: number = session.approveFromLevel;
   const rows = joinRoleRows(levels.value.roleLevels, threshold, session.person?.roles ?? []);
+  const after = joinAfterLines({ roles: checked, levels: levels.value.roleLevels, threshold, apply, same, pool, pools: pools.value?.pools, preview });
   return <><h2>{apply ? '申请角色' : '加入看板'}</h2>
     <p class="muted">{joinIntro(threshold)}</p>
     {same && <p class="alert warn">{sameNameLine(name!)}</p>}
@@ -3907,17 +3925,21 @@ function JoinDrawer({ env, session, people, onDone }: { env: Env; session: Data;
       } catch (failure) { setError(errorString(failure)); }
       finally { setBusy(false); }
     }}>
-      <label>工号<input value={session.account?.empNo} readOnly/></label>
-      <label>姓名{name ? <input value={name} readOnly/> : <input name="name" required/>}</label>
-      <fieldset class="choice-field"><legend>角色</legend><div class="join-roles">{rows.map((row) =>
+      <div class="pair">
+        <label>工号<input value={session.account?.empNo} readOnly class="ro"/><small>{joinHints.account}</small></label>
+        <label>姓名{name ? <><input value={name} readOnly class="ro"/><small>{joinHints.account}</small></> : <input name="name" required/>}</label>
+      </div>
+      <fieldset class="choice-field"><legend>角色（可以多选）</legend><div class="join-roles">{rows.map((row) =>
         <label key={row.role} class={row.owned ? 'faint' : undefined}><input type="checkbox" checked={row.owned || checked.includes(row.role)} disabled={row.owned}
           onChange={(event) => { const on = event.currentTarget.checked; setChecked((list) => on ? [...list, row.role] : list.filter((role) => role !== row.role)); }}/>
           <span>{row.role}</span><span class="faint">{row.level} 级</span>
           {row.owned ? <span class="faint">已有</span> : row.approval && <span class="tg warn">要管理员批</span>}</label>)}</div></fieldset>
       {!apply && <JoinPoolPick pools={pools.value?.pools} value={pool} onChange={setPool}/>}
-      <label>附言（给管理员看）<input name="note"/></label>
-      <div class="toolbar"><button class="primary" disabled={!checked.length || busy}>提交</button></div>
-    </form>{error && <p class="alert error" role="alert">{error}</p>}</>;
+      <label>附言（给管理员看）<input name="note" placeholder={joinHints.notePlaceholder}/><small>{joinHints.note}</small></label>
+      {after.length > 0 && <div class="pv join-preview"><div class="pv-h">提交以后</div><ul>{after.map((line) => <li key={line}>{line}</li>)}</ul></div>}
+      {error && <p class="alert error" role="alert">{error}</p>}
+      <div class="toolbar drawer-footer"><button type="button" class="text" onClick={() => env.drawer(null)}>取消</button><button class="primary" disabled={!checked.length || busy}>提交</button></div>
+    </form></>;
 }
 
 async function withdrawJoin(env: Env, request: Data) {
@@ -3949,7 +3971,7 @@ function JoinRequests({ env, levels, threshold, focus }: { env: Env; levels: Rec
   if (!pending.value) return <Loading error={pending.error}/>;
   const rows: Data[] = pending.value.requests;
   const open = (row: Data) => env.drawer(<JoinDecision key={row.id} env={env} row={row} levels={levels}/>);
-  return <div ref={anchor}><Block title={`待批的申请 · ${rows.length}`} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
+  return <div ref={anchor}><Block title={rows.length ? `待批的申请 · ${rows.length}` : '待批的申请'} note={<button type="button" class="link" onClick={() => setShowDone((value) => !value)}>看已处理的 {showDone ? '▴' : '▾'}</button>}>
     {rows.length ? <div class="list">{rows.map((row) => {
       const view = pendingRow(row, levels);
       return <div key={row.id} class="row clickable" onClick={() => open(row)}>
@@ -4206,7 +4228,7 @@ function App() {
   return <><header class="top">
     <div class="brand">产能看板 {current.value?.instance === '体验' && <span class="tag">体验实例</span>}</div>
     <div class="top-right">
-      <span tabIndex={0} data-help={`最后一次写入 ${time(info?.lastWriteAt)}\n最近一次导入 ${time(info?.lastImportAt)}`}>数据截至 {last ? `${date(last.slice(0, 10))} ${last.slice(11, 16)}` : '—'}</span>
+      <span tabIndex={0} data-help={`最后一次写入 ${time(info?.lastWriteAt)}\n最近一次导入 ${time(info?.lastImportAt)}`}>数据截至 {last ? `${date(last.slice(0, 10))} ${last.slice(11, 16)}` : info ? '还没有数据' : '—'}</span>
       <label class="top-date">{asOf ? "查看" : "今天"} {sealDate(asOf || today)}<input aria-label="查看日期" type="date" value={asOf || today} max={today}
         onChange={(event) => setAsOf(event.currentTarget.value === today ? '' : event.currentTarget.value)}/></label>
       <button type="button" class="bell text" aria-label="通知" aria-expanded={noticeMenu}
@@ -4222,7 +4244,7 @@ function App() {
         aria-expanded={env.actor || accounts && identity.value?.account ? identityMenu : undefined} onClick={() => {
           setNoticeMenu(false);
           if (env.actor || accounts && identity.value?.account) setIdentityMenu((open) => !open); else choose();
-        }}>{accounts ? topLabel(identity.value!) : env.actor?.name ?? '未选身份'}</button>
+        }}>{accounts ? topLabel(identity.value!) : env.actor ? env.actor.level != null ? `${env.actor.name} · ${env.actor.level} 级` : env.actor.name : '未选身份'}</button>
         {identityMenu && (env.actor || accounts) && <div class="account-menu">{env.actor ? <p>{identityLine(env.actor)}</p>
           : <p>工号 {identity.value?.account?.empNo}</p>}
           {pooled && env.actor && <button type="button" onClick={() => { setIdentityMenu(false); env.drawer(<V2Mine env={env} drawer/>); }}>我的承接</button>}

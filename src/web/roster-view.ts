@@ -167,6 +167,8 @@ const fieldNames: Record<string, string> = { poolId: '所在池', pct: '可投�
 /** 人员抽屉的预览：工具角色（roleDiff）、工号（configAdmin）、调池（move）、改回（revert）、比例，每项都列。 */
 export function personPreview(result: Data, body: Data, row: Data, today: string, unified: boolean) {
   const lines: string[] = [];
+  /** 等级那一行在第几行：页面在这一行后面接“每级能做什么 →”（原型 v11-roster.html）。 */
+  let levelAt: number | undefined;
   const name = row.name;
   if (Object.hasOwn(body, 'poolId') && (body.poolId ?? null) !== (row.poolId ?? null) && result.move) {
     const move = result.move;
@@ -187,7 +189,7 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     const was = list(shownRoles({ roles: row.roles }, unified)) || '没有';
     lines.push(`工具角色：${was} → ${list(body.roles) || '清空'}。`);
     if (diff) {
-      lines.push(diff.level.now === diff.level.after ? `等级没变（${diff.level.now} 级）。` : `等级 ${diff.level.now} 级 → ${diff.level.after} 级。`);
+      levelAt = lines.push(diff.level.now === diff.level.after ? `等级没变（${diff.level.now} 级）。` : `等级 ${diff.level.now} 级 → ${diff.level.after} 级。`) - 1;
       lines.push(diff.leaderOf.length ? `他还是${list(diff.leaderOf.map((pool: Data) => pool.name))}的组长；组长那几类待办按“是不是某个池的组长”给，不看角色。`
         : '他不是哪个池的组长，首页没有组长那几类待办。');
       if (diff.home.added.length) lines.push(`首页多了：${list(diff.home.added)}。`);
@@ -217,7 +219,29 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     '没开始的承接可以先在分配抽屉改指定的人；已开始的不能换人；配合测试沿用开发指定的人。最稳的是等做完再调；调早了可以调回，只改以后。',
     ...result.move.gap ? [`入池日往后填不管用：今天就离开${from}。`] : [],
   ] : [];
-  return { lines, load, loadNote };
+  return { lines, load, loadNote, levelAt };
+}
+
+/** 名单顶上“按姓名或工号找”（原型 v11-roster.html）：只留对得上的卡片，一张都没有的组不列；空着照旧全列。 */
+export function rosterFilter(groups: Group[], query: string): Group[] {
+  const text = query.trim().toLowerCase();
+  if (!text) return groups;
+  return groups.map((group) => ({ ...group, cards: group.cards.filter((card) => card.name.toLowerCase().includes(text) || card.empNo.toLowerCase().includes(text)) }))
+    .filter((group) => group.cards.length);
+}
+
+/** 人员抽屉各格下面的提示（原型 v11-roster.html）。比例那句只在不占池时写。 */
+export const rosterHints = {
+  pool: '不占池的人不算产能。组长、经理不占池也可以。',
+  leaveDate: '离开的人填这一天；人员不删。',
+  pct: '不占池的人，这一格不起作用。',
+};
+
+/** 人员“历史”页签下的小字（5.29 节可见性，原型 v11-roster.html 的 hist）：加入申请的内容只给 5 级看（选人模式没有加入申请）；请假说明、原因 3 级以上才看得到。 */
+export function historyNote(level: number, unified: boolean): string {
+  const join = unified ? level >= 5 ? '加入申请的内容（附言、驳回的原因）只给 5 级看。' : '加入申请的内容只给 5 级看。' : '';
+  if (level >= 3) return join;
+  return `请假和借调的说明、原因只给 3 级以上看，你看到的是“不在”${join ? `；${join}` : '。'}`;
 }
 
 /** 请假借调的预览：只从所在池扣人；说明里有“借调”的写借入的组不会多出人力（D-177 ②）；这几天的承接。 */
@@ -316,7 +340,8 @@ export function levelRows(table: Permissions, unified: boolean, admins: Data[] =
   };
   const rows = [...byLevel].sort(([a], [b]) => a - b).map(([level, roles]) => ({ roles: list(roles), level, people: names(level) }));
   if (unified) {
-    const named = admins.map((admin) => admin.name ?? admin.empNo);
+    // 只列在册的（有姓名的）；还没登录、不在名单里的配置管理员不列（5.27 节列人规则）
+    const named = admins.filter((admin) => admin.name).map((admin) => admin.name);
     rows.push({ roles: '管理员（配置）', level: 5, people: `${named.length ? list(named) + ' · ' : ''}由服务器配置给，找运维改` });
   }
   return rows;
@@ -334,7 +359,9 @@ export function levelCanRows(table: Permissions, unified: boolean, me?: number) 
       : list([...toolRoles.filter((role) => table.roleLevels[role] === level && !(unified && role === '管理员')),
         ...level === 5 && unified ? ['管理员（配置）'] : []]);
     const [, tag, rest] = can.match(/^(自己的|别人的)：(.*)$/) ?? [null, '', level === 0 ? can.replace(/^没登录、还不在名单里；在名单里但一个生效的角色都没有。/, '') : can];
-    return { level, name, roles, tag, can: rest.endsWith('。') ? rest : rest + '。', me: level === me };
+    // 5 级的“更正实际开始日、完成日”补一句在哪做（原型 v11-levels.html）
+    const text = level === 5 && rest.includes('完成日') && !rest.includes('承接行上') ? rest.replace(/完成日。?$/, '完成日（在需求详情的承接行上）') : rest;
+    return { level, name, roles, tag, can: text.endsWith('。') ? text : text + '。', me: level === me };
   });
 }
 
@@ -359,7 +386,12 @@ export function levelChange(drawn: Data | undefined, fresh: Data | undefined, wh
   if (same) return undefined;
   const title = drawn.level === fresh.level ? `你的工具角色变了：${list(drawn.roles) || '没有'} → ${list(fresh.roles) || '没有'}（还是 ${fresh.level} 级）`
     : `你的等级变了：${drawn.level} 级 → ${fresh.level} 级`;
-  const by = who?.name ? `${who.name}${who.at ? ' ' + who.at : ''} 改了对应表或你的工具角色。` : '';
+  // 写具体改了什么（5.27 节“{人} {时:分} 改了{对应表或你的工具角色}：……”）：角色没变的是改了对应表，变了的是改了你的工具角色（批加入申请也算这一种）
+  const roles = list(fresh.roles) || '没有';
+  const what = changedRoles(drawn.roles ?? [], fresh.roles ?? []) === undefined
+    ? `改了对应表：${roles}${(fresh.roles ?? []).length > 1 ? '里最高的' : ''}从 ${drawn.level} 级改成 ${fresh.level} 级。`
+    : `改了你的工具角色：${list(drawn.roles) || '没有'} → ${roles}。`;
+  const by = who?.name ? `${who.name}${who.at ? ' ' + who.at : ''} ${what}` : '';
   const tail = fresh.level < drawn.level
     ? `这一页还是按 ${drawn.level} 级画的；现在再做 ${drawn.level} 级的事${levelExamples[drawn.level] ? `（${levelExamples[drawn.level]}）` : ''}会被拒绝。`
     : `这一页还是按 ${drawn.level} 级画的；刷新以后按 ${fresh.level} 级看。`;

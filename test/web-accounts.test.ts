@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
+  adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
   pendingRow, rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt,
 } from '../src/web/accounts.ts';
 
@@ -19,7 +19,8 @@ test('F-01 / H-20 顶栏三种状态：没登录、还没加入、在名单里',
   assert.deepEqual(menuItems(outside), { pending: undefined, apply: false, withdraw: false, join: true });
   const manager = { name: '开发经理乙', roles: ['开发经理'], level: 4 };
   const listed = { ...outside, person: manager, level: 4 };
-  assert.equal(topLabel(listed), '开发经理乙');
+  // 原断言只有姓名：顶栏姓名后带等级（5.27 节“显示等级”，原型顶栏“管理员甲 · 5 级”），页面对照 P3 第 16 条改
+  assert.equal(topLabel(listed), '开发经理乙 · 4 级');
   assert.equal(identityLine(manager), '开发经理乙 · 开发经理 · 4 级');
   assert.equal(identityLine({ name: '管理员甲', roles: ['管理员'], level: 5 }), '管理员甲 · 管理员 · 5 级');
   assert.equal(identityLine({ name: '开发 13', roles: [], level: 0 }), '开发 13 · 0 级', '没有工具角色的省掉中间一段');
@@ -54,7 +55,11 @@ test('F-01 / H-21 只申请高等级的回执；首页等批和被驳回', () =>
 test('F-43 / H-21 管理员首页“要你处理的”加入申请一行', () => {
   assert.equal(joinTodo([]), undefined);
   const one = { name: '开发己', empNo: 'V204', pending: ['开发组长'], listed: false, sameAs: null };
-  assert.deepEqual(joinTodo([one]), { key: 'join', label: '去批', href: '#settings/levels?focus=join', title: '开发己申请加入：开发组长', sub: undefined });
+  // 原断言按钮“去批”、没有第二行：5.24 节和原型 v11-init.html 的 S3 写“审批”，第二行“{角色}是 N 级，要你批 · 日子 · 附言”（页面对照 P1 第 1 条改）
+  assert.deepEqual(joinTodo([one], { 开发组长: 4 }), { key: 'join', label: '审批', href: '#settings/levels?focus=join', title: '开发己申请加入：开发组长', sub: '开发组长是 4 级，要你批' });
+  assert.equal(joinTodo([{ ...one, submittedAt: '2026-12-17T09:30:00+08:00', note: '从别的部门调来带组' }], { 开发组长: 4 })!.sub,
+    '开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：从别的部门调来带组');
+  assert.equal(joinTodo([{ ...one, granted: ['开发'] }], { 开发组长: 4 })!.sub, '开发已生效；开发组长是 4 级，要你批');
   assert.equal(joinTodo([{ ...one, name: '测试 1', listed: true, pending: ['测试组长'] }])!.title, '测试 1 申请角色：测试组长');
   const many = joinTodo([one, { name: '开发 6', empNo: 'V401', pending: ['开发'], listed: false, sameAs: { id: '姓名:开发 6', name: '开发 6', empNo: null } },
     ...['V205', 'V206', 'V207', 'V208'].map((empNo, i) => ({ name: `测试${'甲乙丙丁'[i]}`, empNo, pending: ['测试经理'], listed: false, sameAs: null }))]);
@@ -131,4 +136,20 @@ test('F-07 / H-26 ④～⑥ 名单抽屉只在改了时提交工具角色', () =
   assert.deepEqual(rosterRoles('开发经理、开发组长', '开发经理'), ['开发经理', '开发组长']);
   assert.deepEqual(rosterRoles('', '开发组长'), [], '清空交空数组');
   assert.equal(rosterRoles('', ''), undefined, '加人没填不带');
+});
+
+test('F-01 / H-21 加入看板框“提交以后”（1.1.0 页面对照 P2 第 7 条，原型 v11-join.html）', () => {
+  const base = { levels, threshold: 3, apply: false, same: false };
+  assert.deepEqual(joinAfterLines({ ...base, roles: [] }), [], '一个角色都没勾，不写');
+  const pools = [{ id: 'P-001', name: '开发甲组', leaderName: '开发组长甲' }];
+  const notices = (names: string[]) => names.map((name) => ({ kind: 'intake', to: { name } }));
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], pool: 'P-001', pools, preview: { granted: ['开发'], pending: [], notices: notices(['开发组长甲', '开发经理乙']) } }),
+    ['开发（2 级）马上生效。', '你先不占池，不算产能。开发甲组的组长开发组长甲会收到，由他把你纳入；名单里能办理入池的人也都看得到。']);
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], preview: { granted: ['开发'], pending: [], notices: notices(['甲', '乙', '丙', '丁']) } })[1],
+    '你先不占池，不算产能。管理员以外能办理入池的 4 个人（甲、乙、丙 等）会收到，谁先办都行。');
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发', '开发组长'] }),
+    ['开发（2 级）马上生效。', '开发组长（4 级）等管理员批，批了会通知你；等批期间按已生效的角色算。', '你先不占池，不算产能。'], '预览没到时按门槛先写');
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发组长'] }), ['开发组长（4 级）等管理员批，批了会通知你。'], '都要批的不写占池');
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['测试'], apply: true }), ['测试（2 级）马上生效。'], '申请角色不写占池');
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], same: true }), ['整条等管理员确认是不是你，确认前什么都不生效。']);
 });

@@ -9,7 +9,7 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { identityLine } from '../src/web/accounts.ts';
 import { receiptAfter, receiptSpot } from '../src/web/receipt-caption.ts';
-import { heads, levelChange, noticeBlock, noticeLine, opsLine, peopleQuery, receiptSecondLine, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterGroups, type Permissions } from '../src/web/roster-view.ts';
+import { heads, historyNote, levelChange, noticeBlock, noticeLine, opsLine, peopleQuery, receiptSecondLine, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterFilter, rosterGroups, type Permissions } from '../src/web/roster-view.ts';
 import { startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 
@@ -137,7 +137,22 @@ test('F-51 / H-30 宽屏、窄屏和键盘', async (t) => {
   const five = devPool.cards.find(({ name }) => name === '开发 5')!;
   assert.deepEqual([five.empNo, five.roles, five.buttons[0].aria], ['没填工号', '开发 · 2 级', '编辑 开发 5']);
   assert.ok(last.cards.find(({ name }) => name === '开发组长甲')!.marks.includes('开发甲组的组长'));
+  // 1.1.0 页面对照 P3 第 10 条：名单顶上“按姓名或工号找”，只留对得上的卡片和组；空着照旧全列
+  const found = rosterFilter(groups, ' 开发 5 ');
+  assert.deepEqual(found.map((group) => group.cards.map(({ name }) => name)), [['开发 5']]);
+  const withNo = groups.flatMap((group) => group.cards).find((card) => card.empNo !== '没填工号');
+  if (withNo) assert.ok(rosterFilter(groups, withNo.empNo.toLowerCase()).some((group) => group.cards.some(({ id }) => id === withNo.id)), '按工号也找得到');
+  assert.deepEqual(rosterFilter(groups, '没有这个人'), []);
+  assert.equal(rosterFilter(groups, ''), groups);
+  // P3 第 14 条：历史页签页脚的说明（2 级看不到原因；加入申请的内容只给 5 级）
+  assert.equal(historyNote(2, false), '请假和借调的说明、原因只给 3 级以上看，你看到的是“不在”。');
+  assert.equal(historyNote(2, true), '请假和借调的说明、原因只给 3 级以上看，你看到的是“不在”；加入申请的内容只给 5 级看。');
+  assert.equal(historyNote(4, false), '');
+  assert.equal(historyNote(5, true), '加入申请的内容（附言、驳回的原因）只给 5 级看。');
   if (source.skip) return;
+  // P3 第 16 条：加人、加请假借调、加并行任务并排放在名单顶上
+  const top = readFileSync(join(web, 'index.tsx'), 'utf8').split('function V2Roster(')[1].split('\nfunction ')[0];
+  assert.match(top, /<div class="roster-tools"><input type="search" placeholder="按姓名或工号找"[\s\S]*>加人<\/LevelButton>[\s\S]*>加请假借调<\/LevelButton>[\s\S]*>加并行任务<\/LevelButton><\/span><\/div>/);
   // 卡片是 ul.cards 里的 li，按钮是真按钮（Tab 依次聚焦）；宽不到 600 一列
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   assert.match(tsx, /<ul class="cards" aria-label=\{group\.label\}>/);
@@ -185,7 +200,8 @@ test('F-55 / A-21 等级降了，不刷新就被拒', async (t) => {
   const fresh = (await call('/session', 'V104')).body.person;
   const stale = levelChange(drawn, fresh, { name: '管理员甲', at: '10:40' })!;
   assert.equal(stale.title, '你的等级变了：4 级 → 3 级');
-  assert.equal(stale.sub, '管理员甲 10:40 改了对应表或你的工具角色。这一页还是按 4 级画的；现在再做 4 级的事（排队、改发布日、正式导入）会被拒绝。');
+  // 原断言是占位的“改了对应表或你的工具角色。”：5.27 节要写具体改了什么，页面对照 P4 第 18 条改（角色没变的是改了对应表）
+  assert.equal(stale.sub, '管理员甲 10:40 改了对应表：开发组长从 4 级改成 3 级。这一页还是按 4 级画的；现在再做 4 级的事（排队、改发布日、正式导入）会被拒绝。');
   if (!source.skip) assert.match(readFileSync(join(web, 'index.tsx'), 'utf8'), /onClick=\{\(\) => location\.reload\(\)\}>刷新页面<\/button>/);
   // 不刷新就改发布日：403；GET /session 已是 3 级（刷新以后按 3 级画）
   const denied = await call('/calendar/trains/27.04', 'V104', 'PUT', { baseVersion: await version(), releaseDate: '2027-04-23' });
@@ -195,7 +211,9 @@ test('F-55 / A-21 等级降了，不刷新就被拒', async (t) => {
   // 另两次：管理员改开发 5 的工具角色；批了一条加入申请
   const five = (await call('/session', 'V105')).body.person;
   assert.equal((await call('/pool/people/' + encodeURIComponent(five.id), 'V900', 'PATCH', { baseVersion: await version(), roles: ['开发', '测试经理'] })).status, 200);
-  assert.equal(levelChange(five, (await call('/session', 'V105')).body.person)!.title, '你的等级变了：2 级 → 3 级');
+  const fiveNow = (await call('/session', 'V105')).body.person;
+  assert.equal(levelChange(five, fiveNow)!.title, '你的等级变了：2 级 → 3 级');
+  assert.equal(levelChange(five, fiveNow, { name: '管理员甲', at: '10:45' })!.sub, '管理员甲 10:45 改了你的工具角色：开发 → 开发、测试经理。这一页还是按 2 级画的；刷新以后按 3 级看。');
   const joined = await call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await version(), roles: ['开发', '开发组长'] });
   assert.equal(joined.status, 200, JSON.stringify(joined.body));
   const applicant = (await call('/session', 'V601')).body.person;

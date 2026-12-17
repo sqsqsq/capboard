@@ -1129,3 +1129,21 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
 .pm .acts { display: flex; gap: 8px; justify-content: flex-end; }
 .pm.clickable { cursor: pointer; }
 .pm.clickable:hover { background: #fafaf8; }
+/* 1.1.0 页面对照（P1～P4）：抽屉里两列、纳入抽屉、名单顶上一条、历史页签的小字、窄屏的页签 */
+.drawer .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; align-items: start; }
+.drawer .err-box { margin-top: 14px; padding: 10px 14px; border-radius: var(--r); background: #fdf0ee; border: 1px solid #f3c9c3; color: var(--bad); font-size: 14px; line-height: 1.6; }
+.nopool { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; padding: 10px 12px 10px 14px; border-radius: var(--r); background: #fdf3e1; border: 1px solid #ecc98c; font-size: 14px; line-height: 1.6; }
+.nopool span { color: var(--warn); }
+.roster-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.roster-tools input[type=search] { width: 260px; max-width: 100%; }
+.roster-tools .sp { flex: 1; }
+.hist-note { font-size: 12px; line-height: 1.6; margin-top: 10px; }
+.hist-note .link { margin-left: 6px; }
+.drawer .pv .link { margin-left: 6px; }
+.join-preview { margin-top: 16px; }
+@media (max-width: 600px) {
+  .busy-page-heading { flex-wrap: wrap; }
+  .busy-page-heading .page-tabs { flex-wrap: nowrap; }
+  .page-tabs a { white-space: nowrap; }
+  .drawer .pair { grid-template-columns: 1fr; }
+}

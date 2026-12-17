@@ -93,6 +93,8 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   const rows = levelCanRows(after, true, 4);
   assert.deepEqual(rows.map(({ level, tag, me }) => [level, tag, me]), [[0, '', false], [1, '自己的', false], [2, '自己的', false], [3, '别人的', false], [4, '别人的', true], [5, '别人的', false]]);
   assert.equal(rows[5].roles, '管理员（配置）');
+  // 5 级那一行补在哪做（原型 v11-levels.html，页面对照 P4 第 22 条）
+  assert.match(rows[5].can, /完成日（在需求详情的承接行上）。$/);
 });
 
 test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {
@@ -192,6 +194,10 @@ test('F-55 / A-16 改对应表的预览和之后的 403', async (t) => {
     [['开发组长甲', '开发组长', 4, 3], ['组长乙', '开发组长', 4, 3], ['接入组长甲', '开发组长', 4, 3]]);
   assert.ok(preview.body.consequences.some((line: string) => line.startsWith('4 级的事')));
   assert.ok(preview.body.consequences.some((line: string) => line.includes('这 3 个人打开着的页面会提示刷新')));
+  // 组长降到 3 级以下：待办上写“确认承接要 3 级，可以找 {人}”，开发池先找开发经理（5.26 节，页面对照 P4 第 17 条）
+  const tester = await call('/role-levels?preview=true', 'V900', 'PUT', { ...body, roleLevels: { 测试组长: 2 } });
+  assert.ok(tester.body.consequences.includes('测试组长甲还是测试、测试二组的组长；首页还看得到组长待办，但办不了（确认承接要 3 级，可以找 测试经理甲）。'),
+    JSON.stringify(tester.body.consequences));
   assert.equal((await call('/role-levels', 'V900', 'PUT', body)).status, 200);
   const denied = await call('/calendar/trains/27.04', 'V104', 'PUT', { baseVersion: 75, releaseDate: '2027-04-23' });
   assert.equal(denied.status, 403);

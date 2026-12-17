@@ -3,7 +3,7 @@ import { effectiveLevel, effectiveRoleLevels, effectiveRoles, toolRoles, updateR
 import { requireIdentity } from '../auth.ts';
 import { badRequest, invalid } from '../errors.ts';
 import { readJson, type RequestContext } from '../http.ts';
-import { ensureRequiredLevels, holders, onRoster, requirePermission } from '../permissions.ts';
+import { ensureRequiredLevels, holders, isConfigAdmin, onRoster, requirePermission } from '../permissions.ts';
 import type { View } from '../views.ts';
 import { fieldChanges, reasonText, writeBase } from '../write.ts';
 
@@ -21,9 +21,19 @@ function levelPreview(view: View, next: RoleLevels, rules?: AccountRules) {
   for (const level of [...crossed].sort((a, b) => b - a)) {
     consequences.push(`${level} 级的事（${levelExamples[level]}）以后能做的：${holders(later, level as Level, rules).text}${rules ? '，另有配置给的管理员' : ''}。`);
   }
+  // 组长降到 3 级以下：待办上写“确认承接要 3 级，可以找 {人}”（5.26 节“首页的组长待办”）。{人}按办理人顺序从第 2 档起：
+  // 先列这一类池的经理（测试池是测试经理，开发池、SE 池是开发经理），没有的列第 2 档，第 2 档没人的写配置管理员
+  const second = holders(later, 3, rules).people;
+  const listed = (names: string[]) => names.length > 5 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 人` : names.join('、');
   for (const change of levelChanges.filter(({ now, after }) => now >= 3 && after < 3)) {
-    const pools = [...view.state.pools.values()].filter(({ value }) => value.leader === change.id).map(({ value }) => value.name);
-    if (pools.length) consequences.push(`${change.name}还是${pools.join('、')}的组长；首页还看得到组长待办，但办不了（分配要 3 级）。`);
+    const pools = [...view.state.pools.values()].map(({ value }) => value).filter((pool) => pool.leader === change.id);
+    if (!pools.length) continue;
+    const roles = new Set<string>(pools.map((pool) => pool.category === '测试' ? '测试经理' : '开发经理'));
+    const others = second.filter((holder) => holder.id !== change.id);
+    const managers = others.filter((holder) => effectiveRoles(view.state.people.get(holder.id)!.value, rules).some((role) => roles.has(role)));
+    const admins = onRoster(later).filter((person) => isConfigAdmin(person, rules)).map((person) => person.name);
+    const who = listed((managers.length ? managers : others).map(({ name }) => name)) || listed(admins) || '配置管理员';
+    consequences.push(`${change.name}还是${pools.map((pool) => pool.name).join('、')}的组长；首页还看得到组长待办，但办不了（确认承接要 3 级，可以找 ${who}）。`);
   }
   if (rules) {
     const before = effectiveRoleLevels(view.state.roleLevels, rules);
@@ -43,8 +53,8 @@ export async function roleLevelsRoute(ctx: RequestContext) {
   const rules = ctx.accounts;
   if (ctx.request.method === 'GET') {
     if (!rules) return { roleLevels: ctx.view.state.roleLevels };
-    // 统一账号模式：管理员固定 5，其余最高 4；另列 admins（在名单里的带姓名）（2.3 节，D-166）
-    const people = [...ctx.view.state.people.values()].map(({ value }) => value);
+    // 统一账号模式：管理员固定 5，其余最高 4；另列 admins（在册的带姓名，同 5.27 节列人规则“只列在册的人”）（2.3 节，D-166）
+    const people = onRoster(ctx.view);
     return {
       roleLevels: effectiveRoleLevels(ctx.view.state.roleLevels, rules),
       admins: rules.admins.map((empNo) => ({ empNo, name: people.find((person) => person.empNo === empNo)?.name ?? null })),

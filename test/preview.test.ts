@@ -61,7 +61,11 @@ test('F-57 / H-39 加开发经理角色的预览', async (t) => {
   assert.equal(personReceipt({ row, body: { roles: body.roles }, pools: [], today: '2027-03-04', preview, unified: false }),
     '已把开发组长甲的工具角色改为开发组长、开发经理。等级没变（4 级）；他还是开发甲组的组长；首页多了等你接纳的、等分配的、预计延期、所有池的超载、长期超载；以后会收到“班次的日子变了”的通知。开发组长甲刷新页面以后按 4 级看。');
   // 回执两项都写：保存以后角色、比例都改了
-  await ok(person('开发组长甲'), '开发经理乙', 'PATCH', { roles: ['开发组长', '开发经理'], pct: 80, reason: '验收 H-39' });
+  const real = await ok(person('开发组长甲'), '开发经理乙', 'PATCH', { roles: ['开发组长', '开发经理'], pct: 80, reason: '验收 H-39' });
+  // 1.1.0 页面对照 P3 第 9 条：没点“预览影响”直接保存的，真改的结果也带 roleDiff，回执照样每项都写
+  assert.deepEqual(real.roleDiff.level, { now: 4, after: 4 });
+  assert.equal(personReceipt({ row, body, pools: [], today: '2027-03-04', preview: real, unified: false }),
+    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按 4 级看。');
   const saved = (await store.listEntries()).at(-1)!;
   assert.deepEqual([saved.payload.roles, saved.payload.pct], [[['开发组长'], ['开发组长', '开发经理']], [100, 80]]);
   // 只改比例的没有 roleDiff；去掉开发经理，首页、通知那几类少回去

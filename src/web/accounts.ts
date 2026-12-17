@@ -13,7 +13,8 @@ export const unified = (session?: Data) => session?.approveFromLevel != null;
 export function topLabel(session: Data): string {
   if (!session.account) return '登录';
   if (!session.person) return `${session.account.name ?? session.account.empNo} · 还没加入`;
-  return session.person.name;
+  // 姓名后带等级（5.27 节“显示等级”，原型顶栏“管理员甲 · 5 级”）
+  return `${session.person.name} · ${session.level ?? session.person.level ?? 0} 级`;
 }
 
 /** 身份菜单第一行，如“开发经理乙 · 开发经理 · 4 级”；没有工具角色的省掉中间一段。 */
@@ -61,13 +62,18 @@ export function homeJoin(session: Data, sameName: boolean): { text: string; line
 }
 
 /** 首页“要你处理的”里管理员的加入申请一行（5.11 节）；没有待批的不出。 */
-export function joinTodo(requests: Data[]): { key: string; title: string; sub?: string; label: string; href: string } | undefined {
+export function joinTodo(requests: Data[], levels: Record<string, number> = {}): { key: string; title: string; sub?: string; label: string; href: string } | undefined {
   if (!requests.length) return;
   const line = (row: Data) => row.sameAs ? `${row.name}：重名，等你确认` : `${row.name}：${list(row.pending)}`;
   const one = requests[0];
-  const base = { key: 'join', label: '去批', href: '#settings/levels?focus=join' };
+  // 按钮写“审批”（5.22、5.24 节，原型 v11-init.html 的 S3）
+  const base = { key: 'join', label: '审批', href: '#settings/levels?focus=join' };
   if (requests.length === 1) {
-    return { ...base, title: `${spaced(one.name)}申请${one.listed ? '角色' : '加入'}：${list(one.pending)}`, sub: one.sameAs ? line(one) : undefined };
+    // 第二行：“开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：……”；部分生效的先写已生效的
+    const need = one.pending.map((role: string) => levels[role] != null ? `${role}是 ${levels[role]} 级` : role).join('、');
+    const sub = [`${one.granted?.length ? `${list(one.granted)}已生效；` : ''}${need}，要你批`, ...one.submittedAt ? [`${md(one.submittedAt)}提交`] : [],
+      ...one.note ? [`附言：${one.note}`] : []].join(' · ');
+    return { ...base, title: `${spaced(one.name)}申请${one.listed ? '角色' : '加入'}：${list(one.pending)}`, sub: one.sameAs ? `${line(one)} · ${sub}` : sub };
   }
   return { ...base, title: `${requests.length} 条加入申请等你批`, sub: requests.slice(0, 5).map(line).join('；') };
 }
@@ -148,6 +154,34 @@ export const approveLead = '批是整条批；要少给，驳回让他重新申�
 
 /** 审批抽屉“他选的组”：池名；没选的写“不知道”。 */
 export const chosenPool = (row: Data, pools: Data[] = []) => row.pool ? pools.find((pool) => pool.id === row.pool)?.name ?? row.pool : UNKNOWN_POOL;
+
+/** 加入看板框各格下面的提示（原型 v11-join.html）。 */
+export const joinHints = { account: '取公司账号', note: '只有管理员看得到。', notePlaceholder: '可以空着' };
+
+/**
+ * 加入看板框、申请角色框的“提交以后”（原型 v11-join.html）：哪些角色马上生效、哪些等批；加入的还写先不占池、待纳入给谁。
+ * preview 是 POST /join?preview=true 的结果（granted、pending、notices），还没取到时按门槛先写。same 是名单里有同名的人。
+ */
+export function joinAfterLines({ roles, levels, threshold, apply, same, pool, pools = [], preview }:
+  { roles: string[]; levels: Record<string, number>; threshold: number; apply: boolean; same: boolean; pool?: string; pools?: Data[]; preview?: Data }): string[] {
+  if (!roles.length) return [];
+  if (same) return ['整条等管理员确认是不是你，确认前什么都不生效。'];
+  const granted: string[] = preview?.granted ?? roles.filter((role) => (levels[role] ?? 0) < threshold);
+  const pending: string[] = preview?.pending ?? roles.filter((role) => !granted.includes(role));
+  const named = (rows: string[]) => list(rows.map((role) => levels[role] != null ? `${role}（${levels[role]} 级）` : role));
+  const lines: string[] = [];
+  if (granted.length) lines.push(`${named(granted)}马上生效。`);
+  if (pending.length) lines.push(`${named(pending)}等管理员批，批了会通知你${granted.length ? '；等批期间按已生效的角色算' : ''}。`);
+  if (apply || !granted.length) return lines;
+  // 待纳入给谁：预览的通知里 intake 那几条（5.25 节）
+  const intake = (preview?.notices ?? []).filter((notice: Data) => (notice.kinds ?? [notice.kind]).includes('intake')).map((notice: Data) => notice.to?.name ?? '');
+  const chosen = pool ? pools.find((row) => row.id === pool) : undefined;
+  const who = intake.length > 3 ? ` ${intake.length} 个人（${intake.slice(0, 3).join('、')} 等）` : list(intake);
+  const leader = chosen?.leaderName && intake.includes(chosen.leaderName) ? `组长${chosen.leaderName}` : who;
+  lines.push(`你先不占池，不算产能。${!intake.length ? '' : chosen ? `${chosen.name}的${leader}会收到，由他把你纳入；名单里能办理入池的人也都看得到。`
+    : `管理员以外能办理入池的${who}会收到，谁先办都行。`}`);
+  return lines;
+}
 
 /** 审批抽屉“批了以后”（5.25 节）：会不会产生待纳入、首页和通知给谁；其余通知一人一行。preview 是批的预览（POST /join/{id}/approve?preview=true）。 */
 export function approveAfter(row: Data, preview: Data | undefined, pools: Data[] = []): string[] {

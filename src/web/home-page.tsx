@@ -17,7 +17,7 @@ function Item({ item, onAction }: { item: ReadyItem; onAction: (action: ReadyAct
   return <div class={`it${item.status === 'done' ? ' done' : item.status === 'na' ? ' na' : ''}`}>
     <span class="ck" aria-label={item.status === 'done' ? '已做完' : '没做完'}/>
     <div><div class="title">{item.title}{item.cf && <> <span class={item.cf === '已确认' ? 'cf yes' : 'cf no'}>{item.cf}</span></>}</div>
-      <div class="sub">{item.text}</div>{item.note && <div class="sub faint small">{item.note}</div>}</div>
+      {item.lead && <div class="sub">{item.lead}</div>}<div class="sub">{item.text}</div>{item.note && <div class="sub faint small">{item.note}</div>}</div>
     <div class="r">{item.actions.length > 0 && <div class="acts">{item.actions.map((action) => <Action key={action.label} action={action} item={item} onAction={onAction}/>)}</div>}
       <div class="lv">{item.who}</div></div>
   </div>;
@@ -54,12 +54,13 @@ export function NewcomerBlock({ view }: { view: NonNullable<ReturnType<typeof ne
 
 /** 一个池都没有、只有待确认池时的当前班次卡：日子照样写，标来源和确认状态，还剩的位置写“还没有池”。 */
 export function EmptyTrainCard({ view, title }: { view: NonNullable<ReturnType<typeof emptyCard>>; title: ComponentChildren }) {
-  return <section class="sec"><div class="sec-h"><span>{title}</span></div>
+  // 卡头右边“看日历参数 →”、卡脚右边“看人力 →”，没登录的也有（原型 v11-init.html 的 S1～S3）
+  return <section class="sec"><div class="sec-h"><span>{title}</span><a class="link" href="#settings/calendar">看日历参数 →</a></div>
     <div class="kc num"><div class="kc-row" style={{ '--cols': '1.35fr 3fr' }}>
       <div><div class="lb">班次</div><div class="vl">{view.train}</div>{view.dates && <div class="mt">{view.dates}</div>}
         <div class="mt"><span class="src">{view.source}</span> <span class={view.confirmed ? 'cf yes' : 'cf no'}>{view.confirmed ? '已确认' : '未确认'}</span></div></div>
       <div><div class="lb">SE、开发、测试还剩</div><div class="vl faint">{view.value}</div>{view.lines.map((line) => <div key={line} class="mt">{line}</div>)}
         {view.buttons && <div class="toolbar"><a class="button sm" href="#settings/pools">建池</a><a class="button sm" href="#settings/transfer">导入人员表</a></div>}</div>
     </div>
-    <div class="kc-foot"><span class="l">{view.foot}</span><span class="r">{view.buttons && <button type="button" class="link" onClick={() => document.querySelector('.ready')?.scrollIntoView({ block: 'start' })}>看准备清单 →</button>}</span></div></div></section>;
+    <div class="kc-foot"><span class="l">{view.foot}</span><span class="r"><a class="link" href="#people">看人力 →</a></span></div></div></section>;
 }

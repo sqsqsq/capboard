@@ -166,8 +166,10 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
         ...(configAdmin ? { configAdmin } : {}) } };
     },
   });
-  // 预览另写的（5.26 节，8.2 节，D-177）：改已有人员的 roleDiff、move、revert；请假借调的 deductFrom、assignments
-  const extra = !ctx.preview || !draft || method === 'DELETE' ? {}
+  // 预览另写的（5.26 节，8.2 节，D-177）：改已有人员的 roleDiff、move、revert；请假借调的 deductFrom、assignments。
+  // 真改人员也带 roleDiff、move（不带 revert）：没点“预览影响”直接保存的，回执照样每项都写（1.1.0 页面对照 P3）
+  const saved = () => { const { roleDiff, move } = personPreview(change.before, change.after, draft!, [], ctx.accounts); return { ...roleDiff ? { roleDiff } : {}, ...move ? { move } : {} }; };
+  const extra = !draft || method === 'DELETE' ? {} : !ctx.preview ? group === 'people' && method === 'PATCH' ? saved() : {}
     : group === 'people' ? method === 'PATCH' ? personPreview(change.before, change.after, draft, await ctx.store.listEntries(), ctx.accounts) : {}
       : group === 'leaves' ? leavePreview(change.after, draft.target.id) : {};
   return { ...change.result, ...extra, dataVersion: change.version, notices: change.notices, impact: change.impact };

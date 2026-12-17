@@ -168,7 +168,7 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
     try {
       const result = await send('/calendar/confirm', { year, group, baseVersion: calendar.dataVersion });
       env.drawer(null);
-      env.refresh({ text: confirmReceipt(year, group, result.trains ?? trains.map((train: Data) => train.train)), href: '#settings/changes?type=train', destination: '看改动记录' });
+      env.refresh({ text: confirmReceipt(year, group, result.trains ?? trains.map((train: Data) => train.train)), href: '#settings/calendar', destination: '看日历参数' });
     } catch (failure) {
       const details = (failure as Data).details;
       if ((failure as Data).status === 409 && details?.conflicts) {

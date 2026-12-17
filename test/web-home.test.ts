@@ -70,6 +70,11 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.deepEqual(view2.groups[0].items.slice(1).map((item) => [item.cf, item.note]),
     [['未确认', '现在 12 班都是内置默认。'], ['未确认', '现在每班全量测试 120 人天，是内置默认。测试的人少时，全量测试那几天会超载，要按实际定。']]);
   assert.equal(view2.roleLine, '角色和等级用的是默认的对应表。');
+  // 页面对照 P1 第 4 条：第 6 项现状前面写“名单里只有你（配置给的管理员）。”（原型 v11-init.html 的 S2）
+  const roster = async () => (await call('/pool', 'V900')).body.people;
+  const me = (await call('/session', 'V900')).body.person?.id;
+  const lead = async (data: any) => readinessView(data, { primary: true, pools: data.pools ?? [], roster: await roster(), me })!.groups[1].items.find((item) => item.key === 'handover')?.lead;
+  assert.equal(await lead(s2.readiness), '名单里只有你（配置给的管理员）。');
   assert.deepEqual(todoHead(0, true, '没有要你处理的。'), { title: '要你处理的', note: '其余没有要处理的。', empty: '' }, '块里只有清单');
   // 卡：看得到清单的人写准备清单第一项那句，按钮建池、导入人员表
   const card2 = emptyCard(s2.capacity.windows[0], s2.calendar, s2.capacity.pools, true, today, null)!;
@@ -85,6 +90,9 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.ok(!view3.collapsed);
   assert.equal(view3.groups[0].items[0].text, '还没有池。名单里有 2 人自己加入了，都不占池。');
   assert.deepEqual(view3.groups[1].items[1].actions.map((action) => action.label), ['去名单']);
+  // 页面对照 P1 第 1 条：自己加入的、在等审批的写在第 6 项现状里（原型 v11-init.html 的 S3）
+  assert.equal((await call('/join', ['V613', '新同事丁'], 'POST', { baseVersion: await version(), roles: ['开发组长'] })).status, 200);
+  assert.equal(await lead((await home('V900')).readiness), '名单里另有 2 人自己加入，都是开发（2 级）；新同事丁申请了开发组长（4 级），在等你审批。');
   // 新人首页：没有池，只能选“不知道”；管理员登录过，是能办理的人
   const session = (await call('/session', 'V601')).body;
   assert.deepEqual(newcomerBlock(session.intake, session), {

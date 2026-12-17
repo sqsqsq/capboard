@@ -14,7 +14,7 @@ const clock = (at: string) => at.slice(11, 16);
 // ---- 准备清单（5.24、7.17 节）----
 
 export interface ReadyAction { label: string; href?: string; open?: 'plan' | 'test' | 'intake'; link?: boolean; primary?: boolean }
-export interface ReadyItem { key: string; status: string; title: string; cf?: '未确认' | '已确认'; text: string; note: string | null; who: string; actions: ReadyAction[] }
+export interface ReadyItem { key: string; status: string; title: string; cf?: '未确认' | '已确认'; text: string; note: string | null; who: string; actions: ReadyAction[]; lead?: string }
 
 /** 第 2、3 项的小字：服务端只给全是默认值的那句；有改过、导入过的格子，按 overrides 拼（5.24 节的例）。total 是这一年度的班数。 */
 export function sourceNote(item: Data, total: number, builtin = '内置默认'): string | null {
@@ -39,6 +39,27 @@ export function sourceNote(item: Data, total: number, builtin = '内置默认'):
 
 /** 这一年度有几班：班次号是“年.月”，第一班到最后一班。 */
 const trainCount = (years: Data[]) => years.reduce((n, { first, last }) => n + Number(last.slice(3)) - Number(first.slice(3)) + 1, 0);
+
+const testUnconfirmed = '没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。';
+
+/**
+ * 第 6 项没做完时，现状前面那一句（5.24 节“自己加入的人、在等审批的申请写在现状里”，原型 v11-init.html 的 S2、S3）。
+ * 名单里只有看的人自己（没做完说明他不算能登录的人，就是配置给的管理员）写“名单里只有你”；另有人自己加入、有人在等审批的，照实写。
+ */
+export function handoverLine(item: Data, roster: Data[], me?: string): string {
+  const joined: Data[] = item.joined ?? [];
+  const waiting: Data[] = item.waiting ?? [];
+  const parts: string[] = [];
+  if (joined.length) {
+    const roles = [...new Set(joined.flatMap((row) => roster.find(({ id }) => id === row.id)?.roles ?? []))];
+    const levels = [...new Set(joined.map((row) => row.level))];
+    const what = roles.length && levels.length === 1 ? `，${joined.length > 1 ? '都是' : '是'}${roles.join('、')}（${levels[0]} 级）` : '';
+    parts.push(`名单里另有 ${joined.length} 人自己加入${what}`);
+  }
+  if (waiting.length) parts.push(`${waiting.map((row) => `${row.name}申请了${row.roles.map(({ role, level }: Data) => level != null ? `${role}（${level} 级）` : role).join('、')}`).join('、')}，在等你审批`);
+  if (parts.length) return `${parts.join('；')}。`;
+  return roster.length === 1 && roster[0].id === me ? '名单里只有你（配置给的管理员）。' : '';
+}
 
 /** 待纳入一项按看的人补一句（5.24、5.25 节的例）；只有一条、选了池的才补。me 是看的人的人员 id。 */
 export function intakeLine(intake: Data, me: string | undefined, pools: Data[], roster: Data[]): string {
@@ -84,9 +105,12 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     else if (item.key === 'intake' && todo(item)) actions.push(pools.some((pool) => !pool.pending) ? { label: '纳入', open: 'intake' } : { label: '去名单', href: '#people/roster' });
     else if (item.key === 'handover') actions.push(done ? { label: '看名单 →', href: '#people/roster', link: true } : { label: '给角色', href: '#people/roster' });
     const extra = item.key === 'intake' && pending.length === 1 ? intakeLine(pending[0], me, pools, roster) : '';
+    // 发布计划确认了、测试人天还没确认：小字再接一句没确认时怎么算（原型 v11-init.html 的“确认以后”，句子用 5.28 节确认卡上的）
+    const unconfirmed = item.key === 'test' && todo(item) && items.find((row) => row.key === 'plan')?.status === 'done' ? testUnconfirmed : '';
+    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed].filter(Boolean).join(' ') || null : item.note;
     return { key: item.key, status: item.status, title: confirm && done ? `${String(item.title).replace(/^确认 /, '')}已确认` : item.title,
       cf: confirm && item.status !== 'na' ? done ? '已确认' : '未确认' : undefined, text: item.text + extra,
-      note: confirm ? sourceNote(item, total, builtin) : item.note, who: item.who, actions };
+      note, who: item.who, actions, ...item.key === 'handover' && todo(item) && handoverLine(item, roster, me) ? { lead: handoverLine(item, roster, me) } : {} };
   };
   if (!data!.requiredTodo) {
     return { collapsed: true as const, line: '准备清单：必要的 3 项都做完了', next: `建议还有 ${suggested.length} 项没做：${suggested[0].text}`,
@@ -215,7 +239,18 @@ export function intakeReceipt(value: Data, body: Data, person: Data, pool: Data,
   return `已把${person.name}纳入${pool.name}：${day(from)}起，可投入比例 ${body.pct}%。${change ? `${change}。` : ''}已通知${person.name}。`;
 }
 
-export const keepReceipt = (name: string) => `已把${name}留在不占池：这一条待办结束了。以后要调池，去名单编辑他。`;
+/** 纳入抽屉还没有池时的“保持不占池”说明块（原型 v11-join.html 的 nopool）。 */
+export const keepLines = (person: Data) => [`这一条待纳入就结束。他还在名单里（${(person.roles ?? []).join('、') || '没有工具角色'}，${person.level ?? 0} 级），不算产能。`,
+  '以后建了池，在名单里编辑他，改所在池就行。'];
+
+/** 纳入抽屉各格下面的提示（原型 v11-join.html）。 */
+export const intakeHints = {
+  pool: '名单里能办理入池的人都看得到这一条，谁先办都行。',
+  pct: '不是他填的。兼着别的事的，改小。',
+  joinDate: '填将来的日子，到那天才算进池，在那之前他不算任何池。',
+};
+
+export const keepReceipt = (name: string) =>`已把${name}留在不占池：这一条待办结束了。以后要调池，去名单编辑他。`;
 
 /** 别人已经办了（409）：“没纳入上：你打开以后，{人} {时:分} 已经把{姓名}纳入了{池}。这一条从你的待办里去掉了。” */
 export function intakeConflict(error: Data, name: string, pools: Data[]): string | undefined {
