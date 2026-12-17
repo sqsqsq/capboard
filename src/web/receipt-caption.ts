@@ -36,6 +36,16 @@ export function personCaption(person: string, body: Record<string, any>, before:
   return changes.length ? '已把' + person + (/[A-Za-z0-9]$/.test(person) ? ' ' : '') + '的' + changes.join('、') : '已保存 ' + person + ' 的人员信息';
 }
 
+/**
+ * 回执什么时候收起（5.23 节，W-37）：点“关闭”、做下一件写操作（换成新的回执）、打开别的抽屉、换页（含切页签）。
+ * 不再按时间收起（原为 5 秒，规矩 i ②），`tick` 不动它。
+ */
+export type ReceiptEvent<T> = { type: 'write'; receipt?: T } | { type: 'close' | 'drawer' | 'page' | 'tick' };
+export function receiptAfter<T>(current: T | undefined, event: ReceiptEvent<T>): T | undefined {
+  if (event.type === 'write') return event.receipt;
+  return event.type === 'tick' ? current : undefined;
+}
+
 /** 统一账号模式下 3 级加人，默认角色达到门槛没给（2.3、5.12 节，D-166）；末尾的句号由回执加。 */
 export function withheldCaption(withheld: readonly { role: string; level: number }[] | undefined, person: string) {
   return (withheld ?? []).map(({ role, level }) => role + '现在是 ' + level + ' 级，要管理员批，没有给' + person + '：请他登录以后申请，或由管理员给').join('。');

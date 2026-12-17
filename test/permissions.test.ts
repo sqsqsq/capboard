@@ -11,9 +11,22 @@ import { demoData } from '../src/server/ops/demo.ts';
 import { holders, minimum, ownMinimum } from '../src/server/permissions.ts';
 import { config, d1Entries } from './support/d1.ts';
 import { peopleWorkbook, startAccounts } from './support/accounts.ts';
+import { levelCanRows, ownOtherRows } from '../src/web/roster-view.ts';
 
 const path = (id: string) => `/pool/people/${encodeURIComponent(id)}`;
 const legacyOnly = ['acceptance', 'remainingDevelopment', 'remainingTesting'];
+
+/** 设置 · 角色和等级页上的两张表（“每级能做什么”“分自己的和别人的”）：不列 reachable 为 false 的三项（9.4）。 */
+function pageTables(table: any) {
+  const can = levelCanRows(table, true).map((row) => `${row.tag}${row.can}`).join('\n');
+  const own = ownOtherRows(table);
+  const legacy = table.actions.filter((row: any) => legacyOnly.includes(row.action)).map((row: any) => row.name);
+  assert.equal(legacy.length, 3);
+  assert.ok(!/登记验收|老需求改剩余天数/.test(can), can);
+  assert.ok(own.every(({ what }) => !legacy.includes(what)), JSON.stringify(own));
+  assert.deepEqual(own.map(({ what }) => what), table.actions.filter((row: any) => row.own != null && row.reachable).map((row: any) => row.name));
+  return { can, own };
+}
 
 /** 选人模式的 D1（seq 1～73），今天 3 月 4 日。 */
 async function pickD1(t: TestContext) {
@@ -74,7 +87,12 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   for (const body of [loggedIn, before, after]) {
     for (const row of body.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), `${row.action} 管理员登录以后`);
     assert.ok(body.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
+    pageTables(body);
   }
+  // 页面“每级能做什么”：六级都列，“自己的：”“别人的：”拆成小标题
+  const rows = levelCanRows(after, true, 4);
+  assert.deepEqual(rows.map(({ level, tag, me }) => [level, tag, me]), [[0, '', false], [1, '自己的', false], [2, '自己的', false], [3, '别人的', false], [4, '别人的', true], [5, '别人的', false]]);
+  assert.equal(rows[5].roles, '管理员（配置）');
 });
 
 test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {
@@ -102,6 +120,9 @@ test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {
   const first = await (await fetch(`${api}/permissions`)).json() as any;
   for (const row of first.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), `${row.action} 没建池`);
   assert.ok(first.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
+  // 页面上两张表也不列（9.4）
+  pageTables(table);
+  pageTables(first);
 });
 
 test('F-55 / A-15 同级的本人和别人', async (t) => {

@@ -1,9 +1,14 @@
 import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { isTabStop, wrapFocus } from './v2-view.ts';
+import { noticeLine, receiptSecondLine } from './roster-view.ts';
 
 export interface Receipt {
   text: string;
+  /** 写入返回的 notices（按人一条，8.2 节）：第二行和“看谁收到什么 →”用。 */
+  notices?: { to?: { id: string; name: string }; title: string }[];
+  /** 第二行的“真改了的：……”（这次写入实际改了什么：日子、超载、预计），不带前缀和句号；各页按需要填。 */
+  actual?: string;
   href?: string;
   destination?: string;
   item?: string;
@@ -107,16 +112,19 @@ export function DrawerLayer({ value, close }: { value: ComponentChildren; close:
         : retained && <Fragment key={retained.key}>{retained.node}</Fragment>}</section></div>;
 }
 
-export function Toast({ receipt, hasImpact }: { receipt: Receipt; hasImpact: boolean }) {
-  const [out, setOut] = useState(false);
-  const [gone, setGone] = useState(false);
-  useEffect(() => {
-    const fade = setTimeout(() => setOut(true), 5000);
-    const remove = setTimeout(() => setGone(true), 5200);
-    return () => { clearTimeout(fade); clearTimeout(remove); };
-  }, []);
-  if (gone) return null;
-  return <div class={out ? 'toast out' : 'toast'} role="status"><span>{receipt.text}{hasImpact && '影响见页面顶部。'}</span>
-    {receipt.href && <a href={receipt.href}>{receipt.destination ?? '查看详情'} →</a>}</div>;
+/**
+ * 回执（5.23 节，W-37）：留在页面上，不再自己收起；什么时候收起由页面按 receiptAfter 管（点“关闭”、下一件写操作、打开别的抽屉、换页）。
+ * 两行：第一行做了什么；第二行“真改了的：……”和“通知了 N 人，每人一条”，“看谁收到什么 →”展开按人列的标题；没有第二行内容的只写一行。
+ */
+export function ReceiptBar({ receipt, hasImpact, onClose }: { receipt: Receipt; hasImpact: boolean; onClose: () => void }) {
+  const [open, setOpen] = useState(false);
+  const notices = receipt.notices ?? [];
+  const second = receiptSecondLine(receipt.actual, noticeLine(notices));
+  return <div class="rcpt" role="status"><div><span>{receipt.text}{hasImpact && '影响见页面顶部。'}</span>
+    {second && <div class="sub">{second}</div>}
+    {open && <ul class="rcpt-notices">{notices.map((notice, index) => <li key={index}>{notice.to?.name}：{notice.title}</li>)}</ul>}</div>
+    <span class="acts">{notices.length > 0 && <button type="button" class="link" aria-expanded={open} onClick={() => setOpen((value) => !value)}>看谁收到什么 →</button>}
+      {receipt.href && <a class="link" href={receipt.href}>{receipt.destination ?? '查看详情'} →</a>}
+      <button type="button" class="text x" onClick={onClose}>关闭</button></span></div>;
 }
 

@@ -7,6 +7,7 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
+import { leavePreview, overloadSentence, personPreview, personReceipt } from '../src/web/roster-view.ts';
 import { config } from './support/d1.ts';
 
 /** 选人模式灌 D1；setNow 换钟（ISO 时间，UTC），默认 3 月 4 日 10:00（北京时间）。 */
@@ -50,6 +51,15 @@ test('F-57 / H-39 加开发经理角色的预览', async (t) => {
   assert.deepEqual(diff.leaderOf, [{ id: 'P-001', name: '开发甲组' }], '他还是开发甲组的组长');
   assert.deepEqual(diff.home, { added: ['等你接纳的', '等分配的', '预计延期', '所有池的超载', '长期超载'], removed: [] });
   assert.deepEqual(diff.notices, { added: ['train-dates'], removed: [] }, '通知多了“班次的日子变了”，不列“需求分到某组”');
+  // 页面：抽屉预览每项都列，回执两项都写（9.2）
+  const row = ((await ok('/pool')).people as any[]).find(({ name }) => name === '开发组长甲');
+  const body = { roles: ['开发组长', '开发经理'], pct: 80 };
+  assert.deepEqual(personPreview(preview, body, row, '2027-03-04', false).lines, ['可投入比例：100% → 80%。', '工具角色：开发组长 → 开发组长、开发经理。', '等级没变（4 级）。',
+    '他还是开发甲组的组长；组长那几类待办按“是不是某个池的组长”给，不看角色。', '首页多了：等你接纳的、等分配的、预计延期、所有池的超载、长期超载。', '通知多了：“班次的日子变了”。', '开发组长甲刷新页面以后按新角色看。']);
+  assert.equal(personReceipt({ row, body, pools: [], today: '2027-03-04', preview, unified: false }),
+    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按 4 级看。');
+  assert.equal(personReceipt({ row, body: { roles: body.roles }, pools: [], today: '2027-03-04', preview, unified: false }),
+    '已把开发组长甲的工具角色改为开发组长、开发经理。等级没变（4 级）；他还是开发甲组的组长；首页多了等你接纳的、等分配的、预计延期、所有池的超载、长期超载；以后会收到“班次的日子变了”的通知。开发组长甲刷新页面以后按 4 级看。');
   // 回执两项都写：保存以后角色、比例都改了
   await ok(person('开发组长甲'), '开发经理乙', 'PATCH', { roles: ['开发组长', '开发经理'], pct: 80, reason: '验收 H-39' });
   const saved = (await store.listEntries()).at(-1)!;
@@ -85,6 +95,17 @@ test('F-57 / H-40 调池有空档', async (t) => {
     ['SW-0003-1', 'assignment', '需求 B', '开发', '开发甲组', true, '2027-03-04', '2027-03-05', 1],
     ['SW-0003-3', 'assignment', '需求 B', '配合测试', '开发甲组', false, '2027-03-08', '2027-03-10', 1],
   ]);
+  // 页面：预览写实际的日子和空档，列他的承接；回执写实际的日子，加个人超载一句（9.2）
+  const row = ((await ok('/pool')).people as any[]).find(({ name }) => name === '开发 5');
+  const page = personPreview(preview, change, row, '2027-03-04', false);
+  assert.deepEqual(page.lines, ['今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。', '不想要空档：入池日空着，3 月 8 日当天再改。']);
+  assert.deepEqual(page.load.map(({ what, started, days, overload }) => [what, started, days, overload]),
+    [['需求 B 的开发', true, '3 月 4、5 日', '1 人'], ['需求 B 的配合测试', false, '3 月 8～10 日', '1 人']]);
+  assert.equal(page.loadNote.at(-1), '入池日往后填不管用：今天就离开开发甲组。');
+  const pools = (await ok('/pools')).pools;
+  assert.equal(personReceipt({ row, body: change, pools, today: '2027-03-04', preview, unified: false }),
+    '已把开发 5 调到云组：今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。');
+  assert.equal(overloadSentence(row.name, preview), '开发 5 个人超载 1 人：需求 B 的开发（3 月 4、5 日）、需求 B 的配合测试（3 月 8～10 日）还指定给他，还算在开发甲组。');
   // 入池日空着的：今天起算进云组，没有空档
   const today = await ok(`${person('开发 5')}?preview=true`, '开发组长甲', 'PATCH', { poolId: 'P-006' });
   assert.deepEqual([today.move.leaveFrom, today.move.joinFrom, today.move.gap], ['2027-03-04', '2027-03-04', null]);
@@ -102,6 +123,11 @@ test('F-57 / H-41 登记借调', async (t) => {
   assert.deepEqual(preview.deductFrom, { id: 'P-001', name: '开发甲组' });
   assert.deepEqual(preview.assignments.map(({ id, item, phase, from, to, days, overload }: any) => [id, item.name, phase, from, to, days.length, overload]),
     [['SW-0002-1', '年度专项', '开发', '2027-03-08', '2027-03-19', 10, 1]]);
+  // 页面：只从哪个池扣人；说明里有“借调”的写借入的组不会多出人力；这几天的承接（9.2）
+  const page = leavePreview(preview, leave);
+  assert.deepEqual(page.lines, ['只从开发甲组扣人。', '借入的组不会多出人力。要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。']);
+  assert.deepEqual(page.load.map(({ what, days, overload }) => [what, days, overload]), [['年度专项的开发', '3 月 8～19 日', '1 人']]);
+  assert.deepEqual(leavePreview(preview, { ...leave, note: '年假' }).lines, ['只从开发甲组扣人。']);
   await ok('/pool/leaves', '开发组长甲', 'POST', leave);
   // 2 级的人看这条只看到“不在”
   const notes = async (user: string) => ((await ok('/pool', user)).leaves as any[]).filter(({ person }) => person === '开发 4').map(({ note }) => note);
@@ -117,6 +143,10 @@ test('F-57 / H-42 改回原来的比例', async (t) => {
   const preview = await ok(`${person('开发 5')}?preview=true`, '开发组长甲', 'PATCH', { pct: 100, reason: '改回' });
   // 只改以后：今天（3 月 4 日）起；过去的日子不重写，回看 3 月 3 日不变
   assert.deepEqual(preview.revert, { fields: ['pct'], from: '2027-03-04', pastUnchanged: '2027-03-03' });
+  // 页面（9.2）
+  const row = ((await ok('/pool')).people as any[]).find(({ name }) => name === '开发 5');
+  assert.deepEqual(personPreview(preview, { pct: 100 }, row, '2027-03-04', false).lines,
+    ['可投入比例：80% → 100%。', '只改以后：今天（3 月 4 日）起可投入比例改回原来的值。', '过去的日子不重写：3 月 3 日以前的快照照旧，回看 3 月 3 日不变。']);
   await ok(person('开发 5'), '开发组长甲', 'PATCH', { pct: 100, reason: '改回' });
   const pct = async (query: string) => ((await ok(`/pool${query}`)).people as any[]).find(({ name }) => name === '开发 5').pct;
   assert.deepEqual([await pct('?asOf=2027-03-03'), await pct('')], [80, 100]);
