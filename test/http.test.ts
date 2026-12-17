@@ -325,7 +325,10 @@ test('A-06 / A-07 / X-01 / X-04 两个浏览器同时写，后一个 409；预�
   const results = await Promise.all([1, 2].map(() => call(path, 'POST', { ...body, reason: '接口联调问题' }, '开发组长甲')));
   assert.deepEqual(results.map((item) => item.status).sort(), [200, 409]);
   const conflict = results.find((item) => item.status === 409);
-  assert.deepEqual(conflict?.body.error.details, { yourBase: 35, changedAt: 36 });
+  // 1.1.0 起 409 另带 conflicts（D-177，第 4 组先加；改前改后由第 6、8 组补全），原有两项不变
+  const { conflicts, ...details } = conflict?.body.error.details;
+  assert.deepEqual(details, { yourBase: 35, changedAt: 36 });
+  assert.ok(conflicts.length > 0 && conflicts.every((row: { seq: number; byName: string }) => row.seq === 36 && row.byName === '开发组长甲'));
   const changes = await call('/changes?since=35');
   const [entry] = changes.body.entries;
   assert.equal(entry.at, '2027-03-05T18:05:40+08:00');

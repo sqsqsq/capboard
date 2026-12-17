@@ -26,8 +26,8 @@ test('F-01 / H-20 ① 统一账号模式的三种状态：没登录、不在名�
   const anonymous = await call('/session');
   assert.equal(anonymous.status, 200);
   const { dataVersion, asOf, ...state } = anonymous.body;
-  // 1.1.0 起 GET /session 顶层加 roles（F-55，D-171）
-  assert.deepEqual(state, { account: null, person: null, level: 0, roles: [], admin: false, request: null, approveFromLevel: 3, loginMode });
+  // 1.1.0 起 GET /session 顶层加 roles（F-55，D-171）、intake（F-54，D-176；不是待纳入的是 null）
+  assert.deepEqual(state, { account: null, person: null, level: 0, roles: [], admin: false, request: null, approveFromLevel: 3, loginMode, intake: null });
   const stranger = await call('/session', ['V201', '开发丁']);
   assert.deepEqual([stranger.body.account, stranger.body.person, stranger.body.level, stranger.body.admin], [{ empNo: 'V201', name: '开发丁' }, null, 0, false]);
   const member = await call('/session', 'V105');

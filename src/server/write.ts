@@ -58,6 +58,20 @@ function changedObject(entry: Entry, target: Target): boolean {
     && Array.isArray(entry.payload.ids) && entry.payload.ids.includes(target.id);
 }
 
+/**
+ * 409 的 `conflicts`（8.2 节，D-177）：每条写入按字段一行。`*.upsert` 的 payload 本来就是 [改前, 改后]，直接给；
+ * 别的种类先只给字段，改前改后等第 8 组的重放补（tasks 6.2）。另带 `kind`，网页据此写“纳入了”“留在不占池”。
+ */
+export function conflictRows(entries: readonly Entry[]): Body[] {
+  return entries.flatMap(({ seq, at, by, byName, kind, payload }) => {
+    const base = { seq, at, by, byName, kind };
+    const fields = Object.entries(payload);
+    if (!fields.length) return [{ ...base, field: null }];
+    return fields.map(([field, value]): Body => kind.endsWith('.upsert') && Array.isArray(value) && value.length === 2
+      ? { ...base, field, before: value[0], after: value[1] } : { ...base, field });
+  });
+}
+
 export function createWriter(
   store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
   log?: (event: string, details: Record<string, unknown>) => void,
@@ -87,12 +101,13 @@ export function createWriter(
         throw new ApiError(409, 'VERSION_CONFLICT', '身份权限已变更，请刷新后再试');
       }
       const all = await store.listEntries();
-      const collision = all.findLast((entry) => entry.seq > baseVersion
+      const collisions = all.filter((entry) => entry.seq > baseVersion
         && options.targets?.some((target) => changedObject(entry, target)));
+      const collision = collisions.at(-1);
       if (collision) throw new ApiError(
         409, 'VERSION_CONFLICT',
         `对象在你打开页面以后被 ${collision.byName} 改过（${collision.at}）。请刷新后再改。`,
-        { yourBase: baseVersion, changedAt: collision.seq },
+        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(collisions) },
       );
       const { drafts, batch, result } = await options.prepare(view);
       const at = clock.now();

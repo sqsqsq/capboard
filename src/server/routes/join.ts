@@ -95,6 +95,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
     const wanted = roleValues(body.roles);
     const reason = reasonText(body);
     const typed = textValue(body.name, '姓名');
+    const chosen = textValue(body.pool, '所在组');
     const change = await ctx.writer({
       actor: applicant(ctx, account, typed), level: ctx.who ? undefined : 0,
       baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview,
@@ -105,6 +106,10 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         const name = person?.name ?? account.name ?? typed;
         if (!name) invalid('公司账号没有给出姓名，请填写姓名');
         const nameTyped = !person && !account.name;
+        // 加入时选的组（5.25 节）：现有的池，待确认池不算；已在名单里的人（申请角色）传了也不用
+        const pool = person ? undefined : chosen;
+        const group = pool ? view.state.pools.get(pool)?.value : undefined;
+        if (pool && (!group || group.pending)) invalid('选的组不是现有的池，请重新选');
         const open = [...view.state.joins.values()].find((row) => row.empNo === account.empNo && row.status === '待批');
         if (open) invalid(`你已有一条待批的申请（${list(open.pending)}），批完或撤回以后再申请`);
         const owned = new Set(person ? effectiveRoles(person, rules) : []);
@@ -118,7 +123,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         const drafts: Draft[] = [{
           kind: 'join.request', target: { type: 'join', id: joinId }, reason,
           payload: { empNo: [null, account.empNo], name: [null, name], roles: [null, roles], granted: [null, granted], pending: [null, pending],
-            ...(same ? { sameName: [null, same.id] } : {}), ...(nameTyped ? { nameTyped: [null, true] } : {}) },
+            ...(same ? { sameName: [null, same.id] } : {}), ...(nameTyped ? { nameTyped: [null, true] } : {}), ...(pool ? { pool: [null, pool] } : {}) },
         }];
         let level = person ? effectiveLevel(person, view.state.roleLevels, rules) : 0;
         if (granted.length) {
