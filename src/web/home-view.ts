@@ -155,12 +155,18 @@ export function newcomerBlock(intake: Data | null | undefined, person: Data | un
   if (!intake) return undefined;
   const handlers: Data[] = intake.handlers ?? [];
   const where = intake.pool ? intake.pool.name : '人力池';
+  const list = (cut: number) => `${handlers.slice(0, cut).map((row) => row.name).join('、')}${handlers.length > cut ? ` 等 ${handlers.length} 人` : ''}`;
+  // 选了池、组长办不了的（从第 2 档起找）：按 5.27 节块头的列人规则，不超过 5 人全列，多于 5 人列前 2 人加“等 N 人”
   const title = !handlers.length ? `你在等着纳入${where}。还没有能办理的人；管理员登录以后会看到。`
     : intake.pool && intake.tier === 1 ? `你在等着纳入${where}，${handlers[0].name}（${where}组长）可以办理。`
-      : `你在等着纳入${where}，${handlers.slice(0, 2).map((row) => row.name).join('、')}${handlers.length > 2 ? ` 等 ${handlers.length} 人` : ''}可以办理。`;
+      : `你在等着纳入${where}，${intake.pool && handlers.length <= 5 ? list(5) : list(2)}可以办理。`;
   const roles = (person?.roles ?? []).join('、');
   return { title, sub: `你已加入看板：${roles || '没有工具角色'}（${person?.level ?? 0} 级），等着纳入人力池。确认之前，你不占池，不算产能。` };
 }
+
+/** 纳入抽屉“所在池”旁边那句（5.25 节）：noPoolsThen 是 GET /intake 的。 */
+export const intakePoolHint = (intake: Data) => intake.pool ? '他加入时选的'
+  : intake.noPoolsThen ? '他加入时选了“不知道”：那时还没有池可选。' : '他加入时选了“不知道”';
 
 /** 清单收起以后，办理人首页单独一行（5.25 节）。只给找到的那一档（mine）。 */
 export function intakeRows(intakes: Data[] = [], pools: Data[], roster: Data[], me?: string) {

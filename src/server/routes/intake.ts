@@ -1,4 +1,4 @@
-import { intakeStarts, pendingIntakes } from '../../core/intake.ts';
+import { intakeStarts, pendingIntakes, withNoPoolsThen } from '../../core/intake.ts';
 import { requireIdentity } from '../auth.ts';
 import { ApiError, invalid, missing } from '../errors.ts';
 import { readJson, type RequestContext } from '../http.ts';
@@ -22,7 +22,8 @@ export async function intakeRoute(ctx: RequestContext): Promise<Body | undefined
   if (method === 'GET' && !id) {
     const who = requireIdentity(ctx);
     requirePermission(who, 'person', '看待纳入');
-    const intakes = pendingIntakes(ctx.view, await ctx.store.listEntries(until(ctx)), ctx.accounts);
+    const entries = await ctx.store.listEntries(until(ctx));
+    const intakes = withNoPoolsThen(entries, pendingIntakes(ctx.view, entries, ctx.accounts));
     return { intakes: intakes.map((row) => ({ ...row, mine: row.handlers.some((handler) => handler.id === who.id) })) };
   }
   if (method !== 'POST' || !id || action !== 'keep') return undefined;

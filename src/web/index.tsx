@@ -15,7 +15,7 @@ import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
   rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { CalendarPage, ConfirmDrawer } from './calendar-page.tsx';
-import { assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows, newcomerBlock,
+import { assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePoolHint, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows, newcomerBlock,
   poolCreateLines, poolCreateReceipt, readinessView, todoHead, type ReadyAction } from './home-view.ts';
 import { EmptyTrainCard, MaintainBlock, NewcomerBlock, ReadinessBlock } from './home-page.tsx';
 import { ItemIntentHead, NotStartedNote, RowExtras } from './item-intent.tsx';
@@ -2922,7 +2922,7 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false, intake }: { 
           {empNoReadOnly && !readOnly && <small class="ro-why">{roHead('empNo') || '改已有人员的工号要 5 级。'}</small>}</label>
         <label>所在池<select value={poolId} disabled={readOnly} onChange={(event) => { setPoolId(event.currentTarget.value); setJoinDate(''); }}>
           <option value="">不占池</option>{pools.filter((pool) => !pool.pending).map((pool) => <option key={pool.id} value={pool.id}>{pool.name}</option>)}</select>
-          {intake && <small>{intake.pool ? '他加入时选的' : '他加入时选了“不知道”'}</small>}
+          {intake && <small>{intakePoolHint(intake)}</small>}
           {row && poolId !== (row.poolId ?? '') && !intake && <small class="warn">原来 {poolName(row.poolId)}</small>}</label>
         <label>入池日<input name="joinDate" type="date" value={joinDate} readOnly={readOnly} onInput={(event) => setJoinDate(event.currentTarget.value)}/>
           {!readOnly && <small>{intake && !joinDate ? '系统默认：今天。' : ''}空着就是今天（{date(today)}）起。{row?.poolId && poolId && poolId !== row.poolId ? `填将来的日子：今天就离开${poolName(row.poolId)}，到那天才算进${poolName(poolId)}。` : ''}</small>}</label>
@@ -3777,6 +3777,8 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
       return <Row key={row.key} title={row.title} sub={row.sub}>{row.intake ? <><LevelButton env={env} level={3}
         action={(active) => openIntake(active, row.intake)}>保持不占池</LevelButton><LevelButton env={env} level={3} primary={isPrimary}
         action={(active) => openIntake(active, row.intake)}>纳入</LevelButton></>
+        // 意向行看的人不到 3 级：“确认”灰掉，旁边写找谁（5.31 节）
+        : item && row.gate && !canLevel(env, 3) ? <><button type="button" disabled>{row.label}</button><span class="why">{row.gate}</span></>
         : item ? <LevelButton env={env} level={3} primary={isPrimary}
         action={(active) => active.drawer(<V2AssignDrawer env={active} item={item} focus={row.confirm}/>)}>{row.label}</LevelButton>
         : <a class={`button${isPrimary ? ' primary' : ''}`} href={row.href}>{row.label}</a>}</Row>;

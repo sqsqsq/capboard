@@ -74,6 +74,7 @@ test('F-54 / H-35 三档办理人', async (t) => {
   assert.deepEqual(lead.map(({ person, pool, tier, eligible, mine }: any) => [person.id, pool?.name ?? null, tier, eligible, mine]), [
     ['V601', '开发甲组', 1, 8, true], ['V612', null, 2, 8, true], ['V611', '测试', 2, 8, true],
   ], '能办理的 8 人：管理员以外 7 人，加配置管理员');
+  assert.deepEqual(lead.map(({ noPoolsThen }: any) => noPoolsThen), [false, false, false], 'D1 加入时已经有池：V612 选“不知道”也不是没有池可选');
   assert.deepEqual(lead[0].handlers, [{ id: '姓名:开发组长甲', name: '开发组长甲', level: 4 }], 'V601 只给开发甲组的组长');
   assert.deepEqual(names(lead[1].handlers), secondTier, 'V612 没选组：从第 2 档找，不含配置管理员');
   assert.deepEqual(names(lead[2].handlers), secondTier, 'V611：测试组长 2 级办理不了，从第 2 档找');
@@ -156,7 +157,8 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
   // ② 管理员甲第一次登录进了名单：第 3 档
   await call('/session', ['V900', '管理员甲']);
   assert.deepEqual(await own('V601'), [null, 3, ['管理员甲'], 1]);
-  assert.deepEqual(((await call('/intake', 'V900')).body.intakes as any[]).map(({ person, mine }) => [person.id, mine]), [['V601', true]]);
+  assert.deepEqual(((await call('/intake', 'V900')).body.intakes as any[]).map(({ person, mine, noPoolsThen }) => [person.id, mine, noPoolsThen]), [['V601', true, true]],
+    '① 他加入那时一个池都没有：noPoolsThen（纳入抽屉写“那时还没有池可选”）');
   assert.deepEqual(await inbox('V900'), [], '① 没有能办理的人，不发；② 管理员登录以后也不补发');
   // ③ 再给一个人 3 级：按新权限重算，从第 2 档找到他；他自己的待纳入不因改角色结束，也不算他自己
   await join(['V602', '新同事甲']);

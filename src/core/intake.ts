@@ -1,4 +1,4 @@
-import type { Snapshot } from '../data/replay.ts';
+import { replay, type Snapshot } from '../data/replay.ts';
 import type { Entry } from '../data/store.ts';
 import { holders, isConfigAdmin, minimum, onRoster, type Holder } from '../server/permissions.ts';
 import { effectiveLevel, type AccountRules } from './role-levels.ts';
@@ -18,6 +18,20 @@ export interface Intake {
   handlers: Holder[];
   /** 能办理的全部人数（三档合起来）。 */
   eligible: number;
+}
+
+/** GET /intake 的 noPoolsThen：重放到那条 join.request 时一个已确认的池都没有（纳入抽屉写“那时还没有池可选”，5.25 节）。
+ *  要整个重放一遍，只在 GET /intake 里算，不放进 pendingIntakes（每次写入的通知都调它）。 */
+export function withNoPoolsThen(entries: readonly Entry[], intakes: Intake[]) {
+  const joinIds = new Set(intakes.map(({ joinId }) => joinId));
+  const result = new Map<string, boolean>();
+  if (joinIds.size) replay(entries, (entry, state, run) => {
+    if (entry.kind === 'join.request' && joinIds.has(entry.target.id) && !result.has(entry.target.id)) {
+      result.set(entry.target.id, ![...state.pools.values()].some(({ value }) => !value.pending));
+    }
+    run();
+  });
+  return intakes.map((intake) => ({ ...intake, noPoolsThen: result.get(intake.joinId) ?? false }));
 }
 
 type Scope = { state: Snapshot; today: string };

@@ -12,7 +12,7 @@ import { demoData } from '../src/server/ops/demo.ts';
 import { startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 import {
-  assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows,
+  assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePoolHint, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows,
   newcomerBlock, poolCreateLines, poolCreateReceipt, readinessView, sourceNote, todoHead,
 } from '../src/web/home-view.ts';
 import { cellText, peopleCells, peopleView, todoRows, trainCard, UNCONFIRMED, windowLine } from '../src/web/v2-view.ts';
@@ -252,13 +252,23 @@ test('F-57 / H-39 组长待办按池给', async (t) => {
   // 3 级：照旧
   const three = rows(leader);
   assert.ok(three.length > 0);
-  assert.doesNotMatch(three[0].sub!, /要 3 级/);
+  assert.equal(three[0].gate, undefined);
   // 测试组长改成 2 级：照样有本池的组长待办，写“确认承接要 3 级，可以找 测试经理甲”
-  // 原断言写“ · 分配要 3 级……”：说明书 5.26 节、H-39 已改成“确认承接要 3 级”（1.1.0 意向改叫确认，2026-12-17 架构师补定），
-  // 组长待办并进了意向行，副行是“……意向不算数，确认以后才占人力。”一句，后面接这句
+  // 原断言是副行末尾“ · 分配要 3 级……”：说明书 5.26 节、H-39 已改成“确认承接要 3 级”（1.1.0 意向改叫确认，2026-12-17 架构师补定），
+  // 组长待办并进了意向行，按 5.31 节“确认”灰掉、旁边写这句（gate），副行不变
   const two = rows({ ...leader, level: 2 });
-  assert.deepEqual(two.map((row) => row.title), three.map((row) => row.title));
-  assert.match(two[0].sub!, /。确认承接要 3 级，可以找 测试经理甲。$/);
+  assert.deepEqual(two.map((row) => [row.title, row.sub]), three.map((row) => [row.title, row.sub]));
+  assert.equal(two[0].gate, '确认承接要 3 级，可以找 测试经理甲');
+  // 没定池的测试意向（D1 的需求 C）给测试经理：“……的测试：意向，还没定池，等你确认”（5.31 节）
+  const manager = person('测试经理甲');
+  const open = todoRows({ roles: manager.roles, actor: manager, pools: capacity.pools, items: board.items, finder })!.rows.filter((row) => row.confirm);
+  assert.deepEqual(open.map((row) => [row.title, row.label]), [['需求 C 的测试：意向，还没定池，等你确认', '确认']]);
+  assert.match(open[0].sub!, /^(\d+ 人 · )?[\d.]+ 人天。意向不算数，确认以后才占人力。$|^意向不算数，确认以后才占人力。$/);
+  assert.deepEqual(rows(manager).filter((row) => row.title.includes('还没定池')), [], '挪到测试池以后就是测试组长甲的了');
+  if (existsSync(join(process.cwd(), 'src', 'web'))) {
+    assert.match(readFileSync(join(process.cwd(), 'src', 'web', 'index.tsx'), 'utf8'), /row\.gate && !canLevel\(env, 3\) \? <><button type="button" disabled>\{row\.label\}<\/button><span class="why">\{row\.gate\}<\/span><\/>/,
+      '不到 3 级：“确认”灰掉（不是不显示），旁边写找谁');
+  }
   // 开发池的组长找开发经理
   assert.match(finder('开发'), /开发经理/);
   // 开发 3 加上开发组长角色（他不是任何池的组长）：没有组长待办
@@ -315,6 +325,19 @@ test('F-43 / H-35 首页：待纳入（新人那一块、办理人那一行、�
   const conflict = { status: 409, details: { conflicts: [{ field: 'poolId', after: 'P-001', byName: '开发组长甲', at: '2027-03-04T10:05:00+08:00' }] } };
   assert.equal(intakeConflict(conflict, '新同事丙', pools.body.pools), '没纳入上：你打开以后，开发组长甲 10:05 已经把新同事丙纳入了开发甲组。这一条从你的待办里去掉了。');
   assert.equal(intakeConflict({ status: 422 }, '新同事丙', pools.body.pools), undefined);
+  // 纳入抽屉“所在池”旁边：选了池的、加入时已有池却选“不知道”的
+  assert.equal(intakePoolHint(entry), '他加入时选的');
+  assert.equal(intakePoolHint({ pool: null, noPoolsThen: false }), '他加入时选了“不知道”');
+  // 选了池、池的组长办不了（从第 2 档起找）：“你在等着纳入{池}，{办理人}可以办理。”，办理人按 5.27 节块头的列人规则（5.25 节）
+  await call('/session', ['V900', '管理员甲']);
+  assert.equal((await call('/role-levels', 'V900', 'PUT', { baseVersion: await version(), roleLevels: { 测试组长: 2 }, reason: 'H-35' })).status, 200);
+  assert.equal((await call('/join', ['V611', '新同事丁'], 'POST', { baseVersion: await version(), roles: ['测试'], pool: 'P-002' })).status, 200);
+  const tested = (await call('/session', 'V611')).body;
+  assert.equal(tested.intake.tier, 2);
+  assert.equal(newcomerBlock(tested.intake, tested)!.title, `你在等着纳入测试，${tested.intake.handlers.slice(0, 2).map((row: any) => row.name).join('、')} 等 ${tested.intake.handlers.length} 人可以办理。`);
+  assert.ok(tested.intake.handlers.length > 5, '多于 5 人列前 2 人加“等 N 人”');
+  const few = { pool: { id: 'P-002', name: '测试' }, tier: 2, handlers: ['测试经理甲', 'SE 组长甲', '开发经理甲'].map((name) => ({ name })) };
+  assert.equal(newcomerBlock(few, tested)!.title, '你在等着纳入测试，测试经理甲、SE 组长甲、开发经理甲可以办理。', '不超过 5 人全列');
 });
 
 test('F-43 / H-38 首页：还没有能办理的人', async (t) => {
@@ -331,6 +354,9 @@ test('F-43 / H-38 首页：还没有能办理的人', async (t) => {
   assert.deepEqual([item.status, item.text, item.actions.map((action) => action.label)], ['todo', '新同事丙自己加入了，等着纳入。还没有池，先建池再纳入。', ['去名单']]);
   const after = (await call('/session', 'V601')).body;
   assert.equal(newcomerBlock(after.intake, after)!.title, '你在等着纳入人力池，管理员甲可以办理。');
+  // ① 他加入那时一个池都没有：纳入抽屉写全句（5.25 节，GET /intake 的 noPoolsThen）
+  const [entry] = (await call('/intake', 'V900')).body.intakes;
+  assert.equal(intakePoolHint(entry), '他加入时选了“不知道”：那时还没有池可选。');
 });
 
 test('F-56 / C-23 全量测试那几天才标（页面）', async (t) => {

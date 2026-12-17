@@ -161,7 +161,8 @@ export function summaryCard(capacity: Data, detail: Data | undefined, items: Dat
     link: { text: card.link, href: to() } };
 }
 
-export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string; /** 意向行：打开确认承接抽屉的那一段（5.31 节） */ confirm?: string }
+export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string; /** 意向行：打开确认承接抽屉的那一段（5.31 节） */ confirm?: string;
+  /** 意向行看的人不到 3 级：“确认”灰掉，旁边写这句“确认承接要 3 级，可以找 {人}”（5.31 节） */ gate?: string }
 
 /** 名字以字母或数字结尾的，后面接汉字时空一格。 */
 export const spaced = (name: string) => /[A-Za-z0-9]$/.test(name) ? name + ' ' : name;
