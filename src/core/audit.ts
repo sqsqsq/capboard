@@ -25,6 +25,8 @@ export interface AuditEffect {
   items: { id: string; name: string; from: string | null; to: string | null }[];
   delays: { id: string; name: string }[];
   overloads: { name: string; date: string; shortage: number; items: string[] }[];
+  /** 各班按类别的还剩（人天）、每天至少还剩几人，改前改后（7.8 节）；只列变了的。 */
+  trains: { train: string; category: string; remaining: [number, number]; people: [number | null, number | null] }[];
   text: string;
 }
 
@@ -153,7 +155,8 @@ class Namer {
       return unit === '%' ? `${number}%` : unit ? `${number} ${unit}` : String(number);
     }
     if (typeof value === 'string') {
-      if (field === 'poolId') return this.pool(value);
+      // 所在池（pool）原是类别；存了池编号的也写池名，不露编号（P2 对照）
+      if (field === 'poolId' || field === 'pool' && this.state.pools.has(value)) return this.pool(value);
       if (personRefs.has(field)) return this.person(value);
       return /^\d{4}-\d{2}-\d{2}$/.test(value) ? dayText(value) : value;
     }
@@ -249,7 +252,9 @@ function assignmentChanges(namer: Namer, itemId: string, before: Assignment[] = 
     const old = before.find((row) => row.id === id);
     const next = after.find((row) => row.id === id);
     const row = (next ?? old)!;
-    const head = `${row.phase}（${row.poolId ? namer.pool(row.poolId) : '池没定'}）`;
+    // 不重字（W-75）：池名就是阶段名的写一次（“测试”）；池名已经带括号的（“开发（待确认）”）不再套一层括号
+    const pool = row.poolId ? namer.pool(row.poolId) : '池没定';
+    const head = pool === row.phase || pool.startsWith(`${row.phase}（`) ? pool : pool.includes('（') ? `${row.phase} · ${pool}` : `${row.phase}（${pool}）`;
     if (!old || !next) {
       const what = [row.people && `${row.people} 人`, `${row.pct}%`, row.personDays != null && namer.show('personDays', row.personDays),
         !row.confirmed && '意向'].filter(Boolean).join(' · ');
@@ -272,14 +277,36 @@ function summarizeEffect(effect: Record<string, unknown> | null | undefined, nam
     items: [...new Set(((row.assignments ?? []) as string[]).map(itemOf).concat(((row.sources ?? []) as { sourceId?: string }[])
       .flatMap(({ sourceId }) => sourceId ? [sourceId] : [])))],
   }));
-  if (!items.length && !delays.length && !overloads.length) return null;
+  // 各班的还剩（第二版按类别 se、dev、test；第一版的影响没有这几项，不列）：只改了日历、没挪需求的写入，带来的就是这一项
+  type Pair = [number | null, number | null];
+  const trains = ((effect.trains ?? []) as Record<string, unknown>[]).flatMap((row) => (['SE', '开发', '测试'] as const).flatMap((category) => {
+    const value = row[{ SE: 'se', 开发: 'dev', 测试: 'test' }[category]] as { remaining?: Pair; people?: Pair } | undefined;
+    const remaining = value?.remaining;
+    const people = value?.people ?? [null, null];
+    if (!remaining || remaining[0] == null || remaining[1] == null) return [];
+    return remaining[0] !== remaining[1] || people[0] !== people[1]
+      ? [{ train: String(row.train), category, remaining: [remaining[0], remaining[1]] as [number, number], people }] : [];
+  }));
+  if (!items.length && !delays.length && !overloads.length && !trains.length) return null;
   const lines = overloadLines(overloads);
+  const trainLines = trainChangeLines(trains);
   const parts = [
     ...items.map(({ name, from, to }) => `${name} 预计 ${from ?? '未定'} → ${to ?? '未定'}`),
     ...delays.map(({ name }) => `${name} 预计延期`),
     ...lines.slice(0, 3), ...(lines.length > 3 ? [`另有 ${lines.length - 3} 处超载`] : []),
+    ...trainLines.slice(0, 2), ...(trainLines.length > 2 ? [`另有 ${trainLines.length - 2} 班的还剩变了`] : []),
   ];
-  return { items, delays, overloads, text: parts.join('；') };
+  return { items, delays, overloads, trains, text: parts.join('；') };
+}
+
+const amount = (value: number) => String(Math.round(value * 100) / 100);
+
+/** 一班一句：“27.04 开发还剩 196 → 183.5 人天、测试还剩 76 → 71 人天”；每天至少还剩几人变了的，跟在那一类后面。 */
+function trainChangeLines(trains: AuditEffect['trains']): string[] {
+  const byTrain = new Map<string, AuditEffect['trains']>();
+  for (const row of trains) byTrain.set(row.train, [...byTrain.get(row.train) ?? [], row]);
+  return [...byTrain].map(([train, rows]) => `${train} ${rows.map(({ category, remaining: [from, to], people: [was, now] }) =>
+    `${spaced(category, '还剩')} ${amount(from)} → ${amount(to)} 人天${was !== now && was != null && now != null ? `（每天至少 ${amount(was)} → ${amount(now)} 人）` : ''}`).join('、')}`);
 }
 
 /** 同一个池（人）、同样缺多少的日子并成一句：“测试 4 月 7～9 日超载 1 人”。 */

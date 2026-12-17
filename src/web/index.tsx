@@ -205,14 +205,14 @@ function Status({ value }: { value: string }) {
   return <span class={`status ${statusColors[value] ?? ''}`}><i aria-hidden="true"/>{value}</span>;
 }
 
-function Impact({ value, env }: { value: Data; env: Env }) {
+function Impact({ value, env, quiet = false }: { value: Data; env: Env; quiet?: boolean }) {
   const trains = value.trains ?? [];
   const pooled = 'newDelays' in value;
   const needNames = value.itemTrains?.length || value.newRisks?.length;
   const items = useResource(needNames ? pooled ? '/board?types=需求,专项,穿刺' : '/items' : undefined, env, true);
   const names = new Map<string, string>((items.value?.items ?? []).map((item: Data) => [item.id, item.name]));
   const nameFor = (id: string) => names.get(id) ?? (items.error || items.value ? id : '正在读取事务名称…');
-  if (!trains.length && !value.itemTrains?.length && !value.newOverloads?.length && !value.newRisks?.length && !value.newDelays?.length) return <p>没有影响</p>;
+  if (!trains.length && !value.itemTrains?.length && !value.newOverloads?.length && !value.newRisks?.length && !value.newDelays?.length) return quiet ? null : <p>没有影响</p>;
   return <div>
     {!!trains.length && (pooled ? <Table headings={['班次', 'SE 余量', '开发余量', '测试余量', '池的变化']} rows={trains.map((row: Data) =>
       [row.train, peopleAmount(row.se.remaining), peopleAmount(row.dev.remaining), peopleAmount(row.test.remaining),
@@ -1124,7 +1124,7 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
   return { ...formatted, text: formatted.text + tail };
 }
 
-function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText }: {
+function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText, quietImpact }: {
   env: Env; path: string; method?: string; fields: (form: FormData) => Data; title?: string;
   disabled?: boolean; children: ComponentChildren; preview?: boolean;
   subject?: Data;
@@ -1136,6 +1136,8 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
   onError?: (message: string) => void;
   /** 换掉通用的出错一句（如纳入的 409，5.25 节）；返回 undefined 的照旧。 */
   errorText?: (error: unknown) => string | undefined;
+  /** 影响为空时不写“没有影响”：预览块自己写了“建好以后”的（建池，5.30 节）。 */
+  quietImpact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1164,7 +1166,7 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     {!disabled && <div class={cancel ? "toolbar drawer-footer" : "toolbar"}>{cancel && <button type="button" onClick={() => env.drawer(null)}>取消</button>}{preview && <button value="preview" formNoValidate={!!previewDetails} aria-busy={busy}>预览影响</button>}
       <button class="primary" aria-busy={busy}>{title}</button></div>}
     {error && <p class="alert error" role="alert">{error}</p>}
-    {previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}<Impact env={env} value={previewResult.value.impact}/></>}
+    {previewResult && <>{previewDetails?.(previewResult.value, previewResult.body)}<Impact env={env} value={previewResult.value.impact} quiet={quietImpact}/></>}
   </form>;
 }
 
@@ -2785,7 +2787,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
 function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
   const people = useResource('/people', env, true);
   const [source, setSource] = useState(pool?.source ?? '按成员');
-  return <><h2>{pool ? '改池' : '建池'}</h2><EditForm env={env} path={pool ? `/pools/${pool.id}` : '/pools'} method={pool ? 'PATCH' : 'POST'} preview cancel
+  return <><h2>{pool ? '改池' : '建池'}</h2><EditForm env={env} path={pool ? `/pools/${pool.id}` : '/pools'} method={pool ? 'PATCH' : 'POST'} preview cancel quietImpact={!pool}
     fields={(form) => ({ name: str(form, 'name'), category: str(form, 'category'), side: str(form, 'side'), source,
       leader: str(form, 'leader') || null, reason: str(form, 'reason'), tiers: source === '按人数' ? str(form, 'tiers').split(/[,，]/).map((entry) => {
         const [people, pct] = entry.split(/[×x*]/).map((part) => Number(part.trim().replace('%', '')));
@@ -2802,9 +2804,10 @@ function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
     <label>名称<input name="name" defaultValue={pool?.name} required/></label>
     <label>类别<Select name="category" initial={pool?.category ?? '开发'}><option>SE</option><option>开发</option><option>测试</option></Select></label>
     <label>端侧或云侧<Select name="side" initial={pool?.side ?? '端侧'}><option>端侧</option><option>云侧</option></Select></label>
-    <label>组长<Select name="leader" initial={pool?.leader ?? ''}><option value="">未设</option>
+    <label>组长（可以以后再定）<Select name="leader" initial={pool?.leader ?? ''}><option value="">还没定</option>
       {people.value?.people.map((person: Data) => <option key={person.id} value={person.id}>{person.name}</option>)}</Select></label>
-    <label>产能来源<select value={source} onChange={(event) => setSource(event.currentTarget.value)}><option>按成员</option><option>按人数</option></select></label>
+    <label>产能来源<select value={source} onChange={(event) => setSource(event.currentTarget.value)}><option>按成员</option><option>按人数</option></select>
+      <small>按成员：看谁在池里、比例多少。按人数：填几个人 × 比例，不列人名。</small></label>
     {source === '按人数' && <label>人数档（如 2×50%，1×100%）<input name="tiers" required
       defaultValue={pool?.tiers?.map((tier: Data) => `${tier.people}×${tier.pct}%`).join('，')}/></label>}
     <label>原因<input name="reason"/></label></EditForm></>;
@@ -2818,20 +2821,23 @@ function V2PoolSettings({ env }: { env: Env }) {
   const pools: Data[] = [...info.value.pools].sort((a: Data, b: Data) => Number(!!a.pending) - Number(!!b.pending));
   const edit = (pool?: Data) => env.runLevel(3, (active) => active.drawer(<V2PoolEditor env={active} pool={pool}/>));
   const head = env.actor && table ? heads.pools(table, env.actor.level, unified(env.session)) : '';
-  return <Block title="人力池" receipt="pools" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => edit()}>建池</button>}>
+  // 表头 池｜组长｜产能，表下一句产能怎么算（原型 v11-zero.html 池管理；“合计 N 人”照 5.19 节）
+  return <Block title="池管理" receipt="pools" right={canLevel(env, 3) && <button type="button" class="link" onClick={() => edit()}>建池</button>}>
     {head && <p class="perm">{head}</p>}
-    {pools.length ? <div class="list">{pools.map((pool) => {
+    {pools.length ? <><div class="card pm-list"><div class="pm h"><span>池</span><span>组长</span><span class="r">产能</span><span/></div>{pools.map((pool) => {
       const { buttons, note } = poolActions(pool, canLevel(env, 3) ? 3 : env.actor?.level ?? 0);
       return pool.pending
-        ? <div key={pool.id} class="row"><div><div class="title">{pool.name}</div><div class="sub"><a href="#queue">待确认 · 产能 0 · {pool.unclaimedCount ?? 0} 条意向等认领 →</a></div></div>
-          <div class="acts faint">{note}</div></div>
-        : <div key={pool.id} class={`row${canLevel(env, 3) ? ' clickable' : ''}`} onClick={canLevel(env, 3) ? (event) => { if (!(event.target as Element).closest('button, a')) edit(pool); } : undefined}>
-          <div><div class="title">{pool.name}</div><div class="sub">{[pool.category, pool.side, poolSource(pool, pool.memberCount ?? 0), `组长 ${pool.leaderName ?? '未定'}`].join(' · ')}</div></div>
-          <div class="acts num">{pool.capacity ? `合计 ${amount(pool.capacity)} 人` : <span class="faint" data-help="还没有人，也没有填人数档。加人或填人数档以后才算。">没有产能</span>}{buttons.map((label) => label === '编辑'
+        ? <div key={pool.id} class="pm"><div><div class="title">{pool.name}</div><div class="sub"><a href="#queue">待确认 · 产能 0 · {pool.unclaimedCount ?? 0} 条意向等认领 →</a></div></div>
+          <span class="faint">—</span><span class="r faint">{note}</span><span/></div>
+        : <div key={pool.id} class={`pm${canLevel(env, 3) ? ' clickable' : ''}`} onClick={canLevel(env, 3) ? (event) => { if (!(event.target as Element).closest('button, a')) edit(pool); } : undefined}>
+          <div><div class="title">{pool.name}</div><div class="sub">{[pool.category, pool.side, poolSource(pool, pool.memberCount ?? 0)].join(' · ')}</div></div>
+          <span class={pool.leaderName ? undefined : 'faint'}>{pool.leaderName ?? '还没定'}</span>
+          <span class="r num">{pool.capacity ? `合计 ${amount(pool.capacity)} 人` : <span class="faint" data-help="还没有人，也没有填人数档。加人或填人数档以后才算。">没有产能</span>}</span>
+          <span class="acts">{buttons.map((label) => label === '编辑'
             ? <button key={label} type="button" class="sm" aria-label={`编辑 ${pool.name}`} onClick={() => edit(pool)}>编辑</button>
-            : <a key={label} class="button sm" href={`#people/roster?pool=${encodeURIComponent(pool.id)}`} aria-label={`${pool.name}的成员`}>成员</a>)}</div></div>;
-    })}</div>
-      : <p class="sec-note">还没有人力池。点右上“建池”建一个。</p>}</Block>;
+            : <a key={label} class="button sm" href={`#people/roster?pool=${encodeURIComponent(pool.id)}`} aria-label={`${pool.name}的成员`}>成员</a>)}</span></div>;
+    })}</div><p class="sec-note">产能是今天的满额。待确认池不算产能，只放还没定给哪个池的意向。</p></>
+      : <p class="sec-note">还没有池。点右上“建池”建一个。</p>}</Block>;
 }
 
 /** 抽屉里的预览块（5.23 节）：会变的、承接和个人超载、通知。 */
@@ -3065,8 +3071,13 @@ function useResources(paths: string[] | undefined, env: Pick<Env, 'asOf' | 'stam
   const [value, setValue] = useState<Data[]>();
   const [error, setError] = useState('');
   const key = paths?.join('|');
+  // 换了取哪几班、回看日期：先清掉上一份数（同 useResource）；换参数后、清掉以前的那一帧也不拿上一组的数顶着。数据更新（stamp）不清
+  const resourceKey = useRef('');
+  const current = `${env.asOf}/${key}`;
   useEffect(() => {
     let active = true;
+    if (resourceKey.current !== current) setValue(undefined);
+    resourceKey.current = current;
     setError('');
     if (!paths) return;
     const query = (path: string) => env.asOf ? `${path.includes('?') ? '&' : '?'}asOf=${env.asOf}` : '';
@@ -3074,7 +3085,7 @@ function useResources(paths: string[] | undefined, env: Pick<Env, 'asOf' | 'stam
       (failure) => { if (active) setError(errorString(failure)); });
     return () => { active = false; };
   }, [key, env.asOf, env.stamp]);
-  return { value: paths && value?.length === paths.length ? value : undefined, error };
+  return { value: paths && resourceKey.current === current && value?.length === paths.length ? value : undefined, error };
 }
 
 /** 一句话里的几段：红、琥珀、名词解释。 */

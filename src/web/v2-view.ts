@@ -122,6 +122,8 @@ export function trainCard(window: Data, pools: Data[], overloads: Shortage[], se
     const ids = new Set(real.map((pool) => pool.id));
     const span = shortageSpans(overloads.filter((row) => ids.has(row.pool ?? row.poolId ?? '')), window.days)[0];
     const idle = real.filter((pool) => window.pools?.[pool.id]?.noCapacity).map((pool) => pool.name);
+    // 这一类的池都没有产能：不算排满（7.18 节），不写“0 人，有的日子一个都不剩”
+    if (!span && idle.length === real.length) return { label, value: null, tone: '', note: `${idle.join('、')}还没有人，也没有填人数档`, bad: false, text: '没有产能' };
     const note = (span ? span.text : value == null ? '没有可比较的工作日' : value > 0 ? '到封版前每天都有'
       : value === 0 ? '有的日子一个都不剩' : `有的日子缺 ${people(-value)} 人`) + (!span && idle.length ? `；${idle.join('、')}没有产能，不算在内` : '');
     return { label, value, tone: value == null ? '' : value < 0 ? 'neg' : value === 0 ? 'zero' : '', note, bad: !!span, pool: span?.pool,
@@ -638,13 +640,20 @@ export function peopleBar(trains: Data[], capacity: Data, extra: Record<string, 
     const window = capacity.windows.find((row: Data) => row.train === train.train);
     if (!window) return { ...base, off: false, status: [{ text: '已过去', tone: 'faint' as Tone }] };
     const pools = Object.entries(window.pools as Record<string, Data>).filter(([id]) => !pending.has(id)).map(([, pool]) => pool);
+    // 同结论一句的先后（7.18 节）：没有池 → 只有待确认池 → 缺一类 → 超载 → 排满 → 没有产能 → 人手够
+    const zero: Data = window.zero ?? {};
+    if (zero.kind === 'no-pools') return { ...base, off: false, status: [{ text: '还没有池', tone: 'faint' as Tone }] };
+    if (zero.kind === 'pending-only') return { ...base, off: false, status: [{ text: '还没有开发池、测试池', tone: 'faint' as Tone }] };
+    if (zero.kind === 'missing') return { ...base, off: false, status: [{ text: `还没有${(zero.missing as string[]).join('池、')}池`, tone: 'warn' as Tone }] };
     const over = pools.filter((pool) => pool.shortageDays > 0);
     if (over.length) {
       const days = over.length === 1 ? over[0].shortageDays
         : new Set((extra[train.train]?.overloads ?? []).filter((row: Data) => !row.person).map((row: Data) => row.date)).size;
       return { ...base, off: false, status: [{ text: `超载 ${days} 天`, tone: 'bad' }] };
     }
-    if (pools.some((pool) => pool.people === 0)) return { ...base, off: false, status: [{ text: '有排满的日子', tone: 'warn' }] };
+    // 没有产能的池每天还剩 0，不算排满
+    if (pools.some((pool) => pool.people === 0 && !pool.noCapacity)) return { ...base, off: false, status: [{ text: '有排满的日子', tone: 'warn' }] };
+    if (pools.some((pool) => pool.noCapacity)) return { ...base, off: false, status: [{ text: '有池没有产能' }] };
     return { ...base, off: false, status: [{ text: '人手够' }] };
   });
 }

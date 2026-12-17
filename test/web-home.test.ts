@@ -15,7 +15,7 @@ import {
   assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePoolHint, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows,
   newcomerBlock, poolCreateLines, poolCreateReceipt, readinessView, sourceNote, todoHead,
 } from '../src/web/home-view.ts';
-import { cellText, peopleCells, peopleView, todoRows, trainCard, UNCONFIRMED, windowLine } from '../src/web/v2-view.ts';
+import { cellText, peopleBar, peopleCells, peopleView, todoRows, trainCard, UNCONFIRMED, windowLine } from '../src/web/v2-view.ts';
 
 const today = '2026-12-17';
 
@@ -234,6 +234,36 @@ test('F-53 / H-34 ⑤ 满额 0 写“—”', async (t) => {
   assert.deepEqual(poolCreateLines(preview.body, body), ['产能 0：加人或填人数档以后才算。', '“没有产能”不算排满，也不算人手够。', '别的池、班次不变。', '还没定组长不影响准备清单的必要项。']);
   assert.deepEqual(poolCreateReceipt(made, { ...body, name: '开发丙组' }),
     { text: '已建开发丙组（开发，按成员）。产能 0：加人或填人数档以后才算，别的池和日子都没变', zero: true });
+});
+
+test('F-53 / H-34 ⑧ 没有池、只有一个没产能的开发池（页面）', async (t) => {
+  // P7 对照：结论和班次条照 7.18 节的先后取第一种；没有产能不算排满，也不算人手够
+  const { call, version } = await startAccounts(t, { data: 'empty', today });
+  await call('/session', ['V900', '管理员甲']);
+  const get = async () => {
+    const [overview, capacity] = await Promise.all(['/overview', '/capacity'].map(async (path) => (await call(path, 'V900')).body));
+    const bar = peopleBar(overview.trains, capacity, {}, today).filter((block) => !block.off);
+    return { capacity, bar: bar.map((block) => block.status.map((part) => part.text).join('')) };
+  };
+  // ① 一个池都没有：每班写“还没有池”，不写“人手够”
+  const none = await get();
+  assert.ok(none.bar.length > 1);
+  assert.deepEqual([...new Set(none.bar)], ['还没有池']);
+  // ② 只有一个没人、没人数档的开发池：缺测试排在前面；班次卡开发那格写“没有产能”，不写“0 人，有的日子一个都不剩”
+  const made = await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '开发丙组', category: '开发', side: '端侧', source: '按成员' });
+  assert.equal(made.status, 200);
+  const idle = await get();
+  assert.deepEqual([...new Set(idle.bar)], ['还没有测试池'], '不写“有排满的日子”');
+  const card = trainCard(idle.capacity.windows[0], idle.capacity.pools, idle.capacity.overloads);
+  assert.deepEqual(card.columns.map((column) => [column.text ?? column.value, column.note]),
+    [['没有 SE 池', ''], ['没有产能', '开发丙组还没有人，也没有填人数档'], ['还没有测试池', '测试的还剩、超载都没法算']]);
+  assert.deepEqual(peopleCells(idle.capacity, idle.capacity.windows[0]).map((cell) => cell.value), ['没有 SE 池', '没有产能', '还没有测试池']);
+  // ③ 再建一个有人数档的测试池：结论“没有产能”排在人手够前面，班次条不写“有排满的日子”，也不写“人手够”
+  await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '测试一组', category: '测试', side: '端侧', source: '按人数', tiers: [{ people: 2, pct: 50 }] });
+  // （测试一组只有 1 人，后面有的班全量测试那几天超载，照写超载）
+  const both = await get();
+  assert.equal(both.bar[0], '有池没有产能', '当前班 27.02');
+  assert.ok(both.bar.every((text) => text === '有池没有产能' || /^超载 \d+ 天$/.test(text)), JSON.stringify(both.bar));
 });
 
 test('F-57 / H-39 组长待办按池给', async (t) => {

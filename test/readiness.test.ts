@@ -177,6 +177,8 @@ test('F-53 / H-34 空库一步步建池', async (t) => {
   const first = await capacity();
   assert.deepEqual(zero(first), ['no-pools', ['开发', '测试'], [], false]);
   assert.equal(first.windows.find(({ train }: any) => train === '27.02').zero.kind, 'no-pools');
+  // 班次条每一班照各自窗口的 zero 写（P7 对照：一个池都没有时不写“人手够”）
+  assert.ok(first.windows.length > 1 && first.windows.every((window: any) => window.zero.kind === 'no-pools'), '每一班的窗口都是“还没有池”');
   // ② 只有两个待确认池
   const pending = (id: string, category: string) => ({ at: `${today}T09:00:00+08:00`, by: '系统:测试', byName: '测试', roles: [], client: 'web' as const,
     baseVersion: 0, reason: null, kind: 'pool.upsert' as const, target: { type: 'pool', id },
@@ -219,6 +221,25 @@ test('F-53 / H-34 空库一步步建池', async (t) => {
     ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08'].map((date) => [date, 2]));
   const notices = await store.listNotifications('V900');
   assert.ok(notices.some(({ kind, title }) => kind === 'overload' && title.includes('2027-01-04')), JSON.stringify(notices));
+});
+
+test('F-53 / H-34 ⑧ 只有一个没产能的开发池', async (t) => {
+  // P7 对照：先后是 没有池 → 只有待确认池 → 缺一类 → 超载 → 排满 → 没有产能 → 人手够，取第一种（7.18 节）
+  const { call, version } = await startAccounts(t, { data: 'empty', today });
+  await call('/session', ['V900', '管理员甲']);
+  const made = await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '开发丙组', category: '开发', side: '端侧', source: '按成员' });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const idle = made.body.pool.id;
+  const capacity = (await call('/capacity?train=27.02', 'V900')).body;
+  // 缺测试排在没有产能前面；开发丙组照样标“没有产能”，不算人手够
+  assert.deepEqual([capacity.zero.kind, capacity.zero.missing, capacity.zero.noCapacity, capacity.zero.enoughAllowed], ['missing', ['测试'], [idle], false]);
+  for (const window of capacity.windows) {
+    assert.deepEqual([window.zero.kind, window.zero.missing, window.zero.noCapacity], ['missing', ['测试'], [idle]], window.train);
+    assert.equal(window.pools[idle].noCapacity, true, `${window.train} 开发丙组没有产能`);
+    assert.equal(window.pools[idle].people, 0, '每天还剩 0：网页不能拿它当排满');
+  }
+  const card = (await call('/overview', 'V900')).body.trains.find(({ train }: any) => train === '27.02').capacity;
+  assert.deepEqual([card.zero.kind, card.pools.find(({ id }: any) => id === idle).noCapacity], ['missing', true]);
 });
 
 test('F-53 / H-34 ⑦ 池名前后带空格也算重名', async (t) => {

@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { unified } from './accounts.ts';
 import {
   auditHeader, auditTabs, batchSummary, batchText, changeParts, clientText, dayGroups, destination, footLine, historyHead, historyItems, kindName,
-  laterLines, whatLines, whoText,
+  effectLine, laterLines, objectKind, whatLines, whoText,
 } from './audit-view.ts';
 import { clock, yearDay } from './calendar-view.ts';
 import { errorString, Loading, request, useResource, type Env } from './index.tsx';
@@ -44,7 +44,7 @@ export function HistoryList({ env, value, target, limit }: { env: Env; value?: D
     {row.elsewhere ? <>{row.kind !== 'import' && <div class="muted">改的是{kindName(row)} {row.target?.name}</div>}<What row={row}/>
       <div class="eff">{row.for}</div></>
       : <><What row={row} target={target}/>{row.reason && <div class="r">原因：{row.reason}</div>}
-        {row.effect?.text && <div class="eff">带来的：{row.effect.text}</div>}</>}
+        {effectLine(row) && <div class="eff">{effectLine(row)}</div>}</>}
     <div class="links">{row.importId != null
       ? <a class="link" href="#settings/changes?type=import">看这一批 →</a>
       : <a class="link" href={recordHref(row)}>{row.elsewhere ? '看那条记录 →' : '看这条记录 →'}</a>}
@@ -83,7 +83,7 @@ function AuditDetail({ env, row }: { env: Env; row: Data }) {
     <div class="kvs">
       <div class="kv"><span class="k">谁改的</span><span>{whoText(row)}</span></div>
       <div class="kv"><span class="k">在哪改的</span><span>{clientText(row)}</span></div>
-      <div class="kv"><span class="k">改了什么</span><span><What row={row}/>{row.effect?.text && <div class="eff">带来的：{row.effect.text}</div>}</span></div>
+      <div class="kv"><span class="k">改了什么</span><span><What row={row}/>{effectLine(row) && <div class="eff">{effectLine(row)}</div>}</span></div>
       <div class="kv"><span class="k">原因</span><span>{row.reason ?? <span class="faint">没写</span>}</span></div>
       <div class="kv"><span class="k">批次</span><span class={row.importId == null ? 'faint' : undefined}>{batchText(row)}</span></div>
       <div class="kv"><span class="k">同一次写入</span><span>{!same.value ? <Loading error={same.error}/> : siblings.length
@@ -99,8 +99,8 @@ function AuditDetail({ env, row }: { env: Env; row: Data }) {
 function Row({ env, row, sub = false, hl }: { env: Env; row: Data; sub?: boolean; hl?: number }) {
   return <tr class={`${sub ? 'sub' : ''}${row.seq === hl ? ' hl' : ''}`}>
     <td class="when"><b>{clock(row.at)}</b><span class="who">{whoText(row)}</span></td>
-    <td class="obj">{row.target?.name}<span class="k">{kindName(row)}</span></td>
-    <td class="what"><What row={row}/>{row.effect?.text && <div class="eff">带来的：{row.effect.text}</div>}</td>
+    <td class="obj">{row.target?.name}<span class="k">{objectKind(row, sub)}</span></td>
+    <td class="what"><What row={row}/>{effectLine(row) && <div class="eff">{effectLine(row)}</div>}</td>
     <td class="why">{row.reason ?? <span class="faint">—</span>}</td>
     <td class="bt">{row.importId != null ? `第 ${row.importId} 批` : <span class="faint">—</span>}</td>
     <td class="op">{!sub && <button type="button" class="link" onClick={() => env.drawer(<AuditDetail env={env} row={row}/>)}
@@ -112,7 +112,7 @@ function Batch({ env, row, hl }: { env: Env; row: Data; hl?: number }) {
   return <><tr class="bsum">
     <td class="when"><b>{clock(row.at)}</b><span class="who">{row.byName}</span></td>
     <td class="obj">第 {row.importId} 批<span class="k">导入{row.fileName ? ` · ${row.fileName}` : ''}</span></td>
-    <td class="what"><b>{batchSummary(row)}</b>{row.effect?.text && <div class="eff">带来的：{row.effect.text}</div>}</td>
+    <td class="what"><b>{batchSummary(row)}</b>{effectLine(row) && <div class="eff">{effectLine(row)}</div>}</td>
     <td class="why">{row.reason ?? <span class="faint">—</span>}</td>
     <td class="bt">第 {row.importId} 批</td>
     <td class="op">{!!row.entries?.length && <button type="button" class="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起 ▴' : '逐条看 ▾'}</button>}</td></tr>

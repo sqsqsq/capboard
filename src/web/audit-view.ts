@@ -31,10 +31,22 @@ export const kindName = (row: Data) => row.kind === 'trial.save' || row.kind ===
 /** 谁（带等级）：“测试组长甲（3 级）”；系统写的不带。 */
 export const whoText = (row: Data) => row.level == null || String(row.by ?? '').startsWith('系统:') ? row.byName : `${row.byName}（${row.level} 级）`;
 
-/** 在哪改的（看详情）。 */
-export const clientText = (row: Data) => row.importId != null ? '导入' : row.client === 'cli' ? 'CLI' : '网页';
+/** 在哪改的（看详情，5.29 节：网页、CLI、导入）。记录里没有入口，网页上的只在一种写入只有一个入口时推页面路径，推不出写“网页”。 */
+export function clientText(row: Data): string {
+  if (row.importId != null) return '导入';
+  if (row.client === 'cli') return 'CLI';
+  const name = row.target?.name ?? '';
+  // 批加入申请、申请角色马上生效的也是 person.upsert，原因是固定的“……加入申请……”（join.ts），推不出页面
+  if (row.kind === 'person.upsert' && !row.created && !/加入申请/.test(row.reason ?? '')) return `名单 › ${name} › 编辑`;
+  if (row.kind === 'pool.upsert') return row.created ? '池管理 › 建池' : `池管理 › ${name} › 编辑`;
+  if (row.kind === 'train.param') return `日历参数 › ${name} › 调整`;
+  return '网页';
+}
 export const batchText = (row: Data) => row.importId != null ? `第 ${row.importId} 批导入${row.importRow ? ` · ${row.importRow}` : ''}`
   : row.client === 'cli' ? '不是导入，是用 CLI 改的' : '不是导入，是在页面上改的';
+
+/** “带来的：……”（这条写入记下的影响，7.22 节）；没有影响的不写这一行。 */
+export const effectLine = (row: Data) => row.effect?.text ? `带来的：${row.effect.text}` : undefined;
 
 /** 一个字段的改动拆成 字段、改前、改后，给页面分开上色；拆不开的整句给 text。 */
 export function changeParts(change: Data): { label: string; before?: string; after?: string; text: string } {
@@ -54,10 +66,35 @@ export function whatLines(row: Data, target?: string): string[] {
     return [`${head}。记下 ${train}：${row.recorded[train] ?? '没有这一班'}`];
   }
   if (row.summary) return [row.summary];
+  const item = createdItem(row);
+  if (item) return [item];
   const texts: string[] = (row.changes ?? []).map((change: Data) => change.text);
   // 新建的一个对象只列了字段值（“名称：大需求 A”），前面写“新建：”；带“改前 → 改后”的照常逐条写
   if (row.created && texts.length && !texts.some((text) => text.includes('→'))) return [`新建：${texts.join('；')}`];
   return texts.length ? texts : ['没有字段变化'];
+}
+
+/**
+ * 新建的需求写一句概括（原型 v11-changes.html 的 batch）：“新建：承诺 27.04；总工作量 48 人天；开发（开发甲组）：3 人 · 100% · 33 人天；……”。
+ * 名称在“对象”一栏，状态、类型、提出人、排队这些新建时的默认值不列。
+ */
+function createdItem(row: Data): string | undefined {
+  if (!row.created || row.category !== 'item') return undefined;
+  const changes: Data[] = row.changes ?? [];
+  const after = (field: string) => changes.find((change) => change.field === field && !change.assignment)?.after;
+  const decision = after('decision');
+  const total = after('totalPersonDays');
+  const lead = [decision === '待接纳' ? '待接纳' : after('committedTrain') ? `承诺 ${after('committedTrain')}` : decision,
+    after('withTrain') === false && '不随火车', total != null && `总工作量 ${total} 人天`].filter(Boolean);
+  const parts = changes.filter((change) => change.assignment).map((change) => String(change.text).replace('：新加 ', '：'));
+  return `新建：${[...lead, ...parts].join('；') || row.target?.name}`;
+}
+
+/** 对象下面一行小字：类型；批次逐条看的需求另写编号（“需求 · SW-0001”）。 */
+export function objectKind(row: Data, sub = false): string {
+  const { type, id } = row.target ?? {};
+  const item = type === 'item' ? id : type === 'assignment' ? String(id).slice(0, String(id).lastIndexOf('-')) : undefined;
+  return sub && item ? `${kindName(row)} · ${item}` : kindName(row);
 }
 
 /** 导入批次一行写这批改了什么（5.29 节）。 */

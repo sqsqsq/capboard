@@ -11,6 +11,7 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import type { Entry } from '../src/data/store.ts';
 import { readWorkbook } from '../src/io/read-xlsx.ts';
 import { conflictRows } from '../src/server/write.ts';
+import { effectLine } from '../src/web/audit-view.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
@@ -88,7 +89,13 @@ test('F-58 / H-50 改前改后、重排、删除', async (t) => {
   assert.ok(texts(remaining).some((text: string) => /^开发（开发甲组）：剩余天数：\d+ 天 → 13 天$/.test(text)), JSON.stringify(texts(remaining)));
   assert.ok(remaining.refs.includes('item:SW-0001'), '承接的写入关联回需求');
   assert.ok(remaining.effect, '“带来的”取这条写入的影响');
-  assert.equal(typeof remaining.effect.text, 'string');
+  // P6 对照：带来的不能是空的；网页写“带来的：……”
+  assert.ok(remaining.effect.text, JSON.stringify(remaining.effect));
+  assert.match(remaining.effect.text, /^大需求 A 预计 27\.04 → 27\.05；/);
+  assert.equal(effectLine(remaining), `带来的：${remaining.effect.text}`);
+  // 没挪需求的写入（开发 5 的比例），带来的也写各班的还剩（7.8 节）
+  assert.match(pct.effect?.text ?? '', /；27\.\d\d 开发还剩 [\d.]+ → [\d.]+ 人天（每天至少 [\d.]+ → [\d.]+ 人）/, JSON.stringify(pct.effect));
+  assert.ok(pct.effect.trains.every(({ remaining: [from, to], people: [was, now] }: any) => from !== to || was !== now));
   // 排队重排每条位置变了的需求一行
   assert.deepEqual(reorder.changes.map(({ item }: { item: string }) => item).sort(), [...waiting].sort(), JSON.stringify(texts(reorder)));
   assert.ok(texts(reorder).includes(`需求 H：排队：第 ${waiting.length} → 第 1`), JSON.stringify(texts(reorder)));
@@ -328,6 +335,19 @@ test('F-57 / A-06 409 的 conflicts 和改动记录同一套脱敏', () => {
   const rules = { admins: ['V900'], approveFromLevel: 3 as const };
   assert.deepEqual(conflictRows(entries, entries.slice(2), [{ type: 'join', id: 'V601' }], three, rules), []);
   assert.deepEqual(conflictRows(entries, entries.slice(2), [{ type: 'join', id: 'V601' }], { ...three, level: 5 }, rules).map(({ kind }) => kind), ['join.request']);
+});
+
+test('F-58 / H-50 所在池存了池编号的也写池名', () => {
+  // P2 对照：纳入那条写“所在池：空 → P-001”露出了池编号；池编号一律写池名
+  const base = { by: '姓名:开发组长甲', byName: '开发组长甲', roles: [], client: 'web' as const, importId: null, reason: null, effect: null };
+  const entries: Entry[] = [
+    { ...base, seq: 1, at: '2027-03-04T09:00:00+08:00', baseVersion: 0, kind: 'pool.upsert', target: { type: 'pool', id: 'P-001' }, payload: { name: [null, '开发甲组'], category: [null, '开发'] } },
+    { ...base, seq: 2, at: '2027-03-04T09:10:00+08:00', baseVersion: 1, kind: 'person.upsert', target: { type: 'person', id: 'V601' }, payload: { name: [null, '新同事丙'] } },
+    { ...base, seq: 3, at: '2027-03-04T09:20:00+08:00', baseVersion: 2, kind: 'person.upsert', target: { type: 'person', id: 'V601' }, payload: { pool: [null, 'P-001'], poolId: [null, 'P-001'] } },
+  ];
+  const [row] = auditPage(buildAudit(entries), { target: 'person:V601' }).rows as any[];
+  assert.deepEqual(texts(row), ['所在池：空 → 开发甲组', '池：空 → 开发甲组']);
+  assert.ok(!JSON.stringify(texts(row)).includes('P-001'));
 });
 
 test('F-58 改动记录按 seq 倒序，不按时间（5.29 节）', () => {

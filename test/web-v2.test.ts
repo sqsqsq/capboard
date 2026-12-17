@@ -233,6 +233,18 @@ test('F-61 / H-55 快速切页：晚回来的旧请求不写进新页面', sourc
   assert.match(tsx, /const update = \(\) => \{ setPage\(currentPage\(\)\); setDrawer\(null\);/);
 });
 
+test('F-61 / H-55 换班次时不挂上一组的数', source, () => {
+  // useResources（人力页取几班的 GET /capacity?train=）：换了取哪几班、回看日期，班数一样时上一组的数不能挂到新班次上
+  const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+  const start = tsx.indexOf('function useResources(');
+  const hook = tsx.slice(start, tsx.indexOf('\n}\n', start));
+  // 参数（班次、回看日期）变了先清掉；数据更新（stamp）不算换参数，不清
+  assert.match(hook, /const current = `\$\{env\.asOf\}\/\$\{key\}`;/);
+  assert.match(hook, /if \(resourceKey\.current !== current\) setValue\(undefined\);\s+resourceKey\.current = current;/);
+  // 换参数后、effect 清掉以前的那一帧：取数时的参数和现在的不一样就不给
+  assert.match(hook, /value: paths && resourceKey\.current === current && value\?\.length === paths\.length \? value : undefined/);
+});
+
 /** D1 的班次页要的几样：/overview、/board、每班的 /trains/{班次}、已发车的 report。 */
 async function rideData(get: Awaited<ReturnType<typeof d1>>) {
   const [overview, board] = await Promise.all([get('/overview'), get('/board?types=需求,专项,穿刺', '开发经理乙')]);

@@ -5,7 +5,7 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { auditHeader, auditTabs, batchSummary, changeParts, historyItems, whatLines, whoText } from '../src/web/audit-view.ts';
+import { auditHeader, auditTabs, batchSummary, changeParts, clientText, effectLine, historyItems, objectKind, whatLines, whoText } from '../src/web/audit-view.ts';
 import {
   adjustReceipt, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
   previewItems, saveConflictText, sourceLines, sourceText, trainValues,
@@ -190,8 +190,27 @@ test('F-58 / H-50 改动记录一行的写法（页面）', async (t) => {
   const [latest] = audit.rows;
   assert.equal(whoText(latest), '测试组长甲（3 级）');
   assert.deepEqual(changeParts(latest.changes[0]), { label: '全量测试天数', before: '没指定（按默认 3 天）', after: '4 天', text: '没指定（按默认 3 天）→ 4 天' });
+  // P6 对照：改全量测试天数没挪需求，带来的也不空（各班的还剩，7.8 节）；看详情“在哪改的”推出页面
+  assert.match(effectLine(latest) ?? '', /^带来的：.*27\.04 (SE |开发|测试)还剩 [\d.]+ → [\d.]+ 人天/, JSON.stringify(latest.effect));
+  assert.equal(clientText(latest), '日历参数 › 27.04 › 调整');
+  const web = { client: 'web', importId: null, target: { name: '开发 3' } };
+  assert.equal(clientText({ ...web, kind: 'person.upsert' }), '名单 › 开发 3 › 编辑', '原型 one 的写法');
+  assert.equal(clientText({ ...web, kind: 'person.upsert', reason: '批了加入申请 V601' }), '网页', '批加入申请写的人员记录推不出页面');
+  assert.equal(clientText({ ...web, kind: 'pool.upsert', created: true }), '池管理 › 建池');
+  assert.equal(clientText({ ...web, kind: 'assign.remaining' }), '网页');
+  assert.equal(clientText({ ...web, kind: 'person.upsert', client: 'cli' }), 'CLI');
+  assert.equal(clientText({ ...web, kind: 'person.upsert', importId: 2 }), '导入');
   const batch = audit.rows.find((row: any) => row.kind === 'import');
   assert.match(batchSummary(batch), /^新建 \d+ 条需求/);
+  // 导入批次逐条看：新建的需求写一句概括，对象下写编号，池名不套两层
+  const big = batch.entries.find((row: any) => row.target.name === '大需求 A');
+  assert.equal(objectKind(big, true), `需求 · ${big.target.id}`);
+  assert.equal(objectKind(big), '需求');
+  const [line] = whatLines(big);
+  assert.match(line, /^新建：承诺 27\.04；总工作量 48 人天；开发（开发甲组）：3 人 · 100% · 33 人天；测试：1 人 · 100% · 15 人天；配合测试（开发甲组）：3 人 · 100%$/);
+  const intent = whatLines(batch.entries.find((row: any) => row.target.name === '15 人天的新事务'))[0];
+  assert.match(intent, /^新建：待接纳；总工作量 18 人天；开发（待确认）：3 人 · 100% · 15 人天 · 意向；/);
+  assert.ok(!JSON.stringify(batch).includes('（开发（'), '不写“开发（开发（待确认））”');
   // 班次的历史：导入那一批逐条列；确认那条只写这一班
   await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
   const history = historyItems(await ok('/audit?target=train:27.04'));
