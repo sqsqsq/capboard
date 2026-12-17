@@ -55,6 +55,13 @@ test('F-52 / H-32 有产能的边界', () => {
   assert.equal(item(check(gone), 'leaders').status, 'todo', '组长不在册不算');
 });
 
+test('F-52 / R-30 一个有组长的池都没有：不写“N 个池里 0 个有组长”', () => {
+  const dev = pool('P-001', '开发甲组', '开发', { source: '按人数', tiers: [{ people: 1, pct: 100 }] });
+  const test = pool('P-002', '测试一组', '测试', { source: '按人数', tiers: [{ people: 2, pct: 50 }] });
+  assert.equal(item(check(entries(dev, test)), 'leaders').text, '开发甲组、测试一组都还没有组长。组长本人不占池也可以。');
+  assert.equal(item(check(entries(test)), 'leaders').text, '测试一组还没有组长。组长本人不占池也可以。');
+});
+
 test('F-52 / H-33 交接一项', () => {
   const admin = person('V900', '管理员甲', { empNo: 'V900' });
   const handover = (rows: Entry[], mode?: AccountRules) => item(check(rows, { rules: mode }), 'handover');

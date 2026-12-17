@@ -4,7 +4,7 @@ import type { Impact as ImpactModel } from '../core/impact.ts';
 import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, ReceiptBar, ReceiptContext, ReceiptSlot, type Receipt } from './feedback.tsx';
-import { changedRoles, heads, historyNote, leavePreview, levelCanRows, rosterHints, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
+import { beijingClock, changedRoles, heads, historyNote, leavePreview, levelCanRows, rosterHints, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
   peopleQuery, personPreview, personReceiptParts, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterFilter, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
@@ -2189,7 +2189,7 @@ function RoleLevelsPage({ env, focus }: { env: Env; focus?: string }) {
   {accounts && env.session?.admin && !env.asOf && <JoinRequests env={env} levels={value.roleLevels} threshold={env.session.approveFromLevel} focus={focus === 'join'}/>}
   <Section title="每级能做什么" right={<span class="faint">高一级包含低一级的全部</span>}>
     <Table headings={['等级', '角色', '能做什么']} rows={levelCanRows(table, accounts, me).map((row) => [
-      <><span class="lvtag">{row.level} 级</span> {row.name}{row.me && <span class="lbl me">你</span>}</>, row.roles, <>{row.tag && <b class="what-tag">{row.tag}</b>}{row.can}</>])}/></Section>
+      <span class="nowrap"><span class="lvtag">{row.level} 级</span> {row.name}{row.me && <span class="lbl me">你</span>}</span>, row.roles, <>{row.tag && <b class="what-tag">{row.tag}</b>}{row.can}</>])}/></Section>
   <Section title="找运维的事" right={<span class="faint">不在网页上，不按等级</span>}><p class="perm">{opsLine(accounts)}</p></Section>
   <Section title="分自己的和别人的">
     <Table headings={['事情', '自己的', '别人的', '“自己的”指']} rows={ownOtherRows(table).map((row) => [row.what, row.own, row.other, row.means])}/>
@@ -2753,7 +2753,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   }, [item, openTrial, opened]);
   if (!item || !overview.value) return <Loading error={data.error || overview.error}/>;
   const dates = itemDates(item, overview.value.trains, env.today ?? '');
-  const view = itemDetail(item, data.value!.history, dates, { trains: calendar.value?.trains, workdays: calendar.value ? new Workdays(calendar.value.config).days : [], me: env.actor?.id });
+  const view = itemDetail(item, data.value!.history, dates, { trains: calendar.value?.trains, workdays: calendar.value ? new Workdays(calendar.value.config).days : [], me: env.actor?.id, today: env.asOf || env.today });
   const ended = ['已完成', '已取消', '已发布', '待发布'].includes(item.status);
   const red = overloaded && wide.value ? itemRedBar(item, wide.value.overloads, wide.value.windows, board.value?.items) : undefined;
   const assign = (primary: boolean) => <LevelButton env={env} level={3} primary={primary} action={(active) => active.drawer(<V2AssignDrawer env={active} item={item}/>)}>分配</LevelButton>;
@@ -3042,7 +3042,7 @@ function V2Roster({ env, initialPool }: { env: Env; initialPool?: string | null 
   const record = (active: Env, target: 'leaves' | 'parallel', row?: Data, deleting = false) => active.drawer(
     <V2RosterEditor key={`${row?.id}-${deleting}`} env={active} target={target} row={row} pools={allPools} people={people} deleting={deleting}/>);
   const can = (level: number) => canLevel(env, level) ? level : me;
-  const all = rosterGroups({ people, pools: allPools, leaves: data.value.leaves, intakes: intakes.value?.intakes, today: env.today ?? '', level: can(3), unified: accounts });
+  const all = rosterGroups({ people, pools: allPools, leaves: data.value.leaves, intakes: intakes.value?.intakes, today: env.today ?? '', level: can(3), unified: accounts, me: env.actor?.id });
   const groups = rosterFilter(all, query);
   const click = (action: string, row: Data) => action === 'view' ? person(env, row, { readOnly: true })
     : env.runLevel(3, (active) => action === 'intake' ? intake(active, row) : person(active, row));
@@ -3826,6 +3826,9 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
         : item && row.gate && !canLevel(env, 3) ? <><button type="button" disabled>{row.label}</button><span class="why">{row.gate}</span></>
         : item ? <LevelButton env={env} level={3} primary={isPrimary}
         action={(active) => active.drawer(<IntentConfirmDrawer env={active} item={item} focus={row.confirm}/>)}>{row.label}</LevelButton>
+        // 只有一条加入申请：“审批”直接开设置页同一个审批抽屉（R-12）
+        : row.request ? <button type="button" class={isPrimary ? 'primary' : undefined}
+          onClick={() => env.drawer(<JoinDecision key={row.request.id} env={env} row={row.request} levels={permissions.value?.roleLevels ?? {}}/>)}>{row.label}</button>
         : <a class={`button${isPrimary ? ' primary' : ''}`} href={row.href}>{row.label}</a>}</Row>;
     })}</div>}
     {ready && <ReadinessBlock view={ready} onAction={onReady}/>}
@@ -4127,7 +4130,7 @@ function App() {
       knownVersion.current = Math.max(previous ?? 0, dataVersion);
       const advanced = previous != null && dataVersion > previous;
       if (dayChanged || advanced) {
-        if (advanced) lastPush.current = { by, at: new Date().toTimeString().slice(0, 5) };
+        if (advanced) lastPush.current = { by, at: beijingClock(new Date()) };
         setStamp((value) => value + 1);
         // 加入申请的写入只推版本号，没有写入人：照常刷新，提示“数据已更新”（D-166）
         if (!written.has(dataVersion) && ((by === undefined && advanced) || currentActor.current !== by)) setNotice({ text: text ? `数据已更新（${text}）` : '数据已更新' });

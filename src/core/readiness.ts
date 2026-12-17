@@ -162,6 +162,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     status: !staffed.length ? 'na' as const : leaderless.length ? 'todo' as const : 'done' as const,
     title: '有产能的池都指定了组长',
     text: !staffed.length ? '还没有有产能的池，建池以后再看。'
+      // 一个有组长的都没有的，不写“N 个池里 0 个有组长”（R-30）
+      : leaderless.length === staffed.length ? `${names(leaderless)}${staffed.length > 1 ? '都' : ''}还没有组长。组长本人不占池也可以。`
       : leaderless.length ? `${staffed.length} 个池里 ${staffed.length - leaderless.length} 个有组长；${names(leaderless)}还没有。组长本人不占池也可以。`
         : `${staffed.length} 个有产能的池都有组长。`,
     note: null, who: '3 级', missing: leaderless.map(({ id, name }: WorkPool) => ({ id, name })),

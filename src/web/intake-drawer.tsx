@@ -56,7 +56,7 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
   const roHead = table ? heads.roles(table, level, true) : '';
   return <div class="intake-drawer"><h2>纳入 {row.name}</h2>
     <p class="sub num">{intakeLead(row, intake)}</p>
-    {taken && <div class="err-box" role="alert">{taken} 要改他的池、比例或入池日，去名单编辑他。</div>}
+    {taken && <div class="err-box" role="alert">{taken}要改他的池、比例或入池日，去名单编辑他。</div>}
     {!real.length && <div class="nopool"><span>还没有池，现在纳入不了。先建池，再回来纳入。</span><a class="button sm" href="#settings/pools" onClick={() => env.drawer(null)}>去建池</a></div>}
     <div class="form-grid">
       <label><span>所在池{intake.pool && <span class="src set"> 他加入时选的</span>}</span>

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { CalendarConfig } from '../src/core/calendar.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
@@ -9,14 +13,12 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
-import { previewConfirm } from '../src/web/calendar-view.ts';
+import { adjustHint, adjustReceipt, confirmCard, previewConfirm, previewDates, previewItems, sourceText, threshold, trainValues } from '../src/web/calendar-view.ts';
+import { heads, peopleQuery } from '../src/web/roster-view.ts';
 import { config } from './support/d1.ts';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { peopleQuery } from '../src/web/roster-view.ts';
 
+/** 发布包里没有源码，源码检查跳过。 */
+const page = join(process.cwd(), 'src', 'web', 'calendar-page.tsx');
 const marker = '（按未确认的全量测试人天算）';
 const fileCalendar = (fullTestDays: number, extra: Partial<CalendarConfig['defaults']> = {}): CalendarConfig =>
   ({ ...config, from: 'file', defaults: { ...config.defaults, fullTestDays, ...extra } });
@@ -519,4 +521,49 @@ test('F-60 / C-25 90 天的边界', async (t) => {
   assert.equal((await endings()).length, sent.length);
   await stop();
   assert.equal((await (await serve(longer)).ok('/calendar')).endsInDays, 453);
+});
+
+// ---- 检视补的页面断言（R 表“测试的缺口”）：页面上的字由 calendar-view.ts、roster-view.ts 拼，这里接接口真返回的数 ----
+
+test('F-56 / C-21 换了日历文件（页面）：卡上写默认值变了的格子，给“重新确认”次按钮', async (t) => {
+  const { ok, store, stop, serve } = await start(t, { demo: false, date: '2026-12-17', calendar: fileCalendar(3) });
+  await store.appendEntries([{ at: '2026-12-17T09:00:00+08:00', by: '系统:建库', byName: '建库', roles: [], client: 'web', baseVersion: 0,
+    kind: 'person.upsert', target: { type: 'person', id: '测试经理丙' },
+    payload: { id: [null, '测试经理丙'], name: [null, '测试经理丙'], pool: [null, '不占池'], roles: [null, ['测试经理']] } }]);
+  await ok('/calendar/confirm', '测试经理丙', 'POST', confirm('test'));
+  await stop();
+  const calendar = await (await serve(fileCalendar(4))).ok('/calendar');
+  const card = confirmCard(calendar, 2027, 'test', { level: 3 });
+  assert.deepEqual([card.status, card.changed, card.button], ['已确认', undefined, { label: '重新确认', primary: false }], '默认值变了不算“确认后改过 N 格”');
+  assert.equal(card.defaultsChanged.length, 12);
+  assert.equal(card.defaultsChanged[0], '27.01 的全量测试天数：确认时 3 天，现在 4 天（日历文件）');
+});
+
+test('F-57 / C-22 清空发布日（页面）：预览“没有需求换班或延期。”，来源和回执', async (t) => {
+  const { ok } = await start(t);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-21', reason: '验收 C-22 页面' });
+  const preview = await ok('/calendar/trains/27.04?preview=true', '开发经理乙', 'PUT', { releaseDate: null, reason: '验收 C-22 页面' });
+  assert.deepEqual(previewDates(preview).rows.map(({ name }) => name), ['云侧封版', '封版', '全量测试', '众测', '发布日', '云侧众测', '云侧发布']);
+  assert.equal(previewItems(preview, '27.04').notes[0], '没有需求换班或延期。');
+  const body = { releaseDate: null, reason: '验收 C-22 页面' };
+  const saved = await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', body);
+  const calendar = await ok('/calendar');
+  const row = train(calendar, '27.04');
+  assert.equal(sourceText('releaseDate', row.source.releaseDate, calendar, '27.04', trainValues(row).releaseDate), '用默认值（开发经理乙 3 月 4 日清空）');
+  assert.match(adjustReceipt('27.04', body, saved, calendar.defaults).text, /^已清空 27\.04 的发布日，用默认值 4 月 23 日/);
+});
+
+test('F-55 / A-17 3 级打开调整班次（页面）：发布计划那组和备注只读，组头下写原因', async (t) => {
+  const { ok } = await start(t);
+  const [calendar, permissions] = await Promise.all([ok('/calendar'), ok('/permissions')]);
+  assert.equal(threshold(permissions, 'plan'), 4);
+  assert.match(heads.releasePlan(permissions, 3, false), /^发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这几格只能看。$/);
+  assert.equal(heads.testDays(permissions, 3, false), '', '测试那组 3 级能改，不写原因');
+  // 备注和发布计划那组一起按 4 级只读（calendar-page.tsx 的 field('note', canPlan)）；没人写过的备注不写来源
+  assert.equal(adjustHint('note', calendar, train(calendar, '27.04')), '');
+  if (existsSync(page)) {
+    const drawer = readFileSync(page, 'utf8').split('function AdjustDrawer(')[1];
+    assert.match(drawer, /\{head\('plan'\)\}\s*\{!canPlan && permissions && <div class="ro-why">\{heads\.releasePlan\(/);
+    assert.match(drawer, /\{field\('note', canPlan\)\}/);
+  }
 });

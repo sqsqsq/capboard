@@ -67,9 +67,10 @@ export const roleLine = (person: Data, unified: boolean) => `${list(shownRoles(p
 export interface Card { id: string; name: string; empNo: string; roles: string; marks: string[]; warn?: string; buttons: { action: 'edit' | 'view' | 'intake'; label: string; aria: string }[] }
 export interface Group { id: string; name: string; head: string; label: string; cards: Card[] }
 
-/** 名单按池分组（顺序同池管理），不占池的一组放最后；待确认池不列。intakes 只给能办理的人（3 级）传。 */
-export function rosterGroups({ people, pools, leaves = [], intakes = [], today, level, unified }: {
-  people: Data[]; pools: Data[]; leaves?: Data[]; intakes?: Data[]; today: string; level: number; unified: boolean;
+/** 名单按池分组（顺序同池管理），不占池的一组放最后；待确认池不列。intakes 只给能办理的人（3 级）传。
+ *  me 是看的人：自己那张卡不出“纳入”（7.21 节办理人不算申请人自己，R-32）。 */
+export function rosterGroups({ people, pools, leaves = [], intakes = [], today, level, unified, me }: {
+  people: Data[]; pools: Data[]; leaves?: Data[]; intakes?: Data[]; today: string; level: number; unified: boolean; me?: string;
 }): Group[] {
   const shown = pools.filter((pool) => !pool.pending);
   const card = (person: Data): Card => {
@@ -84,7 +85,7 @@ export function rosterGroups({ people, pools, leaves = [], intakes = [], today, 
     ];
     const buttons: Card['buttons'] = level >= 3 ? [{ action: 'edit', label: '编辑', aria: `编辑 ${person.name}` }]
       : [{ action: 'view', label: '看详情', aria: `看 ${person.name} 的详情` }];
-    if (intake && level >= 3) buttons.push({ action: 'intake', label: '纳入', aria: `纳入 ${person.name}` });
+    if (intake && level >= 3 && person.id !== me) buttons.push({ action: 'intake', label: '纳入', aria: `纳入 ${person.name}` });
     return { id: person.id, name: person.name, empNo: person.empNo || '没填工号', roles: roleLine(person, unified), marks,
       warn: intake ? `等着纳入 · 他选了${intake.pool ? intake.pool.name : '“不知道”'}` : undefined, buttons };
   };
@@ -351,7 +352,8 @@ export function overloadSentence(name: string, preview: Data | undefined): strin
 
 /** 改对应表的回执：“已改对应表：开发组长 4 级 → 3 级。3 个人的等级变了，他们打开着的页面会提示刷新。” */
 export function roleLevelReceipt(before: Record<string, number>, after: Record<string, number>, changes: Data[] = []): string {
-  const changed = Object.keys(after).filter((role) => before[role] !== after[role]).map((role) => `${role} ${before[role]} 级 → ${after[role]} 级`);
+  // 按对应表（抽屉里）的顺序写，不按接口返回的顺序（R-23）
+  const changed = Object.keys(before).filter((role) => role in after && before[role] !== after[role]).map((role) => `${role} ${before[role]} 级 → ${after[role]} 级`);
   return `已改对应表：${list(changed).replaceAll('、', '，') || '没有改动'}。${changes.length ? `${changes.length} 个人的等级变了，他们打开着的页面会提示刷新。` : '没有人的等级变。'}`;
 }
 
@@ -367,7 +369,8 @@ export function levelRows(table: Permissions, unified: boolean, admins: Data[] =
   }
   const names = (level: number) => {
     const people = (table.levels[level]?.people ?? []).filter((person) => !person.configAdmin).map((person) => person.name);
-    return people.length > 5 ? `${list(people.slice(0, 3))} 等 ${people.length} 人` : list(people);
+    // 一个人都没有的写“名单里还没有”，不留空（同块头的写法，R-29）
+    return people.length > 5 ? `${list(people.slice(0, 3))} 等 ${people.length} 人` : list(people) || '名单里还没有';
   };
   const rows = [...byLevel].sort(([a], [b]) => a - b).map(([level, roles]) => ({ roles: list(roles), level, people: names(level) }));
   if (unified) {
@@ -409,6 +412,9 @@ export const opsLine = (accounts: boolean) => `换日历文件；改服务器配
 // ---- 权限变了（5.27 节，A-21）----
 
 const levelExamples: Record<number, string> = { 3: '接纳、分配、建池', 4: '排队、改发布日、正式导入', 5: '改工具角色、改对应表' };
+
+/** “{人} {时:分} 改了……”的时刻：按北京时间写，不看浏览器所在的时区（R-26）。 */
+export const beijingClock = (date: Date) => new Date(date.getTime() + 8 * 3600_000).toISOString().slice(11, 16);
 
 /** 画这一页时的人和现在 GET /session 的人比：等级或工具角色不一样，页顶提示刷新。 */
 export function levelChange(drawn: Data | undefined, fresh: Data | undefined, who?: { name?: string; at?: string }) {

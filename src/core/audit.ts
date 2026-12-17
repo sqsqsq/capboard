@@ -545,13 +545,16 @@ export function auditPage(audit: { rows: AuditRow[]; batches: AuditBatch[] }, qu
   const limit = query.limit ?? 100;
   return {
     total, rows: list.slice(offset, offset + limit), nextCursor: offset + limit < list.length ? offset + limit : null,
-    ...(elsewhere ? { elsewhere: elsewhere.map((row) => ({ ...row, for: `给${effectFor(row.effect!, query.target!.slice(5))}` })) } : {}),
+    ...(elsewhere ? { elsewhere: elsewhere.map((row) => ({ ...row, for: `给${effectFor(row.effect!, query.target!.slice(5), itemName(audit.rows, query.target!.slice(5)))}` })) } : {}),
   };
 }
 
+/** 需求名：只在超载里提到这条需求时，带来的里没有名字，取这条需求自己的记录上的名字，不写编号（R-21）。 */
+const itemName = (rows: readonly AuditRow[], item: string) => rows.findLast((row) => row.target.type === 'item' && row.target.id === item)?.target.name;
+
 /** “给{需求}带来的：……”只写这条需求的那几项。 */
-function effectFor(effect: AuditEffect, item: string): string {
-  const name = [...effect.items, ...effect.delays].find(({ id }) => id === item)?.name ?? item;
+function effectFor(effect: AuditEffect, item: string, fallback?: string): string {
+  const name = [...effect.items, ...effect.delays].find(({ id }) => id === item)?.name ?? fallback ?? item;
   const parts = [
     ...effect.items.filter(({ id }) => id === item).map(({ from, to }) => `预计 ${from ?? '未定'} → ${to ?? '未定'}`),
     ...effect.delays.filter(({ id }) => id === item).map(() => '预计延期'),

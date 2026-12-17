@@ -5,7 +5,7 @@ import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
   adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
-  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
+  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, pageLevel, prepareLine,
   previewCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
   trainYear, weekDay, whoCan, workDay, type Group,
 } from './calendar-view.ts';
@@ -34,7 +34,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
   const [howto, setHowto] = useState(false);
   const opened = useRef('');
   const calendar = data.value;
-  const level: number | undefined = env.actor?.level;
+  const level = pageLevel(env.actor, unified(env.session));
   const today = env.today ?? '';
   const lookback = !!env.asOf;
   const openAdjust = (train: Data, tab: 'adjust' | 'history' = 'adjust') => {
@@ -74,6 +74,8 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
       <div class="kv"><span class="k">最近一次正式导入</span><span class="num">{lines.imported}</span>
         {lines.importId != null && !lookback ? <a class="link" href="#settings/changes?type=import">看这一批 →</a> : <span></span>}</div>
     </div>
+    {/* 调整班次的回执放页顶、日历来源卡下面（原型 v11-calendar.html，R-09），不放在整张班次表下面 */}
+    <ReceiptSlot anchor="trains"/>
     <div class="yr"><div class="t num">{shown} 年度{trains.length ? ` · ${trains[0].train}～${trains.at(-1).train}` : ''}</div>
       {years.length > 1 && <div class="seg num" role="group" aria-label="年度">{years.map((y) => <button key={y} type="button" class={y === shown ? 'on' : undefined}
         aria-pressed={y === shown} onClick={() => setYear(y)}>{y} 年度<span class={status(y) ? 'cf yes' : 'cf no'}>{status(y) ? '已确认' : '未确认'}</span></button>)}</div>}</div>
@@ -86,7 +88,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
     <div class="card tw" data-receipt="trains"><table class="tbl ct num">
       <thead><tr class="g"><th colSpan={2}></th><th class="gp" colSpan={3}>发布计划 · {threshold(permissions.value, 'plan')} 级</th>
         <th class="gp" colSpan={3}>测试和修问题的人天 · {threshold(permissions.value, 'test')} 级</th><th></th></tr>
-        <tr><th>班次</th><th>日子（推出来的）</th><th>发布日</th><th>众测 · 云侧提前</th><th>是否发车</th><th>全量测试天数</th><th>全量测试人天</th><th>开发修问题人天</th><th><span class="sr-only">调整</span></th></tr></thead>
+        <tr><th>班次</th><th>日子（推出来的）</th><th>发布日</th><th>众测 · 云侧提前</th><th>是否发车</th><th>全量测试天数</th><th>全量测试人天</th><th>开发修问题人天</th><th></th></tr></thead>
       <tbody>{trains.map((train: Data) => {
         const off = !train.depart;
         const gone = past(train);
@@ -106,7 +108,6 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
           <td class="op">{canAdjust && !gone ? <button type="button" class="sm" onClick={() => openAdjust(train)}>调整班次</button>
             : <button type="button" class="link" onClick={() => openAdjust(train, 'history')}>历史</button>}</td></tr>;
       })}</tbody></table></div>
-    <ReceiptSlot anchor="trains"/>
     <p class="faint cal-note">{deriveLine(calendar.defaults)}</p>
     <CalendarShares env={env} value={calendar}/>
     {!ending && !lookback && to && <section class="sec"><div class="sec-h"><span>准备明年</span></div>
@@ -147,9 +148,11 @@ function ConfirmGroup({ env, calendar, year, group, level, lookback, permissions
     <div class="gt"><b>{card.title}</b><span class="lv">{card.need}</span></div>
     <div class="st num"><span class={card.status === '已确认' ? 'cf yes' : 'cf no'}>{card.status}</span>{card.by && ` ${card.by}`}
       {card.changed && <> · <a class="warn" href="#settings/changes?type=train">{card.changed}</a></>}</div>
-    {card.notes.map((note) => <div key={note} class="ds">{note}</div>)}
+    {/* 先写这一组管哪几格，再写来源概况，“没确认时照样按这些数算”放最后（原型 v11-calendar.html，R-25） */}
+    <div class="ds">{card.notes[0]}</div>
     <div class="ds faint num">{groupSummary(calendar, year, group)}</div>
     {card.defaultsChanged.map((line) => <div key={line} class="ds faint num">{line}</div>)}
+    {card.notes.slice(1).map((note) => <div key={note} class="ds faint num">{note}</div>)}
     {yearLine && <div class="ds num"><span class="warn">{yearLine.split('：')[0]}</span>：{yearLine.split('：').slice(1).join('：')}</div>}
     {card.button ? <div class="ac"><button type="button" class={card.button.primary && !secondary ? 'primary sm' : 'sm'} onClick={open}>{card.button.label}</button></div>
       : card.status === '已确认' && <div class="ac"><a class="link" href="#settings/changes?type=train">看改动记录 →</a></div>}
@@ -298,9 +301,11 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
     const now = trainValues(train)[name];
     const changedHere = (values[name] ?? '') !== (base[name] ?? '');
     const category = name === 'fullTestPersonDays' ? '测试' : name === 'devFixPersonDays' ? '开发' : '';
+    // 备注没有默认值，没人写过的不写来源（R-25）
+    const was = name === 'note' && !sourceSet(source) ? '' : `（${sourceText(name, source, calendar, id, now)}）`;
     const hint = conflict[name] ? <span class="warn">{conflict[name]}</span>
-      : changedHere ? (values[name] === '' ? <><span class="warn">清空了</span> · 原来 {cellValue(name, now)}（{sourceText(name, source, calendar, id, now)}）</>
-        : <>原来 {cellValue(name, now)}（{sourceText(name, source, calendar, id, now)}）</>)
+      : changedHere ? (values[name] === '' ? <><span class="warn">清空了</span> · 原来 {cellValue(name, now)}{was}</>
+        : <>原来 {cellValue(name, now)}{was}</>)
         : adjustHint(name, calendar, train, { shared: calendar.shared?.find((row: Data) => row.train === id && row.category === category),
           poolName: (pool) => (pools?.pools ?? []).find((entry: Data) => entry.id === pool)?.name ?? pool });
     const cls = [!editable && 'ro', (changedHere || conflict[name]) && 'on'].filter(Boolean).join(' ') || undefined;

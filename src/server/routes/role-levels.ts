@@ -33,7 +33,9 @@ function levelPreview(view: View, next: RoleLevels, rules?: AccountRules) {
     const managers = others.filter((holder) => effectiveRoles(view.state.people.get(holder.id)!.value, rules).some((role) => roles.has(role)));
     const admins = onRoster(later).filter((person) => isConfigAdmin(person, rules)).map((person) => person.name);
     const who = listed((managers.length ? managers : others).map(({ name }) => name)) || listed(admins) || '配置管理员';
-    consequences.push(`${change.name}还是${pools.map((pool) => pool.name).join('、')}的组长；首页还看得到组长待办，但办不了（确认承接要 3 级，可以找 ${who}）。`);
+    // 照原型 v11-levels.html：先写他不能再做哪些 3 级的事，再写组长照旧、待办办不了（R-23）
+    consequences.push(`${change.name}不能再${levelExamples[3]}；${pools.map((pool) => pool.name).join('、')}的组长照旧是他。`
+      + `他首页还看得到组长待办，但办不了；待办上会写“确认承接要 3 级，可以找 ${who}”。`);
   }
   if (rules) {
     const before = effectiveRoleLevels(view.state.roleLevels, rules);

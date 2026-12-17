@@ -193,7 +193,9 @@ export function newcomerBlock(intake: Data | null | undefined, person: Data | un
     : intake.pool && intake.tier === 1 ? `你在等着纳入${where}，${handlers[0].name}（${where}组长）可以办理。`
       : `你在等着纳入${where}，${intake.pool && handlers.length <= 5 ? list(5) : list(2)}可以办理。`;
   const roles = (person?.roles ?? []).join('、');
-  return { title, sub: `你已加入看板：${roles || '没有工具角色'}（${person?.level ?? 0} 级），等着纳入人力池。确认之前，你不占池，不算产能。` };
+  // 有办理人的，第一句已写“等着纳入”，下一行不再重复“你已加入看板……”（原型 v11-join.html 的 joined，R-24）；没有办理人的照原型 nobody 写全
+  const stay = '确认之前，你不占池，不算产能。';
+  return { title, sub: handlers.length ? stay : `你已加入看板：${roles || '没有工具角色'}（${person?.level ?? 0} 级），等着纳入人力池。${stay}` };
 }
 
 /** 纳入抽屉“所在池”旁边那句（5.25 节）：noPoolsThen 是 GET /intake 的。 */

@@ -158,6 +158,8 @@ export function whoCan(permissions: Data | undefined, level: number): string {
   const holders = permissions?.levels?.find((row: Data) => row.level === level)?.holders?.text;
   return `${roles}${holders ? `（${holders}）` : ''}`;
 }
+/** 日历参数页按几级给入口：选了身份的按身份；统一账号模式没登录、还没加入的按 0 级（R-08）；选人模式没选身份的照 D-85 给 undefined（按钮照样给，点了先选身份）。 */
+export const pageLevel = (actor: Data | undefined, accounts: boolean): number | undefined => actor?.level ?? (accounts ? 0 : undefined);
 // 页面块头、调整抽屉里只读那组的原因用 roster-view.ts 的 heads.calendar、heads.releasePlan、heads.testDays（A-22）。
 
 // —— 确认卡（5.28 节）——
@@ -194,6 +196,7 @@ export function confirmCard(calendar: Data, year: number, group: Group, { level,
   const defaultsChanged = (row.defaultsChanged ?? []).map((cell: Data) =>
     `${cell.train} 的${fieldLabel[cell.field] ?? cell.field}：确认时 ${cellValue(cell.field, cell.before)}，现在 ${cellValue(cell.field, cell.after)}（${cell.from === 'file' ? '日历文件' : '内置默认'}）`);
   const allowed = !lookback && (level === undefined || level >= need);
+  // 统一账号模式没登录的按 0 级传进来（pageLevel），不给按钮（R-08）
   const again = confirmed && (row.changedCount > 0 || defaultsChanged.length > 0);
   const button = !allowed || (confirmed && !again) ? undefined
     : confirmed ? { label: '重新确认', primary: false } : { label: `确认 ${year} 年度${groupTitle[group]}`, primary: true };
@@ -286,6 +289,8 @@ export function adjustHint(field: string, calendar: Data, train: Data, { shared,
   const source = train.source?.[field];
   const text = sourceText(field, source, calendar, train.train, value);
   if (field === 'devFixPersonDays' && value == null) return '没指定，不扣';
+  // 备注没有默认值，没人写过的不写来源（R-25）
+  if (field === 'note' && !sourceSet(source)) return '';
   if (/PersonDays$/.test(field)) {
     const parts = Object.entries((shared?.totals ?? {}) as Record<string, number>).filter(([, n]) => n)
       .map(([id, n]) => ({ name: poolName?.(id) ?? id, n: Math.round(n) / 100 }));
@@ -464,11 +469,11 @@ export function adjustReceipt(train: string, body: Data, result: Data, defaults:
 export const adjustLead = (train: Data) => `${train.seal ? `现在 ${weekDay(train.seal)}封版、${day(train.release)}发布。` : ''}`
   + `这里只改 ${train.train} 的参数；受影响的日子、需求和人力见下方。清空一格就回到默认值；开发修问题人天没有默认值，清空就是“没指定，不扣”。`;
 
-/** 组头右边：“4 级 · 开发经理乙 12 月 17 日确认”或“3 级 · 未确认”。 */
+/** 组头右边：“4 级 · 开发经理乙 12 月 17 日确认”；没确认的只写“3 级”（左边的标记已写“未确认”，R-25）。 */
 export function groupHead(calendar: Data, train: string, group: Group, permissions?: Data) {
   const row = findConfirmation(calendar, trainYear(train), group);
   const confirmed = row?.status === '已确认';
-  return { title: groupTitle[group], confirmed, right: `${threshold(permissions, group)} 级 · ${confirmed ? `${row!.byName} ${day(row!.at)}确认` : '未确认'}` };
+  return { title: groupTitle[group], confirmed, right: `${threshold(permissions, group)} 级${confirmed ? ` · ${row!.byName} ${day(row!.at)}确认` : ''}` };
 }
 
 /** 跨年度：明年测试那组还是默认的人天时，卡下写真话（5.28 节“跨年度”）。 */

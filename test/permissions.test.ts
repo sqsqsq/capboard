@@ -196,8 +196,9 @@ test('F-55 / A-16 改对应表的预览和之后的 403', async (t) => {
   assert.ok(preview.body.consequences.some((line: string) => line.includes('这 3 个人打开着的页面会提示刷新')));
   // 组长降到 3 级以下：待办上写“确认承接要 3 级，可以找 {人}”，开发池先找开发经理（5.26 节，页面对照 P4 第 17 条）
   const tester = await call('/role-levels?preview=true', 'V900', 'PUT', { ...body, roleLevels: { 测试组长: 2 } });
-  assert.ok(tester.body.consequences.includes('测试组长甲还是测试、测试二组的组长；首页还看得到组长待办，但办不了（确认承接要 3 级，可以找 测试经理甲）。'),
-    JSON.stringify(tester.body.consequences));
+  // R-23 改：原断言“测试组长甲还是……的组长；……（确认承接要 3 级，可以找 测试经理甲）。”缺原型 v11-levels.html 那句“不能再接纳、分配、建池、改测试人天”
+  assert.ok(tester.body.consequences.includes('测试组长甲不能再接纳、分配、建池、改测试人天；测试、测试二组的组长照旧是他。'
+    + '他首页还看得到组长待办，但办不了；待办上会写“确认承接要 3 级，可以找 测试经理甲”。'), JSON.stringify(tester.body.consequences));
   // 2026-12-17 架构师补定：原因必填（D-110），看预览不要求先填，保存时才要
   const { reason: _, ...bare } = body;
   assert.equal((await call('/role-levels?preview=true', 'V900', 'PUT', bare)).status, 200, '预览不要原因');

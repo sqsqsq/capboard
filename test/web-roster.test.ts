@@ -117,7 +117,9 @@ test('F-51 / H-29 回执 10 秒后还在', async (t) => {
     assert.match(tsx, /<ReceiptSlot anchor=\{`group:\$\{group\.id\}`\}\/><\/section>/);
     for (const block of ['todo', 'mine', 'leaves', 'parallel', 'pools', 'assignments']) assert.match(tsx, new RegExp(`receipt="${block}"`), block);
     const calendar = readFileSync(join(web, 'calendar-page.tsx'), 'utf8');
-    for (const block of ['confirm', 'trains']) assert.match(calendar, new RegExp(`data-receipt="${block}"[\\s\\S]*<ReceiptSlot anchor="${block}"/>`), block);
+    assert.match(calendar, /data-receipt="confirm"[\s\S]*<ReceiptSlot anchor="confirm"\/>/);
+    // R-09 改：原断言调整班次的回执也在班次表下面，整张表太长，回执看不到；照原型 v11-calendar.html 放页顶、日历来源卡下面
+    assert.match(calendar, /card calinfo[\s\S]*<ReceiptSlot anchor="trains"\/>[\s\S]*data-receipt="trains"/);
   }
 });
 

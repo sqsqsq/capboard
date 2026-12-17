@@ -47,16 +47,30 @@ test('F-01 / H-21 只申请高等级的回执；首页等批和被驳回', () =>
   const block = homeJoin(rejected, false);
   assert.equal(block.text, '你还没加入看板。加入以后才能提需求、点开始和完成；看各页不用加入。');
   assert.deepEqual([block.join, block.lines], [true, ['上次的申请被驳回：开发经理按名单预置']]);
+  // R-30 改：原断言“已批 测试丙 的申请”名字两边多了空格（W-75，原型 v11-join.html 写“已批新同事丁的申请”），也缺 5.27 节回执的“他刷新页面以后按 N 级看”
   assert.equal(decisionReceipt({ name: '测试丙', empNo: 'V202', pending: ['测试经理'] }, 'approve', { level: 3 }),
-    '已批 测试丙 的申请：测试经理，测试丙现在是 3 级。');
-  assert.equal(decisionReceipt({ name: '开发戊', empNo: 'V203', pending: ['开发经理'] }, 'reject'), '已驳回 开发戊 的申请，开发戊会收到通知。');
+    '已批测试丙的申请：测试经理，测试丙现在是 3 级。他刷新页面以后按 3 级看。');
+  assert.equal(decisionReceipt({ name: '开发戊', empNo: 'V203', pending: ['开发经理'] }, 'reject'), '已驳回开发戊的申请，开发戊会收到通知。');
+});
+
+test('F-43 / R-30 审批回执：名字不多空格，写按几级看', () => {
+  assert.equal(decisionReceipt({ name: '经理丁', empNo: 'V605', pending: ['开发组长'] }, 'approve', { level: 4 }),
+    '已批经理丁的申请：开发组长，经理丁现在是 4 级。他刷新页面以后按 4 级看。');
+  assert.equal(decisionReceipt({ name: 'Tom', empNo: 'V606', pending: ['开发'] }, 'reject'), '已驳回 Tom 的申请，Tom 会收到通知。', '字母开头结尾的名字两边照样空格');
+});
+
+test('F-43 / R-12 首页“审批”只有一条申请时带上这条申请，直接开审批抽屉', () => {
+  const one = { id: 'J-0001', name: '经理丁', empNo: 'V605', pending: ['开发组长'], listed: false, sameAs: null };
+  assert.equal(joinTodo([one], { 开发组长: 4 })!.request, one);
+  assert.equal(joinTodo([one, { ...one, id: 'J-0002', name: '开发己' }])!.request, undefined, '几条的链到设置页那一块');
 });
 
 test('F-43 / H-21 管理员首页“要你处理的”加入申请一行', () => {
   assert.equal(joinTodo([]), undefined);
   const one = { name: '开发己', empNo: 'V204', pending: ['开发组长'], listed: false, sameAs: null };
   // 原断言按钮“去批”、没有第二行：5.24 节和原型 v11-init.html 的 S3 写“审批”，第二行“{角色}是 N 级，要你批 · 日子 · 附言”（页面对照 P1 第 1 条改）
-  assert.deepEqual(joinTodo([one], { 开发组长: 4 }), { key: 'join', label: '审批', href: '#settings/levels?focus=join', title: '开发己申请加入：开发组长', sub: '开发组长是 4 级，要你批' });
+  // R-12 改：只有一条时多带 request（首页“审批”直接开审批抽屉）
+  assert.deepEqual(joinTodo([one], { 开发组长: 4 }), { key: 'join', label: '审批', href: '#settings/levels?focus=join', title: '开发己申请加入：开发组长', sub: '开发组长是 4 级，要你批', request: one });
   assert.equal(joinTodo([{ ...one, submittedAt: '2026-12-17T09:30:00+08:00', note: '从别的部门调来带组' }], { 开发组长: 4 })!.sub,
     '开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：从别的部门调来带组');
   assert.equal(joinTodo([{ ...one, granted: ['开发'] }], { 开发组长: 4 })!.sub, '开发已生效；开发组长是 4 级，要你批');
@@ -100,10 +114,11 @@ test('F-01 / H-24 重名：框顶琥珀行、回执、待批的申请一行和�
   // H-24 ⑤ 姓名是本人填的：多一行提醒（6.2）
   assert.equal(sameChoice(row.sameAs, true).typed, '姓名是本人填的（公司账号没给），请先核实');
   assert.equal(sameChoice(row.sameAs, false).typed, undefined);
+  // R-30 改：名字前面不空格（W-75），末尾加“他刷新页面以后按 N 级看”
   assert.equal(decisionReceipt(row, 'approve', { level: 2 }, { personId: '姓名:开发 6' }, '开发 6'),
-    '已批 开发 6 的申请：开发，开发 6 现在是 2 级。已把工号 V401 补给 开发 6。');
+    '已批开发 6 的申请：开发，开发 6 现在是 2 级。已把工号 V401 补给开发 6。他刷新页面以后按 2 级看。');
   assert.equal(decisionReceipt({ ...row, name: '开发 7', empNo: 'V402' }, 'approve', { level: 2 }, { name: '开发 7（测试二组）' }),
-    '已批 开发 7 的申请：开发，开发 7（测试二组）现在是 2 级。已用“开发 7（测试二组）”加入。');
+    '已批开发 7 的申请：开发，开发 7（测试二组）现在是 2 级。已用“开发 7（测试二组）”加入。他刷新页面以后按 2 级看。');
   assert.deepEqual(doneRow({ name: '开发 8', empNo: 'V403', roles: ['开发'], granted: [], pending: ['开发'], status: '已驳回',
     decidedByName: '管理员甲', decidedAt: '2027-03-04T11:00:00+08:00', reason: '不是本组的开发 8，请找组长确认' }),
   { title: '开发 8 · V403 · 开发', sub: '已驳回（管理员甲驳回）· 3 月 4 日 · 不是本组的开发 8，请找组长确认', note: undefined });

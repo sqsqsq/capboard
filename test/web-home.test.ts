@@ -98,8 +98,9 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.equal(await lead((await home('V900')).readiness), '名单里另有 2 人自己加入，都是开发（2 级）；新同事丁申请了开发组长（4 级），在等你审批。');
   // 新人首页：没有池，只能选“不知道”；管理员登录过，是能办理的人
   const session = (await call('/session', 'V601')).body;
+  // R-24 改：有办理人的，下一行不再重复“你已加入看板……等着纳入人力池”（原型 v11-join.html 的 joined）
   assert.deepEqual(newcomerBlock(session.intake, session), {
-    title: '你在等着纳入人力池，管理员甲可以办理。', sub: '你已加入看板：开发（2 级），等着纳入人力池。确认之前，你不占池，不算产能。' });
+    title: '你在等着纳入人力池，管理员甲可以办理。', sub: '确认之前，你不占池，不算产能。' });
   // S4 建池、确认发布计划：前两项打勾，必要 3 项还差 1 项；有原有待办行时清单里没有主按钮
   await write('/pools', 'V900', 'POST', { name: '开发甲组', category: '开发', side: '端侧', source: '按人数', tiers: [{ people: 3, pct: 100 }] });
   await write('/pools', 'V900', 'POST', { name: '测试一组', category: '测试', side: '端侧', source: '按人数', tiers: [{ people: 2, pct: 100 }] });
@@ -140,7 +141,8 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   const done = readinessView((await home('V900')).readiness, { primary: true, pools: s4.pools })!;
   assert.ok(done.collapsed);
   assert.equal(done.line, '准备清单：必要的 3 项都做完了');
-  assert.match(done.next, /^建议还有 2 项没做：2 个池里 0 个有组长/);
+  // R-30 改：原断言“2 个池里 0 个有组长”，一个有组长的都没有时直接写哪几个池还没有组长
+  assert.match(done.next, /^建议还有 2 项没做：[^；]+、[^；]+都还没有组长。/);
 });
 
 // 发布包里也跑这些测试，那里没有源码，源码检查跳过（同 web-v2.test.ts）。
@@ -342,8 +344,9 @@ test('F-43 / H-35 首页：待纳入（新人那一块、办理人那一行、�
   const joined = await call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await version(), roles: ['开发'], pool: 'P-001' });
   assert.equal(joined.status, 200, JSON.stringify(joined.body));
   const session = (await call('/session', 'V601')).body;
+  // R-24 改：原断言下一行“你已加入看板：开发（2 级），等着纳入人力池。……”和第一句重复；原型 v11-join.html 的 joined、说明书 527 行只写“确认之前，你不占池，不算产能。”
   assert.deepEqual(newcomerBlock(session.intake, session), {
-    title: '你在等着纳入开发甲组，开发组长甲（开发甲组组长）可以办理。', sub: '你已加入看板：开发（2 级），等着纳入人力池。确认之前，你不占池，不算产能。' });
+    title: '你在等着纳入开发甲组，开发组长甲（开发甲组组长）可以办理。', sub: '确认之前，你不占池，不算产能。' });
   // 开发组长甲首页：清单没收起时待纳入是第 5 项；收起以后单独一行
   const [pools, people] = await Promise.all([call('/pools', 'V401'), call('/people', 'V401')]);
   const intakes = (await call('/intake', 'V401')).body.intakes;

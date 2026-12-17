@@ -1050,7 +1050,7 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
 }
 
 /** 需求详情（5.14 节）：顶部一行、结论两句和琥珀行、格子、承接一行一条、这条需求、变更记录。dates 是从今天到预计班次封版日的工作日。 */
-export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [], me }: { trains?: Data[]; workdays?: readonly string[]; me?: string } = {}) {
+export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [], me, today }: { trains?: Data[]; workdays?: readonly string[]; me?: string; today?: string } = {}) {
   const rows: Data[] = item.assignments ?? [];
   const known = (row: Data) => row.poolId && !/待确认/.test(row.poolName ?? '');
   const waiting = item.decision === '待接纳';
@@ -1096,7 +1096,8 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
     const f = row.forecast ?? {};
     const sub = [row.people != null && `${row.people} 人 × ${row.pct}%`, row.personDays != null && `${people(row.personDays)} 人天`,
       f.from && daySpan(f.from, f.to), row.actualStart && `${day(row.actualStart)}开始`].filter(Boolean).join(' · ');
-    const status = f.finished ? '已完成' : row.actualStart ? '进行中' : row.phase === '配合测试' ? `${day(f.from)}开始` : '未开始';
+    // 配合测试不用点开始，跟着测试的日子：到了那天算进行中，没到写未开始（日子在 sub 里；原写“{日子}开始”看着像已开始，R-22）
+    const status = f.finished ? '已完成' : row.actualStart || (row.phase === '配合测试' && today && f.from && today >= f.from) ? '进行中' : '未开始';
     return { row, title: [row.phase, row.poolName, who(row)].filter(Boolean).join(' · '), intent: false, sub, status, tone: statusTone(status),
       action: f.finished || row.phase === '配合测试' ? '' : row.actualStart ? 'finish' : 'start',
       tags: [...f.late ? ['晚开工'] : [], ...f.overdue ? ['超期'] : [], ...row.forced ? ['硬派'] : []] };

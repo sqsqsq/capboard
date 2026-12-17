@@ -160,3 +160,6 @@ export function destination(row: Data): { href: string; label: string } | undefi
   if (type === 'calendar-year') return { href: '#settings/calendar', label: '去日历参数' };
   return undefined;
 }
+
+/** 确认那一条前面已有“确认”标记：句子去掉开头的“确认 ”，不写成“确认 确认 2027 年度……”（R-21）。 */
+export const confirmText = (line: string) => line.replace(/^确认 /, '');

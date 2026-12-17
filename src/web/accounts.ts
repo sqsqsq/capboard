@@ -61,8 +61,9 @@ export function homeJoin(session: Data, sameName: boolean): { text: string; line
     amber: sameName ? sameNameLine(session.account?.name ?? '') : undefined };
 }
 
-/** 首页“要你处理的”里管理员的加入申请一行（5.11 节）；没有待批的不出。 */
-export function joinTodo(requests: Data[], levels: Record<string, number> = {}): { key: string; title: string; sub?: string; label: string; href: string } | undefined {
+/** 首页“要你处理的”里管理员的加入申请一行（5.11 节）；没有待批的不出。
+ *  只有一条时带上 request：“审批”直接打开设置页同一个审批抽屉（5.23 节入口表，R-12）；几条时链到设置页那一块。 */
+export function joinTodo(requests: Data[], levels: Record<string, number> = {}): { key: string; title: string; sub?: string; label: string; href: string; request?: Data } | undefined {
   if (!requests.length) return;
   const line = (row: Data) => row.sameAs ? `${row.name}：重名，等你确认` : `${row.name}：${list(row.pending)}`;
   const one = requests[0];
@@ -73,7 +74,7 @@ export function joinTodo(requests: Data[], levels: Record<string, number> = {}):
     const need = one.pending.map((role: string) => levels[role] != null ? `${role}是 ${levels[role]} 级` : role).join('、');
     const sub = [`${one.granted?.length ? `${list(one.granted)}已生效；` : ''}${need}，要你批`, ...one.submittedAt ? [`${md(one.submittedAt)}提交`] : [],
       ...one.note ? [`附言：${one.note}`] : []].join(' · ');
-    return { ...base, title: `${spaced(one.name)}申请${one.listed ? '角色' : '加入'}：${list(one.pending)}`, sub: one.sameAs ? `${line(one)} · ${sub}` : sub };
+    return { ...base, title: `${spaced(one.name)}申请${one.listed ? '角色' : '加入'}：${list(one.pending)}`, sub: one.sameAs ? `${line(one)} · ${sub}` : sub, request: one };
   }
   return { ...base, title: `${requests.length} 条加入申请等你批`, sub: requests.slice(0, 5).map(line).join('；') };
 }
@@ -133,11 +134,12 @@ export function rosterRoles(text: string, shown: string): string[] | undefined {
 
 /** 批、驳回加入申请的回执（5.12 节）。 */
 export function decisionReceipt(row: Data, action: 'approve' | 'reject', result: Data = {}, resolution?: { personId?: string; name?: string }, personName?: string): string {
-  const name = row.name;
-  if (action === 'reject') return `已驳回 ${name} 的申请，${spaced(name)}会收到通知。`;
+  // 名字夹在汉字中间按 W-75 空格（原型 v11-join.html“已批新同事丁的申请”）；批了的末尾写按几级看（5.27 节回执，R-30）
+  const name = around(row.name);
+  if (action === 'reject') return `已驳回${name}的申请，${spaced(row.name)}会收到通知。`;
   const who = resolution?.personId ? personName ?? row.name : resolution?.name ?? row.name;
-  const tail = resolution?.personId ? `已把工号 ${row.empNo} 补给 ${who}。` : resolution?.name ? `已用“${resolution.name}”加入。` : '';
-  return `已批 ${name} 的申请：${list(row.pending)}，${spaced(who)}现在是 ${result.level} 级。${tail}`;
+  const tail = resolution?.personId ? `已把工号 ${row.empNo} 补给${around(who)}。`.replace(' 。', '。') : resolution?.name ? `已用“${resolution.name}”加入。` : '';
+  return `已批${name}的申请：${list(row.pending)}，${spaced(who)}现在是 ${result.level} 级。${tail}他刷新页面以后按 ${result.level} 级看。`;
 }
 
 // ---- 1.1.0 加入时选组、审批抽屉（5.25 节，D-176，原型 v11-join.html）----

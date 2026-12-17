@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { unified } from './accounts.ts';
 import {
-  auditHeader, auditTabs, batchSummary, batchText, changeParts, clientText, dayGroups, destination, footLine, historyHead, historyItems, kindName,
+  auditHeader, auditTabs, batchSummary, batchText, changeParts, clientText, confirmText, dayGroups, destination, footLine, historyHead, historyItems, kindName,
   effectLine, laterLines, objectKind, whatLines, whoText,
 } from './audit-view.ts';
 import { clock, yearDay } from './calendar-view.ts';
@@ -22,14 +22,15 @@ export const recordHref = (row: Data) => `#settings/changes?seq=${row.seq}&from=
 function Change({ change }: { change: Data }) {
   const parts = changeParts(change);
   return parts.after === undefined ? <div>{change.text}</div>
-    : <div>{parts.label}：<span class="was">{parts.before}</span><span class="arr">→</span><b>{parts.after}</b></div>;
+    // 箭头两边是真空格（复制出来也是“改前 → 改后”，R-21）
+    : <div>{parts.label}：<span class="was">{parts.before}</span><span class="arr"> → </span><b>{parts.after}</b></div>;
 }
 
 /** 改了什么：按字段一行（改前灰、改后粗）；新建、删除、确认、试算这类写一句。 */
 function What({ row, target }: { row: Data; target?: string }) {
   if (row.kind === 'import') return <div><b>第 {row.importId} 批导入</b>{row.fileName ? ` · ${row.fileName}` : ''}：{batchSummary(row)}</div>;
   if (row.summary || row.recorded || !row.changes?.length || (row.created && !row.changes.some((change: Data) => String(change.text).includes('→')))) {
-    return <>{whatLines(row, target).map((line, i) => <div key={i}>{row.kind === 'train.confirm' && <span class="cf yes">确认</span>} {line}
+    return <>{whatLines(row, target).map((line, i) => <div key={i}>{row.kind === 'train.confirm' ? <><span class="cf yes">确认</span> {confirmText(line)}</> : line}
       {row.deleted && <span class="lbl gone">已删除</span>}</div>)}</>;
   }
   return <>{row.changes.map((change: Data, i: number) => <Change key={i} change={change}/>)}</>;
