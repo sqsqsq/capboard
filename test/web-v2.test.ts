@@ -240,6 +240,14 @@ test('F-61 / H-55 快速切页：晚回来的旧请求不写进新页面', sourc
   assert.match(tsx, /const update = \(\) => \{ setPage\(currentPage\(\)\); setDrawer\(null\);/);
 });
 
+test('F-34 设置页副标题、表格“池”一列不折行（1.1.0 页面复查）', source, () => {
+  const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
+  // 副标题照原型 v11 设置页
+  assert.ok(tsx.includes("pooled ? '导入和导出、日历参数、池管理、角色和等级、改动记录都在这里。'"));
+  // 人力页月度数字表在 390 宽时池名一字一行：“池”这一列和数一样不折行，窄了表格容器横向滚
+  assert.match(tsx, /\|\^池\$\/\.test\(heading\)/);
+});
+
 test('F-61 / H-55 换班次时不挂上一组的数', source, () => {
   // useResources（人力页取几班的 GET /capacity?train=）：换了取哪几班、回看日期，班数一样时上一组的数不能挂到新班次上
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');

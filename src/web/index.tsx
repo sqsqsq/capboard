@@ -176,7 +176,7 @@ export function Table({ headings, rows, muted, reorder, openRow, empty = '这里
   if (!rows.length) return <p class="muted">{empty}</p>;
   const hasValue = (value: ComponentChildren): boolean => Array.isArray(value) ? value.some(hasValue) : value != null && value !== false && value !== true && value !== '' && value !== '—';
   const shown = headings.map((_, index) => rows.some((row) => hasValue(row[index])));
-  const compact = headings.map((heading) => /日期|工作日|封版|开工|依赖就绪|预计班次|承诺班次|班次$|时间$|状态|日$|人天|人数|顺序|^总量|^已占|^空余|^变化前|^变化后|^开发段|^测试段|^开发估算|^依次试算|^预计完成$|^预计上车$/.test(heading));
+  const compact = headings.map((heading) => /日期|工作日|封版|开工|依赖就绪|预计班次|承诺班次|班次$|时间$|状态|日$|人天|人数|顺序|^总量|^已占|^空余|^变化前|^变化后|^开发段|^测试段|^开发估算|^依次试算|^预计完成$|^预计上车$|^池$/.test(heading));
   return <div class="table-wrap"><table><thead><tr>{headings.map((heading, index) => shown[index] && <th key={index} scope="col">{heading}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i} class={muted?.[i] ? 'disabled' : ''} draggable={!!reorder} onClick={openRow ? () => openRow(i) : undefined} data-open={openRow ? '' : undefined}
       onDragStart={(event) => { if (reorder) event.dataTransfer?.setData('application/x-capboard-order', String(i)); }}
@@ -4279,7 +4279,7 @@ function App() {
       href={navHref(key)} aria-current={key === resource ? 'page' : undefined}>{label}</a>)}</nav>
     <main class={`main${resource === 'items' && !id ? ' wide' : ''}`}>{stale && <div class="stale" role="alert"><div><div class="t">{stale.title}</div><div class="sub">{stale.sub}</div></div>
       <button type="button" class="primary" onClick={() => location.reload()}>刷新页面</button></div>}
-      {resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">{pooled ? '导入导出 Excel，每一班的日子，人力池，角色和等级，改动记录。' : '导入导出 Excel，看每一班的日子。'}</p></>}
+      {resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">{pooled ? '导入和导出、日历参数、池管理、角色和等级、改动记录都在这里。' : '导入导出 Excel，看每一班的日子。'}</p></>}
 
       {asOf && <p class="alert readonly-banner">正在看 {date(asOf)}的状态，只读 · <button class="link" onClick={() => setAsOf('')}>回到今天</button></p>}
       {notice && <div class={notice.text.startsWith('你选的身份') ? 'alert error' : 'alert good'} role="status"><div class="toolbar">{notice.text}<button class="link" onClick={() => setNotice(undefined)}>收起</button></div>

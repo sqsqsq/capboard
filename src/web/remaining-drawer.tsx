@@ -5,8 +5,8 @@ import { Workdays } from '../core/calendar.ts';
 import { spaced } from '../core/wording.ts';
 import { noticeBlock, previewCapacity } from './calendar-view.ts';
 import { errorString, Loading, request, send, useResource, type Env } from './index.tsx';
-import { day, daySpan } from './v2-view.ts';
-import { downstreamShifts, finishLine, prefillHint, reasonLabel, remainingBy, remainingConflict, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
+import { day } from './v2-view.ts';
+import { downstreamShifts, finishLine, movedSpans, prefillHint, reasonLabel, remainingBy, remainingConflict, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
 
 type Data = Record<string, any>;
 
@@ -55,8 +55,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
       if (!save) { setPreview({ key, value: result }); return; }
       const receipt = remainingReceipt(sibling, row, n, fresh, (fresh?.impact?.newOverloads ?? []).length ? previewCapacity({ impact: { newOverloads: fresh!.impact.newOverloads } }) : [], workdays);
       // 挪了日子的后面几段：“我的承接”那一行写“原来 ……”
-      const moved = Object.fromEntries((fresh?.downstream ?? []).filter((next: Data) => next.from.now !== next.from.after || next.to.now !== next.to.after)
-        .map((next: Data) => [next.id, daySpan(next.from.now, next.to.now)]));
+      const moved = movedSpans(fresh);
       env.drawer(null);
       env.refresh({ text: receipt.text, actual: receipt.actual, href: `#items/${encodeURIComponent(item.id ?? row.itemId)}`, destination: `看${spaced(item.name, '的历史')}`, moved });
     } catch (failure) {

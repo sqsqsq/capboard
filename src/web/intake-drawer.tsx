@@ -27,7 +27,7 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
   const body = { poolId: poolId || null, pct, joinDate: joinDate > today ? joinDate : null, ...roles ? { roles } : {} };
   const key = JSON.stringify(body);
   const fail = (failure: unknown) => {
-    const text = intakeConflict(failure as Data, row.name, pools);
+    const text = intakeConflict(failure as Data, row.name, pools, row.pct);
     if (text) setTaken(text); else setError(errorString(failure));
   };
   // 改了就算一次“纳入以后”（原型没有“预览影响”按钮）

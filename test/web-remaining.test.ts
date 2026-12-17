@@ -10,7 +10,7 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
 import { spaced as spacedName } from '../src/core/wording.ts';
-import { downstreamLines, downstreamShifts, finishLine, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
+import { downstreamLines, downstreamShifts, finishLine, movedSpans, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
 import { personPreview } from '../src/web/roster-view.ts';
 import { afterLine, followLine, mineMenu, mineRow, mineRows, mineSeal } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
@@ -122,6 +122,22 @@ test('F-57 / H-44 没开工的承接：行上没有“改剩余天数”，写�
   assert.deepEqual(mineRow(row, board.items, '2027-03-04', { seal: '离 27.04 封版 0 个工作日', moved: '3 月 19 日～4 月 9 日' }).key.sub, '原来 3 月 19 日～4 月 9 日');
   assert.equal((await call(`/assignments/${row.id}/prefill?date=2027-03-04`, '测试 1')).status, 422);
   assert.equal((await call(`/assignments/${row.id}/remaining`, '测试 1', 'POST', { remaining: 5, remainingAsOf: '2027-03-04' })).status, 422);
+});
+
+test('F-61 / H-43 改完剩余天数，我的承接里配合测试那一行也写“原来 ……”', async (t) => {
+  // 1.1.0 页面复查：开发 5 改需求 B 的开发剩余天数，测试、配合测试都跟着挪；配合测试那一行要写原来的 3 月 8～10 日
+  const { ok } = await d1(t);
+  const preview = await ok('/assignments/SW-0003-1/remaining?preview=true', '开发 5', 'POST', { remaining: 6, remainingAsOf: '2027-03-04', reason: '复查' });
+  const moved = movedSpans(preview);
+  assert.deepEqual(moved, { 'SW-0003-2': '3 月 8～10 日', 'SW-0003-3': '3 月 8～10 日' });
+  await ok('/assignments/SW-0003-1/remaining', '开发 5', 'POST', { remaining: 6, remainingAsOf: '2027-03-04', reason: '复查' });
+  const mine = (await ok('/me/assignments', '开发 5')).assignments;
+  const board = await ok('/board?types=需求,专项,穿刺', '开发 5');
+  const follow = mineRows(mine, board.items, '2027-03-04', { moved }).find(({ row }) => row.phase === '配合测试')!;
+  assert.deepEqual(follow.view.key, { main: '3 月 15～17 日', sub: '原来 3 月 8～10 日' });
+  // 没开工、没有封版可比的行（不随火车）也写“原来 ……”，不写“几号开始”
+  const test = (await ok('/me/assignments', '测试 2')).assignments.find((row: any) => row.id === 'SW-0003-2');
+  assert.equal(mineRow(test, board.items, '2027-03-04', { moved: moved['SW-0003-2'] }).key.sub, '原来 3 月 8～10 日');
 });
 
 /** 预览里没写单位的数：日子、班次、人名里的数先去掉，剩下的数后面要跟人、人天、天、工作日（或 %、级、条、段；“N → M 单位”算带了）。 */

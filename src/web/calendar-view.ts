@@ -195,7 +195,7 @@ export function confirmCard(calendar: Data, year: number, group: Group, { level,
   const allowed = !lookback && (level === undefined || level >= need);
   const again = confirmed && (row.changedCount > 0 || defaultsChanged.length > 0);
   const button = !allowed || (confirmed && !again) ? undefined
-    : confirmed ? { label: '重新确认', primary: false } : { label: `确认 ${year} 年度${group === 'plan' ? '发布计划' : '测试和修问题的人天'}`, primary: true };
+    : confirmed ? { label: '重新确认', primary: false } : { label: `确认 ${year} 年度${groupTitle[group]}`, primary: true };
   const perm = !lookback && level !== undefined && level < need && level >= Math.min(threshold(permissions, 'plan'), threshold(permissions, 'test'))
     ? `确认${groupTitle[group]}要 ${need} 级：${whoCan(permissions, need)}。你现在 ${level} 级，这一组只能看。` : undefined;
   return {
@@ -244,7 +244,7 @@ export function confirmDrawerText(calendar: Data, year: number, group: Group) {
   return {
     title: `确认 ${year} 年度的${groupTitle[group]}`,
     lead,
-    button: `确认 ${year} 年度${group === 'plan' ? '发布计划' : '测试人天'}`,
+    button: `确认 ${year} 年度${groupTitle[group]}`,
   };
 }
 

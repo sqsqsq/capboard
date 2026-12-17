@@ -173,14 +173,29 @@ export function joinAfterLines({ roles, levels, threshold, apply, same, pool, po
   if (granted.length) lines.push(`${named(granted)}马上生效。`);
   if (pending.length) lines.push(`${named(pending)}等管理员批，批了会通知你${granted.length ? '；等批期间按已生效的角色算' : ''}。`);
   if (apply || !granted.length) return lines;
-  // 待纳入给谁：预览的通知里 intake 那几条（5.25 节）
-  const intake = (preview?.notices ?? []).filter((notice: Data) => (notice.kinds ?? [notice.kind]).includes('intake')).map((notice: Data) => notice.to?.name ?? '');
+  // 待纳入给谁：预览的 intake，找到的那一档办理人（5.25、7.21 节）；预览没到时只写第一句
+  const intake: Data | undefined = preview?.intake;
+  const names: string[] = (intake?.handlers ?? []).map((row: Data) => row.name);
   const chosen = pool ? pools.find((row) => row.id === pool) : undefined;
-  const who = intake.length > 3 ? ` ${intake.length} 个人（${intake.slice(0, 3).join('、')} 等）` : list(intake);
-  const leader = chosen?.leaderName && intake.includes(chosen.leaderName) ? `组长${chosen.leaderName}` : who;
-  lines.push(`你先不占池，不算产能。${!intake.length ? '' : chosen ? `${chosen.name}的${leader}会收到，由他把你纳入；名单里能办理入池的人也都看得到。`
-    : `管理员以外能办理入池的${who}会收到，谁先办都行。`}`);
+  const who = intake?.tier === 1 ? `${chosen?.name ?? ''}的组长${around(names[0])}会收到，由他把你纳入；名单里能办理入池的人也都看得到。`
+    : intake?.tier === 2 ? `管理员以外能办理入池的${names.length > 3 ? ` ${names.length} 个人会收到（${list(names.slice(0, 3))} 等）` : `${around(list(names))}会收到`}，${names.length > 1 ? '谁先办都行' : '由他把你纳入'}。`
+      : intake?.tier === 3 ? `现在只有管理员能办理入池：${spaced(list(names))}会收到，${names.length > 1 ? '谁先办都行' : '由他把你纳入'}。`
+        : intake ? noHandler : '';
+  lines.push(`你先不占池，不算产能。${who}`);
   return lines;
+}
+
+/** 一个能办理的人都没有（5.25 节新人首页的兜底）。 */
+const noHandler = '还没有能办理的人；管理员登录以后会看到。';
+/** 夹在汉字中间的名字：以字母、数字开头或结尾的，那一边空一格（W-75，同 wording.ts 的 spaced）。 */
+const around = (name: string) => `${/^[A-Za-z0-9]/.test(name) ? ' ' : ''}${spaced(name)}`;
+
+/** 审批抽屉“批了以后”的“首页和通知给谁”：找到的那一档（7.21 节）。 */
+function approveWhom(intake: Data): string {
+  const names: string[] = (intake.handlers ?? []).map((row: Data) => row.name);
+  if (intake.tier === 2) return `首页和通知给管理员以外能办理的${names.length > 3 ? ` ${names.length} 个人（${list(names.slice(0, 3))} 等）` : around(list(names)).trimEnd()}`;
+  if (intake.tier === 3) return `现在只有管理员能办理入池，首页和通知给${around(list(names)).trimEnd()}`;
+  return names.length ? `首页和通知给${around(list(names)).trimEnd()}` : noHandler.slice(0, -1);
 }
 
 /** 审批抽屉“批了以后”（5.25 节）：会不会产生待纳入、首页和通知给谁；其余通知一人一行。preview 是批的预览（POST /join/{id}/approve?preview=true）。 */
@@ -188,13 +203,11 @@ export function approveAfter(row: Data, preview: Data | undefined, pools: Data[]
   const notices: Data[] = preview?.notices ?? [];
   // 预览的通知一人一条，几种合在 kinds 里（5.10 节）
   const isIntake = (notice: Data) => (notice.kinds ?? [notice.kind]).includes('intake');
-  const intake = notices.filter(isIntake);
-  const names = (rows: Data[]) => rows.map((notice) => notice.to?.name ?? '');
-  const who = intake.length > 3 ? ` ${intake.length} 个人（${list(names(intake.slice(0, 3)))} 等）` : list(names(intake));
+  const intake: Data | undefined = preview?.intake;
   const lines: string[] = [];
-  if (intake.length) lines.push(row.pool ? `产生一条待纳入。他选了${chosenPool(row, pools)}：首页和通知给${who.trim()}。`
-    : `产生一条待纳入。他选了“${UNKNOWN_POOL}”：名单里能办理入池的人都看得到；首页和通知给管理员以外能办理的${who}。`);
+  if (intake) lines.push(row.pool ? `产生一条待纳入。他选了${chosenPool(row, pools)}：${approveWhom(intake)}。`
+    : `产生一条待纳入。他选了“${UNKNOWN_POOL}”：名单里能办理入池的人都看得到；${approveWhom(intake)}。`);
   else if (row.granted?.length) lines.push(`不再产生待纳入：他加入时${list(row.granted)}就生效了，那时已有一条。批了以后还是那一条。`);
-  for (const notice of notices.filter((one) => !isIntake(one))) lines.push(`${notice.to?.name ?? ''}会收到通知“${notice.title}”。`);
+  for (const notice of notices.filter((one) => !isIntake(one))) lines.push(`${spaced(notice.to?.name ?? '')}会收到通知“${notice.title}”。`);
   return lines;
 }

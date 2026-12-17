@@ -101,6 +101,10 @@ export function downstreamLines(preview: Data): string[] {
     .map((next: Data) => `${poolPhase(next.poolName ?? '', next.phase)}：${daySpan(next.from.after, next.to.after)}（原来 ${daySpan(next.from.now, next.to.now)}）`);
 }
 
+/** 保存以后“我的承接”那几行写“原来 ……”：挪了日子的后面几段（配合测试也算），承接编号 → 原来的日子。 */
+export const movedSpans = (preview?: Data): Record<string, string> => Object.fromEntries((preview?.downstream ?? []).filter(moved)
+  .map((next: Data) => [next.id, daySpan(next.from.now, next.to.now)]));
+
 /** 原因框的标签：预计班次会变的必填（7.14 节）。 */
 export const reasonLabel = (preview?: Data) => preview && preview.forecast?.now !== preview.forecast?.after ? '原因（必填：预计班次会变）'
   : preview ? '原因（选填：预计班次不变）' : '原因';

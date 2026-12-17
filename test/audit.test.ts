@@ -350,6 +350,16 @@ test('F-58 / H-50 所在池存了池编号的也写池名', () => {
   assert.ok(!JSON.stringify(texts(row)).includes('P-001'));
 });
 
+test('F-58 / H-50 改对应表的“对象”写人看的名字，不写内部编号 default', () => {
+  // 1.1.0 页面复查：对象一栏露出了 default
+  const base = { by: '姓名:管理员甲', byName: '管理员甲', roles: [], client: 'web' as const, importId: null, reason: '测试组长不办理入池', effect: null };
+  const entries: Entry[] = [
+    { ...base, seq: 1, at: '2027-03-04T10:40:00+08:00', baseVersion: 0, kind: 'rolelevel.set', target: { type: 'rolelevel', id: 'default' }, payload: { 测试组长: [3, 2] } },
+  ];
+  const [row] = auditPage(buildAudit(entries)).rows as any[];
+  assert.equal(row.target.name, '角色和等级的对应表');
+});
+
 test('F-58 改动记录按 seq 倒序，不按时间（5.29 节）', () => {
   // 体验实例的钟只固定日子、时分取本机时间：后写的一条时间可能更早
   const base = { by: '姓名:开发组长甲', byName: '开发组长甲', roles: [], client: 'web' as const, importId: null, reason: null, effect: null };

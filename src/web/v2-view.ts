@@ -320,7 +320,7 @@ export function mineRow(row: Data, items: Data[] = [], today = '', { seal, moved
   const key = followed ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : '' }
     : forecast.finished ? { main: row.actualFinish ? `${day(row.actualFinish)}做完` : '已做完', sub: '' }
     : !row.actualStart && seal ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : seal }
-    : { main: `计划 ${day(forecast.to)}做完`, sub: row.actualStart ? recorded || (row.planRemaining != null ? `还剩 ${row.planRemaining} 天` : '') : `${day(forecast.from)}开始` };
+    : { main: `计划 ${day(forecast.to)}做完`, sub: row.actualStart ? recorded || (row.planRemaining != null ? `还剩 ${row.planRemaining} 天` : '') : moved ? `原来 ${moved}` : `${day(forecast.from)}开始` };
   const pendingActual = followed && forecast.finished && row.actualPersonDays == null;
   const status = forecast.finished ? '已完成' : followed ? (today && forecast.from && today >= forecast.from ? '进行中' : '还没开始') : row.actualStart ? '进行中' : '未开始';
   const tags: { text: string; tone: 'warn' | 'bad' }[] = [
@@ -1519,13 +1519,16 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
   let verdict: Part[]; let summary: string; let earlier: Part[] | undefined;
   // 空和零的结论（5.30 节）按这个先后取第一个：没有池、只有待确认池、缺一类，然后才是超载、排满、没有产能、人手够。
   const missing: string[] = zero.kind === 'missing' ? zero.missing ?? [] : [];
-  const present = categories.filter((category) => !missing.includes(category) && pools.some((pool) => pool.category === category));
+  // “照常算”只说有产能的那几类：一类的池全都没有产能（如只有一个空开发池）的不算照常（5.30 节，1.1.0 页面复查）
+  const present = categories.filter((category) => !missing.includes(category) && pools.some((pool) => pool.category === category && !noCap.has(pool.id)));
+  const idleNames = pools.filter((pool) => noCap.has(pool.id)).map((pool) => pool.name as string);
   if (empty && zero.kind === 'no-pools') { verdict = [{ text: '还没有池' }]; summary = '建池或导入人员表以后，这里才画每天还剩几人。现在没有池，不说哪天剩几人。'; }
   else if (empty) { verdict = [{ text: '还没有开发池、测试池' }]; summary = '待确认池不算产能。建开发池、测试池或导入人员表以后才算。'; }
   else if (none) { verdict = [{ text: train ? '这一班的日子里没有记录，那时工具里还没有数据。' : '这几天没有记录，那时工具里还没有数据。' }]; summary = ''; }
   else if (!past && missing.length) {
     verdict = [{ text: `还没有${missing.join('池、')}池`, tone: 'warn' }];
     summary = `${present.length ? `${present.join('、')}照常算；` : ''}${missing.join('、')}先空着。建${missing.join('池、')}池或导入人员表以后才算。`;
+    if (idleNames.length) summary += `${idleNames.join('、')}没有产能：还没有人，也没有填人数档；加人或填人数档以后才算。`;
   }
   else if (past) { verdict = behind(all, train ? '人手够：这一班的日子里没有池超载' : '人手够：这几天没有池超载'); summary = loadLine; }
   else if (dates.some((date) => date < today)) {
@@ -1536,7 +1539,6 @@ export function peopleView(capacity: Data, load: Data | undefined, items: Data[]
     summary = leftLine('今天起', after);
   } else { verdict = ahead(after); summary = leftLine(label, after); }
   // 没有产能（5.30 节，W-60）：结论下一行写那几个池为什么不算；没有产能但已经有占用的照算超载，下一行写缺口是真的。
-  const idleNames = pools.filter((pool) => noCap.has(pool.id)).map((pool) => pool.name as string);
   if (!past && !none && !missing.length && verdict.at(-1)?.text === '没有池超载，也没有排满的日子' && idleNames.length) {
     summary = `${idleNames.join('、')}没有产能：还没有人，也没有填人数档。它不算排满，也不算人手够；加人或填人数档以后才算。`;
   }

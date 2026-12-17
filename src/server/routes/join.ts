@@ -1,3 +1,4 @@
+import { intakeHandlers } from '../../core/intake.ts';
 import type { JoinRequest, Person, ToolRole } from '../../core/model.ts';
 import { effectiveLevel, effectiveRoleLevels, effectiveRoles, newPersonId, toolRoles } from '../../core/role-levels.ts';
 import { accountKey, requireIdentity, type Account } from '../auth.ts';
@@ -131,7 +132,9 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
           if (added.draft) drafts.push(added.draft);
           level = effectiveLevel(added.person, view.state.roleLevels, rules);
         }
-        return { drafts, result: { id: joinId, roles, granted, pending, sameName: same?.id ?? null, level } };
+        // 新建了人员就产生待纳入：找到的那一档办理人（7.21 节），加入框“提交以后”写给谁（5.25 节）
+        const intake = !person && granted.length ? { intake: intakeHandlers(view, pool, '', rules) } : {};
+        return { drafts, result: { id: joinId, roles, granted, pending, sameName: same?.id ?? null, level, ...intake } };
       },
     });
     return { ...change.result, dataVersion: change.version, notices: change.notices };
@@ -192,7 +195,9 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
       const drafts: Draft[] = [{ kind: 'join.approve', target, reason,
         payload: { status: ['待批', '已批'], roles: [null, request.pending], ...(chosen ? { resolution: [null, chosen] } : {}) } }];
       if (added.draft) drafts.push(added.draft);
-      return { drafts, result: { id, personId: added.person.id, level: effectiveLevel(added.person, view.state.roleLevels, rules) } };
+      // 新建了人员就产生待纳入：审批抽屉“批了以后”写首页和通知给谁（5.25 节）
+      const intake = person ? {} : { intake: intakeHandlers(view, request.pool ?? undefined, '', rules) };
+      return { drafts, result: { id, personId: added.person.id, level: effectiveLevel(added.person, view.state.roleLevels, rules), ...intake } };
     },
   });
   return { ...change.result, dataVersion: change.version, notices: change.notices };

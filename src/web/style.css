@@ -1148,3 +1148,35 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
   .drawer .pair { grid-template-columns: 1fr; }
 }
 .intent-drawer .xp { display: flex; align-items: center; gap: 6px; } .intent-drawer .xp input { width: 72px; }
+/* 1.1.0 页面复查（390 宽）：表格容器里藏着的 .sr-only 是绝对定位，容器不定位时会撑宽整页 */
+.table-wrap, .seat-scroll, .cal-page .tw { position: relative; }
+/* 改动记录：改了什么、原因两列给个最小宽，窄了在表格容器里横向滚（原型 v11-changes.html） */
+.audit-page .ch td.what { min-width: 200px; }
+.audit-page .ch td.why { min-width: 90px; }
+@media (max-width: 850px) {
+  /* 导航收到顶上一行以后：页面内容短（如首页还在读数）时，富余的高度给内容，不撑高导航那一行 */
+  .shell { grid-template-rows: auto 1fr; }
+}
+@media (max-width: 750px) {
+  /* 日历参数的来源块：第三格（“找运维改”、“看这一批 →”）换到第二列下面，不挤默认值那一格 */
+  .cal-page .calinfo .kv { grid-template-columns: minmax(64px, 100px) minmax(0, 1fr); }
+  .cal-page .calinfo .kv > :nth-child(3) { grid-column: 2; }
+}
+@media (max-width: 600px) {
+  /* 我的承接：标题一行占满，做完日和按钮折到下面（原型 v11-intent.html 窄屏 .row 折行） */
+  .mine-list .row { flex-wrap: wrap; }
+  .mine-list .row > div:first-child { flex: 1 0 100%; }
+  .mine-list .row .key { width: auto; text-align: left; }
+  .mine-list .row .acts { width: auto; flex-wrap: wrap; }
+  /* 当前班次卡、班次页人力卡：两列两行，卡脚折行 */
+  .kc-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kc-row > div + div { border-left: none; }
+  .kc-row > div:nth-child(even) { border-left: 1px solid var(--line); }
+  .kc-row > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .kc-foot { flex-wrap: wrap; }
+  /* 首页概况卡（三格）：数和“人”不折开 */
+  .pair > div { padding: 16px 14px; }
+  .big { font-size: 32px; white-space: nowrap; }
+  /* 改动记录的类型页签折行，不撑宽整页 */
+  .audit-page .seg { flex-wrap: wrap; max-width: 100%; }
+}

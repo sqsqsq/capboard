@@ -151,6 +151,12 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
     const { tier, handlers, eligible, pool } = (await call('/session', empNo)).body.intake;
     return [pool, tier, names(handlers), eligible];
   };
+  // 加入框“提交以后”用的预览 intake：找到的那一档（1.1.0 页面复查补）
+  const peek = async (as: [string, string]) => {
+    const { tier, handlers } = (await call('/join?preview=true', as, 'POST', { baseVersion: await version(), roles: ['开发'] })).body.intake;
+    return [tier, names(handlers)];
+  };
+  assert.deepEqual(await peek(['V601', '新同事丙']), [null, []]);
   // ① 空库、没有池：只能“不知道”，没有能办理的人
   await join(['V601', '新同事丙']);
   assert.deepEqual(await own('V601'), [null, null, [], 0]);
@@ -161,6 +167,7 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
     '① 他加入那时一个池都没有：noPoolsThen（纳入抽屉写“那时还没有池可选”）');
   assert.deepEqual(await inbox('V900'), [], '① 没有能办理的人，不发；② 管理员登录以后也不补发');
   // ③ 再给一个人 3 级：按新权限重算，从第 2 档找到他；他自己的待纳入不因改角色结束，也不算他自己
+  assert.deepEqual(await peek(['V602', '新同事甲']), [3, ['管理员甲']], '只有配置管理员能办理：第 3 档');
   await join(['V602', '新同事甲']);
   const promoted = await call('/pool/people/V602', 'V900', 'PATCH', { baseVersion: await version(), roles: ['测试经理'] });
   assert.equal(promoted.status, 200, JSON.stringify(promoted.body));

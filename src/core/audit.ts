@@ -358,6 +358,8 @@ function targetName(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<numb
   if (type === 'calendar-year') return spaced(id, '年度');
   if (type === 'queue') return '排队';
   if (type === 'join') return state.joins.get(id)?.name ?? id;
+  // 对应表只有一张，记录里的 id 是内部的 default（role-levels.ts）
+  if (entry.kind === 'rolelevel.set') return '角色和等级的对应表';
   return id;
 }
 

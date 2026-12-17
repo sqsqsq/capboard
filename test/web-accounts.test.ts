@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
+  adminsLine, approveAfter, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems,
   pendingRow, rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt,
 } from '../src/web/accounts.ts';
 
@@ -142,11 +142,17 @@ test('F-01 / H-21 加入看板框“提交以后”（1.1.0 页面对照 P2 第 
   const base = { levels, threshold: 3, apply: false, same: false };
   assert.deepEqual(joinAfterLines({ ...base, roles: [] }), [], '一个角色都没勾，不写');
   const pools = [{ id: 'P-001', name: '开发甲组', leaderName: '开发组长甲' }];
-  const notices = (names: string[]) => names.map((name) => ({ kind: 'intake', to: { name } }));
-  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], pool: 'P-001', pools, preview: { granted: ['开发'], pending: [], notices: notices(['开发组长甲', '开发经理乙']) } }),
+  // 1.1.0 页面复查改：给谁按预览的 intake（找到的那一档，7.21 节）写，不再从通知猜；多于 3 人照原型写“8 个人会收到（… 等）”
+  const intake = (tier: number | null, names: string[]) => ({ granted: ['开发'], pending: [], intake: { tier, handlers: names.map((name) => ({ name })) } });
+  const second = (preview: object) => joinAfterLines({ ...base, roles: ['开发'], preview })[1];
+  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], pool: 'P-001', pools, preview: intake(1, ['开发组长甲']) }),
     ['开发（2 级）马上生效。', '你先不占池，不算产能。开发甲组的组长开发组长甲会收到，由他把你纳入；名单里能办理入池的人也都看得到。']);
-  assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], preview: { granted: ['开发'], pending: [], notices: notices(['甲', '乙', '丙', '丁']) } })[1],
-    '你先不占池，不算产能。管理员以外能办理入池的 4 个人（甲、乙、丙 等）会收到，谁先办都行。');
+  assert.equal(second(intake(2, ['甲', '乙', '丙', '丁'])), '你先不占池，不算产能。管理员以外能办理入池的 4 个人会收到（甲、乙、丙 等），谁先办都行。');
+  assert.equal(second(intake(2, ['V301', '乙'])), '你先不占池，不算产能。管理员以外能办理入池的 V301、乙会收到，谁先办都行。', '名字前后空格（W-75）');
+  assert.equal(second(intake(3, ['V900'])), '你先不占池，不算产能。现在只有管理员能办理入池：V900 会收到，由他把你纳入。', '第 3 档：不写“管理员以外”');
+  assert.equal(second(intake(null, [])), '你先不占池，不算产能。还没有能办理的人；管理员登录以后会看到。', '一个能办理的人都没有（5.25 节兜底）');
+  assert.equal(approveAfter({ pool: null }, intake(3, ['V900']))[0], '产生一条待纳入。他选了“不知道”：名单里能办理入池的人都看得到；现在只有管理员能办理入池，首页和通知给 V900。',
+    '审批抽屉同理：第 3 档不写“管理员以外”');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发', '开发组长'] }),
     ['开发（2 级）马上生效。', '开发组长（4 级）等管理员批，批了会通知你；等批期间按已生效的角色算。', '你先不占池，不算产能。'], '预览没到时按门槛先写');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发组长'] }), ['开发组长（4 级）等管理员批，批了会通知你。'], '都要批的不写占池');

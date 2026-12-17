@@ -247,6 +247,20 @@ test('F-53 / H-34 ⑤ 满额 0 写“—”', async (t) => {
     { text: '已建开发丙组（开发，按成员）。产能 0：加人或填人数档以后才算，别的池和日子都没变', zero: true });
 });
 
+test('F-53 / H-34 ③ 只有一个空开发池：不写“开发照常算”', async (t) => {
+  // 1.1.0 页面复查：开发池没有产能时，开发不是“照常算”（5.30 节）
+  const { call, version } = await startAccounts(t, { data: 'empty', today });
+  await call('/session', ['V900', '管理员甲']);
+  const made = await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '开发丙组', category: '开发', side: '端侧', source: '按成员' });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const capacity = (await call('/capacity?train=27.02&level=person', 'V900')).body;
+  const window = (await call('/capacity', 'V900')).body.windows.find((row: any) => row.train === '27.02');
+  const calendar = (await call('/calendar', 'V900')).body;
+  const view = peopleView(capacity, undefined, [], '27.02 窗口', today, window.days.at(-1), new Workdays(calendar.config).between(window.days[0], window.days.at(-1)));
+  assert.deepEqual(view.verdict, [{ text: '还没有测试池', tone: 'warn' }]);
+  assert.equal(view.summary, '测试先空着。建测试池或导入人员表以后才算。开发丙组没有产能：还没有人，也没有填人数档；加人或填人数档以后才算。');
+});
+
 test('F-53 / H-34 ⑧ 没有池、只有一个没产能的开发池（页面）', async (t) => {
   // P7 对照：结论和班次条照 7.18 节的先后取第一种；没有产能不算排满，也不算人手够
   const { call, version } = await startAccounts(t, { data: 'empty', today });
@@ -363,8 +377,13 @@ test('F-43 / H-35 首页：待纳入（新人那一块、办理人那一行、�
   assert.match(intakeReceipt(done.body, body, newcomer, pool, '2027-03-04'), /^已把新同事丙纳入开发甲组：3 月 4 日起，可投入比例 100%。27\.\d\d 开发甲组还剩 [\d.]+ → [\d.]+ 人。已通知新同事丙。$/);
   assert.equal(keepReceipt('新同事丙'), '已把新同事丙留在不占池：这一条待办结束了。以后要调池，去名单编辑他。');
   // 别人已经办了（409）
-  const conflict = { status: 409, details: { conflicts: [{ field: 'poolId', after: 'P-001', byName: '开发组长甲', at: '2027-03-04T10:05:00+08:00' }] } };
-  assert.equal(intakeConflict(conflict, '新同事丙', pools.body.pools), '没纳入上：你打开以后，开发组长甲 10:05 已经把新同事丙纳入了开发甲组。这一条从你的待办里去掉了。');
+  // 1.1.0 页面复查改：照原型 v11-join.html 的 err 写上日子和比例、“这一条已经办完”
+  const by = { byName: '开发组长甲', at: '2027-03-04T10:05:00+08:00', seq: 80 };
+  const conflict = { status: 409, details: { conflicts: [{ ...by, field: 'poolId', after: 'P-001' }] } };
+  assert.equal(intakeConflict(conflict, '新同事丙', pools.body.pools),
+    '没纳入上：你打开以后，开发组长甲 10:05 已经把新同事丙纳入了开发甲组（3 月 4 日起，可投入比例 100%）。这一条已经办完，从你的待办里去掉了。');
+  const set = { status: 409, details: { conflicts: [{ ...by, field: 'pct', after: 80 }, { ...by, field: 'poolId', after: 'P-001' }, { ...by, field: 'joinDate', after: '2027-03-08' }] } };
+  assert.match(intakeConflict(set, '新同事丙', pools.body.pools)!, /纳入了开发甲组（3 月 8 日起，可投入比例 80%）。/);
   assert.equal(intakeConflict({ status: 422 }, '新同事丙', pools.body.pools), undefined);
   // 纳入抽屉“所在池”旁边：选了池的、加入时已有池却选“不知道”的
   assert.equal(intakePoolHint(entry), '他加入时选的');

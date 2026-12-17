@@ -252,15 +252,19 @@ export const intakeHints = {
 
 export const keepReceipt = (name: string) =>`已把${name}留在不占池：这一条待办结束了。以后要调池，去名单编辑他。`;
 
-/** 别人已经办了（409）：“没纳入上：你打开以后，{人} {时:分} 已经把{姓名}纳入了{池}。这一条从你的待办里去掉了。” */
-export function intakeConflict(error: Data, name: string, pools: Data[]): string | undefined {
+/** 别人已经办了（409，原型 v11-join.html 的 err）：“没纳入上：你打开以后，{人} {时:分} 已经把{姓名}纳入了{池}（{日子}起，可投入比例 {N}%）。这一条已经办完，从你的待办里去掉了。”
+ *  日子、比例取 conflicts 里同一次写入的 joinDate、pct；没改到的（比例本来就是这个数、入池日空着=办理那天）取 pct（他现在的比例）和办理那天。 */
+export function intakeConflict(error: Data, name: string, pools: Data[], pct?: number): string | undefined {
   if (error?.status !== 409) return undefined;
   const rows: Data[] = error.details?.conflicts ?? [];
   const moved = rows.find((row) => row.field === 'poolId' || row.field === 'pool') ?? rows.find((row) => row.kind === 'intake.keep');
   if (!moved) return undefined;
-  if (moved.kind === 'intake.keep') return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}留在不占池。这一条从你的待办里去掉了。`;
+  if (moved.kind === 'intake.keep') return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}留在不占池。这一条已经办完，从你的待办里去掉了。`;
   const pool = pools.find((row) => row.id === moved.after || row.name === moved.after)?.name ?? moved.after;
-  return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}纳入了${pool}。这一条从你的待办里去掉了。`;
+  const same = (field: string) => rows.find((row) => row.field === field && row.seq === moved.seq)?.after;
+  const from = same('joinDate') ?? String(moved.at ?? '').slice(0, 10);
+  const ratio = same('pct') ?? pct ?? 100;
+  return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}纳入了${pool}（${day(from)}起，可投入比例 ${ratio}%）。这一条已经办完，从你的待办里去掉了。`;
 }
 
 // ---- 当前班次卡的空和零（5.24、5.30 节）----

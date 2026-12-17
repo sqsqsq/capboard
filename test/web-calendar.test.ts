@@ -69,7 +69,9 @@ test('F-56 / C-17 确认卡（页面）', async (t) => {
   assert.equal(confirmCard(calendar, 2027, 'plan', { level: 5, permissions, lookback: true }).button, undefined);
   // 确认抽屉的标题、lead、按钮
   const drawer = confirmDrawerText(calendar, 2027, 'test');
-  assert.deepEqual([drawer.title, drawer.button], ['确认 2027 年度的测试和修问题的人天', '确认 2027 年度测试人天']);
+  // 1.1.0 页面复查改：按钮照原型 v11-calendar.html 写全“测试和修问题的人天”
+  assert.deepEqual([drawer.title, drawer.button], ['确认 2027 年度的测试和修问题的人天', '确认 2027 年度测试和修问题的人天']);
+  assert.equal(confirmDrawerText(calendar, 2027, 'plan').button, '确认 2027 年度发布计划');
   // 页面对照（12.5）改：测试那组的 lead、“确认以后”照原型 cft
   assert.equal(drawer.lead, '27.01～27.12。这一组 3 级就能确认，发布计划另由 4 级确认。确认就是说这些数对：各班 9 人天是第 1 批导入的，不对先去调整班次。');
   assert.equal(confirmDrawerText(calendar, 2027, 'plan').lead, '27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。');
