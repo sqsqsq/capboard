@@ -19,6 +19,9 @@ export function firstLegacyCommits(entries: readonly Entry[]) {
   return commits;
 }
 
+/** 转换建池的池名（6.6 节，W-17）：组名以类别名开头的就是组名；否则“类别 + 组名”；组名空着叫类别名。 */
+const poolName = (category: string, group?: string) => !group ? category : group.startsWith(category) ? group : category + group;
+
 const draft = (kind: Draft['kind'], type: string, id: string, value: object, importRow?: string): Draft => ({
   kind, target: { type, id }, payload: Object.fromEntries(Object.entries(value)
     .filter(([field, data]) => field !== 'id' && data != null).map(([field, data]) => [field, [null, data]])), importRow,
@@ -55,7 +58,7 @@ export function convertV1(old: Snapshot, config: CalendarConfig, today: string, 
   for (const { value, sourceRef } of old.people.values()) {
     const previous = existing?.people.get(value.id)?.value;
     const pool = value.pool === '不占池' ? undefined
-      : (value.group ? findPool(value.group) : undefined) ?? addPool(value.pool + (value.group ?? ''), value.pool);
+      : (value.group ? findPool(value.group) : undefined) ?? addPool(poolName(value.pool, value.group), value.pool);
     const person = { ...value, poolId: pool?.id, pct: previous?.pct ?? value.pct ?? 100, roles: [...new Set(value.roles.map(toolRole))] };
     people.set(value.id, person);
     byName.set(value.name, person);
@@ -87,7 +90,7 @@ export function convertV1(old: Snapshot, config: CalendarConfig, today: string, 
     }
     if (count > names.length) {
       const pool = category === '开发' && item.group
-        ? findPool(category + item.group) ?? findPool(item.group) ?? pendingPool(category)
+        ? findPool(poolName(category, item.group)) ?? findPool(item.group) ?? pendingPool(category)
         : firstPool ?? pendingPool(category);
       get(pool).people += count - names.length;
     }

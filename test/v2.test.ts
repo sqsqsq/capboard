@@ -295,6 +295,27 @@ test('D-156 同比拆分每天动用缓冲，抵扣到零后报告类别差额',
   assert.deepEqual([days.get('2027-03-05')?.pools[small].occ, days.get('2027-03-05')?.pools[large].occ], [0, 0]);
   assert.deepEqual(converted.bufferDifferences, [{ category: '开发', date, before: 2, after: 1.34, difference: -0.66 }]);
 });
+test('F-61 / E-30 组名以类别名开头的不再拼', () => {
+  const date = '2027-03-04';
+  const people: [string, string, string | undefined][] = [
+    ['甲', '开发', '开发甲组'], ['乙', 'SE', 'SE 组'], ['丙', '测试', '测试二组'], ['丁', '开发', '乙组'], ['戊', '测试', undefined], ['己', '开发', '开发甲组'],
+  ];
+  const state = replay([...people.map(([name, pool, group], i) => extraEntry(i + 1, 'person.upsert', { type: 'person', id: `姓名:${name}` },
+    { name: [null, name], pool: [null, pool], ...(group ? { group: [null, group] } : {}), roles: [null, [pool]] }, date)),
+  // 负责组找池用同一个起名：“开发甲组”“乙组”都找得到新起名的池
+  ...['开发甲组', '乙组'].map((group, i) => extraEntry(10 + i, 'item.create', { type: 'item', id: `SW-000${i + 1}` }, {
+    name: [null, `需求${i + 1}`], type: [null, '需求'], status: [null, '排队'], group: [null, group], devPeople: [null, 2], devDaysEach: [null, 3],
+  }, date))]);
+  const converted = convertV1(state, config, date);
+  const names = [...converted.pools.values()].map(({ value }) => value.name);
+  assert.deepEqual(names, ['开发甲组', 'SE 组', '测试二组', '开发乙组', '测试'], '“开发甲组”只建一个，没有“开发开发甲组”这类');
+  const poolOf = (person: string) => converted.pools.get(String((converted.drafts.find(({ target }) => target.id === `姓名:${person}`)!.payload.poolId as unknown[])[1]))!.value.name;
+  assert.equal(poolOf('己'), '开发甲组');
+  assert.equal(poolOf('丁'), '开发乙组');
+  assert.deepEqual(converted.items.map((item) => item.assignments!.map(({ poolId }) => converted.pools.get(poolId!)!.value.name)),
+    [['开发甲组'], ['开发乙组']]);
+});
+
 const rows = [
   { key: 'a1', phase: '开发', pool: 'P-001', people: 3, pct: 100, personDays: 15 },
   { key: 'a2', phase: '测试', pool: 'P-002', people: 1, pct: 100, personDays: 3, predecessors: ['a1'] },
