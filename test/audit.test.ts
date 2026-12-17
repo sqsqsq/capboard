@@ -187,6 +187,34 @@ test('F-58 / E-31 导入两次同一份班次参数表', async (t) => {
   assert.deepEqual(second.entries, []);
 });
 
+test('F-59 / E-31 导入改两班', async (t) => {
+  const { call, upload, store } = await d1(t);
+  const demo = await readWorkbook(readAsset('demo'));
+  const workbook = new ExcelJS.Workbook();
+  const copy = workbook.addWorksheet('班次参数');
+  demo.getWorksheet('班次参数')!.eachRow((row, line) => {
+    const values = (row.values as unknown[]).slice(1);
+    if (line > 1 && ['27.03', '27.04'].includes(String(values[0]))) values[3] = 4;
+    copy.addRow(values);
+  });
+  const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+  const people = ((await call('/people')).people as { id: string; name: string }[]);
+  const inbox = async () => (await Promise.all(people.map(async ({ id, name }) =>
+    (await store.listNotifications(id)).map((row) => ({ ...row, name }))))).flat();
+  await upload(bytes, '开发经理乙');
+  const sent = (await inbox()).filter(({ body }) => body.includes('的日子变了'));
+  // 承诺这两班的需求的提出人、负责人、开发经理，一人一条；导入人开发经理乙不收这一种
+  assert.deepEqual(sent.map(({ name }) => name).sort(), ['SE 1', '产品甲', '开发 1', '开发 5', '开发经理甲', '接入组长甲', '测试 1', '测试 2'].sort());
+  const product = sent.find(({ name }) => name === '产品甲')!;
+  const lines = product.body.split('\n').filter((text) => text.includes('的日子变了'));
+  assert.deepEqual(lines.map((text) => text.slice(0, 5)), ['27.03', '27.04'], '两班都涉及他的，一条里列两班');
+  assert.match(lines[0], /相关的需求：需求 B、需求 F$/);
+  assert.match(lines[1], /相关的需求：大需求 A、需求 C$/);
+  // 同一份文件再导入一次：日子没变，不发
+  await upload(bytes, '开发经理乙');
+  assert.equal((await inbox()).filter(({ body }) => body.includes('的日子变了')).length, sent.length);
+});
+
 test('F-58 / H-52 各级看到的改动记录', async (t) => {
   const { call, version } = await startAccounts(t, { admins: ['V001'], empNos: { 开发经理乙: 'V001', 测试经理甲: 'V310', '开发 1': 'V101', 开发组长甲: 'V104' } });
   assert.equal((await call('/join', ['V700', '庚'], 'POST', { baseVersion: await version(), roles: ['测试'] })).status, 200);

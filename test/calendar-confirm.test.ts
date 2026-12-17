@@ -327,7 +327,9 @@ test('F-57 / C-24 全量测试天数改成 4 的预览', async (t) => {
   assert.equal(big.toSeal.after, big.toSeal.now - 1);
   assert.deepEqual(preview.confirmation, [{ year: 2027, group: 'test', status: '未确认' }]);
   // 通知块按人列（第 6 组补，D-177）：每人一条，写收件人、种类、标题；保存返回同一个列表（回执“通知了 N 人，每人一条”）。
-  // 这次写入发的“班次的日子变了”第 7 组才加，现在列表可能是空的（不发通知）
+  // 第 7 组补：这次写入发“班次的日子变了”，承诺 27.04 的需求的提出人、已确认承接的负责人、开发经理，改的人不收
+  assert.deepEqual(preview.notices.filter(({ kinds }: any) => kinds.includes('train-dates')).map(({ to }: any) => to.name).sort(),
+    ['SE 1', '产品甲', '开发 1', '开发经理乙', '开发经理甲', '测试 1'].sort());
   assert.ok(Array.isArray(preview.notices));
   for (const notice of preview.notices) {
     assert.deepEqual(Object.keys(notice).sort(), ['body', 'kinds', 'link', 'title', 'to']);
@@ -363,6 +365,68 @@ test('F-57 / H-46 预览和实际发的一致', async (t) => {
   assert.ok(counts[1] > 0, '调大人天以后有超载通知');
   assert.ok((await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestPersonDays: 800, reason: '验收 H-46' }))
     .notices.some(({ to, kinds }: any) => to.name === '测试组长甲' && kinds.includes('overload')), '改的人照收超载');
+});
+
+test('F-59 / H-46 改全量测试天数、备注、人天、停发', async (t) => {
+  const { ok, store } = await start(t);
+  const dates = (notices: any[]) => notices.filter(({ kinds }) => kinds.includes('train-dates'));
+  const line = (notice: any) => notice.body.split('\n').find((text: string) => text.includes('的日子变了'));
+  // ① 测试组长甲把 27.04 的全量测试天数 3 → 4：承诺 27.04 的大需求 A、需求 C 的提出人、已确认承接的负责人、开发经理各一条
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 H-46' });
+  const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 H-46' });
+  assert.deepEqual(saved.notices, preview.notices, '预览的通知块和保存以后的一致');
+  const sent = dates(saved.notices);
+  assert.deepEqual(sent.map(({ to }: any) => to.name).sort(), ['SE 1', '产品甲', '开发 1', '开发经理乙', '开发经理甲', '测试 1'].sort());
+  assert.equal(new Set(saved.notices.map(({ to }: any) => to.id)).size, saved.notices.length, '每人一条');
+  const byName = (name: string) => sent.find(({ to }: any) => to.name === name);
+  assert.deepEqual([byName('开发 1').kinds[0], byName('开发 1').title, byName('开发 1').link],
+    ['train-dates', '27.04 的日子变了：封版提前到 4 月 12 日', '/#trains?train=27.04']);
+  assert.equal(line(byName('开发 1')), '27.04 的日子变了：封版提前到 4 月 12 日，云侧封版提前到 4 月 6 日，全量测试改为 4 月 13 日～4 月 16 日。相关的需求：大需求 A');
+  assert.match(line(byName('产品甲')), /。相关的需求：大需求 A、需求 C$/);
+  assert.match(line(byName('开发经理甲')), /。相关的需求：大需求 A、需求 C$/);
+  assert.match(line(byName('SE 1')), /。相关的需求：需求 C$/);
+  // 改的人不收这一种
+  assert.ok(!saved.notices.some(({ to, kinds }: any) => to.name === '测试组长甲' && kinds.includes('train-dates')));
+  // 写进通知表的和返回的一样
+  const stored = await store.listNotifications('姓名:开发 1');
+  assert.deepEqual([stored[0].kind, stored[0].title, stored[0].link], ['train-dates', byName('开发 1').title, '/#trains?train=27.04']);
+  // ② 开发经理甲只改 27.04 的备注：不发
+  assert.deepEqual(dates((await ok('/calendar/trains/27.04', '开发经理甲', 'PUT', { note: '备注', reason: '验收 H-46' })).notices), []);
+  // ③ 测试组长甲只改 27.04 的全量测试人天：不发这一种
+  assert.deepEqual(dates((await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestPersonDays: 12, reason: '验收 H-46' })).notices), []);
+  // ④ 开发经理甲把 27.05 标成不发车：只有开发经理乙收到（开发经理甲是改的人）
+  const stop = dates((await ok('/calendar/trains/27.05', '开发经理甲', 'PUT', { depart: '否', reason: '验收 H-46' })).notices);
+  assert.deepEqual(stop.map(({ to, title, body }: any) => [to.name, title, body]), [['开发经理乙', '27.05 的日子变了：停发', '27.05 的日子变了：停发']]);
+});
+
+test('F-59 / H-47 身兼几职只收一条', async (t) => {
+  const { ok, store } = await start(t);
+  // 造数据：产品甲当测试池（P-002）的组长，大需求 A 的测试那段改成整池承接（负责人取池的组长 = 产品甲）；开发 1 只负责开发那几段
+  const common = { at: '2027-03-04T09:40:00+08:00', by: '姓名:开发经理乙', byName: '开发经理乙', roles: ['开发经理', '管理员'], level: 5 as const,
+    client: 'web' as const, reason: '造数据 H-47' };
+  await store.appendEntries([
+    { ...common, baseVersion: 73, kind: 'pool.upsert', target: { type: 'pool', id: 'P-002' }, payload: { leader: ['姓名:测试组长甲', '姓名:产品甲'] } },
+    { ...common, baseVersion: 74, kind: 'assign.save', target: { type: 'item', id: 'SW-0001' }, payload: { assignments: [{ id: 'SW-0001-2', owner: ['姓名:测试 1', null] }] } },
+  ]);
+  // 一次写入：27.04 的日子变（封版提前 5 个工作日）、大需求 A 换班、测试池新超载
+  const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 8, fullTestPersonDays: 400, reason: '验收 H-47' });
+  const mine = saved.notices.filter(({ to }: any) => to.name === '产品甲');
+  assert.equal(mine.length, 1, '产品甲只收一条');
+  const [notice] = mine;
+  const lines = notice.body.split('\n');
+  // 标题取新的预计延期（D-179 补定 ⑤），正文逐行列全部（新的预计延期、超载、日子变了、预计换班）
+  assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计延期'), notice.link], ['delay', true, '/#items/SW-0001']);
+  assert.deepEqual([...notice.kinds].sort(), ['delay', 'overload', 'train-changed', 'train-dates'].sort());
+  assert.ok(lines.includes(notice.title), '标题那一种也在正文里');
+  for (const pattern of [/^大需求 A 预计延期/, /^测试超载 /, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
+    assert.equal(lines.filter((line: string) => pattern.test(line)).length > 0, true, `${pattern} ${notice.body}`);
+  }
+  const dates = lines.filter((line: string) => line.startsWith('27.04 的日子变了'));
+  assert.equal(dates.length, 1);
+  assert.equal((dates[0].match(/大需求 A/g) ?? []).length, 1, '提出人又是负责人：大需求 A 只列一次');
+  // 只负责承接、不是提出人的开发 1 也收到“日子变了”
+  const dev = saved.notices.find(({ to }: any) => to.name === '开发 1');
+  assert.ok(dev?.kinds.includes('train-dates') && /27\.04 的日子变了：.*相关的需求：大需求 A/.test(dev.body), JSON.stringify(dev));
 });
 
 test('F-60 / C-25 90 天的边界', async (t) => {

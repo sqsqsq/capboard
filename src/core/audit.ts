@@ -1,6 +1,7 @@
 import { changes, replay, type Snapshot } from '../data/replay.ts';
 import type { Entry, ImportRecord, Target, TrainConfirmPayload } from '../data/store.ts';
 import type { Assignment, Level } from './model.ts';
+import { spaced } from './wording.ts';
 
 /** 改动记录（5.29、7.22 节，D-178）：从写入记录按 seq 重放算改前改后，不存库。 */
 
@@ -112,11 +113,6 @@ export function dayText(date: string): string {
 
 function clock(at: string): string {
   return at.slice(11, 16);
-}
-
-/** 名称以字母、数字结尾、后面接中文的空一格（W-75）。 */
-function spaced(name: string, rest: string): string {
-  return /[A-Za-z0-9]$/.test(name) && /^[一-鿿]/.test(rest) ? `${name} ${rest}` : `${name}${rest}`;
 }
 
 function unitOf(field: string): string | undefined {

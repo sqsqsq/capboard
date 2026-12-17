@@ -15,7 +15,8 @@ export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' 
   | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
   | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board'
   | 'join-request' | 'join-result'
-  | 'calendar-ending';
+  // 1.1.0（11.4 节）：插件契约不变，没见过的 kind 插件按普通消息发
+  | 'intake' | 'intake-done' | 'role-added' | 'train-dates' | 'calendar-ending';
 
 export interface Notifier {
   send(notice: {
@@ -24,6 +25,8 @@ export interface Notifier {
     title: string;
     body: string;
     link: string;
+    /** 由哪条写入引起（通知表的 seq 列，W-20 按它标已读）；不交给插件。 */
+    seq?: number | null;
   }): Promise<void>;
 }
 
@@ -34,6 +37,8 @@ export interface Notice {
   title: string;
   body: string;
   link: string;
+  /** 由哪条写入引起；接口返回的 `notices` 不带。 */
+  seq?: number | null;
 }
 
 type Log = (event: string, details: Record<string, unknown>) => void;
@@ -133,10 +138,10 @@ export function inspectStore(path: string, clock: Clock) {
 
 export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Notifier, log?: Log): Notifier {
   return {
-    async send({ to, ...notice }) {
+    async send({ to, seq, ...notice }) {
       const people = [...new Map(to.map((person) => [person.id, person])).values()];
       const at = clock.now();
-      await store.appendNotifications(people.map((person) => ({ ...notice, toId: person.id, at })));
+      await store.appendNotifications(people.map((person) => ({ ...notice, seq, toId: person.id, at })));
       // 插件的 to 只放名单里的人；还不在名单里的申请人（“账号:{工号}”）只有站内通知（11.4 节，D-166）
       const listed = people.filter((person) => !isAccountKey(person.id));
       if (plugin && listed.length) {

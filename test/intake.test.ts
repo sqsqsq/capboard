@@ -13,9 +13,15 @@ import { buildView } from '../src/server/views.ts';
 import { startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 
-// 本组只断言接口和推算；H-35～H-38 里 intake、intake-done、role-added 的通知表和已读由第 7 组（tasks 7.3）补进这几条测试
+// 第 4 组断言接口和推算；H-35～H-38 里 intake、intake-done、role-added 的通知表和已读是第 7 组（tasks 7.3）补的
 
 const names = (rows: { name: string }[]) => rows.map(({ name }) => name);
+/** 通知表里这一种、标题含 text 的每一条，带收件人姓名（收件人按名单找）。 */
+async function received(store: SQLiteStore, people: { id: string; name: string }[], kind: string, text: string) {
+  const rows = await Promise.all(people.map(async ({ id, name }) => (await store.listNotifications(id))
+    .filter((row) => row.kind === kind && row.title.includes(text)).map((row) => ({ ...row, name }))));
+  return rows.flat();
+}
 /** D1 管理员以外能办理入池的人（3 级以上、在册），测试组长改成 2 级以后；顺序同 5.27 节块头：先 3 级，再 4 级，同级按名单。 */
 const secondTier = ['测试经理甲', 'SE 组长甲', '开发经理甲', '开发组长甲', '开发经理乙', '组长乙', '接入组长甲'];
 
@@ -36,7 +42,7 @@ test('F-54 / H-35 加入时选组', async (t) => {
 });
 
 test('F-54 / H-35 三档办理人', async (t) => {
-  const { call, version } = await startAccounts(t, { empNos: { 开发组长甲: 'V101', 开发经理乙: 'V102' } });
+  const { call, version, store } = await startAccounts(t, { empNos: { 开发组长甲: 'V101', 开发经理乙: 'V102' } });
   const join = async (as: [string, string], roles: string[], pool?: string) => {
     const result = await call('/join', as, 'POST', { baseVersion: await version(), roles, ...(pool ? { pool } : {}) });
     assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -47,6 +53,20 @@ test('F-54 / H-35 三档办理人', async (t) => {
   const levels = await call('/role-levels', 'V900', 'PUT', { baseVersion: await version(), roleLevels: { 测试组长: 2 }, reason: 'H-35' });
   assert.equal(levels.status, 200, JSON.stringify(levels.body));
   await join(['V611', '新同事丁'], ['测试'], 'P-002');
+
+  // 7.3 的通知（第 7 组补）：intake 只给找到的那一档
+  const people = (await call('/people', 'V101')).body.people as { id: string; name: string }[];
+  const got = async (text: string) => (await received(store, people, 'intake', text)).map(({ name }) => name).sort();
+  assert.deepEqual(await got('新同事丙'), ['开发组长甲'], 'V601 只有开发组长甲收到');
+  assert.deepEqual(await got('新同事戊'), [...secondTier, '测试组长甲'].sort(), 'V612：第 2 档（那时测试组长还是 3 级），不含配置管理员');
+  assert.deepEqual(await got('新同事丁'), [...secondTier].sort(), 'V611：测试组长 2 级办理不了，第 2 档');
+  const [chosen] = await received(store, people, 'intake', '新同事丙');
+  assert.deepEqual([chosen.title, chosen.link], ['新同事丙等着纳入开发甲组', '/#people/roster']);
+  assert.match(chosen.body, /^他 \d\d:\d\d 自己加入，选了开发甲组。确认之前他不占池，不算产能。$/);
+  const [unknown] = await received(store, people, 'intake', '新同事戊');
+  assert.deepEqual([unknown.title, unknown.body.includes('自己加入，没选组。')], ['新同事戊等着纳入人力池', true]);
+  const [tested] = await received(store, people, 'intake', '新同事丁');
+  assert.match(tested.body, /测试的组长现在不能办理入池，这一条给能办理的 7 个人。$/);
 
   const lead = (await call('/intake', 'V101')).body.intakes;
   assert.deepEqual(lead.map(({ person, pool, tier, eligible, mine }: any) => [person.id, pool?.name ?? null, tier, eligible, mine]), [
@@ -70,8 +90,10 @@ test('F-54 / H-35 三档办理人', async (t) => {
 });
 
 test('F-54 / H-36 什么时候产生待纳入', async (t) => {
-  const { call, version } = await startAccounts(t);
+  const { call, version, store } = await startAccounts(t);
   await call('/session', ['V900', '管理员甲']);
+  const people = (await call('/people', 'V900')).body.people as { id: string; name: string }[];
+  const count = async (kind: string, text: string) => (await received(store, people, kind, text)).length;
   const empNo = await call(`/pool/people/${encodeURIComponent('姓名:SE 2')}`, 'V900', 'PATCH', { baseVersion: await version(), empNo: 'V302' });
   assert.equal(empNo.status, 200, JSON.stringify(empNo.body));
   const join = async (as: string | [string, string], roles: string[]) => {
@@ -88,15 +110,23 @@ test('F-54 / H-36 什么时候产生待纳入', async (t) => {
   const first = await join(['V620', '新同事一'], ['开发', '开发组长']);
   const submitted = await intakes();
   assert.deepEqual(submitted.map(([id]) => id), ['V620']);
+  const sent = await count('intake', '新同事一');
+  assert.ok(sent > 0, '提交时发 intake');
   await decide(first, 'approve');
   assert.deepEqual(await intakes(), submitted, '批了余下的角色，不产生第二条');
+  assert.equal(await count('intake', '新同事一'), sent, '批了以后不再发');
   // ② 只有待批的角色：批了、新建人员时产生
   const second = await join(['V621', '新同事二'], ['开发组长']);
   assert.deepEqual((await intakes()).map(([id]) => id), ['V620']);
+  assert.equal(await count('intake', '新同事二'), 0);
   await decide(second, 'approve');
   assert.deepEqual((await intakes()).map(([id]) => id), ['V620', 'V621']);
-  // ③ 名单里的 SE 2 自己加上测试：不产生（role-added 通知归第 7 组）
+  assert.ok(await count('intake', '新同事二') > 0, '批了、新建人员时发');
+  // ③ 名单里的 SE 2 自己加上测试：不产生，按 SE 2 现在的池（SE 组）找接收人，发 role-added（第 7 组补）
   await join('V302', ['测试']);
+  const added = await received(store, people, 'role-added', 'SE 2');
+  assert.deepEqual(added.map(({ name, title, body, link }) => [name, title, body, link]), [['SE 组长甲', 'SE 2 自己加上了测试角色',
+    '测试是 2 级，提交就生效。他还在 SE 组，所在池、比例都没变，不用你办理。要调池，去名单编辑他。', '/#people/roster']]);
   // ④ 用名单里没工号的“开发 6”的名字申请，认成开发 6：不产生
   const fourth = await join(['V622', '开发 6'], ['开发']);
   await decide(fourth, 'approve', { resolution: { personId: '姓名:开发 6' } });
@@ -104,10 +134,12 @@ test('F-54 / H-36 什么时候产生待纳入', async (t) => {
   const fifth = await join(['V623', '新同事五'], ['开发组长']);
   await decide(fifth, 'reject', { reason: '先不加' });
   assert.deepEqual((await intakes()).map(([id]) => id), ['V620', 'V621']);
+  assert.deepEqual([await count('intake', '开发 6'), await count('intake', '新同事五'), await count('role-added', '开发 6')], [0, 0, 0]);
 });
 
 test('F-54 / H-38 还没有能办理的人', async (t) => {
-  const { call, version } = await startAccounts(t, { data: 'empty' });
+  const { call, version, store } = await startAccounts(t, { data: 'empty' });
+  const inbox = async (id: string) => (await store.listNotifications(id)).map(({ kind, title }) => [kind, title]);
   const join = async (as: [string, string]) => {
     const result = await call('/join', as, 'POST', { baseVersion: await version(), roles: ['开发'] });
     assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -123,12 +155,16 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
   await call('/session', ['V900', '管理员甲']);
   assert.deepEqual(await own('V601'), [null, 3, ['管理员甲'], 1]);
   assert.deepEqual(((await call('/intake', 'V900')).body.intakes as any[]).map(({ person, mine }) => [person.id, mine]), [['V601', true]]);
+  assert.deepEqual(await inbox('V900'), [], '① 没有能办理的人，不发；② 管理员登录以后也不补发');
   // ③ 再给一个人 3 级：按新权限重算，从第 2 档找到他；他自己的待纳入不因改角色结束，也不算他自己
   await join(['V602', '新同事甲']);
   const promoted = await call('/pool/people/V602', 'V900', 'PATCH', { baseVersion: await version(), roles: ['测试经理'] });
   assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
   assert.deepEqual(await own('V601'), [null, 2, ['新同事甲'], 2]);
   assert.deepEqual(await own('V602'), [null, 3, ['管理员甲'], 1]);
+  // ③ 重算办理人不补发：新同事甲收不到新同事丙的；管理员甲只收到新同事甲加入时那一条
+  assert.deepEqual(await inbox('V602'), []);
+  assert.deepEqual(await inbox('V900'), [['intake', '新同事甲等着纳入人力池']]);
 });
 
 test('F-54 / H-38 ④ / O-16 1.0.0 自己加入还不占池的人，升级以后补出待纳入', async (t) => {
@@ -177,6 +213,13 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.match(moved.at, /^2027-03-04T/);
   assert.deepEqual(((await call('/intake', 'V101')).body.intakes as any[]).map(({ person }) => person.id), ['V612'], '纳入以后从各人那里消失');
   assert.equal((await call('/session', 'V601')).body.intake, null);
+  // 7.3（第 7 组补）：V601 收到 intake-done；所有收件人那条 intake 算已读，V612 的还没读
+  assert.deepEqual((await store.listNotifications('V601')).map(({ kind, title, body, link }) => [kind, title, body, link]),
+    [['intake-done', '你已纳入开发甲组', '3 月 4 日起，可投入比例 100%。', '/#']]);
+  const people = (await call('/people', 'V101')).body.people as { id: string; name: string }[];
+  assert.deepEqual((await received(store, people, 'intake', '新同事丙')).map(({ name, readAt }) => [name, !!readAt]), [['开发组长甲', true]]);
+  const waiting = await received(store, people, 'intake', '新同事戊');
+  assert.ok(waiting.length > 1 && waiting.every(({ readAt }) => !readAt));
   // 已经纳入了的再“保持不占池”：409，conflicts 写谁、几点、怎么办的
   const again = await call('/intake/V601/keep', 'V101', 'POST', { baseVersion: await version() });
   assert.equal(again.status, 409);
@@ -195,6 +238,9 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.deepEqual([entry.kind, entry.target, entry.payload, entry.reason], ['intake.keep', { type: 'person', id: 'V612' }, { pool: null }, '先留着']);
   assert.deepEqual((await call('/intake', 'V101')).body.intakes, []);
   assert.equal((await call('/people', 'V101')).body.people.find(({ id }: { id: string }) => id === 'V612').poolId, undefined);
+  // 保持不占池不通知本人；V612 的 intake 在所有收件人那里算已读
+  assert.deepEqual(await store.listNotifications('V612'), []);
+  assert.ok((await received(store, people, 'intake', '新同事戊')).every(({ readAt }) => !!readAt));
   const twice = await call('/intake/V612/keep', 'V102', 'POST', { baseVersion: base });
   assert.equal(twice.status, 409, '两人同时办理，后到的 409');
   assert.equal(twice.body.error.details.conflicts[0].kind, 'intake.keep');

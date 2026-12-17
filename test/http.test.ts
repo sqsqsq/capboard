@@ -90,8 +90,11 @@ test('T-01 / T-02 / T-04 封版清单、验收门槛、记上车、误车报告�
   assert.equal((await call('/trains/27.03/report', 'PUT', { baseVersion: 39, onTime: true }, manager)).status, 200);
   assert.equal((await call('/trains/27.03/report')).body.fill.onTime, true);
   const notes = (await call('/notifications', 'GET', undefined, '产品甲')).body.notifications;
-  assert.equal(notes.filter((note: { kind: string }) => note.kind === 'not-boarded').length, 1);
-  assert.match(notes.find((note: { kind: string }) => note.kind === 'not-boarded').body, /预计改上 27\.04/);
+  // 1.1.0 改（D-179 补定 ⑤）：合成一条的标题取最要紧的一种，这一条还有新增误车风险，kind 不再是 not-boarded，改按正文找
+  const missedNotes = notes.filter((note: { body: string }) => note.body.includes('没赶上 27.03'));
+  assert.equal(missedNotes.length, 1);
+  assert.deepEqual([missedNotes[0].kind, missedNotes[0].title], ['miss-risk', '15 人天的新事务新增误车风险（版本经理甲 3 月 15 日更新了数据，原因：3 月 16 日才合入主干）']);
+  assert.match(missedNotes[0].body, /预计改上 27\.04/);
 });
 
 test('T-03 记上车保留当天占用并冻结，下一班再上车以后不再误车', async (t) => {

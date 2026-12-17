@@ -335,6 +335,12 @@ export class SQLiteStore implements StoreProvider {
       .run(this.clock.now(), personId, id);
   }
 
+  async markReadBySeq(kind: string, seqs: readonly number[]): Promise<void> {
+    if (!seqs.length) return;
+    this.db.prepare(`UPDATE notifications SET read_at = ? WHERE kind = ? AND seq IN (${seqs.map(() => '?').join(', ')}) AND read_at IS NULL`)
+      .run(this.clock.now(), kind, ...seqs);
+  }
+
   async currentVersion(): Promise<number> {
     const row = this.db.prepare('SELECT max(seq) AS version FROM entries').get();
     return Number(row?.version ?? 0);

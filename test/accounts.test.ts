@@ -245,7 +245,8 @@ test('F-01 / H-20 ② ③ 只选低等级的角色马上生效：同一次写入
   assert.deepEqual([session.body.person.name, session.body.level, session.body.request], ['开发丁', 2, null]);
   assert.deepEqual(await capacity(), before, '自己加入的人不占池，不改产能');
   assert.equal((await store.listNotifications('V900')).length, 0);
-  assert.equal(sent.length, 0, '不发通知');
+  // 1.1.0 改（H-35，D-176）：产生待纳入，给找到的那一档发 intake；没有别的通知
+  assert.ok(sent.every(({ kind }) => kind === 'intake'), '不发 intake 以外的通知');
   assert.equal((await call('/items', 'V201', 'POST', item(75))).status, 200);
 });
 
@@ -369,7 +370,8 @@ test('F-01 / H-24 重名整条转管理员：认成名单里的人、另起显�
   const first = await join('V401', '开发 6');
   assert.deepEqual([first.granted, first.pending, first.sameName, first.level], [[], ['开发'], '姓名:开发 6', 0]);
   const [notice] = (await store.listNotifications('V900')).filter(({ kind }) => kind === 'join-request');
-  assert.deepEqual([notice.title, notice.body], ['开发 6申请加入：开发', '名单里已有同名的开发 6（没填工号），请确认是不是同一个人']);
+  // 1.1.0 改（W-75）：名字以数字结尾、后面接中文的空一格
+  assert.deepEqual([notice.title, notice.body], ['开发 6 申请加入：开发', '名单里已有同名的开发 6（没填工号），请确认是不是同一个人']);
   assert.deepEqual((await call('/join', 'V900')).body.requests[0].sameAs, { id: '姓名:开发 6', name: '开发 6', empNo: null });
   assert.equal((await approve('J-0001')).status, 422);
   const linked = await approve('J-0001', { personId: '姓名:开发 6' });

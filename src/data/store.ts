@@ -117,6 +117,8 @@ export interface StoreProvider {
   appendNotifications(notifications: NewNotification[]): Promise<void>;
   listNotifications(personId: string, query?: { unreadOnly?: boolean }): Promise<Notification[]>;
   markRead(personId: string, id: number): Promise<void>;
+  /** 所有收件人那条这一种、由这几条写入引起的通知算已读（W-20：待纳入结束、加入申请处理完）。 */
+  markReadBySeq(kind: string, seqs: readonly number[]): Promise<void>;
   currentVersion(): Promise<number>;
   /** label 加在时间后面，如升级前的那份 `capboard-<时间>-升级前-库结构2.db`（10.5 节）。 */
   backup(toDir: string, label?: string): Promise<string>;

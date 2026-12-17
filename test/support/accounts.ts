@@ -49,6 +49,8 @@ export interface AccountSetup {
   /** 今天（默认 D1 的 2027-03-04）和钟的时刻（ISO，定住时分，回执和 422 写的“{时:分}”用）。 */
   today?: string;
   now?: string;
+  /** 换掉模拟插件的 notify（H-48）：工厂函数的 JS 源码，`(options, ctx) => ({ send(notice) { … } })`。 */
+  notify?: string;
 }
 
 /** 账号：工号，或 [工号, 姓名]。 */
@@ -60,8 +62,12 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-accounts-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const gateway = typeof setup.plugin === 'object' ? setup.plugin.gateway : undefined;
-  const pluginFile = join(dir, gateway ? 'gateway-header.cjs' : 'mock-account.cjs');
+  let pluginFile = join(dir, gateway ? 'gateway-header.cjs' : 'mock-account.cjs');
   await writeFile(pluginFile, readAsset(gateway ? 'gatewayPlugin' : 'mockPlugin'));
+  if (setup.notify) {
+    pluginFile = join(dir, 'custom-notify.cjs');
+    await writeFile(pluginFile, `const base = require('./mock-account.cjs');\nmodule.exports = { ...base, notify: ${setup.notify} };\n`);
+  }
   const clock = createClock(setup.today ?? '2027-03-04', setup.now ? () => new Date(setup.now!) : undefined);
   const store = await SQLiteStore.open(':memory:', clock);
   if (setup.data !== 'empty') {
@@ -75,7 +81,7 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
   }
   const records: Array<{ event: string; details: Record<string, unknown> }> = [];
   const log = (event: string, details: Record<string, unknown>) => records.push({ event, details });
-  let current: { server: ReturnType<typeof createApplication>; api: string; sent: Notice[] } | undefined;
+  let current: { server: ReturnType<typeof createApplication>; api: string; sent: Notice[]; notifier: ReturnType<typeof createNotifier> } | undefined;
 
   /** 按配置起服务；H-26 改 `admins` 以后在同一个库上重建。 */
   async function start(admins = setup.admins ?? ['V900']) {
@@ -97,7 +103,7 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
     await once(server, 'listening');
     const address = server.address();
     assert.ok(address && typeof address === 'object');
-    current = { server, api: `http://127.0.0.1:${address.port}/api/v1`, sent: (plugin.notify as unknown as { sent?: Notice[] })?.sent ?? [] };
+    current = { server, api: `http://127.0.0.1:${address.port}/api/v1`, sent: (plugin.notify as unknown as { sent?: Notice[] })?.sent ?? [], notifier };
   }
   async function stop() {
     if (!current) return;
@@ -144,6 +150,8 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
     store, records, call, upload, start, waitFor, headers,
     get api() { return current!.api; },
     get sent() { return current!.sent; },
+    /** 服务用的那个 notifier（站内通知加插件），定时任务的测试用（H-48）。 */
+    get notifier() { return current!.notifier; },
     version: () => store.currentVersion(),
   };
 }

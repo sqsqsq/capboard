@@ -14,7 +14,7 @@ import { accountKey, findByEmpNoOrName, identityCookieName, inboxKey, requireIde
 import { buildInfo, cliDownload } from './build-info.ts';
 import type { Clock } from './clock.ts';
 import { ApiError, badRequest, invalid, missing } from './errors.ts';
-import { planNotices, sendNotices } from './notifications.ts';
+import { planNotices, readMarks, sendNotices } from './notifications.ts';
 import { createNotifier, type Notifier, type PluginInfo } from './providers.ts';
 import { calendarMutation } from './routes/calendar.ts';
 import { boardingRoute, checklist } from './routes/boarding.ts';
@@ -442,9 +442,11 @@ export function createApplication(options: AppOptions) {
     const frame = `data: ${JSON.stringify(data)}\n\n`;
     for (const stream of streams) stream.write(frame);
   };
-  const writer = createWriter(store, calendar, clock, reader, options.log, async (before, after, entries, impact, actor, batch, notices) => {
-    try { await sendNotices(notifier, notices); }
-    catch (error) { options.log?.('notification-error', { message: String(error), version: after.state.version }); }
+  const writer = createWriter(store, calendar, clock, reader, options.log, async (before, after, entries, impact, actor, batch, notices, prior) => {
+    try {
+      await sendNotices(notifier, notices);
+      for (const { kind, seqs } of readMarks(before, after, prior, entries, options.accounts)) await store.markReadBySeq(kind, seqs);
+    } catch (error) { options.log?.('notification-error', { message: String(error), version: after.state.version }); }
     const first = entries[0];
     const item = first && after.state.items.get(first.target.id)?.value;
     const verbs: Partial<Record<NonNullable<typeof first>['kind'], string>> = {
@@ -455,8 +457,8 @@ export function createApplication(options: AppOptions) {
       ? `${actor.name}${verbs[first.kind]} ${item.name}` : `${actor.name}更新了数据`;
     // 加入申请的写入只推版本号，不带写入人和姓名（D-166）
     broadcast(entries.some((entry) => isJoinEntry(entry.kind)) ? { dataVersion: after.state.version } : { dataVersion: after.state.version, text, by: actor.id });
-  }, options.accounts, (before, after, entries, impact, actor, batch) =>
-    planNotices(before, after, entries, impact, actor, batch, options.freeSoonWorkdays, options.accounts));
+  }, options.accounts, (before, after, entries, impact, actor, batch, prior) =>
+    planNotices(before, after, entries, impact, actor, batch, options.freeSoonWorkdays, options.accounts, prior));
   const rules = options.accounts;
   if (options.identity && !rules) throw new Error('接了统一账号必须配 admins（管理员的工号）');
 

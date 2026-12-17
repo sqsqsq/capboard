@@ -1,5 +1,7 @@
 // 第二版页面上要写的字和数。只放纯函数，测试直接引。
 
+import { poolPhase } from '../core/wording.ts';
+
 type Data = Record<string, any>;
 
 /** 角色和等级页每一行：角色、显示的等级。顺序同接口。 */
@@ -1050,7 +1052,7 @@ function delayReason(item: Data, history: Data[], sure: Data[], trains: Data[], 
       const to: string | undefined = row.forecast?.to;
       return seal && to && to > seal ? { row, cloud, seal, to, n: workdays.filter((date) => date > seal && date <= to).length } : undefined;
     }).filter((entry): entry is { row: Data; cloud: boolean; seal: string; to: string; n: number } => !!entry).sort((a, b) => b.n - a.n || Number(a.cloud) - Number(b.cloud))[0];
-    if (late) return `${late.cloud ? '云侧' : '端侧'} ${day(late.seal)}封版，${late.row.poolName}${late.row.phase} ${day(late.to)}才做完`;
+    if (late) return `${late.cloud ? '云侧' : '端侧'} ${day(late.seal)}封版，${poolPhase(late.row.poolName ?? '', late.row.phase)} ${day(late.to)}才做完`;
   }
   const missed = history.filter((entry) => entry.kind === 'train.boarding').at(-1);
   if (missed && missed.payload?.train === item.committedTrain && !missed.payload?.boardedTrain) {

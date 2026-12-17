@@ -1,6 +1,7 @@
 import { daysBetween } from '../core/calendar-confirm.ts';
 import type { Person } from '../core/model.ts';
 import { effectiveLevel, type AccountRules } from '../core/role-levels.ts';
+import { spaced } from '../core/wording.ts';
 import type { StoreProvider } from '../data/store.ts';
 import type { Clock } from './clock.ts';
 import { recipients } from './notifications.ts';
@@ -33,7 +34,7 @@ export function dailyTasks(clock: Clock, reader: ViewReader, notifier: Notifier,
           if (!person) continue;
           const overdue = next.overdue;
           const status = overdue ? '超期' : next.late ? '晚开工' : '到了计划开始日';
-          const title = `${item.name}的${row.phase}承接${status}`;
+          const title = `${spaced(item.name, `的${row.phase}承接`)}${status}`;
           const body = overdue ? item.committedTrain === '双月版本' ? '尚未完成，请点完成，或改剩余天数' : '尚未完成，后续投入待重估。'
             : '请确认实际开始日。';
           try {

@@ -74,10 +74,11 @@ export function conflictRows(all: readonly Entry[], collisions: readonly Entry[]
 export function createWriter(
   store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
   log?: (event: string, details: Record<string, unknown>) => void,
-  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, notices: Notice[]) => Promise<void>,
+  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, notices: Notice[],
+    /** 这次写入以前的全部记录（待纳入要从头算）。 */ prior: Entry[]) => Promise<void>,
   rules?: AccountRules,
   /** 算这次写入要发的通知（`planNotices`）；预览、保存用同一个，保存时 onWrite 照它发。 */
-  plan?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch?: NewImport) => Notice[],
+  plan?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, prior: Entry[]) => Notice[],
 ) {
   let tail: Promise<unknown> = Promise.resolve();
   type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
@@ -128,7 +129,7 @@ export function createWriter(
       let notices: Notice[] = [];
       if (generated.length || batch) {
         // 算通知出错不挡写入（同 1.0.0 发通知出错只记日志）
-        try { notices = plan?.(view, after, generated, impact, options.actor, batch) ?? []; }
+        try { notices = plan?.(view, after, generated, impact, options.actor, batch, all) ?? []; }
         catch (error) { log?.('notification-error', { message: String(error), version: after.state.version }); }
       }
       const persisted = options.preview ? undefined : await store.appendEntries(
@@ -139,11 +140,11 @@ export function createWriter(
       for (const entry of persisted?.entries ?? []) log?.('entry', { seq: entry.seq, kind: entry.kind, target: entry.target });
       if (persisted?.importId) log?.('import', { importId: persisted.importId, summary: batch?.summary });
       if (persisted && (persisted.entries.length || persisted.importId)) {
-        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch, notices);
+        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch, notices, all);
       } else if (persisted) notices = [];
       return { result, impact, version: persisted ? after.state.version : view.state.version, importId: persisted?.importId,
         /** 按人一条（8.2 节）：预览是要发的，保存是发了的，同一个列表。 */
-        notices: notices.map(({ to, ...notice }) => ({ to: { id: to.id, name: to.name }, ...notice })),
+        notices: notices.map(({ to, kinds, title, body, link }) => ({ to: { id: to.id, name: to.name }, kinds, title, body, link })),
         /** 写入前后的两个 view：各路由的预览据此另写（如人员抽屉的 roleDiff、move）。 */
         before: view, after };
     });
