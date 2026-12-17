@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>首页：准备清单和交接 · 产能看板 1.1.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+.ready .lv a { color: inherit; }
+.drawer .lead { margin-top: 6px; color: var(--ink-2); line-height: 1.6; }
+.tc td .v { white-space: nowrap; }
+.tc tr.chg td { background: #fdf3e1; }
+.tc tr.off td { color: var(--ink-3); }
+</style></head>
+<!-- P1 初始化和交接（D-173、D-174、D-175、D-176、D-180、D-182）。今天 2026-12-17，统一账号模式，正式实例。
+     人名用说明书 13.2 节 D1 的演示人名；S4 以后的数据按 D1 的池和人。 -->
+<body data-page="home" data-nav="v11" data-instance="正式" data-today="12 月 17 日（周四）"
+  data-who="管理员甲 · 5 级"
+  data-who-s="s1:登录|dm:开发经理乙 · 4 级|cfm:开发经理乙 · 4 级|rc:开发经理乙 · 4 级|err:开发经理乙 · 4 级|tm:测试经理甲 · 3 级|file:测试经理甲 · 3 级"
+  data-asof="12 月 17 日 10:15"
+  data-asof-s="s1:还没有数据|s2:12 月 17 日 09:02|s3:12 月 17 日 09:40|up:12 月 16 日 18:30|rc:12 月 17 日 10:31|one:12 月 17 日 10:31|ok:12 月 17 日 16:05"
+  data-bell="0" data-bell-s="s3:1"
+  data-states="s1:S1 空库（没登录）|s2:S2 只有管理员|s3:S3 有人自助加入、没导入|s4:S4 部分维护|dm:开发经理乙看（4 级）|tm:测试经理甲看（3 级）|cfm:确认发布计划（预览）|rc:确认以后（回执）|err:确认出错|one:只确认了一组|file:日历文件的默认值|up:升级来的存量实例|ye:年底上线|ok:必要项做完（清单收起）">
+<main class="main">
+
+  <!-- 当前班次卡。一个池都没有：余量的位置换成清单里第一个没做的项；日子照样显示，标来源和确认状态（D-173、D-175） -->
+  <section>
+    <div class="sec-h"><span>当前班次 · 到<span class="term">封版</span>前每天至少<span class="term">还剩</span></span><a class="link" style="font-weight:400" href="v11-calendar.html">看日历参数 →</a></div>
+    <div class="kc num" data-s="s1 s2 s3">
+      <div class="kc-row" style="--cols:1.35fr 3fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div>
+          <div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div>
+          <div class="mt"><span class="src">内置默认</span> <span class="cf no">未确认</span></div></div>
+        <div><div class="lb">SE、开发、测试还剩</div><div class="vl faint">还没有池</div>
+          <div class="mt" data-s="s1">看板还在准备。管理员登录以后会看到准备清单。</div>
+          <div class="mt" data-s="s2 s3">准备清单第一项还没做：开发、测试各要有一个有产能的池。建池或导入人员表以后，这里才算每天还剩几人。</div></div>
+      </div>
+      <div class="kc-foot"><span class="l">排期从 1 月 4 日起 · 27.01 不发车</span><span class="r"><a class="link" href="v11-zero.html?s=none">看人力 →</a></span></div>
+    </div>
+    <div class="kc num" data-s="!s1 !s2 !s3">
+      <div class="kc-row" style="--cols:1.35fr 1fr 1fr 1fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div>
+          <div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div>
+          <div class="mt"><span class="src" data-s="!file">内置默认</span><span class="src" data-s="file">日历文件默认</span>
+            <span class="cf no" data-s="!rc !one !ok">未确认</span><span class="cf yes" data-s="rc one ok">已确认</span></div></div>
+        <div><div class="lb">SE</div><div class="vl">2.5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+        <div><div class="lb">开发</div><div class="vl">13.5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+        <div><div class="lb">测试</div><div class="vl">5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+      </div>
+      <div class="kc-foot"><span class="l"><span data-s="!up !one">还没有需求上车</span><span data-s="one">27.02 用不到全量测试人天（27.01 不发车）；27.03 起各班的测试还剩标着“按未确认的全量测试人天算”。</span><span data-s="up">从 1.0.0 升级来的：日历的数没变，只是都标成未确认，升级前后算出的还剩一样。</span></span>
+        <span class="r"><a class="link" href="v2-people.html">看 27.02 的人力 →</a></span></div>
+    </div>
+  </section>
+
+  <!-- S1：没登录 -->
+  <section class="sec" data-s="s1">
+    <div class="sec-h"><span>要你处理的</span></div>
+    <div class="list"><div class="row">
+      <div><div class="title">登录以后，这里显示要你处理的事</div><div class="sub">看各页不用登录。</div></div>
+      <a class="btn primary" href="?s=s2">登录</a>
+    </div></div>
+  </section>
+
+  <section class="sec" data-s="!s1">
+    <div class="sec-h"><span>要你处理的</span></div>
+
+    <!-- 准备清单：每一项从现有数据算，不存“初始化完了没有”；每个人只看到自己有权限做的项，管理员看整张（D-175） -->
+    <div class="ready" data-s="!ok">
+      <div class="rh">
+        <div><div class="title">准备清单</div>
+          <div class="sub" data-s="!ye">要准备 2027 年度（27.01～27.12）。每一项按现在的数据算，做完自动打勾。</div>
+          <div class="sub" data-s="ye">要准备 2027 年度（27.01～27.12）。今天 12 月 17 日，从今天到日历最后一班 27.12 只涉及 2027 年度；日历里没有 2026 年度的班次，不用确认。每一项按现在的数据算，做完自动打勾。</div>
+          <div class="sub" data-s="up">这个看板是从 1.0.0 升级来的：日历都标成未确认，数和升级前一样。</div></div>
+        <span class="muted num" style="font-size:13px;white-space:nowrap">
+          <span data-s="s2 s3">必要 3 项都还没做</span><span data-s="s4 up ye dm cfm err">必要 3 项还差 2 项</span><span data-s="rc one">必要 3 项还差 1 项</span><span data-s="tm file">你能做的必要项还差 1 项</span></span>
+      </div>
+
+      <div class="grp">必要</div>
+      <!-- 1 开发、测试各有一个有产能的池 -->
+      <div class="it" data-s="s2 s3">
+        <span class="ck"></span>
+        <div><div class="title">开发、测试各有一个有产能的池</div>
+          <div class="sub" data-s="s2">还没有池。</div>
+          <div class="sub" data-s="s3">还没有池。名单里有 2 人自己加入了，都不占池。</div>
+          <div class="sub faint" style="font-size:12px">从今天到日历最后一天（2027 年 12 月 31 日）都算。按人数的池看人数档，按成员的池看入池离池日和比例；请假不算，待确认池不算。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-zero.html?s=pools">建池</a><a class="btn sm primary" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a></div><div class="lv">建池 3 级 · 导入 4 级</div></div>
+      </div>
+      <div class="it done" data-s="!s2 !s3">
+        <span class="ck"></span>
+        <div><div class="title">开发、测试各有一个有产能的池</div><div class="sub">开发 3 个池、测试 2 个池有产能；SE 组另算。</div></div>
+        <div class="r"><div class="acts"><a class="link" href="v11-zero.html?s=pools">看池管理 →</a></div><div class="lv"><span data-s="!tm !file">建池 3 级 · 导入 4 级</span><span data-s="tm file">建池 3 级</span></div></div>
+      </div>
+
+      <!-- 2 发布计划已确认（4 级）；3 级的人看不到这一项 -->
+      <div class="it" data-s="s2 s3 s4 up ye dm cfm err">
+        <span class="ck"></span>
+        <div><div class="title">确认 2027 年度的发布计划 <span class="cf no">未确认</span></div>
+          <div class="sub">发布日、众测天数、云侧提前天数、是否发车。确认只是标记，不改数。</div>
+          <div class="sub faint" style="font-size:12px" data-s="s2 s3">现在 12 班都是内置默认。</div>
+          <div class="sub faint" style="font-size:12px" data-s="s4 ye dm cfm err">现在 11 班是内置默认；27.04 的发布日开发经理乙 12 月 16 日改成了 4 月 21 日。</div>
+          <div class="sub faint" style="font-size:12px" data-s="up">27.04 的发布日是升级前开发经理乙改的（4 月 21 日），照旧生效，只是标成未确认。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" data-s="s2 s3" href="?s=cfm">确认</a><a class="btn sm primary" data-s="!s2 !s3" href="?s=cfm">确认</a></div><div class="lv">4 级</div></div>
+      </div>
+      <div class="it done" data-s="rc one">
+        <span class="ck"></span>
+        <div><div class="title">2027 年度的发布计划已确认 <span class="cf yes">已确认</span></div>
+          <div class="sub">开发经理乙 12 月 17 日确认，12 班的值都记下了。以后再改不撤销确认，改的那一格写明是谁改的。</div></div>
+        <div class="r"><div class="acts"><a class="link" href="v11-calendar.html">看日历参数 →</a></div><div class="lv">4 级</div></div>
+        <!-- 回执留在原处，直到关掉或做下一件事（D-170） -->
+        <div class="rcpt" data-s="rc"><span>已确认 2027 年度的发布计划（27.01～27.12）。确认时的值都记下了，班次的日子和还剩没变。</span>
+          <span class="acts"><a class="link" href="v11-calendar.html">看日历参数 →</a><a class="btn text x" href="#">关闭</a></span></div>
+      </div>
+
+      <!-- 3 测试和修问题的人天已确认（3 级） -->
+      <div class="it">
+        <span class="ck"></span>
+        <div><div class="title">确认 2027 年度的测试和修问题的人天 <span class="cf no">未确认</span></div>
+          <div class="sub">全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。</div>
+          <div class="sub faint" style="font-size:12px" data-s="s2 s3">现在每班全量测试 120 人天，是内置默认。测试的人少时，全量测试那几天会超载，要按实际定。</div>
+          <div class="sub faint" style="font-size:12px" data-s="s4 ye dm cfm err rc one tm">现在每班全量测试 9 人天，是第 1 批导入的；开发修问题人天没指定。</div>
+          <div class="sub faint" style="font-size:12px" data-s="file">现在每班全量测试 3 天、30 人天，是日历文件默认；27.04 的全量测试天数测试经理甲 12 月 16 日改成了 4 天。</div>
+          <div class="sub faint" style="font-size:12px" data-s="up">各班 9 人天是升级前导入的，照旧生效，不会变回 120。</div>
+          <div class="sub faint" style="font-size:12px" data-s="rc one">没确认时照样按这些数算；27.03 起各班的测试还剩和超载，标着“按未确认的全量测试人天算”。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" data-s="!rc !one !tm !file" href="v11-calendar.html?s=cft">确认</a><a class="btn sm primary" data-s="rc one tm file" href="v11-calendar.html?s=cft">确认</a></div><div class="lv">3 级</div></div>
+      </div>
+
+      <div class="grp">建议</div>
+      <!-- 4 有产能的池都指定了组长（3 级） -->
+      <div class="it na" data-s="s2 s3">
+        <span class="ck"></span>
+        <div><div class="title">有产能的池都指定了组长</div><div class="sub">还没有有产能的池，建池以后再看。</div></div>
+        <div class="r"><div class="lv">3 级</div></div>
+      </div>
+      <div class="it" data-s="s4 up ye one dm cfm rc err tm file">
+        <span class="ck"></span>
+        <div><div class="title">有产能的池都指定了组长</div><div class="sub">6 个池里 4 个有组长；接入组、测试二组还没有。组长本人不占池也可以。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-zero.html?s=pools">指定组长</a></div><div class="lv">3 级</div></div>
+      </div>
+
+      <!-- 5 待纳入（D-176）：首页只给找到的那一档办理人；管理员看整张清单，也能办理 -->
+      <div class="it done" data-s="s2">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div><div class="sub">没有等着纳入的人。</div></div>
+        <div class="r"><div class="lv">能办理入池的人（3 级）</div></div>
+      </div>
+      <div class="it" data-s="s3 s4 ye one up">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div>
+          <div class="sub" data-s="s3">新同事丙、新同事戊自己加入了，等着纳入。还没有池，先建池再纳入；现在能办理的只有你。</div>
+          <div class="sub" data-s="s4 ye one">新同事丙等着纳入开发甲组（他自己选的）。开发甲组的组长开发组长甲能办理，他首页有这一条；你也能办理。</div>
+          <div class="sub" data-s="up">升级时按加入记录补出 1 条：新同事戊 12 月 3 日自己加入，还不占池。只补了待办，没有补发通知。</div>
+          <div class="sub faint" style="font-size:12px">办理时也可以选“保持不占池”，这一条就结束。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" data-s="s3" href="v11-join.html?s=lead">去名单</a><a class="btn sm" data-s="!s3" href="v11-join.html?s=lead">纳入</a></div><div class="lv">能办理入池的人（3 级）</div></div>
+      </div>
+
+      <!-- 6 有人接手日常维护（5 级给角色）。按实际身份算：统一账号要有工号，配置管理员不算 -->
+      <div class="it" data-s="s2 s3">
+        <span class="ck"></span>
+        <div><div class="title">除了配置管理员，有人接手日常维护</div>
+          <div class="sub" data-s="s2">名单里只有你（配置给的管理员）。</div>
+          <div class="sub" data-s="s3">名单里另有 2 人自己加入，都是开发（2 级）；新同事丁申请了开发组长（4 级），在等你审批。</div>
+          <div class="sub">发布计划要 4 级：还没有人。测试人天、池和人员要 3 级：还没有人。</div>
+          <div class="sub faint" style="font-size:12px">按能登录的人算：要有工号，配置管理员不算。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-roster.html">给角色</a></div><div class="lv">5 级</div></div>
+      </div>
+      <div class="it done" data-s="s4 up ye one">
+        <span class="ck"></span>
+        <div><div class="title">除了配置管理员，有人接手日常维护</div>
+          <div class="sub">发布计划（4 级）：开发经理乙、开发经理甲、开发组长甲、组长乙、接入组长甲。测试人天、池和人员（3 级）：另有测试经理甲、测试组长甲、SE 组长甲。</div></div>
+        <div class="r"><div class="acts"><a class="link" href="v11-roster.html">看名单 →</a></div><div class="lv">5 级</div></div>
+      </div>
+    </div>
+
+    <!-- 必要项做完以后，清单收起（D-175） -->
+    <div class="ready" data-s="ok">
+      <div class="it done" style="border-top:none">
+        <span class="ck"></span>
+        <div><div class="title">准备清单：必要的 3 项都做完了</div><div class="sub">建议还有 1 项没做：测试二组还没有组长。</div></div>
+        <div class="r"><div class="acts"><a class="link" href="#" data-tip="展开就是上面那张清单，做完的项打勾">展开 ▾</a></div></div>
+      </div>
+    </div>
+
+    <!-- 3 级看不到发布计划那一项：块下写一句（D-171） -->
+    <div class="perm" style="margin-top:12px" data-s="tm file">发布计划要 4 级确认：开发经理、开发组长（名单里有 开发经理乙、开发经理甲、开发组长甲、组长乙、接入组长甲）。你现在 <b>3 级</b>。</div>
+    <div class="faint" style="font-size:13px;margin-top:10px" data-s="!ok">角色和等级用的是默认的对应表。<a class="link" href="v11-levels.html">看一下角色和等级 →</a></div>
+
+    <!-- 清单以外的待办 -->
+    <div class="list" style="margin-top:16px" data-s="s3">
+      <div class="row">
+        <div><div class="title">新同事丁申请加入：开发组长</div><div class="sub">开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：从别的部门调来带组</div></div>
+        <a class="btn sm" href="v11-join.html?s=wait">审批</a>
+      </div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">其余没有要处理的。</div>
+  </section>
+
+  <!-- 交给 4 级、3 级的人的维护入口（D-175 第 6 项、D-180） -->
+  <section class="sec" data-s="dm rc tm file">
+    <div class="sec-h"><span>交给你维护的</span><a class="link" style="font-weight:400" href="v11-levels.html">每级能做什么 →</a></div>
+    <div class="list">
+      <div class="row">
+        <div><div class="title">每一班的日子和人天</div>
+          <div class="sub" data-s="dm rc">发布计划（4 级）、测试和修问题的人天（3 级），都在“调整班次”里改；改完要确认的，在这里确认。</div>
+          <div class="sub" data-s="tm file">测试和修问题的人天（3 级）。发布计划要 4 级，你那里只读。</div></div>
+        <a class="btn sm" href="v11-calendar.html">调整班次</a></div>
+      <div class="row">
+        <div><div class="title">池和组长</div><div class="sub">建池、改池、填人数档、指定组长（3 级）。</div></div>
+        <a class="btn sm" href="v11-zero.html?s=pools">去池管理</a></div>
+      <div class="row">
+        <div><div class="title">人员、请假借调、并行任务</div><div class="sub">加人、调池、比例、请假借调（3 级）。改工具角色要 5 级，找管理员甲。</div></div>
+        <a class="btn sm" href="v11-roster.html">去名单</a></div>
+      <div class="row" data-s="dm rc">
+        <div><div class="title">正式导入 Excel</div><div class="sub">批量改人员、班次参数、需求（4 级）。</div></div>
+        <a class="btn sm" href="#" data-tip="设置 › 导入和导出（原型没画）">导入</a></div>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px;line-height:1.6" data-s="dm rc">日历离到头不到 90 天时，你和管理员会收到提醒。准备明年：先由运维替换服务器上的日历文件并重启；明年的班次出来以后，你再在这里调整、确认。</div>
+  </section>
+</main>
+
+<!-- 确认发布计划（开发经理乙，4 级）。确认只是标记：记下谁、哪天、每一格的值（D-173） -->
+<div class="dim" data-s="cfm err file"></div>
+<aside class="drawer fix" data-s="cfm err" aria-label="确认 2027 年度的发布计划">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">确认 2027 年度的发布计划</div><a class="btn text" href="?s=dm">关闭</a></div>
+    <div class="lead">27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。</div>
+    <div class="err-box" style="margin-top:16px" data-s="err">没确认上：你打开以后，开发组长甲 10:42 把 27.06 的发布日改成了 6 月 24 日。确认要记下你看过的值，下面已换成新值，看一遍再确认。</div>
+    <table class="tbl sm tc num" style="margin-top:16px"><thead><tr><th>班次</th><th>发布日</th><th>众测天数</th><th>云侧提前天数</th><th>是否发车</th></tr></thead><tbody id="plan"></tbody></table>
+    <div class="pv">
+      <div class="pv-h">确认以后</div>
+      <ul>
+        <li>2027 年度的发布计划标成已确认：开发经理乙，12 月 17 日。</li>
+        <li>班次的日子、还剩、超载都不变。</li>
+        <li>以后有人再改，不撤销确认；那一格写“开发经理乙 12 月 17 日确认后，某人某日改为 …”，这次改动进改动记录。</li>
+        <li>准备清单这一项打勾，管理员那里也打勾。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=dm">取消</a><a class="btn primary" href="?s=rc">确认 2027 年度发布计划</a></div>
+</aside>
+
+<!-- 确认测试和修问题的人天（测试经理甲，3 级）。默认值来自日历文件 -->
+<aside class="drawer fix" data-s="file" aria-label="确认 2027 年度的测试和修问题的人天">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">确认 2027 年度的测试和修问题的人天</div><a class="btn text" href="?s=tm">关闭</a></div>
+    <div class="lead">27.01～27.12。这一组 3 级就能确认，发布计划另由 4 级确认。默认值来自运维配的日历文件，不是程序内置的。</div>
+    <table class="tbl sm tc num" style="margin-top:16px"><thead><tr><th>班次</th><th>全量测试天数</th><th>全量测试人天</th><th>开发修问题人天</th></tr></thead><tbody id="test"></tbody></table>
+    <div class="pv">
+      <div class="pv-h">确认以后</div>
+      <ul>
+        <li>2027 年度的测试和修问题的人天标成已确认：测试经理甲，12 月 17 日。</li>
+        <li>数都不变。还剩、超载上“按未确认的全量测试人天算”的标去掉。</li>
+        <li>各池分到多少不变：没手工改过的，照旧按测试池的人数自动分。</li>
+        <li>以后有人再改，不撤销确认；改的那一格写明是谁、哪天改的。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=tm">取消</a><a class="btn primary" href="?s=tm">确认 2027 年度测试人天</a></div>
+</aside>
+<script src="shell.js"></script>
+<script>
+// 2027 年的默认发布日：每月 25 日，遇周末、节假日提前（内置日历）。来源逐格写（D-173）
+const DAYS = ['1 月 25 日 周一', '2 月 25 日 周四', '3 月 25 日 周四', '4 月 23 日 周五', '5 月 25 日 周二', '6 月 25 日 周五',
+  '7 月 23 日 周五', '8 月 25 日 周三', '9 月 24 日 周五', '10 月 25 日 周一', '11 月 25 日 周四', '12 月 24 日 周五'];
+const cell = (v, src, set) => `<td><div class="v">${v}</div><div class="src${set ? ' set' : ''}">${src}</div></td>`;
+const err = proto.s === 'err';
+document.getElementById('plan').innerHTML = DAYS.map((d, i) => {
+  const t = '27.' + String(i + 1).padStart(2, '0');
+  let rel = cell(d, '内置默认'), cls = '';
+  if (t === '27.04') rel = cell('4 月 21 日 周三', '开发经理乙 12 月 16 日改', true);
+  if (t === '27.06' && err) { rel = cell('6 月 24 日 周四', '开发组长甲 12 月 17 日改', true); cls = 'chg'; }
+  return `<tr class="${cls}"><td>${t}</td>${rel}${cell('4 天', '内置默认')}${cell('4 天', '内置默认')}${cell(i ? '发车' : '不发车', '内置默认')}</tr>`;
+}).join('');
+// 日历文件给的默认：全量测试 3 天、30 人天，开发修问题 10 人天
+document.getElementById('test').innerHTML = DAYS.map((d, i) => {
+  const t = '27.' + String(i + 1).padStart(2, '0');
+  if (!i) return `<tr class="off"><td>${t}</td><td colspan="3">不发车，没有全量测试</td></tr>`;
+  const days = t === '27.04' ? cell('4 天', '测试经理甲 12 月 16 日改', true) : cell('3 天', '日历文件默认');
+  return `<tr><td>${t}</td>${days}${cell('30 人天', '日历文件默认')}${cell('10 人天', '日历文件默认')}</tr>`;
+}).join('');
+</script>
+</body>
+</html>

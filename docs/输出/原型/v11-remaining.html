@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>首页 · 改剩余天数 · 产能看板 1.1.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+.row .acts { display: flex; align-items: center; gap: 8px; white-space: nowrap; width: 300px; justify-content: flex-end; }
+.row .st { font-size: 13px; color: var(--ink-2); margin-right: 4px; }
+.row .key { width: 190px; flex: none; text-align: right; }
+.row .key b { display: block; font-size: 15px; font-weight: 600; }
+.row .key span { font-size: 12px; color: var(--ink-3); }
+.row > div:first-child { flex: 1; min-width: 0; }
+.row.flash { background: #fdf3e1; margin: 0 -20px; padding-left: 20px; padding-right: 20px; }
+.drawer .lead { margin-top: 6px; color: var(--ink-2); line-height: 1.6; font-size: 14px; }
+.now { margin-top: 16px; padding: 10px 14px; border-radius: var(--r); background: #f4f3f0; font-size: 14px; line-height: 1.6; }
+.now .m { font-size: 12px; color: var(--ink-3); }
+.field input.on { border-color: var(--warn); background: #fdf3e1; }
+.field .hint { line-height: 1.6; }
+.field .hint b { color: var(--ink); font-weight: 600; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.pv .tbl.sm { margin: 2px 0 6px; }
+.pv .tbl.sm td { background: transparent; white-space: nowrap; }
+.pv .tbl.sm td:last-child { white-space: normal; }
+.drawer.wide { width: 660px; }
+.pv .tbl.sm tr.chg td:last-child { color: var(--warn); font-weight: 600; }
+.pv .tbl.sm tr.bad td:last-child { color: var(--bad); font-weight: 600; }
+.pv .pv-h:not(:first-child) { margin-top: 14px; }
+.pv .nt { font-size: 13px; color: var(--ink-2); margin: 4px 0 0; }
+.why-box { margin-top: 14px; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); font-size: 14px; line-height: 1.7; }
+.why-box ul { margin: 4px 0 0; padding-left: 18px; }
+.rcpt .l2 { font-size: 13px; color: var(--ink-2); }
+</style></head>
+<!-- P9 改剩余天数（7.14 节；D-38；5.12 节的回执；D-170：1.1.0 里“改剩余天数”是看得见的按钮，不再藏在“更多”里）。统一账号模式，正式实例。
+     D1 的大需求 A：开发 · 开发甲组 · 开发 1 等 3 人；3 月 3 日记剩 11 天，计划 3 月 18 日做完；测试 · 测试 1 · 3 月 19 日～4 月 9 日；27.04 封版 4 月 9 日，承诺 27.04。
+     计划结束 = 从更新日期的下一个工作日起数第 N 个工作日（7.14 节）。预填 = 按计划推算到更新日期还剩几天。
+     今天：预览、回执、出错是 3 月 4 日（周四）；跨周末、改了更新日期是 3 月 8 日（周一）。 -->
+<body data-page="home" data-nav="v11" data-instance="正式"
+  data-today="3 月 4 日（周四）" data-today-s="wkend:3 月 8 日（周一）|date:3 月 8 日（周一）"
+  data-asof="3 月 4 日 09:30" data-asof-s="rc:3 月 4 日 11:05|err:3 月 4 日 10:20|wkend:3 月 8 日 09:10|date:3 月 8 日 09:10"
+  data-who="开发 1 · 2 级" data-who-s="notyet:测试 1 · 2 级"
+  data-states="pv:改剩余天数（预览）|rc:保存以后（回执）|wkend:跨周末|date:改了更新日期|notyet:还没开工|err:保存时别人刚改过">
+<main class="main">
+  <div class="proto-note">首页只画了“我的承接”这一块，下面的当前班次卡同第二版。</div>
+
+  <div class="rcpt" style="margin-bottom:20px" data-s="rc">
+    <span><span>已把 大需求 A 的开发剩余天数改为 13 天。计划 3 月 23 日做完，预计 27.04 → 27.05。</span>
+      <span class="l2 num" style="display:block">真改了的：测试 1 的测试顺延 3 个工作日，到 3 月 24 日～4 月 14 日，配合测试跟着；过 27.04 封版 3 个工作日；测试 4 月 12～14 日每天超载 1 人。通知了 8 人，每人一条。</span></span>
+    <span class="acts"><a class="link" href="v11-changes.html?s=tabi">看大需求 A 的历史 →</a><a class="btn text x" href="#">关闭</a></span></div>
+
+  <section>
+    <div class="sec-h"><span>我的承接 · <span data-s="!notyet">2</span><span data-s="notyet">1</span></span></div>
+    <div class="list">
+      <!-- 开发 1 -->
+      <div class="row" data-s="!notyet" id="dev">
+        <div>
+          <div class="title">大需求 A · 开发</div>
+          <div class="sub num">开发甲组 · 开发 1 等 3 人 · 2 月 22 日开始 · 承诺 27.04</div>
+        </div>
+        <div class="key num" data-s="pv err">
+          <b>计划 3 月 18 日做完</b><span>还剩 11 天（3 月 3 日记）</span></div>
+        <div class="key num" data-s="rc"><b>计划 3 月 23 日做完</b><span>还剩 13 天（3 月 4 日记）</span></div>
+        <div class="key num" data-s="wkend"><b>计划 3 月 18 日做完</b><span>还剩 9 天（3 月 5 日记）</span></div>
+        <div class="key num" data-s="date"><b>计划 3 月 18 日做完</b><span>还剩 11 天（3 月 3 日记）</span></div>
+        <div class="acts"><span class="st"><span class="dot run"></span>进行中</span><span class="lbl bad" data-s="rc">预计延期</span><a class="btn" href="?s=pv">改剩余天数</a><a class="btn primary" href="#" data-tip="点完成（原型没画）">完成</a></div>
+      </div>
+      <div class="row" data-s="!notyet">
+        <div>
+          <div class="title">大需求 A · 配合测试</div>
+          <div class="sub num">跟测试 1 测大需求 A，测试结束它就结束，不用单独点</div>
+        </div>
+        <div class="key num"><b data-s="!rc">3 月 19 日～4 月 9 日</b><b data-s="rc">3 月 24 日～4 月 14 日</b><span data-s="rc">原来 3 月 19 日～4 月 9 日</span></div>
+        <div class="acts"><span class="st"><span class="dot"></span>还没开始</span></div>
+      </div>
+      <!-- 测试 1：还没开工的承接没有“改剩余天数” -->
+      <div class="row" data-s="notyet">
+        <div>
+          <div class="title">大需求 A · 测试</div>
+          <div class="sub num">测试 · 测试 1 · 跟在开发后面：开发 1 等 3 人计划 3 月 18 日做完 · 承诺 27.04</div>
+        </div>
+        <div class="key num"><b>3 月 19 日～4 月 9 日</b><span>离 27.04 封版 0 个工作日</span></div>
+        <div class="acts"><span class="st"><span class="dot"></span>还没开始</span><a class="btn" href="#" data-tip="开工以后才改剩余天数（原型没画开始）">开始</a></div>
+      </div>
+    </div>
+    <div class="why-box num" data-s="notyet">
+      <b>还没开工，没有“改剩余天数”：开工以后才改剩余天数。</b>
+      <ul>
+        <li>还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。</li>
+        <li>你现在 2 级：改预估要 3 级，找组长 测试组长甲。</li>
+        <li>日子跟着开发走：开发 1 他们改了剩余天数，你的测试自动顺延，不用你改。</li>
+        <li>提前开工：点“开始”，以后就能改剩余天数。</li>
+      </ul>
+    </div>
+    <div class="faint" style="font-size:13px;margin-top:10px">只列你名下的。<a class="link" href="v2-people.html?train=27.03#dev">看全组的安排 →</a></div>
+  </section>
+</main>
+
+<!-- ========== 改剩余天数（本人 2 级；代改 3 级）。预计班次变了，原因必填（D-38） ========== -->
+<div class="dim" data-s="pv err wkend date"></div>
+<aside class="drawer fix wide" data-s="pv err wkend date" aria-label="改剩余天数">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">改剩余天数 · 大需求 A · 开发</div><a class="btn text" href="?s=pv">关闭</a></div>
+    <div class="lead num">开发甲组 · 开发 1 等 3 人 · 2 月 22 日开始。剩余天数是工作日，不算周末、节假日；做完那天算在里面。</div>
+    <div class="err-box num" style="margin-top:14px" data-s="err">没保存上：你打开以后，开发组长甲 10:20 改成了 12 天（3 月 4 日记），你填的是 13 天。“现在”已换成新值，你填的还在，看一遍预览再保存。</div>
+
+    <div class="now num">
+      <div class="m">现在记的</div>
+      <div data-s="pv date">还剩 11 天（3 月 3 日，开发 1 记）· 计划 3 月 18 日做完</div>
+      <div data-s="wkend">还剩 9 天（3 月 5 日周五，开发 1 记）· 计划 3 月 18 日做完</div>
+      <div data-s="err"><span class="warn">还剩 12 天（3 月 4 日 10:20，开发组长甲记）· 计划 3 月 22 日做完</span><div class="m">你打开时是：还剩 11 天（3 月 3 日记）· 计划 3 月 18 日做完</div></div>
+    </div>
+
+    <div class="two">
+      <div class="field"><label>更新日期</label>
+        <input type="date" value="2027-03-04" data-s="pv err"><input type="date" value="2027-03-08" data-s="wkend"><input type="date" class="on" value="2027-03-05" data-s="date">
+        <div class="hint" data-s="!date">记的是哪天收工时还剩几天。不能晚于今天。</div>
+        <div class="hint" data-s="date"><span class="warn">改成了 3 月 5 日（周五）</span>：那天忘了记，今天补上。不能晚于今天。</div></div>
+      <div class="field"><label>剩余天数</label>
+        <input class="on" value="13" data-s="pv err"><input value="8" data-s="wkend"><input class="on" value="12" data-s="date">
+        <div class="hint" data-s="pv">原来预填 <b>10</b>，是计划推算：按计划到 3 月 4 日还剩 10 天；3 月 3 日记的是 11 天。</div>
+        <div class="hint" data-s="err">你填的 13。按新的“现在”推算，到 3 月 4 日还剩 12 天。</div>
+        <div class="hint" data-s="wkend">预填 <b>8</b>，是计划推算：按计划到 3 月 8 日还剩 8 天；3 月 5 日（周五）记的是 9 天。中间的周六、周日不算，只少了 1 天。</div>
+        <div class="hint" data-s="date">预填跟着更新日期重算成 <b>9</b>（原来按 3 月 8 日是 8）：按计划到 3 月 5 日还剩 9 天；3 月 3 日记的是 11 天。</div></div>
+    </div>
+    <div class="field" data-s="pv date"><label>原因（必填：预计班次会变）</label><input value="联调发现接口要改"></div>
+    <div class="field" data-s="err"><label>原因（选填：预计班次不变）</label><input value="联调发现接口要改"></div>
+    <div class="field" data-s="wkend"><label>原因（选填）</label><input value="" placeholder="预计班次不变，可以不填"></div>
+
+    <!-- 预览：今天 3 月 4 日填 13 天 -->
+    <div class="pv num" data-s="pv date">
+      <div class="pv-h">保存以后</div>
+      <table class="tbl sm"><thead><tr><th></th><th>现在</th><th>改后</th></tr></thead><tbody>
+        <tr class="chg"><td>开发做完</td><td>3 月 18 日</td><td>3 月 23 日</td></tr>
+        <tr class="chg"><td>测试 · 测试 1</td><td>3 月 19 日～4 月 9 日</td><td>3 月 24 日～4 月 14 日</td></tr>
+        <tr class="chg"><td>配合测试 · 开发甲组</td><td>3 月 19 日～4 月 9 日</td><td>3 月 24 日～4 月 14 日</td></tr>
+        <tr class="bad"><td>离 27.04 封版（4 月 9 日）</td><td>0 个工作日</td><td>过 3 个工作日</td></tr>
+        <tr class="bad"><td>预计</td><td>27.04</td><td>27.05（承诺 27.04，预计延期）</td></tr>
+      </tbody></table>
+      <div class="nt" data-s="pv">3 月 23 日是从 3 月 5 日起数第 13 个工作日。</div>
+      <div class="nt" data-s="date">3 月 23 日是从 3 月 8 日（3 月 5 日的下一个工作日）起数第 12 个工作日。更新日期要是写今天（3 月 8 日），同一个完成日要填 11 天。</div>
+      <div class="pv-h">测试 1 的测试</div>
+      <ul><li>跟着顺延 <b>3 个工作日</b>：3 月 24 日开始，4 月 14 日测完（原来 3 月 19 日～4 月 9 日）。配合测试跟着测试走。</li></ul>
+      <div class="pv-h">人力</div>
+      <ul>
+        <li>开发甲组 3 月 19～23 日多占 3 人（开发 1 等 3 人），没有超载。</li>
+        <li><span class="bad">测试 4 月 12～14 日每天超载 1 人</span>：大需求 A 的测试（测试 1）赶上 27.04 的全量测试（每天 3 人），测试每天能投 3 人。</li>
+      </ul>
+      <div class="pv-h">通知 · 8 人，每人一条</div>
+      <ul>
+        <li>产品甲（提出人）和 4 级的人（开发经理乙、开发经理甲、开发组长甲、组长乙、接入组长甲、管理员甲）：大需求 A 预计改上 27.05。</li>
+        <li>测试组长甲（测试的组长）：测试 4 月 12～14 日超载。</li>
+      </ul>
+    </div>
+
+    <!-- 跨周末：照填预填的 8 天，什么都不变 -->
+    <div class="pv num" data-s="wkend">
+      <div class="pv-h">保存以后</div>
+      <table class="tbl sm"><thead><tr><th></th><th>现在</th><th>改后</th></tr></thead><tbody>
+        <tr><td>开发做完</td><td>3 月 18 日</td><td>3 月 18 日，不变</td></tr>
+        <tr><td>离 27.04 封版（4 月 9 日）</td><td>0 个工作日</td><td>0 个工作日，不变</td></tr>
+        <tr><td>预计</td><td>27.04</td><td>27.04，不变</td></tr>
+      </tbody></table>
+      <div class="nt">3 月 18 日是从 3 月 9 日起数第 8 个工作日。完成日、预计班次都不变，测试 1 的测试也不顺延，不发通知。保存是记下 3 月 8 日的进度，下次预填从这天算。</div>
+    </div>
+
+    <!-- 出错：按开发组长甲刚记的 12 天重算 -->
+    <div class="pv num" data-s="err">
+      <div class="pv-h">保存以后（“现在”是开发组长甲 10:20 记的）</div>
+      <table class="tbl sm"><thead><tr><th></th><th>现在</th><th>改后</th></tr></thead><tbody>
+        <tr class="chg"><td>开发做完</td><td>3 月 22 日</td><td>3 月 23 日</td></tr>
+        <tr class="chg"><td>测试 · 测试 1</td><td>3 月 23 日～4 月 13 日</td><td>3 月 24 日～4 月 14 日</td></tr>
+        <tr class="chg"><td>配合测试 · 开发甲组</td><td>3 月 23 日～4 月 13 日</td><td>3 月 24 日～4 月 14 日</td></tr>
+        <tr class="chg"><td>离 27.04 封版（4 月 9 日）</td><td>过 2 个工作日</td><td>过 3 个工作日</td></tr>
+        <tr><td>预计</td><td>27.05</td><td>27.05，不变</td></tr>
+      </tbody></table>
+      <div class="nt">开发组长甲改成 12 天的时候，预计已经从 27.04 变成 27.05，通知也发过了。你再改成 13 天，预计不变，原因可以不填。</div>
+      <div class="pv-h">测试 1 的测试</div>
+      <ul><li>再顺延 <b>1 个工作日</b>：3 月 24 日开始，4 月 14 日测完（现在是 3 月 23 日～4 月 13 日）。配合测试跟着测试走。</li></ul>
+      <div class="pv-h">人力</div>
+      <ul><li>测试 4 月 12、13 日已经各超载 1 人；改后 <span class="bad">4 月 14 日也超载 1 人</span>。</li></ul>
+      <div class="pv-h">通知 · 1 人</div>
+      <ul><li>测试组长甲（测试的组长）：测试 4 月 14 日超载。预计没变，不再通知产品甲和 4 级的人。</li></ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=pv">取消</a><a class="btn primary" href="?s=rc">保存</a></div>
+</aside>
+
+<script src="shell.js"></script>
+</body>
+</html>

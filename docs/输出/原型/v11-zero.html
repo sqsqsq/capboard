@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>空和零：班次、人力、池管理 · 产能看板 1.1.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 柱图、池表照第二版人力页（v2-people.html）的样子，只留这一页用得到的 */
+.days { display: grid; grid-template-columns: 104px repeat(var(--n, 8), minmax(0, 1fr)) 120px; column-gap: 6px; row-gap: 10px; margin-top: 22px; }
+.days .lab { font-size: 13px; color: var(--ink-2); white-space: nowrap; align-self: center; }
+.days .tail { font-size: 12px; color: var(--ink-3); white-space: nowrap; align-self: center; padding-left: 8px; }
+.days .gap { grid-column: 2 / -2; align-self: center; height: 30px; border-radius: 4px; border: 1px dashed var(--line-2); display: flex; align-items: center; padding-left: 12px; font-size: 13px; color: var(--ink-2); }
+.ax { font-size: 12px; color: var(--ink-3); text-align: center; white-space: nowrap; }
+.ax.seal { color: var(--ink); font-weight: 600; }
+.hero { padding: 24px 28px 22px; }
+.verdict { font-size: 22px; font-weight: 600; line-height: 1.35; }
+.col { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 3px 2px 2px; }
+.col b { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.col i { position: relative; display: block; width: 100%; height: 30px; border-radius: 4px; background: #f4f3f0; overflow: hidden; }
+.col i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: var(--h); background: #9fd0ae; }
+.col.neg b { color: var(--bad); }
+.col.neg i { background: #f3c9c3; box-shadow: inset 0 2px 0 var(--bad); }
+.col.none b { color: var(--ink-3); font-weight: 400; }
+.col.neg i::after, .col.none i::after { display: none; }
+.cnote { font-size: 12px; color: var(--ink-3); margin-top: 12px; }
+.pr { display: grid; grid-template-columns: minmax(0, 1fr) 120px 150px 90px; align-items: center; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.pr.h { padding-top: 12px; padding-bottom: 8px; font-size: 12px; color: var(--ink-3); border-top: none; }
+.pr.cat { padding-top: 10px; padding-bottom: 6px; font-size: 12px; color: var(--ink-3); background: #fafaf8; }
+.pr .v { font-size: 20px; font-weight: 600; }
+.pr .v.t { font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.pr .r { text-align: right; }
+/* 池管理的表 */
+.pm { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 120px 150px; align-items: center; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
+.pm.h { padding-top: 12px; padding-bottom: 8px; font-size: 12px; color: var(--ink-3); border-top: none; }
+.pm .acts { display: flex; gap: 8px; justify-content: flex-end; }
+.pm.new { background: #f4f6fa; }
+</style></head>
+<!-- P7 空和零（D-175“空和零”表、W-60、W-12、T1）。今天 2026-12-17，当前班次 27.02（27.01 不发车），窗口从起排日 1 月 4 日到 2 月 15 日封版。
+     页面上下放两段：班次页的当前班次卡、人力页的总图和池表，用原型注标出是哪一页；pools 开头的状态是 设置 › 池管理 -->
+<body data-nav="v11" data-instance="正式" data-today="12 月 17 日（周四）" data-asof="12 月 17 日 10:15"
+  data-page="trains" data-page-s="pools:settings|pool:settings|poolok:settings|perr:settings|pool2:settings"
+  data-who="开发经理乙 · 4 级" data-who-s="pool2:开发 1 · 2 级" data-asof-s="poolok:12 月 17 日 10:32"
+  data-states="none:一个池都没有|pend:只有待确认池|half:只有开发池，没有测试池|nameless:按人数的池没有人名|empty:有池没有产能|short:没有产能但已有占用|pools:池管理|pool:建空池（预览）|poolok:建好以后（回执）|perr:建池出错|pool2:2 级看池管理">
+<main class="main">
+
+  <!-- ========== 班次页 · 当前班次卡 ========== -->
+  <section data-s="!pools !pool !poolok !perr !pool2">
+    <div class="proto-note">下面是班次页的当前班次卡（首页上的一样）。</div>
+    <div class="sec-h"><span>当前班次 · 到<span class="term">封版</span>前每天至少<span class="term">还剩</span></span><a class="link" style="font-weight:400" href="v11-calendar.html">看日历参数 →</a></div>
+
+    <!-- 一个池都没有、只有待确认池：余量的位置换成清单里第一个没做的项；日子照样显示，标来源和确认状态 -->
+    <div class="kc num" data-s="none pend">
+      <div class="kc-row" style="--cols:1.35fr 3fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div>
+          <div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div>
+          <div class="mt"><span class="src">内置默认</span> <span class="cf no">未确认</span></div></div>
+        <div><div class="lb">SE、开发、测试还剩</div>
+          <div class="vl faint" data-s="none">还没有池</div>
+          <div class="vl faint" data-s="pend">还没有开发池、测试池</div>
+          <div class="mt" data-s="pend">现在只有两个待确认池。待确认池只放还没定给哪个池的意向，不算产能。</div>
+          <div class="mt">准备清单第一项还没做：开发、测试各要有一个有产能的池。</div>
+          <div style="display:flex;gap:8px;margin-top:10px"><a class="btn sm" href="?s=pool">建池</a><a class="btn sm" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a></div></div>
+      </div>
+      <div class="kc-foot"><span class="l">排期从 1 月 4 日起 · 27.01 不发车</span><span class="r"><a class="link" href="v11-init.html?s=dm">看准备清单 →</a></span></div>
+    </div>
+
+    <div class="kc num" data-s="half nameless empty short">
+      <div class="kc-row" style="--cols:1.35fr 1fr 1fr 1fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div>
+          <div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div>
+          <div class="mt"><span class="src">内置默认</span> <span class="cf no">未确认</span></div></div>
+        <div><div class="lb">SE</div><div class="vl">2.5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+        <div><div class="lb">开发</div>
+          <div class="vl" data-s="half nameless empty">13.5<small>人</small></div><div class="mt" data-s="half nameless">到封版前每天都有</div>
+          <div class="mt" data-s="empty">到封版前每天都有；开发丙组没有产能，不算在内</div>
+          <div class="vl bad" data-s="short">超载<small>开发丙组</small></div><div class="mt" data-s="short"><span class="bad">1 月 4～8 日每天缺 2 人</span></div></div>
+        <div><div class="lb">测试</div>
+          <div class="vl warn" data-s="half">还没有测试池</div><div class="mt" data-s="half">测试的还剩、超载都没法算</div>
+          <div class="vl" data-s="!half">5<small>人</small></div><div class="mt" data-s="!half">到封版前每天都有</div></div>
+      </div>
+      <div class="kc-foot"><span class="l"><span data-s="!short">还没有需求上车</span><span data-s="short">需求 C 已上车，开发排在开发丙组</span></span>
+        <span class="r"><a class="link" href="#people">看 27.02 的人力 ↓</a></span></div>
+    </div>
+  </section>
+
+  <!-- ========== 人力页 ========== -->
+  <section class="sec" id="people" data-s="!pools !pool !poolok !perr !pool2">
+    <div class="proto-note">下面是人力页：总图和池表。</div>
+    <div class="kicker num" style="margin-bottom:10px">27.02 · 1 月 4 日～2 月 15 日（起排日到封版）</div>
+    <div class="card hero">
+      <div class="verdict" data-s="none">还没有池</div>
+      <div class="verdict" data-s="pend">还没有开发池、测试池</div>
+      <div class="verdict warn" data-s="half">还没有测试池</div>
+      <div class="verdict" data-s="nameless">人手够：没有池超载，也没有排满的日子</div>
+      <div class="verdict" data-s="empty">没有池超载，也没有排满的日子</div>
+      <div class="verdict" data-s="short">开发丙组最紧：<span class="bad">1 月 4～8 日每天<span class="term">超载</span> 2 人</span></div>
+
+      <div class="sub" style="font-size:14px;margin-top:6px" data-s="none">建池或导入人员表以后，这里才画每天还剩几人。现在没有池，不说哪天剩几人。</div>
+      <div class="sub" style="font-size:14px;margin-top:6px" data-s="pend">待确认池不算产能。建开发池、测试池或导入人员表以后才算。</div>
+      <div class="sub" style="font-size:14px;margin-top:6px" data-s="half">SE、开发照常算；测试先空着。建测试池或导入人员表以后才算。</div>
+      <div class="sub num" style="font-size:14px;margin-top:6px" data-s="nameless">27.02 窗口每天至少还剩 SE 2.5、开发 13.5、测试 5 人。</div>
+      <div class="sub num" style="font-size:14px;margin-top:6px" data-s="empty">开发丙组没有产能：还没有人，也没有填人数档。它不算排满，也不算人手够；加人或填人数档以后才算。</div>
+      <div class="sub num" style="font-size:14px;margin-top:6px" data-s="short">开发丙组没有人，也没有填人数档，需求 C 已经排进来了：缺口是真的，照算超载。加人、填人数档，或把需求 C 换到别的池。</div>
+
+      <div class="days num" id="chart" data-s="!none !pend"></div>
+      <div class="cnote" data-s="!none !pend">图里只画前 7 个工作日和封版日，中间的日子略。</div>
+      <div style="display:flex;gap:8px;margin-top:16px" data-s="none pend"><a class="btn sm" href="?s=pool">建池</a><a class="btn sm" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a></div>
+    </div>
+
+    <div class="sec-h" style="margin-top:28px"><span>全团队 → 池 → 人</span></div>
+    <div class="card" data-s="none"><div class="row" style="padding:16px 20px"><div class="sub" style="margin:0">还没有池。<a class="link" href="?s=pool">建池</a>，或去 设置 › 导入和导出 导入人员表。</div></div></div>
+    <div class="card" id="plist" data-s="!none"></div>
+    <div class="faint" style="font-size:13px;margin-top:10px" data-s="nameless">接入组是按人数的池：只填了人数档（2 人 × 50%），没有人名。这样是对的，不提示。</div>
+  </section>
+
+  <!-- ========== 设置 › 池管理 ========== -->
+  <section data-s="pools pool poolok perr pool2">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px">
+      <div><div class="h1">设置</div><div class="kicker" style="margin-top:4px">导入和导出、日历参数、池管理、角色和等级、改动记录都在这里。</div></div>
+      <div data-settings="pools"></div>
+    </div>
+    <div class="sec-h" style="margin-top:28px"><span>池管理</span><a class="btn primary" href="?s=pool" data-s="!pool2">建池</a></div>
+    <div class="perm" style="margin-bottom:12px" data-s="pool2">建池、改池、指定组长要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 开发经理乙、测试经理甲 等 8 人）。你现在 <b>2 级</b>。</div>
+    <div class="rcpt" style="margin-bottom:12px" data-s="poolok"><span>已建开发丙组（开发，按成员）。产能 0：加人或填人数档以后才算，别的池和日子都没变。</span>
+      <span class="acts"><a class="btn sm" href="#" data-tip="打开开发丙组的成员抽屉（原型没画）">成员</a><a class="btn text x" href="#">关闭</a></span></div>
+    <div class="card" id="pm"></div>
+    <div class="faint" style="font-size:13px;margin-top:10px">产能是 27.02 窗口里每天的满额。待确认池不算产能，只放还没定给哪个池的意向。</div>
+  </section>
+</main>
+
+<!-- 建池（W-60）：预览说真话，空池不会让任何日子排满 -->
+<div class="dim" data-s="pool perr"></div>
+<aside class="drawer fix" data-s="pool perr" aria-label="建池">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">建池</div><a class="btn text" href="?s=pools">关闭</a></div>
+    <div class="err-box" style="margin-top:16px" data-s="perr">没建上：已经有一个池叫“开发丙组”（组长乙 10:20 建的）。换个名字，或者<a class="link" href="?s=pools">去编辑那个池</a>。你填的都还在。</div>
+    <div class="field" style="margin-top:20px"><label>池名</label><input value="开发丙组"></div>
+    <div class="field"><label>哪一类</label><div class="choice"><span>SE</span><span class="on">开发</span><span>测试</span></div></div>
+    <div class="field"><label>怎么算产能</label><div class="choice"><span class="on">按成员</span><span>按人数</span></div><div class="hint">按成员：看谁在池里、比例多少。按人数：填每段日子几个人，不列人名。</div></div>
+    <div class="field"><label>组长（可以以后再定）</label><select><option>还没定</option><option>开发组长甲</option><option>组长乙</option></select></div>
+    <div class="pv">
+      <div class="pv-h">建好以后</div>
+      <ul>
+        <li>开发丙组<b>产能 0</b>，加人或填人数档以后才算。</li>
+        <li>人力、首页上这个池写“没有产能”：不算排满，也不算人手够；开发这一类每天还剩多少不变。</li>
+        <li>别的池、别的班次都不变；没有需求排在这个池，没有超载。</li>
+        <li>还没定组长：准备清单的建议项“有产能的池都指定了组长”不受影响，池有产能以后才算。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=pools">取消</a><a class="btn primary" href="?s=poolok">建池</a></div>
+</aside>
+<script src="shell.js"></script>
+<script>
+const S = proto.s;
+const fmt = (n) => (n < 0 ? '−' + -n : String(n));
+// 27.02 窗口：前 7 个工作日和封版日
+const AX = ['1/4 起排', '1/5', '1/6', '1/7', '1/8', '1/11', '1/12', '2/15 封版'];
+const R = (v) => Array(8).fill(v);
+// [名字, 每天还剩, 满额]；还剩写字符串的整行换成一句话
+const ROWS = {
+  half: [['SE', R(2.5), 2.5], ['开发', R(13.5), 13.5], ['测试', '还没有测试池', 0]],
+  nameless: [['SE', R(2.5), 2.5], ['开发', R(13.5), 13.5], ['　其中接入组', R(1), 1], ['测试', R(5), 5]],
+  empty: [['SE', R(2.5), 2.5], ['开发', R(13.5), 13.5], ['　其中开发丙组', '没有产能（还没有人，也没有人数档）', 0], ['测试', R(5), 5]],
+  short: [['SE', R(2.5), 2.5], ['开发', [11.5, 11.5, 11.5, 11.5, 11.5, 13.5, 13.5, 13.5], 13.5], ['　其中开发丙组', [-2, -2, -2, -2, -2, 0, 0, 0], 0], ['测试', R(5), 5]],
+};
+const rows = ROWS[S];
+if (rows) {
+  let h = '<span></span>' + AX.map((d, i) => `<span class="ax${i === 7 ? ' seal' : ''}">${d}</span>`).join('') + '<span></span>';
+  for (const [name, vals, full] of rows) {
+    h += `<span class="lab">${name}</span>`;
+    if (typeof vals === 'string') { h += `<span class="gap">${vals}</span><span></span>`; continue; }
+    h += vals.map((v) => {
+      // 满额 0 又没人占：灰“0”、不上色（没有产能）；满额 0 但有人占：照算超载
+      const st = v < 0 ? ' neg' : full === 0 ? ' none' : '';
+      return `<span class="col${st}"><b>${full === 0 && v === 0 ? '—' : fmt(v)}</b><i style="--h:${full && v >= 0 ? (1 - v / full) * 100 : 0}%"></i></span>`;
+    }).join('');
+    h += `<span class="tail">满额 ${full} 人</span>`;
+  }
+  document.getElementById('chart').innerHTML = h;
+}
+
+// 人力页的池表
+const POOLS = {
+  pend: [['开发'], ['开发（待确认）', '待确认池 · 2 条意向等认领', '不算产能'], ['测试'], ['测试（待确认）', '待确认池 · 1 条意向等认领', '不算产能']],
+  half: [['SE'], ['SE 组', '按成员 3 人 · 组长 SE 组长甲', 2.5, '都空着'], ['开发'], ['开发甲组', '按成员 8 人 · 组长 开发组长甲', 8, '都空着'], ['云组', '按成员 5 人 · 组长 组长乙', 4.5, '都空着'], ['接入组', '按人数 2 人 × 50% · 组长 接入组长甲', 1, '都空着'], ['测试'], ['还没有测试池', '建测试池或导入人员表以后才算', '—']],
+  nameless: null, empty: null, short: null,
+};
+const FULL = (extra) => [['SE'], ['SE 组', '按成员 3 人 · 组长 SE 组长甲', 2.5, '都空着'], ['开发'], ['开发甲组', '按成员 8 人 · 组长 开发组长甲', 8, '都空着'],
+  ['云组', '按成员 5 人 · 组长 组长乙', 4.5, '都空着'], ['接入组', '按人数 2 人 × 50% · 组长 接入组长甲', 1, '都空着'], ...extra,
+  ['测试'], ['测试', '按成员 3 人 · 组长 测试组长甲', 3, '都空着'], ['测试二组', '按成员 2 人 · 组长 测试组长甲', 2, '都空着']];
+POOLS.nameless = FULL([]);
+POOLS.empty = FULL([['开发丙组', '按成员 0 人 · 还没定组长', '没有产能', '—']]);
+POOLS.short = FULL([['开发丙组', '按成员 0 人 · 还没定组长 · 需求 C 排在这里', -2, '1/4～1/8', '5 天']]);
+const pl = POOLS[S];
+if (pl) {
+  let h = '<div class="pr h"><span>池</span><span class="r">每天至少还剩</span><span>最紧的日子</span><span class="r">超载</span></div>';
+  for (const [t, sub, v, tight, over] of pl) {
+    if (sub === undefined) { h += `<div class="pr cat"><span>${t}</span><span></span><span></span><span></span></div>`; continue; }
+    const val = typeof v === 'number' ? `<span class="r v num${v < 0 ? ' bad' : ''}">${fmt(v)}<small style="font-size:13px;font-weight:400"> 人</small></span>` : `<span class="r v t">${v}</span>`;
+    h += `<div class="pr"><div><div class="title${t.startsWith('还没有') ? ' warn' : ''}">${t}</div><div class="sub">${sub}</div></div>${val}<span class="${tight === '都空着' || !tight ? 'faint' : 'muted num'}">${tight || ''}</span><span class="r ${over ? 'bad' : 'faint'} num">${over || ''}</span></div>`;
+  }
+  document.getElementById('plist').innerHTML = h;
+}
+
+// 设置 › 池管理
+const ed = proto.s !== 'pool2';
+const PM = [['SE 组', 'SE · 按成员 3 人', 'SE 组长甲', '2.5 人'], ['开发甲组', '开发 · 按成员 8 人', '开发组长甲', '8 人'], ['云组', '开发 · 按成员 5 人', '组长乙', '4.5 人'],
+  ['接入组', '开发 · 按人数 2 人 × 50%', '接入组长甲', '1 人'], ['测试', '测试 · 按成员 3 人', '测试组长甲', '3 人'], ['测试二组', '测试 · 按成员 2 人', '测试组长甲', '2 人'],
+  ['开发（待确认）', '开发 · 待确认池', '—', '不算产能'], ['测试（待确认）', '测试 · 待确认池', '—', '不算产能']];
+if (S === 'poolok') PM.splice(4, 0, ['开发丙组', '开发 · 按成员 0 人', '还没定', '没有产能', 'new']);
+document.getElementById('pm').innerHTML = '<div class="pm h"><span>池</span><span>组长</span><span style="text-align:right">产能</span><span></span></div>'
+  + PM.map(([n, sub, lead, cap, nw]) => `<div class="pm${nw ? ' new' : ''}"><div><div class="title">${n}${nw ? '<span class="lbl me">刚建</span>' : ''}</div><div class="sub">${sub}</div></div>`
+  + `<span class="${lead === '还没定' || lead === '—' ? 'faint' : ''}">${lead}</span><span class="num ${cap.endsWith('人') ? '' : 'faint'}" style="text-align:right">${cap}</span>`
+  + `<span class="acts">${ed && cap !== '不算产能' ? '<a class="btn sm" href="#" data-tip="原型没画">编辑</a><a class="btn sm" href="#" data-tip="原型没画">成员</a>' : ''}</span></div>`).join('');
+</script>
+</body>
+</html>

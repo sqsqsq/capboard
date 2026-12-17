@@ -249,3 +249,123 @@ a { color: inherit; text-decoration: none; }
 .chip2.ok { color: var(--ok); background: #eaf4ed; }
 .chip2.warn { color: var(--warn); background: #fdf3e1; }
 .chip2.bad { color: var(--bad); background: #fdf0ee; }
+
+/* 1.1.0 */
+/* 1.1.0 原型（v11-*.html）共用的样式。只往后加，不改上面的规则；用法见 shell.js 文件头。
+   颜色只用色表里已有的值；紫色只给原型状态条和原型注，故意不像产品 */
+
+/* 原型状态条（shell.js 按 body 的 data-states、data-levels 画在顶栏下面）和原型注：都不是产品的一部分 */
+.proto-bar { position: relative; z-index: 40; display: flex; align-items: flex-start; gap: 6px 10px; margin: 8px 24px 0; padding: 5px 10px; border: 1px dashed #8b5cf6; border-radius: 6px; background: #f8f5ff; color: #5b21b6; font-size: 12px; line-height: 20px; }
+.proto-bar .g { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; }
+.proto-bar .g:first-of-type { flex: 1 1 auto; }
+.proto-bar .g:last-of-type:not(:first-of-type) { flex: 0 1 auto; }
+.proto-bar .g + .g, .proto-bar .map + .g { padding-left: 10px; border-left: 1px dashed #c4b5fd; }
+.proto-bar b { font-weight: 600; margin-right: 4px; }
+.proto-bar a { padding: 0 7px; border-radius: 4px; color: #5b21b6; white-space: nowrap; }
+.proto-bar a:hover { background: #ede7fe; }
+.proto-bar a.on { background: #6d28d9; color: #fff; }
+.proto-bar .map { flex: none; font-weight: 600; }
+.proto-off { display: none !important; }
+body.proto .shell { min-height: calc(100vh - var(--proto-top, 52px)); }
+body.proto .drawer, body.proto .dim { top: var(--proto-top, 0px); }
+.proto-note { margin: 10px 0; padding: 4px 10px; border: 1px dashed #8b5cf6; border-radius: 6px; background: #f8f5ff; color: #5b21b6; font-size: 12px; line-height: 1.6; }
+
+/* 来源小字（D-173）：内置默认、日历文件默认、第 N 批导入、某人某日改。默认值淡一档，覆盖值（导入的、网页上改的）深一档 */
+.src { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.src.set { color: var(--ink-2); }
+/* 确认状态（D-173）：未确认是琥珀小标签，已确认是绿字带勾。确认只是标记，不改数 */
+.cf { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 400; line-height: 1; white-space: nowrap; vertical-align: 1px; }
+.cf.no { color: var(--warn); background: #fdf3e1; box-shadow: inset 0 0 0 1px #ecc98c; }
+.cf.yes { color: var(--ok); background: #eaf4ed; }
+.cf.yes::before { content: '✓'; margin-right: 3px; }
+/* 小标签（同第二版的公共样式）：琥珀、红、意向的虚线框；.me 标“你” */
+.lbl { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 4px; font-size: 12px; font-weight: 400; line-height: 1; white-space: nowrap; vertical-align: 1px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.lbl.warn { color: var(--warn); background: #fdf3e1; box-shadow: inset 0 0 0 1px #ecc98c; }
+.lbl.bad { color: var(--bad); background: #f8dcd8; box-shadow: none; }
+.lbl.dash { box-shadow: none; border: 1px dashed var(--line-2); }
+.lbl.me { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+
+/* 权限说明一行（D-171）：入口藏起来、格子只读的地方写“这件事要几级：哪些角色（名单里有谁）。你现在几级。” */
+.perm { padding: 8px 12px; border-radius: var(--r); background: #fafaf8; border: 1px solid var(--line); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.perm b { color: var(--ink); font-weight: 600; }
+/* 只读的格子和旁边的原因 */
+input.ro, select.ro, .field input.ro, .field select.ro { background: #f4f3f0; color: var(--ink-2); border-color: var(--line); }
+.ro-why { font-size: 12px; color: var(--ink-3); margin-top: 4px; line-height: 1.5; }
+
+/* 回执（D-170、W-37）：留在原处，直到用户关掉或做下一件事。左边写做了什么，右边去处链接和“关闭”（.x） */
+.rcpt { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 9px 10px 9px 14px; border-radius: var(--r); background: #f4f6fa; border: 1px solid var(--accent-soft); border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.6; }
+.rcpt .acts { display: flex; gap: 12px; align-items: center; flex: none; }
+.rcpt .x { height: 28px; padding: 0 8px; font-size: 13px; }
+/* 出错：写在抽屉或块的顶上：没做成、为什么、下一步怎么办 */
+.err-box { padding: 10px 14px; border-radius: var(--r); background: #fdf0ee; border: 1px solid #f3c9c3; color: var(--bad); font-size: 14px; line-height: 1.6; }
+.err-box .sub { color: var(--ink-2); }
+/* 权限变了（D-171）：本人打开着的页面顶上一条，带“刷新页面” */
+.stale { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 12px 10px 16px; border-radius: var(--r); background: #fdf3e1; border: 1px solid #ecc98c; font-size: 14px; line-height: 1.6; }
+.stale .t { color: var(--warn); font-weight: 600; }
+.stale .sub { color: var(--ink-2); margin-top: 0; }
+
+/* 准备清单（D-175）：头一行，“必要”“建议”两组；每项左边一个勾，中间写这项和现在怎样，右边按业务起名的按钮、下面写要几级 */
+.ready { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.ready .rh { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 20px; }
+.ready .grp { padding: 7px 20px; font-size: 12px; font-weight: 600; color: var(--ink-3); background: #fafaf8; border-top: 1px solid var(--line); }
+.ready .it { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 14px 20px; border-top: 1px solid var(--line); }
+.ready .ck { width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-2); display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 600; }
+.ready .it.done .ck { background: var(--ok); box-shadow: none; }
+.ready .it.done .ck::before { content: '✓'; }
+.ready .it.done .title { color: var(--ink-2); }
+.ready .it.na .ck { box-shadow: inset 0 0 0 1.5px var(--line); background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line) 3px 4px); }
+.ready .it.na .title { color: var(--ink-3); }
+.ready .it .r { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.ready .it .acts { display: flex; gap: 8px; align-items: center; }
+.ready .it .lv { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.ready .it .rcpt { grid-column: 2 / -1; }
+
+/* 按业务起名的行内按钮：编辑、审批、调整班次、确认……（D-170） */
+.btn.sm { height: 28px; font-size: 13px; padding: 0 10px; }
+
+/* 固定底栏的抽屉：.body 滚动，.foot 放按钮；.dh 是抽屉的头（标题和“关闭”） */
+.drawer.fix { display: flex; flex-direction: column; padding: 28px 32px 0; overflow: hidden; }
+.drawer.fix .body { flex: 1; overflow: auto; padding-bottom: 24px; }
+.drawer.fix .foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 0 18px; border-top: 1px solid var(--line); background: var(--surface); }
+.drawer .dh { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+/* 抽屉里的预览块（D-177）：保存以后真会怎样，包括对别的日子、别的池、别的人 */
+.pv { margin-top: 20px; padding: 12px 16px 14px; border-radius: var(--r); background: #fafaf8; border: 1px solid var(--line); font-size: 14px; line-height: 1.6; }
+.pv-h { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+.pv ul { margin: 0; padding-left: 18px; }
+.pv li + li { margin-top: 4px; }
+
+/* 表格：卡片里一行一条（行上下 10、左右 12，头一列左边、最后一列右边留 20）；.sm 是抽屉、预览块里的紧凑表 */
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tbl th { padding: 10px 12px 8px; font-size: 12px; font-weight: 400; color: var(--ink-3); text-align: left; white-space: nowrap; }
+.tbl td { padding: 10px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+.tbl th:first-child, .tbl td:first-child { padding-left: 20px; }
+.tbl th:last-child, .tbl td:last-child { padding-right: 20px; }
+.tbl tr.me td { background: #f4f6fa; }
+.tbl.sm { font-size: 13px; }
+.tbl.sm th { padding: 6px 8px; }
+.tbl.sm td { padding: 6px 8px; }
+.tbl.sm th:first-child, .tbl.sm td:first-child { padding-left: 0; }
+.tbl.sm th:last-child, .tbl.sm td:last-child { padding-right: 0; }
+
+/* 工具角色复选框（D-172）：.field 里的 label 默认占一整行、input 宽 100% 高 36，这里改回一行一个小框；后面写几级，改过的格子标琥珀 */
+.cbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; }
+.field .cb { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 0 6px; border-radius: 4px; font-size: 14px; color: var(--ink); }
+.field .cb input { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); flex: none; }
+.field .cb .n { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.field .cb .lbl { margin-left: 0; }
+.field .cb.on { background: #fdf3e1; }
+
+/* 名单卡片（D-170）：按池分组，.pool-h 是组头；一人一张卡，卡上的按钮带人名，读屏分得清；卡里有焦点时描边。只在 ul.cards 里生效 */
+.pool-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 24px 0 8px; }
+.pool-h .pn { font-size: 14px; font-weight: 600; }
+.pool-h .faint { font-size: 13px; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; }
+.cards .pc { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.cards .pc:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.cards .pc.flash { animation: flash 1.6s ease-out; }
+.cards .nm { font-size: 15px; font-weight: 600; }
+.cards .nm .faint { font-size: 12px; font-weight: 400; margin-left: 6px; }
+.cards .rl { font-size: 13px; color: var(--ink-2); }
+.cards .mk { font-size: 12px; color: var(--ink-3); }
+.cards .mk.warn { color: var(--warn); }
+.cards .ft { display: flex; justify-content: flex-end; gap: 6px; margin-top: auto; padding-top: 6px; }

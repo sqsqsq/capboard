@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>自助加入到正式入池 · 产能看板 1.1.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+.drawer .lead { margin-top: 6px; color: var(--ink-2); line-height: 1.6; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.field label .src { margin-left: 6px; }
+/* 角色复选框（.cbs、.cb）在 style.css；到审批门槛的再跟“要管理员批” */
+/* 我在哪个组：单选做成小胶囊，原生单选框留着给键盘和读屏 */
+.field .grp-pick input { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); flex: none; }
+.grp-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.grp-pick label { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border: 1px solid var(--line-2); border-radius: 15px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.grp-pick label.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.grp-pick input { margin: 0; accent-color: var(--accent); }
+/* 新人首页最上面一块 */
+.me-blk { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 20px; }
+.me-blk .title { line-height: 1.5; }
+/* 申请的内容：左边是什么，右边是值 */
+.akv { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px 12px; margin-top: 16px; font-size: 14px; line-height: 1.6; }
+.akv .k { color: var(--ink-2); font-size: 13px; }
+.akv .lbl { margin-left: 4px; }
+/* 没有池时的提示：琥珀底，右边一个去处 */
+.nopool { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; padding: 10px 12px 10px 14px; border-radius: var(--r); background: #fdf3e1; border: 1px solid #ecc98c; font-size: 14px; line-height: 1.6; }
+.nopool span { color: var(--warn); }
+.btn.off { opacity: .45; pointer-events: none; }
+/* 名单卡片（.cards、.pc、.pool-h）在 style.css，这里只画“不占池”一组 */
+</style></head>
+<!-- P2 自助加入到正式入池（D-176、D-172、D-171、D-170；W-12、W-28）。今天 2026-12-17（周四），统一账号模式，正式实例，同 P1。
+     时间线：09:12 新同事丙加入（选开发甲组）；09:30 新同事丁申请开发组长；10:15～10:23 开发组长甲纳入新同事丙；
+     10:40 管理员甲改了对应表（P4 的回执：开发组长 4→3 级、测试组长 3→2 级）；11:02 新同事戊加入（选测试）；11:18 开发己加入；11:30 SE 2 加回测试角色 -->
+<body data-page="home" data-nav="v11" data-instance="正式" data-today="12 月 17 日（周四）"
+  data-page-s="nopool:people"
+  data-who="新同事丙 · 还没加入"
+  data-who-s="joined:新同事丙 · 2 级|nobody:新同事丙 · 2 级|new:新同事丙 · 2 级|lead:开发组长甲 · 4 级|pv:开发组长甲 · 4 级|rc:开发组长甲 · 4 级|keep:开发组长甲 · 4 级|err:开发组长甲 · 4 级|nolead:测试经理甲 · 3 级|back:SE 组长甲 · 3 级|nopool:管理员甲 · 5 级|wait:管理员甲 · 5 级|rej:管理员甲 · 5 级|part:管理员甲 · 5 级|lv:开发己 · 2 级"
+  data-asof="12 月 17 日 09:10"
+  data-asof-s="joined:12 月 17 日 09:12|nobody:12 月 17 日 09:12|lead:12 月 17 日 10:15|pv:12 月 17 日 10:15|rc:12 月 17 日 10:21|keep:12 月 17 日 10:21|err:12 月 17 日 10:22|new:12 月 17 日 10:21|nopool:12 月 17 日 09:40|wait:12 月 17 日 10:15|rej:12 月 17 日 10:15|nolead:12 月 17 日 11:02|part:12 月 17 日 11:18|lv:12 月 17 日 11:22|back:12 月 17 日 11:30"
+  data-bell="0" data-bell-s="new:1|lead:1|nolead:1|back:1|lv:1|nopool:1|wait:1|rej:1|part:1"
+  data-states="join:加入看板（选组）|idk:选“不知道”|joined:加入以后（新人首页）|lead:组长能办理|nolead:组长不能办理|nopool:一个池都没有|nobody:没有人能办理（管理员还没登录）|wait:只有待批的角色|part:部分生效|back:已在池的人加回角色|rej:驳回|pv:纳入（预览）|rc:纳入以后（回执）|keep:保持不占池（回执）|err:纳入时别人已办|new:新人首页|lv:批了以后（本人页面提示刷新）">
+<main class="main">
+
+  <!-- 权限变了：本人打开着的页面顶上提示刷新（D-171） -->
+  <div class="stale" style="margin-bottom:20px" data-s="lv">
+    <div><div class="t">你的等级变了：2 级 → 3 级</div>
+      <div class="sub">管理员甲 11:22 批了你的申请：开发组长（现在的对应表里是 3 级）。这一页还是按 2 级画的；刷新以后才有 3 级的入口：接纳、分配、建池、纳入新人等。</div></div>
+    <a class="btn primary" href="#" style="flex:none" data-tip="刷新以后按 3 级画">刷新页面</a>
+  </div>
+
+  <!-- ========== 新人自己的首页 ========== -->
+  <section data-s="join idk">
+    <div class="card me-blk">
+      <div><div class="title">你还没加入看板</div><div class="sub">加入以后才能提需求、点开始和完成；看各页不用加入。</div></div>
+      <a class="btn primary" href="?s=join">加入看板</a>
+    </div>
+  </section>
+
+  <!-- 加入以后：回执留在原处；下面一块照 D-176 按当前的待办和办理资格写，不按通知发没发过写 -->
+  <section data-s="joined nobody lv">
+    <div class="rcpt" style="margin-bottom:12px" data-s="joined"><span>已加入看板：开发（2 级）。</span>
+      <span class="acts"><a class="btn text x" href="#">关闭</a></span></div>
+    <div class="card me-blk" data-s="joined lv">
+      <div><div class="title">你在等着纳入开发甲组，开发组长甲（开发甲组组长）可以办理。</div>
+        <div class="sub">确认之前，你不占池，不算产能。</div></div>
+    </div>
+    <div class="card me-blk" data-s="nobody">
+      <div><div class="title">还没有能办理的人；管理员登录以后会看到。</div>
+        <div class="sub">你已加入看板：开发（2 级），等着纳入<span class="term">人力池</span>。确认之前，你不占池，不算产能。</div></div>
+    </div>
+    <div class="proto-note" data-s="nobody">管理员甲还没登录过，名单里也没有别的 3 级以上的人：这一条待办留着。管理员甲第一次登录，准备清单里就有它（<a href="v11-init.html?s=s3" style="color:inherit;text-decoration:underline">P1 的 S3</a>）。还没有池，所以加入时“我在哪个组”只能选“不知道”。</div>
+  </section>
+
+  <section data-s="joined nobody new lv" style="margin-top:28px">
+    <div class="sec-h"><span>我的承接</span></div>
+    <div class="list"><div class="row"><div>
+      <div class="title" style="font-weight:400">你名下还没有承接。</div>
+      <div class="sub" data-s="!new">组长分配给你以后，会列在这里。</div>
+      <div class="sub" data-s="new">你在开发甲组：12 月 17 日起，可投入比例 100%。组长分配给你以后，会列在这里。</div>
+    </div></div></div>
+    <div class="faint" style="font-size:13px;margin-top:10px" data-s="new"><a class="link" href="v2-people.html">看全组的安排 →</a></div>
+    <div class="proto-note" data-s="new">和“加入以后”比：最上面“等着纳入”那一块没有了；我的承接下面写他在哪个池、从哪天起；开发还剩 13.5 → 14.5。等级没变（开发，2 级）。</div>
+  </section>
+
+  <!-- ========== 当前班次卡 ========== -->
+  <section data-s="!nopool" class="sec" style="margin-top:28px">
+    <div class="sec-h"><span>当前班次 · 到<span class="term">封版</span>前每天至少<span class="term">还剩</span></span></div>
+    <div class="kc num" data-s="nobody">
+      <div class="kc-row" style="--cols:1.35fr 3fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div><div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div></div>
+        <div><div class="lb">SE、开发、测试还剩</div><div class="vl faint">还没有池</div><div class="mt">看板还在准备。管理员登录以后会看到准备清单。</div></div>
+      </div>
+      <div class="kc-foot"><span class="l">排期从 1 月 4 日起 · 27.01 不发车</span><span class="r"></span></div>
+    </div>
+    <div class="kc num" data-s="!nobody">
+      <div class="kc-row" style="--cols:1.35fr 1fr 1fr 1fr">
+        <div><div class="lb">班次</div><div class="vl">27.02</div><div class="mt">2 月 15 日（周一）封版 · 2 月 25 日发布</div></div>
+        <div><div class="lb">SE</div><div class="vl">2.5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+        <div><div class="lb">开发</div><div class="vl"><span data-s="!rc !new !nolead !back !part !lv">13.5</span><span data-s="rc new nolead back part lv">14.5</span><small>人</small></div><div class="mt">到封版前每天都有</div></div>
+        <div><div class="lb">测试</div><div class="vl">5<small>人</small></div><div class="mt">到封版前每天都有</div></div>
+      </div>
+      <div class="kc-foot"><span class="l">还没有需求上车</span><span class="r"><a class="link" href="v2-people.html">看 27.02 的人力 →</a></span></div>
+    </div>
+  </section>
+
+  <!-- ========== 办理人的首页：要你处理的 ========== -->
+  <section class="sec" data-s="lead pv rc keep err nolead back">
+    <div class="sec-h"><span>要你处理的</span></div>
+    <div class="ready">
+      <div class="rh">
+        <div><div class="title">准备清单</div><div class="sub">要准备 2027 年度（27.01～27.12）。只列你能做的项，做完自动打勾。</div></div>
+        <span class="muted num" style="font-size:13px;white-space:nowrap"><span data-s="lead pv rc keep err">你能做的必要项还差 2 项</span><span data-s="nolead back">你能做的必要项还差 1 项</span></span>
+      </div>
+      <div class="grp">必要</div>
+      <div class="it" data-s="lead pv rc keep err">
+        <span class="ck"></span>
+        <div><div class="title">确认 2027 年度的发布计划 <span class="cf no">未确认</span></div><div class="sub">发布日、众测天数、云侧提前天数、是否发车。确认只是标记，不改数。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-init.html?s=cfm">确认</a></div><div class="lv">4 级</div></div>
+      </div>
+      <div class="it">
+        <span class="ck"></span>
+        <div><div class="title">确认 2027 年度的测试和修问题的人天 <span class="cf no">未确认</span></div><div class="sub">全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-calendar.html">确认</a></div><div class="lv">3 级</div></div>
+      </div>
+      <div class="grp" data-s="!back">建议</div>
+      <!-- 待纳入：首页和通知只给找到的那一档办理人（D-176） -->
+      <div class="it" data-s="lead pv err">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div>
+          <div class="sub">新同事丙等着纳入开发甲组（他自己选的）。你是开发甲组的组长，由你办理；名单里能办理的人也都看得到，谁先办都行。</div>
+          </div>
+        <div class="r"><div class="acts"><a class="btn sm" href="?s=keep" data-tip="这一条待纳入结束，他仍不占池；以后随时可以在名单里编辑他入池">保持不占池</a><a class="btn sm primary" href="?s=pv">纳入</a></div><div class="lv">能办理入池的人（3 级）</div></div>
+      </div>
+      <div class="it done" data-s="rc">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div><div class="sub">没有等着纳入的人。</div></div>
+        <div class="r"><div class="lv">能办理入池的人（3 级）</div></div>
+        <div class="rcpt"><span>已把新同事丙纳入开发甲组：12 月 17 日起，可投入比例 100%。27.02 开发甲组还剩 8 → 9 人。已通知新同事丙。</span>
+          <span class="acts"><a class="link" href="v11-roster.html">看名单 →</a><a class="btn text x" href="#">关闭</a></span></div>
+      </div>
+      <div class="it done" data-s="keep">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div><div class="sub">没有等着纳入的人。</div></div>
+        <div class="r"><div class="lv">能办理入池的人（3 级）</div></div>
+        <div class="rcpt"><span>已把新同事丙留在不占池：这一条待办结束了。名单上他仍不占池，不算产能；以后随时可以在名单里编辑他，改所在池就入池。</span>
+          <span class="acts"><a class="link" href="v11-roster.html">看名单 →</a><a class="btn text x" href="#">关闭</a></span></div>
+      </div>
+      <div class="it" data-s="nolead">
+        <span class="ck"></span>
+        <div><div class="title">等着纳入的人都处理完了</div>
+          <div class="sub">新同事戊等着纳入测试（他自己选的）。测试的组长测试组长甲现在 2 级，不能办理入池；这一条给能办理的 7 个人：你、开发经理乙、开发经理甲、开发组长甲、组长乙、接入组长甲、SE 组长甲。谁先办都行，办了别人那里就消失。</div>
+          </div>
+        <div class="r"><div class="acts"><a class="btn sm" href="#" data-tip="回执同“保持不占池”状态">保持不占池</a><a class="btn sm primary" href="#" data-tip="打开的抽屉同“纳入（预览）”，池预填测试">纳入</a></div><div class="lv">能办理入池的人（3 级）</div></div>
+      </div>
+    </div>
+    <div class="perm" style="margin-top:12px" data-s="nolead back">发布计划要 4 级确认：开发经理（名单里有 开发经理乙、开发经理甲）。你现在 <b>3 级</b>。</div>
+    <div class="proto-note" data-s="lead pv rc keep err nolead back">准备清单的其余项同 P1，这里只画到和纳入有关的。</div>
+    <div class="proto-note" data-s="keep">和“纳入以后”比：开发还剩不变（13.5 人），名单上他还在“不占池”。这一条待办结束了，新同事丙首页不再写“等着纳入”（按当前的待办写，D-176）。</div>
+    <div class="proto-note" data-s="nolead">10:40 管理员甲改了对应表（P4 的回执），测试组长从 3 级变成 2 级。新同事戊 11:02 加入时，测试的组长已经不能办理，按顺序找下一档：其余能办理的人（不含配置管理员）。测试组长甲的首页和通知里都没有这一条。</div>
+    <div class="faint" style="font-size:13px;margin-top:10px" data-s="back">其余没有要处理的。</div>
+    <div class="proto-note" data-s="back">SE 2 在 SE 组，原来是测试，转做 SE 以后管理员把他的工具角色改成了 SE。今天他自己用“申请角色”把测试加了回来：测试是 2 级，提交就生效。已在名单里的人加回低等级角色，只知会接收人（他所在池的组长 SE 组长甲），不产生待纳入，不要求重新入池（W-28）。所以“要你处理的”里没有这一条，只有通知。</div>
+  </section>
+
+  <!-- 管理员的首页：待批的申请（审批抽屉在下面） -->
+  <section class="sec" data-s="wait rej part">
+    <div class="sec-h"><span>要你处理的</span></div>
+    <div class="list">
+      <div class="row" data-s="wait rej">
+        <div><div class="title">新同事丁申请加入：开发组长</div><div class="sub">开发组长是 4 级，要你批 · 12 月 17 日 09:30 提交 · 附言：从别的部门调来带组</div></div>
+        <a class="btn sm primary" href="?s=wait">审批</a>
+      </div>
+      <div class="row" data-s="part">
+        <div><div class="title">开发己申请加入：开发组长</div><div class="sub">开发已生效；开发组长是 3 级，要你批 · 12 月 17 日 11:18 提交</div></div>
+        <a class="btn sm primary" href="?s=part">审批</a>
+      </div>
+    </div>
+    <div class="proto-note">准备清单同 P1，这里略去。“设置 › 角色和等级”里待批申请的“审批”打开的是同一个抽屉。</div>
+  </section>
+
+  <!-- 一个池都没有：管理员在名单里办理（P1 的 S3 “去名单”） -->
+  <section data-s="nopool">
+    <div class="h1">人力</div>
+    <div class="kicker" style="margin-top:4px">谁在哪个池、能投入多少；请假借调和并行任务。</div>
+    <div class="nopool" style="margin-top:20px"><span>还没有池。建池以后，名单按池分组；现在都在“不占池”一组。</span><a class="btn sm" href="v11-zero.html?s=pools">去建池</a></div>
+    <div class="pool-h"><span class="pn">不占池 · 3 人</span></div>
+    <ul class="cards">
+      <li class="pc"><div class="nm">管理员甲<span class="faint">V900</span></div><div class="rl">管理员（配置）· 5 级</div><div class="ft"></div></li>
+      <li class="pc"><div class="nm">新同事丙<span class="faint">V601</span></div><div class="rl">开发 · 2 级</div><div class="mk warn">等着纳入 · 他选了“不知道”</div>
+        <div class="ft"><a class="btn sm" href="#" aria-label="编辑 新同事丙">编辑</a><a class="btn sm primary" href="?s=nopool" aria-label="纳入 新同事丙">纳入</a></div></li>
+      <li class="pc"><div class="nm">新同事戊<span class="faint">V611</span></div><div class="rl">测试 · 2 级</div><div class="mk warn">等着纳入 · 他选了“不知道”</div>
+        <div class="ft"><a class="btn sm" href="#" aria-label="编辑 新同事戊">编辑</a><a class="btn sm primary" href="#" aria-label="纳入 新同事戊">纳入</a></div></li>
+    </ul>
+    <div class="proto-note">这是 P1 S3 的时候（09:40）：管理员甲第一次登录，还没建池。新同事丁只申请了开发组长，还在待批，不在名单里。</div>
+  </section>
+</main>
+
+<!-- ========== 通知 ========== -->
+<div class="pop" role="dialog" aria-label="通知" data-s="lead nolead back new" style="top:calc(var(--proto-top, 52px) + 6px);right:140px">
+  <div class="ph"><span>通知</span><a class="link" href="#">全部标为已读</a></div>
+  <a class="note" href="?s=pv" data-s="lead"><span class="dot bad" style="margin-top:7px"></span><div><div class="t">新同事丙等着纳入开发甲组</div><div class="b">他 09:12 自己加入，选了开发甲组。确认之前他不占池，不算产能。</div></div><span class="w">09:12</span></a>
+  <a class="note" href="#" data-s="nolead"><span class="dot bad" style="margin-top:7px"></span><div><div class="t">新同事戊等着纳入测试</div><div class="b">他 11:02 自己加入，选了测试。测试的组长现在不能办理入池，这一条给能办理的 7 个人。</div></div><span class="w">11:02</span></a>
+  <a class="note" href="v11-roster.html" data-s="back"><span class="dot bad" style="margin-top:7px"></span><div><div class="t">SE 2 自己加上了测试角色</div><div class="b">测试是 2 级，提交就生效。他还在 SE 组，所在池、比例都没变，不用你办理。要调池，去名单编辑他。</div></div><span class="w">11:28</span></a>
+  <a class="note" href="v2-people.html" data-s="new"><span class="dot bad" style="margin-top:7px"></span><div><div class="t">你已纳入开发甲组</div><div class="b">开发组长甲 10:21 办理：12 月 17 日起，可投入比例 100%。</div></div><span class="w">10:21</span></a>
+  <a class="note" href="#" data-s="lv"><span class="dot bad" style="margin-top:7px"></span><div><div class="t">开发组长已批</div><div class="b">你现在是 3 级。</div></div><span class="w">11:22</span></a>
+  <div class="faint" style="font-size:12px;padding:10px 16px">更早的没有了</div>
+</div>
+
+<!-- ========== 加入看板（5.10 节的框，加“我在哪个组”，D-176） ========== -->
+<div class="dim" data-s="join idk pv err nopool wait part rej"></div>
+<aside class="drawer fix" data-s="join idk" aria-label="加入看板">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">加入看板</div><a class="btn text" href="?s=join" data-tip="关掉就是“你还没加入看板”那一页">关闭</a></div>
+    <div class="lead">选你在团队里的角色。3 级以上的要管理员批，其余提交就生效。</div>
+    <div class="two">
+      <div class="field"><label>工号</label><input class="ro" value="V601" readonly><div class="hint">取公司账号</div></div>
+      <div class="field"><label>姓名</label><input class="ro" value="新同事丙" readonly><div class="hint">取公司账号</div></div>
+    </div>
+    <div class="field"><label id="rl-j">角色（可以多选）</label>
+      <div class="cbs" role="group" aria-labelledby="rl-j">
+        <label class="cb"><input type="checkbox">产品 <span class="n">1 级</span></label>
+        <label class="cb"><input type="checkbox" checked>开发 <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">SE <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">测试 <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">SE 组长 <span class="n">3 级</span><span class="lbl warn">要管理员批</span></label>
+        <label class="cb"><input type="checkbox">测试经理 <span class="n">3 级</span><span class="lbl warn">要管理员批</span></label>
+        <label class="cb"><input type="checkbox">测试组长 <span class="n">3 级</span><span class="lbl warn">要管理员批</span></label>
+        <label class="cb"><input type="checkbox">开发经理 <span class="n">4 级</span><span class="lbl warn">要管理员批</span></label>
+        <label class="cb"><input type="checkbox">开发组长 <span class="n">4 级</span><span class="lbl warn">要管理员批</span></label>
+      </div>
+    </div>
+    <div class="field"><label id="gp-j">我在哪个组</label>
+      <div class="grp-pick" role="radiogroup" aria-labelledby="gp-j">
+        <label data-g="join"><input type="radio" name="g">开发甲组</label>
+        <label><input type="radio" name="g">云组</label>
+        <label><input type="radio" name="g">接入组</label>
+        <label><input type="radio" name="g">SE 组</label>
+        <label><input type="radio" name="g">测试</label>
+        <label><input type="radio" name="g">测试二组</label>
+        <label data-g="idk"><input type="radio" name="g">不知道</label>
+      </div>
+      <div class="hint">由能办理的人把你纳入这个组。可投入比例、从哪天起算由他定，默认 100%、他办理那天起。</div>
+    </div>
+    <div class="field"><label>附言（给管理员看）</label><input value="" placeholder="可以空着"><div class="hint">只有管理员看得到。</div></div>
+    <div class="pv">
+      <div class="pv-h">提交以后</div>
+      <ul>
+        <li>开发（2 级）马上生效：能提需求、点开始和完成。</li>
+        <li data-s="join">你先不占池，不算产能。开发甲组的组长开发组长甲会收到，由他把你纳入；名单里能办理入池的人也都看得到。</li>
+        <li data-s="idk">你先不占池，不算产能。管理员以外能办理入池的 8 个人会收到（开发经理乙、开发经理甲、开发组长甲 等），谁先办都行。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=join">取消</a><a class="btn primary" href="?s=joined">提交</a></div>
+</aside>
+
+<!-- ========== 纳入（D-176）：首页清单的“纳入”和名单里的“纳入”打开这同一个抽屉 ========== -->
+<aside class="drawer fix" data-s="pv err nopool" aria-label="纳入新同事丙">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">纳入新同事丙</div><a class="btn text" href="?s=lead" data-s="pv err">关闭</a><a class="btn text" href="?s=nopool" data-s="nopool">关闭</a></div>
+    <div class="lead">V601 · 12 月 17 日 09:12 自己加入 · 开发（2 级，已生效）。纳入就是定他从哪天起、按多少比例算进哪个池。</div>
+    <div class="err-box" style="margin-top:16px" data-s="err">没纳入上：你打开以后，开发经理乙 10:22 已经把新同事丙纳入了开发甲组（12 月 17 日起，可投入比例 100%）。这一条已经办完，从你的待办里去掉了。要改他的池、比例或入池日，去名单编辑他。</div>
+    <div class="nopool" data-s="nopool"><span>还没有池，现在纳入不了。先建池，再回来纳入。</span><a class="btn sm" href="v11-zero.html?s=pools">去建池</a></div>
+
+    <div class="field"><label>所在池 <span class="src set" data-s="pv err">他加入时选的</span></label>
+      <select data-s="pv"><option>开发甲组</option><option>云组</option><option>接入组</option><option>SE 组</option><option>测试</option><option>测试二组</option></select>
+      <select class="ro" disabled data-s="err"><option>开发甲组（开发经理乙已纳入）</option></select>
+      <select class="ro" disabled data-s="nopool"><option>还没有池</option></select>
+      <div class="hint" data-s="pv">名单里能办理入池的人都看得到这一条，谁先办都行。</div>
+      <div class="hint" data-s="nopool">他加入时选了“不知道”：那时还没有池可选。</div></div>
+    <div class="two">
+      <div class="field"><label>可投入比例 <span class="src">系统默认</span></label><input value="100%" data-s="pv"><input class="ro" value="100%" readonly data-s="err nopool"><div class="hint">不是他填的。兼着别的事的，改小。</div></div>
+      <div class="field"><label>入池日 <span class="src">系统默认：今天</span></label><input value="2026-12-17" data-s="pv"><input class="ro" value="2026-12-17" readonly data-s="err nopool"><div class="hint">填将来的日子，到那天才算进池，在那之前他不算任何池。</div></div>
+    </div>
+    <div class="field"><label id="rl-n">工具角色</label>
+      <div data-s="pv err"><input class="ro" value="开发" readonly aria-labelledby="rl-n">
+        <div class="ro-why">改工具角色要 5 级：管理员（配置给的，名单里有 管理员甲）。你现在 4 级。他加入时自己选的开发已经生效。</div></div>
+      <div class="cbs" role="group" aria-labelledby="rl-n" data-s="nopool">
+        <label class="cb"><input type="checkbox">产品 <span class="n">1 级</span></label>
+        <label class="cb"><input type="checkbox" checked>开发 <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">SE <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">测试 <span class="n">2 级</span></label>
+        <label class="cb"><input type="checkbox">SE 组长 <span class="n">3 级</span></label>
+        <label class="cb"><input type="checkbox">测试经理 <span class="n">3 级</span></label>
+        <label class="cb"><input type="checkbox">测试组长 <span class="n">3 级</span></label>
+        <label class="cb"><input type="checkbox">开发经理 <span class="n">4 级</span></label>
+        <label class="cb"><input type="checkbox">开发组长 <span class="n">4 级</span></label>
+      </div>
+    </div>
+
+    <div class="pv" data-s="pv">
+      <div class="pv-h">纳入以后</div>
+      <ul>
+        <li>新同事丙 12 月 17 日起算进开发甲组，每天 1 人（100%）。</li>
+        <li>27.02 开发甲组还剩 8 → 9 人；开发合计 13.5 → 14.5 人。</li>
+        <li>比例、入池日是系统默认，不是他填的；不对就在上面改。</li>
+        <li>新同事丙会收到一条站内通知：已纳入开发甲组，12 月 17 日起。他首页那句“等着纳入”去掉。</li><li>这一条从所有能办理的人那里消失。</li>
+        <li>工具角色、等级不变：开发，2 级。</li>
+      </ul>
+    </div>
+    <div class="pv" data-s="nopool">
+      <div class="pv-h">保持不占池</div>
+      <ul>
+        <li>这一条待纳入就结束。他还在名单里（开发，2 级），不算产能。</li>
+        <li>以后建了池，在名单里编辑他，改所在池就行。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot" data-s="pv">
+    <a class="btn text" href="?s=lead">取消</a>
+    <a class="btn" href="?s=keep" data-tip="这一条待纳入结束，他仍不占池；以后随时可以在名单里编辑他入池">保持不占池</a>
+    <a class="btn primary" href="?s=rc">纳入开发甲组</a>
+  </div>
+  <div class="foot" data-s="err"><a class="btn text" href="#" data-tip="关掉以后，首页这一条已经不在了">关闭</a><a class="btn primary" href="v11-roster.html">去名单</a></div>
+  <div class="foot" data-s="nopool">
+    <a class="btn text" href="?s=nopool">取消</a>
+    <a class="btn" href="#" data-tip="回执同“保持不占池”状态">保持不占池</a>
+    <a class="btn primary off" href="#" aria-disabled="true">纳入</a>
+  </div>
+</aside>
+
+<!-- ========== 审批（5.22 节）：首页的“审批”和设置 › 角色和等级的“审批”打开这同一个抽屉 ========== -->
+<aside class="drawer fix" data-s="wait part rej" aria-label="审批加入申请">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0"><span data-s="wait rej">审批 · 新同事丁的申请</span><span data-s="part">审批 · 开发己的申请</span></div><a class="btn text" href="?s=wait" data-s="wait rej">关闭</a><a class="btn text" href="?s=part" data-s="part">关闭</a></div>
+    <div class="lead" data-s="wait rej">V602 · 12 月 17 日 09:30 提交 · 申请加入（还不在名单里）。批是整条批；要少给，驳回让他重新申请。</div>
+    <div class="lead" data-s="part">V204 · 12 月 17 日 11:18 提交 · 申请加入。批是整条批；要少给，驳回让他重新申请。</div>
+    <div class="akv">
+      <span class="k">申请的角色</span>
+      <span data-s="wait rej">开发组长（4 级）<span class="lbl warn">要你批</span></span>
+      <span data-s="part">开发（2 级）<span class="lbl">已生效</span>　开发组长（3 级）<span class="lbl warn">要你批</span></span>
+      <span class="k">他选的组</span>
+      <span data-s="wait rej">不知道</span><span data-s="part">开发甲组</span>
+      <span class="k">附言</span>
+      <span data-s="wait rej">从别的部门调来带组</span><span class="faint" data-s="part">没写</span>
+      <span class="k">现在</span>
+      <span data-s="wait rej">0 级，不在名单里</span>
+      <span data-s="part">2 级，在名单里（不占池）；等着纳入开发甲组，开发组长甲能办理，还没办</span>
+    </div>
+
+    <div class="field" data-s="rej"><label>驳回的原因（必填，他会看到）</label><input value="开发丙组还没建。先按开发加入，建组时再给开发组长"></div>
+
+    <div class="pv" data-s="wait">
+      <div class="pv-h">批了以后</div>
+      <ul>
+        <li>新同事丁加进名单：不占池，可投入比例 100%（系统默认），工具角色开发组长，4 级。</li>
+        <li>产生一条待纳入。他选了“不知道”：名单里能办理入池的人都看得到；首页和通知给管理员以外能办理的 8 个人（开发经理乙、开发经理甲、开发组长甲 等）。</li>
+        <li>他会收到通知“开发组长已批”，内容“你现在是 4 级”。</li>
+      </ul>
+    </div>
+    <div class="pv" data-s="part">
+      <div class="pv-h">批了以后</div>
+      <ul>
+        <li>开发己的工具角色：开发 → 开发、开发组长；2 级 → 3 级（10:40 对应表改过，开发组长现在是 3 级）。</li>
+        <li>不再产生待纳入：他 11:18 加入时开发就生效了，那时已有一条（等着纳入开发甲组，开发组长甲能办理）。批了以后还是那一条，还没办。</li>
+        <li>他会收到通知“开发组长已批”；他打开着的页面会提示刷新。</li>
+      </ul>
+    </div>
+    <div class="pv" data-s="rej">
+      <div class="pv-h">驳回以后</div>
+      <ul>
+        <li>新同事丁还是 0 级，不在名单里，不产生待纳入。</li>
+        <li>他会收到通知“开发组长的申请被驳回”，内容是上面的原因；他首页写“上次的申请被驳回：…”，还能重新申请。</li>
+        <li>申请的内容和驳回的原因只有 5 级看得到，改动记录里别人看不到这一条。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot" data-s="wait"><a class="btn text" href="?s=wait">取消</a><a class="btn" href="?s=rej">驳回</a><a class="btn primary" href="#" data-tip="回执：已批新同事丁的申请：开发组长，新同事丁现在是 4 级。">批</a></div>
+  <div class="foot" data-s="part"><a class="btn text" href="?s=part">取消</a><a class="btn" href="#">驳回</a><a class="btn primary" href="?s=lv" data-tip="回执：已批开发己的申请：开发组长，开发己现在是 3 级。">批</a></div>
+  <div class="foot" data-s="rej"><a class="btn text" href="?s=wait">不驳回了</a><a class="btn primary" href="#" data-tip="回执：已驳回新同事丁的申请，新同事丁会收到通知。">驳回</a></div>
+</aside>
+<script src="shell.js"></script>
+<script>
+// 我在哪个组：join 选开发甲组，idk 选“不知道”；点别的跟着换高亮
+const pick = (l) => { document.querySelectorAll('.grp-pick label').forEach((x) => x.classList.toggle('on', x === l)); l.querySelector('input').checked = true; };
+pick(document.querySelector(`.grp-pick [data-g="${proto.s === 'idk' ? 'idk' : 'join'}"]`));
+document.querySelectorAll('.grp-pick input').forEach((i) => i.addEventListener('change', () => pick(i.closest('label'))));
+</script>
+</body>
+</html>

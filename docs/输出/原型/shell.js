@@ -1,13 +1,64 @@
 // 原型用：顶栏、左侧导航、人 × 天格子。数据是演示数据 D1，今天 2027-03-04。
+//
+// ── 1.1.0 原型（v11-*.html）怎么用这个底座 ──────────────────────────────────────
+// 第一版、第二版的页（没写 data-nav="v11"、data-states、data-levels）行为不变。
+//
+// 1 导航：body 写 data-nav="v11"。导航是 首页、班次、需求、人力、排序会，设置在最下面；
+//   还没有 v11 页的项指到第二版的页。data-page 选中哪一项：home、trains、items、people、queue、settings。
+//   data-instance="正式" 时顶栏不显示“体验实例”标签。
+// 2 原型状态条：body 写 data-states="s1:S1 空库|s2:S2 只有管理员|…"（编号:名字，用 | 分开，第一个是默认）。
+//   顶栏下面出一条紫色虚线框：最左“← 原型目录”，再列出每个状态的链接（?s=编号），当前的高亮。它不是产品的一部分。
+//   页面里的元素写 data-s="s1 s2"：只在这些状态显示；写 data-s="!s1 !s2"：除了这些都显示；不写的总显示。
+// 3 等级：body 写 data-levels="5:5 级|3:3 级|2:2 级"，状态条后面多一组“等级”链接（?level=5，第一个是默认）。
+//   人名只写在顶栏（data-who-level，见第 4 条），状态条不写人名，免得某个状态换了人以后两处对不上。
+//   元素写 data-level="2 3"，写法同 data-s。两个属性可以写在同一个元素上，都满足才显示。
+//   有的状态只在某个等级下有意义：data-level-s="pv:5|me:4"（地址没写 ?level 时用它；点这个状态的链接会去掉 ?level）。
+// 4 顶栏按状态、等级换字：data-who-s="dm:开发经理乙 · 4 级"、data-who-level="2:开发 1 · 2 级"。
+//   who、page、bell、asof、today 五项都能这样写；先看状态，再看等级，最后用 data-who 这类本来的值。
+// 5 页面脚本放在 shell.js 后面，读 window.proto.s、window.proto.level（没有状态条的页是 null）。
+// 6 设置的页签：<div data-settings="levels"></div>，shell.js 填成 导入和导出 · 日历参数 · 池管理 · 角色和等级 · 改动记录，
+//   值依次是 io、calendar、pools、levels、changes。
+// 7 抽屉：照旧写 <div class="dim"> 和 <aside class="drawer">，用 data-s 控制哪个状态打开。有状态条时，
+//   抽屉和遮罩从状态条下沿开始，状态条一直点得到。加 class="drawer fix" 用固定底栏：.body 滚动，.foot 放按钮。
+// 8 回执：写一个 .rcpt，里面放 .x（关闭）；点了就收起。回执留在原处，不自己消失（D-170）。
+// 共用样式在 style.css 末尾“/* 1.1.0 */”一段，类名：
+//   .proto-note 原型注（页面里给看原型的人的话） · .src / .src.set 来源小字（默认 / 改过的）
+//   .cf.no / .cf.yes 确认状态 · .lbl.warn / .lbl.bad / .lbl.dash / .lbl.me 小标签 · .perm 权限说明一行
+//   .ro / .ro-why 只读的格子和原因 · .rcpt 回执 · .err-box 出错 · .stale 权限变了、要刷新
+//   .ready 准备清单（.rh 头、.grp 组、.it 项、.it.done 做完、.it.na 暂不适用、.ck 勾、.r 右栏、.lv 要几级）
+//   .btn.sm 按业务起名的行内按钮 · .drawer.fix 固定底栏的抽屉（.dh 标题行） · .pv 抽屉里的预览块（.pv-h 小标题）
+//   .tbl 表格（.tbl.sm 放在抽屉、预览块里的紧凑表；tr.me 是“你”那一行）
+// ─────────────────────────────────────────────────────────────────────────────
 (function () {
   const b = document.body;
-  const page = b.dataset.page;
-  const who = b.dataset.who || '版本经理甲';
-  const bell = b.dataset.bell || '0';
-  const asof = b.dataset.asof || '3 月 3 日 18:30';
-  const today = b.dataset.today || '3 月 4 日（周四）';
-  // 第二版原型（v2- 开头的页）在 body 上写 data-nav="v2"，导航指到第二版的页
-  const nav = b.dataset.nav === 'v2' ? [
+  // 1.1.0：状态和等级先算出来，顶栏的字要按它们换
+  const q = new URLSearchParams(location.search);
+  const list = (v) => (v || '').split('|').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const i = x.indexOf(':');
+    return i < 0 ? [x, x] : [x.slice(0, i).trim(), x.slice(i + 1).trim()];
+  });
+  const map = (v) => Object.fromEntries(list(v));
+  const states = list(b.dataset.states), levels = list(b.dataset.levels);
+  const proto = !!(states.length || levels.length);
+  const forced = map(b.dataset.levelS);
+  const s = proto ? q.get('s') || (states[0] || [])[0] || null : null;
+  const level = proto ? q.get('level') || forced[s] || (levels[0] || [])[0] || null : null;
+  window.proto = { s, level };
+  const pick = (k) => (proto ? map(b.dataset[k + 'S'])[s] ?? map(b.dataset[k + 'Level'])[level] : undefined) ?? b.dataset[k];
+  const page = pick('page');
+  const who = pick('who') || '版本经理甲';
+  const bell = pick('bell') || '0';
+  const asof = pick('asof') || '3 月 3 日 18:30';
+  const today = pick('today') || '3 月 4 日（周四）';
+  const v11 = b.dataset.nav === 'v11';
+  // 第二版原型（v2- 开头的页）在 body 上写 data-nav="v2"，导航指到第二版的页；1.1.0 的写 data-nav="v11"
+  const nav = v11 ? [
+    ['home', '首页', 'v11-init.html'],
+    ['trains', '班次', 'v2-train.html'],
+    ['items', '需求', 'v2-board.html'],
+    ['people', '人力', 'v2-people.html'],
+    ['queue', '排序会', 'v2-accept.html#closed'],
+  ] : b.dataset.nav === 'v2' ? [
     ['home', '首页', 'v2-index.html'],
     ['trains', '班次', 'v2-train.html'],
     ['items', '需求', 'v2-board.html'],
@@ -21,7 +72,7 @@
     ['queue', '排序会', 'queue.html'],
   ];
   const top = `<header class="top">
-    <div class="brand">产能看板<span class="tag">体验实例</span></div>
+    <div class="brand">产能看板${b.dataset.instance === '正式' ? '' : '<span class="tag">体验实例</span>'}</div>
     <div class="top-right">
       <span class="num faint" data-tip="最后一次写入、最近一次导入里较晚的那个">数据截至 ${asof}</span>
       <span class="num">今天 ${today}</span>
@@ -31,7 +82,7 @@
   </header>`;
   const side = `<nav class="nav" aria-label="功能导航">${nav.map(([id, label, href]) =>
     `<a href="${href}" class="${id === page ? 'on' : ''}"${id === page ? ' aria-current="page"' : ''}>${label}</a>`).join('')}
-    <span class="sp"></span><a href="#">设置</a></nav>`;
+    <span class="sp"></span>${v11 ? `<a href="v11-levels.html" class="${page === 'settings' ? 'on' : ''}"${page === 'settings' ? ' aria-current="page"' : ''}>设置</a>` : '<a href="#">设置</a>'}</nav>`;
   const main = document.querySelector('main');
   const shell = document.createElement('div');
   shell.className = 'shell';
@@ -39,6 +90,54 @@
   main.parentNode.insertBefore(shell, main);
   shell.insertAdjacentHTML('afterbegin', side);
   shell.appendChild(main);
+  if (!proto) return;
+
+  // 1.1.0 原型状态条：顶栏下面一条紫色虚线框。点状态保留 ?level（这个状态固定了等级的除外），点等级保留 ?s
+  const href = (k, v) => {
+    const u = new URLSearchParams(q);
+    u.set(k, v);
+    if (k === 's' && forced[v]) u.delete('level');
+    return '?' + u;
+  };
+  const group = (title, items, k, cur) => items.length ? `<span class="g"><b>${title}</b>${items.map(([id, label]) =>
+    `<a href="${href(k, id)}"${id === cur ? ' class="on" aria-current="true"' : ''}>${label}</a>`).join('')}</span>` : '';
+  const bar = document.createElement('div');
+  bar.className = 'proto-bar';
+  bar.setAttribute('role', 'note');
+  bar.setAttribute('aria-label', '原型状态（不是产品的一部分）');
+  bar.innerHTML = '<a class="map" href="v11-map.html">← 原型目录</a>' + group('原型状态', states, 's', s) + group('等级', levels, 'level', level);
+  document.querySelector('header.top').after(bar);
+  b.classList.add('proto');
+  const edge = () => b.style.setProperty('--proto-top', bar.offsetTop + bar.offsetHeight + 'px');
+  edge();
+  addEventListener('resize', edge);
+
+  // data-s、data-level：不在当前状态、等级的藏起来；两个都写了的，都满足才显示
+  const ok = (want, v) => {
+    const t = want.split(/\s+/).filter(Boolean);
+    const yes = t.filter((x) => x[0] !== '!'), no = t.filter((x) => x[0] === '!').map((x) => x.slice(1));
+    return (!yes.length || yes.includes(v)) && !no.includes(v);
+  };
+  document.querySelectorAll('[data-s], [data-level]').forEach((el) => {
+    const off = (el.dataset.s != null && s != null && !ok(el.dataset.s, s)) || (el.dataset.level != null && level != null && !ok(el.dataset.level, level));
+    el.classList.toggle('proto-off', off);
+  });
+})();
+
+// 1.1.0：设置的页签（<div data-settings="levels">）和回执的“关闭”
+(function () {
+  const tabs = [['io', '导入和导出', '#'], ['calendar', '日历参数', 'v11-calendar.html'], ['pools', '池管理', 'v11-zero.html?s=pools'],
+    ['levels', '角色和等级', 'v11-levels.html'], ['changes', '改动记录', 'v11-changes.html']];
+  document.querySelectorAll('[data-settings]').forEach((el) => {
+    el.classList.add('seg');
+    el.innerHTML = tabs.map(([id, label, href]) => `<a href="${href}"${id === el.dataset.settings ? ' class="on" aria-current="page"' : ''}${href === '#' ? ' data-tip="原型没画这一页"' : ''}>${label}</a>`).join('');
+  });
+  document.addEventListener('click', (e) => {
+    const x = e.target.closest('.rcpt .x');
+    if (!x) return;
+    e.preventDefault();
+    x.closest('.rcpt').remove();
+  });
 })();
 
 // 人 × 天格子：rows = [[名字, 'tttttfff'（t 占、f 空、n 本次新占、p 待定席位；别的字母照写成 class，页面自己配样式）, 在做什么], ...]

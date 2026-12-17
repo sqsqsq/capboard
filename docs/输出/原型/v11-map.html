@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>1.1.0 原型目录 · 产能看板</title><link rel="stylesheet" href="style.css">
+<style>
+.pc { padding: 18px 20px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 16px; }
+.pc:first-child { border-top: none; }
+.pc .no { font-size: 15px; font-weight: 600; }
+.pc .flow { font-size: 13px; color: var(--ink-2); line-height: 1.6; margin-top: 2px; }
+.pc .pg { margin-top: 10px; font-size: 14px; }
+.pc .pg .faint { font-size: 13px; }
+.sts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sts a, .sts span { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border-radius: 6px; font-size: 13px; white-space: nowrap; }
+.sts a { background: #f4f6fa; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+.sts a:hover { background: var(--accent-soft); }
+.sts span { color: var(--ink-3); padding-left: 0; }
+.sts code { font: 12px/1 ui-monospace, Consolas, monospace; color: var(--ink-3); margin-left: 5px; }
+.refs { margin-top: 10px; font-size: 12px; color: var(--ink-3); line-height: 1.7; }
+.refs b { font-weight: 600; color: var(--ink-2); margin-right: 4px; }
+</style></head>
+<!-- 1.1.0 原型目录：P1～P9 每个过程的页、状态、对应的决定（D-）和走查问题（W-）。
+     这一页是给看原型的人的元信息，可以写编号；产品页面上不出现编号。
+     状态以各页 body 上的 data-states 为准，名字照页上的写；页上加了、改了状态，这里跟着改 -->
+<body data-nav="v11" data-instance="正式" data-who="原型目录" data-today="12 月 17 日（周四）" data-asof="—">
+<main class="main">
+  <div class="h1">1.1.0 原型目录</div>
+  <div class="kicker" style="margin-top:4px">按业务过程画，每个过程画正常、空、没权限、出错、保存前（预览）、保存后（回执）里用得上的状态。</div>
+  <div class="proto-note" style="margin-top:16px">每页顶上的紫色虚线条是“原型状态”，点着切换；不是产品的一部分。地址带 <b>?s=</b> 选状态，带 <b>?level=</b> 选等级。演示数据用说明书 13.2 节的 D1，统一账号模式。P1、P2、P4、P7 是刚上线（2026 年 12 月 17 日）；P3、P5、P6、P8、P9 用 D1 的 2027 年 3 月 4 日（用了一段时间），个别状态另写日子。各状态各自独立，前后的数不一定串得起来。</div>
+
+  <section class="sec">
+    <div class="card" style="padding:0">
+
+      <div class="pc"><div class="no">P1</div><div>
+        <div class="title">初始化和交接</div>
+        <div class="flow">空库 → 管理员第一次登录 → 导入或手工建池 → 准备清单 → 确认日历 → 交给维护的人</div>
+        <div class="pg"><a class="link" href="v11-init.html">v11-init.html</a> <span class="faint">首页 · 准备清单和交接</span></div>
+        <div class="sts">
+          <a href="v11-init.html?s=s1">S1 空库（没登录）<code>s1</code></a><a href="v11-init.html?s=s2">S2 只有管理员<code>s2</code></a><a href="v11-init.html?s=s3">S3 有人自助加入、没导入<code>s3</code></a><a href="v11-init.html?s=s4">S4 部分维护<code>s4</code></a>
+          <a href="v11-init.html?s=dm">开发经理乙看（4 级）<code>dm</code></a><a href="v11-init.html?s=tm">测试经理甲看（3 级）<code>tm</code></a>
+          <a href="v11-init.html?s=cfm">确认发布计划（预览）<code>cfm</code></a><a href="v11-init.html?s=rc">确认以后（回执）<code>rc</code></a><a href="v11-init.html?s=err">确认出错<code>err</code></a>
+          <a href="v11-init.html?s=one">只确认了一组<code>one</code></a><a href="v11-init.html?s=file">日历文件的默认值<code>file</code></a><a href="v11-init.html?s=up">升级来的存量实例<code>up</code></a><a href="v11-init.html?s=ye">年底上线<code>ye</code></a><a href="v11-init.html?s=ok">必要项做完（清单收起）<code>ok</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-173 来源和确认 · D-174 全量测试人天 · D-175 准备清单 · D-176 待纳入 · D-180 换年 · D-182 升级　<b>问题</b>W-12、W-15、W-16，T1</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P2</div><div>
+        <div class="title">自助加入到正式入池</div>
+        <div class="flow">新人加入（选组或不选）→ 办理人收到 → 纳入（池、比例、入池日、角色）→ 回执 → 新人那边的变化 → 权限生效</div>
+        <div class="pg"><a class="link" href="v11-join.html">v11-join.html</a> <span class="faint">加入看板、首页待办、纳入</span></div>
+        <div class="sts">
+          <a href="v11-join.html?s=join">加入看板（选组）<code>join</code></a><a href="v11-join.html?s=idk">选“不知道”<code>idk</code></a><a href="v11-join.html?s=joined">加入以后（新人首页）<code>joined</code></a>
+          <a href="v11-join.html?s=lead">组长能办理<code>lead</code></a><a href="v11-join.html?s=nolead">组长不能办理<code>nolead</code></a><a href="v11-join.html?s=nopool">一个池都没有<code>nopool</code></a><a href="v11-join.html?s=nobody">没有人能办理（管理员还没登录）<code>nobody</code></a>
+          <a href="v11-join.html?s=wait">只有待批的角色<code>wait</code></a><a href="v11-join.html?s=part">部分生效<code>part</code></a><a href="v11-join.html?s=back">已在池的人加回角色<code>back</code></a><a href="v11-join.html?s=rej">驳回<code>rej</code></a>
+          <a href="v11-join.html?s=pv">纳入（预览）<code>pv</code></a><a href="v11-join.html?s=rc">纳入以后（回执）<code>rc</code></a><a href="v11-join.html?s=err">纳入时别人已办<code>err</code></a><a href="v11-join.html?s=keep">保持不占池<code>keep</code></a>
+          <a href="v11-join.html?s=new">新人首页<code>new</code></a><a href="v11-join.html?s=lv">批了以后（本人页面提示刷新）<code>lv</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-176 待纳入和办理人 · D-172 角色复选框 · D-171 权限说明 · D-170 审批按钮　<b>问题</b>W-12、W-28</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P3</div><div>
+        <div class="title">人员维护</div>
+        <div class="flow">名单卡片 → 编辑抽屉（角色复选框；两种登录模式）→ 调池（含将来的入池日）→ 借调 → 历史</div>
+        <div class="pg"><a class="link" href="v11-roster.html">v11-roster.html</a> <span class="faint">人力 › 名单 · 另有等级 <b>?level=</b> 5、4、3、2</span></div>
+        <div class="sts">
+          <a href="v11-roster.html?s=list">名单<code>list</code></a><a href="v11-roster.html?s=ok">够级<code>ok</code></a><a href="v11-roster.html?s=low">不够级（只读和原因）<code>low</code></a><a href="v11-roster.html?s=pv">预览<code>pv</code></a><a href="v11-roster.html?s=rc">回执<code>rc</code></a><a href="v11-roster.html?s=err">没保存上<code>err</code></a>
+          <a href="v11-roster.html?s=pick">选人模式<code>pick</code></a><a href="v11-roster.html?s=move">调池（将来的入池日）<code>move</code></a><a href="v11-roster.html?s=moverc">调池以后（回执）<code>moverc</code></a><a href="v11-roster.html?s=lend">借调<code>lend</code></a><a href="v11-roster.html?s=back">手工改回<code>back</code></a>
+          <a href="v11-roster.html?s=leave">请假和并行任务<code>leave</code></a><a href="v11-roster.html?s=cancel">取消请假（预览）<code>cancel</code></a><a href="v11-roster.html?s=id">改工号<code>id</code></a><a href="v11-roster.html?s=hist">历史<code>hist</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-170 名单卡片和编辑 · D-171 · D-172 · D-177 预览说真话　<b>问题</b>W-03、W-06、W-07、W-36、W-42、W-43、W-44、W-46、W-55、W-73</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P4</div><div>
+        <div class="title">权限</div>
+        <div class="flow">每级能做什么（本人和他人分开）；入口藏起来的地方的说明；同一页 2 级、3 级、4 级各看到什么</div>
+        <div class="pg"><a class="link" href="v11-levels.html">v11-levels.html</a> <span class="faint">设置 › 角色和等级</span></div>
+        <div class="sts">
+          <a href="v11-levels.html?s=n&amp;level=5">正常 · 5 级<code>n</code></a><a href="v11-levels.html?s=n&amp;level=4">4 级<code>level=4</code></a><a href="v11-levels.html?s=n&amp;level=3">3 级<code>level=3</code></a><a href="v11-levels.html?s=n&amp;level=2">2 级<code>level=2</code></a>
+          <a href="v11-levels.html?s=pv">改对应表（预览）<code>pv</code></a><a href="v11-levels.html?s=rc">改完以后（回执）<code>rc</code></a><a href="v11-levels.html?s=err">没保存上<code>err</code></a><a href="v11-levels.html?s=me">本人页面提示刷新<code>me</code></a>
+          <a href="v11-levels.html?s=cal&amp;level=3">调整班次 · 3 级只读一部分<code>cal</code></a><a href="v11-levels.html?s=cal&amp;level=2">调整班次 · 2 级<code>cal</code></a><a href="v11-levels.html?s=cal&amp;level=4">调整班次 · 4 级<code>cal</code></a>
+        </div>
+        <div class="sts" style="margin-top:6px"><span>入口藏起来的地方，块头一句：</span>
+          <a href="v11-init.html?s=tm">首页 · 发布计划要 4 级</a><a href="v11-zero.html?s=pool2">池管理 · 2 级</a><a href="v11-levels.html?s=n&amp;level=3">对应表 · 3 级</a></div>
+        <div class="refs"><b>决定</b>D-171 权限说明 · D-172 · D-85 没权限的按钮不显示　<b>问题</b>W-03、W-05、W-73</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P5</div><div>
+        <div class="title">日历维护</div>
+        <div class="flow">日历参数表（来源、确认状态）→ 调整班次（预览含全部日子和承诺的需求）→ 保存 → 回执 → 谁收到什么通知 → 改动记录</div>
+        <div class="pg"><a class="link" href="v11-calendar.html">v11-calendar.html</a> <span class="faint">设置 › 日历参数 · 另有等级 <b>?level=</b> 4、3、2</span></div>
+        <div class="sts">
+          <a href="v11-calendar.html?s=un">未确认<code>un</code></a><a href="v11-calendar.html?s=cfm">确认发布计划<code>cfm</code></a><a href="v11-calendar.html?s=cft">确认测试和修问题的人天<code>cft</code></a><a href="v11-calendar.html?s=cfok">确认以后（回执）<code>cfok</code></a>
+          <a href="v11-calendar.html?s=pv">调整班次（预览）<code>pv</code></a><a href="v11-calendar.html?s=err">保存时别人刚改过<code>err</code></a><a href="v11-calendar.html?s=rc">保存以后（回执）<code>rc</code></a><a href="v11-calendar.html?s=note">谁收到什么通知<code>note</code></a>
+          <a href="v11-calendar.html?s=after">确认以后再改<code>after</code></a><a href="v11-calendar.html?s=hist">调整班次的历史页签<code>hist</code></a><a href="v11-calendar.html?s=clear">清空覆盖值<code>clear</code></a><a href="v11-calendar.html?s=clearok">清空以后（回执）<code>clearok</code></a>
+          <a href="v11-calendar.html?s=cross">跨年度<code>cross</code></a><a href="v11-calendar.html?s=end">日历快到头<code>end</code></a><a href="v11-calendar.html?s=past">回看以前的班<code>past</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-173 · D-174 · D-177 · D-179 改日历的通知 · D-180 换年　<b>问题</b>W-15、W-18、W-19、W-20、W-48、W-49、W-50</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P6</div><div>
+        <div class="title">改动记录</div>
+        <div class="flow">全局页、对象里的历史页签</div>
+        <div class="pg"><a class="link" href="v11-changes.html">v11-changes.html</a> <span class="faint">设置 › 改动记录 · 另有等级 <b>?level=</b> 5、3、2</span></div>
+        <div class="sts">
+          <a href="v11-changes.html?s=diff">有改前改后的<code>diff</code></a><a href="v11-changes.html?s=batch">导入批次<code>batch</code></a><a href="v11-changes.html?s=undo">撤销试算<code>undo</code></a><a href="v11-changes.html?s=old">以前的记录（推不出原值）<code>old</code></a>
+          <a href="v11-changes.html?s=mask">低权限时（脱敏）<code>mask</code></a><a href="v11-changes.html?s=one">看一条的详情<code>one</code></a><a href="v11-changes.html?s=tabi">需求详情 › 历史<code>tabi</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-178 改动记录 · D-170 看详情　<b>问题</b>W-22、W-23、W-55</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P7</div><div>
+        <div class="title">空和零</div>
+        <div class="flow">D-175“空和零”表里的五种情况，各在班次、人力上怎么写；建空池的预览</div>
+        <div class="pg"><a class="link" href="v11-zero.html">v11-zero.html</a> <span class="faint">班次、人力；设置 › 池管理</span></div>
+        <div class="sts">
+          <a href="v11-zero.html?s=none">一个池都没有<code>none</code></a><a href="v11-zero.html?s=pend">只有待确认池<code>pend</code></a><a href="v11-zero.html?s=half">只有开发池，没有测试池<code>half</code></a><a href="v11-zero.html?s=nameless">按人数的池没有人名<code>nameless</code></a>
+          <a href="v11-zero.html?s=empty">有池没有产能<code>empty</code></a><a href="v11-zero.html?s=short">没有产能但已有占用<code>short</code></a>
+          <a href="v11-zero.html?s=pools">池管理<code>pools</code></a><a href="v11-zero.html?s=pool">建空池（预览）<code>pool</code></a><a href="v11-zero.html?s=poolok">建好以后（回执）<code>poolok</code></a><a href="v11-zero.html?s=perr">建池出错<code>perr</code></a><a href="v11-zero.html?s=pool2">2 级看池管理<code>pool2</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-175 空和零 · D-177　<b>问题</b>W-33、W-60，T1</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P8</div><div>
+        <div class="title">意向到正式确认</div>
+        <div class="flow">接纳或分配时停在意向 → 提示 → 确认 → 回执</div>
+        <div class="pg"><a class="link" href="v11-intent.html">v11-intent.html</a> <span class="faint">需求 · 意向和确认</span></div>
+        <div class="sts">
+          <a href="v11-intent.html?s=only">只有意向<code>only</code></a><a href="v11-intent.html?s=onlyrc">接纳以后（记为意向）<code>onlyrc</code></a><a href="v11-intent.html?s=home">组长首页<code>home</code></a><a href="v11-intent.html?s=part">部分确认<code>part</code></a>
+          <a href="v11-intent.html?s=p2">2 级看需求 C<code>p2</code></a><a href="v11-intent.html?s=pv">确认（预览）<code>pv</code></a><a href="v11-intent.html?s=rc">确认以后（回执）<code>rc</code></a><a href="v11-intent.html?s=err">没确认上<code>err</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-177 · D-170 确认按钮　<b>问题</b>W-66、W-72</div>
+      </div></div>
+
+      <div class="pc"><div class="no">P9</div><div>
+        <div class="title">更新剩余天数到新的完成日</div>
+        <div class="flow">预填的推算 → 改天数或日期 → 预览新完成日和离封版几天 → 回执</div>
+        <div class="pg"><a class="link" href="v11-remaining.html">v11-remaining.html</a> <span class="faint">需求 · 更新剩余天数</span></div>
+        <div class="sts">
+          <a href="v11-remaining.html?s=pv">改剩余天数（预览）<code>pv</code></a><a href="v11-remaining.html?s=rc">保存以后（回执）<code>rc</code></a><a href="v11-remaining.html?s=wkend">跨周末<code>wkend</code></a>
+          <a href="v11-remaining.html?s=date">改了更新日期<code>date</code></a><a href="v11-remaining.html?s=notyet">还没开工<code>notyet</code></a><a href="v11-remaining.html?s=err">保存时别人刚改过<code>err</code></a>
+        </div>
+        <div class="refs"><b>决定</b>D-177　<b>问题</b>W-31、W-52、W-53</div>
+      </div></div>
+
+    </div>
+  </section>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>
