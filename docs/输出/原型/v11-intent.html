@@ -45,6 +45,20 @@
 .field input.on { border-color: var(--warn); background: #fdf3e1; }
 .field .hint.chg { color: var(--warn); }
 .field .choice { display: inline-flex; }
+/* 窄屏：排队行、承接行折行；人 × 天格子在卡里横向滚；接纳框里每段两列排 */
+@media (max-width: 600px) {
+  .q { grid-template-columns: 28px minmax(0, 1fr); padding: 14px 16px; }
+  .q > :nth-child(n+3) { grid-column: 2; }
+  .q .acts { justify-content: flex-start; }
+  .row { flex-wrap: wrap; }
+  .part { padding: 16px; }
+  .verdict { font-size: 18px; }
+  #lineC { overflow-x: auto; }
+  .ar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ar.h { display: none; }
+  .ar .res { grid-column: 1 / -1; white-space: normal; }
+  .drawer.wide .foot { flex-wrap: wrap; }
+}
 </style></head>
 <!-- P8 意向到正式确认（D-177 的 W-66、W-72；D-170 的“确认”）。今天 2027-03-04（周四），D1 的标准日子，正式实例。
      时间线：09:22 开发经理乙接纳需求 C（D1 自带：设计已确认，开发甲组、云组、测试是意向）；09:40 排序会接纳 15 人天的新事务，三段都停在意向；
@@ -128,7 +142,7 @@
           <a class="btn" href="#" data-tip="打开同一个确认抽屉（原型只画了需求 C 那一条）">确认</a>
         </div>
       </div>
-      <div class="faint" style="font-size:13px;margin-top:10px">只列你名下的：负责人是你，或者没指定负责人、池是你当组长的开发甲组。</div>
+      <div class="faint" style="font-size:13px;margin-top:10px">只列你名下的：负责人是你，或者一个人都没指定、池是你当组长的开发甲组。</div>
     </section>
     <section class="sec">
       <div class="sec-h"><span>当前班次 · 到封版前每天至少还剩</span></div>
@@ -173,9 +187,9 @@
 
     <section class="sec">
       <div class="sec-h"><span>承接 · 4</span></div>
-      <div class="perm" style="margin-bottom:12px" data-s="p2">确认别人的承接要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 开发经理乙、测试经理甲 等 8 人）。下面三段意向没指定负责人，算池的组长的。你现在 <b>2 级</b>。</div>
+      <div class="perm" style="margin-bottom:12px" data-s="p2">确认别人的承接要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 开发经理乙、测试经理甲 等 8 人）。下面三段意向一个人都没指定，算池的组长的。你现在 <b>2 级</b>。</div>
       <!-- 回执留在原处（D-170）：写确认了什么、哪几天、变了的数 -->
-      <div class="rcpt" style="margin-bottom:12px" data-s="rc"><span>已确认需求 C 在开发甲组的开发：开发 6、开发 7，2 人 × 100%，10 人天，3 月 9～15 日，开始占人。27.03 开发甲组还剩 3 → 1 人。需求 C 还有 2 段意向。</span>
+      <div class="rcpt" style="margin-bottom:12px" data-s="rc"><span>已确认需求 C 在开发甲组的开发：开发 6、开发 7 各占一人，开发 6 负责，2 人 × 100%，10 人天，3 月 9～15 日，开始占人。27.03 开发甲组还剩 3 → 1 人。开发 6 的“我的承接”多一条。需求 C 还有 2 段意向。</span>
         <span class="acts"><a class="link" href="v2-people.html?train=27.03#dev">看开发甲组的人力 →</a><a class="btn text x" href="#">关闭</a></span></div>
       <div class="list">
         <div class="row">
@@ -183,11 +197,11 @@
           <div class="acts"><span class="st"><span class="dot run"></span>进行中</span></div>
         </div>
         <div class="row" data-s="!rc">
-          <div><div class="title">开发 · 开发甲组<span class="tagi">意向</span></div><div class="sub num"><span data-s="!err">2 人 · 10 人天</span><span data-s="err">3 人 · 15 人天</span> · 还没排日子 · 没指定负责人</div></div>
+          <div><div class="title">开发 · 开发甲组<span class="tagi">意向</span></div><div class="sub num"><span data-s="!err">2 人 · 10 人天</span><span data-s="err">3 人 · 15 人天</span> · 还没排日子 · 没指定人</div></div>
           <div class="acts"><span class="st" data-s="!p2"><span class="dot"></span>等你确认</span><span class="st" data-s="p2"><span class="dot"></span>等开发组长甲确认</span><a class="btn primary" href="?s=pv" data-s="!p2">确认</a></div>
         </div>
         <div class="row" data-s="rc">
-          <div><div class="title">开发 · 开发甲组 · 开发 6、开发 7</div><div class="sub num">2 人 × 100% · 10 人天 · 3 月 9～15 日 · 负责人 开发组长甲</div></div>
+          <div><div class="title">开发 · 开发甲组 · 开发 6、开发 7</div><div class="sub num">2 人 × 100% · 10 人天 · 3 月 9～15 日 · 负责人 开发 6</div></div>
           <div class="acts"><span class="st"><span class="dot"></span>还没开始</span><a class="btn text" href="#" data-tip="改日子、改人、改回意向">更多 ▾</a></div>
         </div>
         <div class="row">
@@ -284,18 +298,18 @@
       <div role="group" aria-labelledby="who"><span class="chip on">开发 6</span><span class="chip on">开发 7</span><span class="chip">开发 8</span></div>
       <div class="hint" data-s="pv">只列这几天空着的。不选也行：先占 2 个待定席位，以后再派人。</div>
       <div class="hint chg" data-s="err">人数改成 3 了，你指定了 2 人：另 1 人先占待定席位，以后再派。</div></div>
-    <div class="field"><label>负责人</label><select><option>开发组长甲</option></select><div class="hint">不选就是池的组长。</div></div>
+    <div class="field"><label for="owner">负责人</label><select id="owner"><option selected>开发 6</option><option>开发 7</option></select><div class="hint">负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，算池的组长。</div></div>
     <div class="field"><label>记成</label><span class="choice"><span class="on">确认</span><span>意向</span></span><div class="hint">选“意向”就照旧不占人，只改上面的数。</div></div>
 
     <div class="pv">
       <div class="pv-h">确认以后</div>
       <ul>
-        <li data-s="pv">这一段算数了：开发甲组 3 月 9～15 日每天占 2 人（开发 6、开发 7），10 人天。</li>
+        <li data-s="pv">这一段算数了：开发甲组 3 月 9～15 日每天占 2 人（开发 6、开发 7 各一人，开发 6 负责），10 人天。</li>
         <li data-s="pv">27.03 开发甲组还剩 3 → 1 人（3 月 9～10 日最紧）；27.04 不变（4 人）。开发合计 7.4 → 5.4 人。</li>
-        <li data-s="err">这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和 1 个待定席位），15 人天。</li>
+        <li data-s="err">这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和 1 个待定席位，开发 6 负责），15 人天。</li>
         <li data-s="err">27.03 开发甲组还剩 3 → 0 人（3 月 11 日起 1 人）；27.04 不变（4 人）。开发合计 7.4 → 4.4 人。</li>
         <li>需求 C 已确认 1 → 2 段；还有 2 段意向（云组的开发、测试），预计仍写“至少 27.03”。</li>
-        <li>开发 6、开发 7 首页的“我的承接”多一条；你首页“要你处理的”里这一条没了。</li>
+        <li>开发 6 首页的“我的承接”多一条（只列负责人是他的）；你首页“要你处理的”里这一条没了。</li>
       </ul>
     </div>
   </div>

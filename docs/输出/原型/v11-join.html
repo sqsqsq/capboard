@@ -65,6 +65,7 @@
       <div><div class="title">还没有能办理的人；管理员登录以后会看到。</div>
         <div class="sub">你已加入看板：开发（2 级），等着纳入<span class="term">人力池</span>。确认之前，你不占池，不算产能。</div></div>
     </div>
+    <div class="proto-note" data-s="joined">升级来的存量实例里，本来就在等纳入的人：升级只补待办，不补发通知（D-176）。他的首页照样按当前的待办和办理资格写：有能办理的人，就是上面这一句；一个都没有，写“还没有能办理的人；管理员登录以后会看到”。办理人首页“要你处理的”里有这一条，通知里没有。</div>
     <div class="proto-note" data-s="nobody">管理员甲还没登录过，名单里也没有别的 3 级以上的人：这一条待办留着。管理员甲第一次登录，准备清单里就有它（<a href="v11-init.html?s=s3" style="color:inherit;text-decoration:underline">P1 的 S3</a>）。还没有池，所以加入时“我在哪个组”只能选“不知道”。</div>
   </section>
 
@@ -183,11 +184,12 @@
     <ul class="cards">
       <li class="pc"><div class="nm">管理员甲<span class="faint">V900</span></div><div class="rl">管理员（配置）· 5 级</div><div class="ft"></div></li>
       <li class="pc"><div class="nm">新同事丙<span class="faint">V601</span></div><div class="rl">开发 · 2 级</div><div class="mk warn">等着纳入 · 他选了“不知道”</div>
-        <div class="ft"><a class="btn sm" href="#" aria-label="编辑 新同事丙">编辑</a><a class="btn sm primary" href="?s=nopool" aria-label="纳入 新同事丙">纳入</a></div></li>
+        <div class="ft"><a class="btn sm" href="v11-roster.html?s=admin" aria-label="编辑 新同事丙" data-tip="名单的编辑抽屉：管理员能一次改所在池、比例、工具角色。P3 画的是 3 月 4 日的开发丁">编辑</a><a class="btn sm primary" href="?s=nopool" aria-label="纳入 新同事丙">纳入</a></div></li>
       <li class="pc"><div class="nm">新同事戊<span class="faint">V611</span></div><div class="rl">测试 · 2 级</div><div class="mk warn">等着纳入 · 他选了“不知道”</div>
         <div class="ft"><a class="btn sm" href="#" aria-label="编辑 新同事戊">编辑</a><a class="btn sm primary" href="#" aria-label="纳入 新同事戊">纳入</a></div></li>
     </ul>
     <div class="proto-note">这是 P1 S3 的时候（09:40）：管理员甲第一次登录，还没建池。新同事丁只申请了开发组长，还在待批，不在名单里。</div>
+    <div class="proto-note">管理员从待办到办完的整条路：P1 准备清单里“等着纳入的人都处理完了”的“去名单”到这里；建池以后，卡上的“编辑”打开名单的编辑抽屉，一次改所在池、比例、工具角色，再看预览、回执、改动记录和本人的刷新提示。见 <a href="v11-roster.html?s=admin" style="color:inherit;text-decoration:underline">P3 的“管理员纳入”</a>（画的是 3 月 4 日的开发丁）。</div>
   </section>
 </main>
 

@@ -24,7 +24,7 @@
 <main class="main">
   <div class="h1">1.1.0 原型目录</div>
   <div class="kicker" style="margin-top:4px">按业务过程画，每个过程画正常、空、没权限、出错、保存前（预览）、保存后（回执）里用得上的状态。</div>
-  <div class="proto-note" style="margin-top:16px">每页顶上的紫色虚线条是“原型状态”，点着切换；不是产品的一部分。地址带 <b>?s=</b> 选状态，带 <b>?level=</b> 选等级。演示数据用说明书 13.2 节的 D1，统一账号模式。P1、P2、P4、P7 是刚上线（2026 年 12 月 17 日）；P3、P5、P6、P8、P9 用 D1 的 2027 年 3 月 4 日（用了一段时间），个别状态另写日子。各状态各自独立，前后的数不一定串得起来。</div>
+  <div class="proto-note" style="margin-top:16px">每页顶上的紫色虚线条是“原型状态”，点着切换；不是产品的一部分。地址带 <b>?s=</b> 选状态，带 <b>?level=</b> 选等级。演示数据用说明书 13.2 节的 D1，统一账号模式。P1、P2、P4、P7 是刚上线（2026 年 12 月 17 日）；P3、P5、P6、P8、P9 用 D1 的 2027 年 3 月 4 日（用了一段时间），个别状态另写日子。各状态各自独立，前后的数不一定串得起来。窄屏（≤ 600 宽）只做了名单页（PPL-01）。</div>
 
   <section class="sec">
     <div class="card" style="padding:0">
@@ -50,9 +50,10 @@
           <a href="v11-join.html?s=join">加入看板（选组）<code>join</code></a><a href="v11-join.html?s=idk">选“不知道”<code>idk</code></a><a href="v11-join.html?s=joined">加入以后（新人首页）<code>joined</code></a>
           <a href="v11-join.html?s=lead">组长能办理<code>lead</code></a><a href="v11-join.html?s=nolead">组长不能办理<code>nolead</code></a><a href="v11-join.html?s=nopool">一个池都没有<code>nopool</code></a><a href="v11-join.html?s=nobody">没有人能办理（管理员还没登录）<code>nobody</code></a>
           <a href="v11-join.html?s=wait">只有待批的角色<code>wait</code></a><a href="v11-join.html?s=part">部分生效<code>part</code></a><a href="v11-join.html?s=back">已在池的人加回角色<code>back</code></a><a href="v11-join.html?s=rej">驳回<code>rej</code></a>
-          <a href="v11-join.html?s=pv">纳入（预览）<code>pv</code></a><a href="v11-join.html?s=rc">纳入以后（回执）<code>rc</code></a><a href="v11-join.html?s=err">纳入时别人已办<code>err</code></a><a href="v11-join.html?s=keep">保持不占池<code>keep</code></a>
+          <a href="v11-join.html?s=pv">纳入（预览）<code>pv</code></a><a href="v11-join.html?s=rc">纳入以后（回执）<code>rc</code></a><a href="v11-join.html?s=keep">保持不占池（回执）<code>keep</code></a><a href="v11-join.html?s=err">纳入时别人已办<code>err</code></a>
           <a href="v11-join.html?s=new">新人首页<code>new</code></a><a href="v11-join.html?s=lv">批了以后（本人页面提示刷新）<code>lv</code></a>
         </div>
+        <div class="sts" style="margin-top:6px"><span>管理员从名单编辑新人、纳入的路，在 P3：</span><a href="v11-roster.html?s=admin">管理员纳入（预览）<code>admin</code></a></div>
         <div class="refs"><b>决定</b>D-176 待纳入和办理人 · D-172 角色复选框 · D-171 权限说明 · D-170 审批按钮　<b>问题</b>W-12、W-28</div>
       </div></div>
 
@@ -64,6 +65,7 @@
           <a href="v11-roster.html?s=list">名单<code>list</code></a><a href="v11-roster.html?s=ok">够级<code>ok</code></a><a href="v11-roster.html?s=low">不够级（只读和原因）<code>low</code></a><a href="v11-roster.html?s=pv">预览<code>pv</code></a><a href="v11-roster.html?s=rc">回执<code>rc</code></a><a href="v11-roster.html?s=err">没保存上<code>err</code></a>
           <a href="v11-roster.html?s=pick">选人模式<code>pick</code></a><a href="v11-roster.html?s=move">调池（将来的入池日）<code>move</code></a><a href="v11-roster.html?s=moverc">调池以后（回执）<code>moverc</code></a><a href="v11-roster.html?s=lend">借调<code>lend</code></a><a href="v11-roster.html?s=back">手工改回<code>back</code></a>
           <a href="v11-roster.html?s=leave">请假和并行任务<code>leave</code></a><a href="v11-roster.html?s=cancel">取消请假（预览）<code>cancel</code></a><a href="v11-roster.html?s=id">改工号<code>id</code></a><a href="v11-roster.html?s=hist">历史<code>hist</code></a>
+          <a href="v11-roster.html?s=admin">管理员纳入（预览）<code>admin</code></a><a href="v11-roster.html?s=adminrc">管理员纳入以后（回执）<code>adminrc</code></a>
         </div>
         <div class="refs"><b>决定</b>D-170 名单卡片和编辑 · D-171 · D-172 · D-177 预览说真话　<b>问题</b>W-03、W-06、W-07、W-36、W-42、W-43、W-44、W-46、W-55、W-73</div>
       </div></div>

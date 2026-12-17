@@ -76,7 +76,7 @@
       <table class="tbl">
         <thead><tr><th style="width:120px">等级</th><th style="width:190px">角色</th><th>能做什么</th></tr></thead>
         <tbody>
-          <tr><td class="k"><span class="lvtag">0 级</span> 只看</td><td class="ppl">没登录、还不在名单里</td>
+          <tr><td class="k"><span class="lvtag">0 级</span> 只看</td><td class="ppl">没登录、还不在名单里；在名单里但一个生效的角色都没有</td>
             <td class="what">看各页，试算不保存，校验 Excel、下载模板、导出。登录了的人能加入看板、申请角色。</td></tr>
           <tr><td class="k"><span class="lvtag">1 级</span> 提需求</td><td class="ppl">产品</td>
             <td class="what"><b>自己的</b>提需求，改自己提的需求、重新提交；保存、撤销自己的试算。</td></tr>
@@ -99,6 +99,9 @@
         </tbody>
       </table>
     </div>
+
+    <div class="sec-h" style="margin-top:28px"><span>找运维的事</span><span class="faint" style="font-weight:400">不在网页上，不按等级</span></div>
+    <div class="perm">换日历文件；改服务器配置，包括谁是配置管理员；升级和备份。这些都在服务器上做，5 级也不能在网页上改，找运维。</div>
 
     <div class="sec-h" style="margin-top:28px"><span>分自己的和别人的</span></div>
     <div class="card" style="padding:0">
@@ -199,7 +202,7 @@
     <div class="grp-h"><span>测试和修问题的人天</span><span class="lv">3 级</span></div>
     <div class="two">
       <div class="field"><label>全量测试天数</label><input value="3"><div class="hint">内置默认</div></div>
-      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 按测试池人数自动分</div></div>
+      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 没指定的池按这一班已确认的测试承接分，一条都没有才按产能分</div></div>
       <div class="field"><label>开发修问题人天</label><input value="" placeholder="没指定"><div class="hint">空着不扣</div></div>
     </div>
     <div class="field"><label>原因（必填）</label><input value="" placeholder="例：27.03 的全量测试改成 4 天"></div>
@@ -213,7 +216,7 @@
 const W = {
   3: '<b>别人的</b>接纳、退回、仅跟踪、取消；承诺班次、改承诺；分配和改任何承接、硬派；代点开始完成、改剩余天数、登记验收；老需求改剩余天数。建池、改池、填人数档、指定组长；加人、入池离池、比例；请假借调、并行任务；纳入自己加入的人。全量测试天数和人天、开发修问题人天和分摊。',
   4: '<b>别人的</b>排队、插队、让路，设缓冲、动用缓冲；改任何人的需求、撤销任何人的试算。发布日、众测天数、云侧提前天数、是否发车。录老工作，封版检查、发车报告补填，正式导入。',
-  5: '<b>别人的</b>改人员的工具角色、改这张对应表；批、驳回加入申请；改已有人员的工号；系统配置；更正已发生的数据。',
+  5: '<b>别人的</b>改人员的工具角色、改这张对应表；批、驳回加入申请；改已有人员的工号；更正已过去日子的实际数据（需求、承接、请假借调、并行任务），入口在各自的详情里。',
 };
 // 改完以后（rc）各级的角色按新的对应表列
 if (proto.s === 'rc') [['rl2', '开发、SE、测试、测试组长'], ['rl3', 'SE 组长、测试经理、开发组长'], ['rl4', '开发经理']].forEach(([c, v]) => document.querySelectorAll('.' + c).forEach((x) => { x.textContent = v; }));

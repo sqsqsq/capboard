@@ -24,20 +24,30 @@
 .tbl .acts { display: flex; justify-content: flex-end; gap: 6px; white-space: nowrap; }
 .tbl .why { font-size: 12px; color: var(--ink-3); margin-top: 2px; text-align: right; }
 .btn.off { opacity: .45; pointer-events: none; }
+.ph { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 24px; margin-top: 12px; }
+.ph .seg a { white-space: nowrap; }
+/* 窄屏：页头、工具条折行；表格在卡里横向滚，不撑宽整页 */
+@media (max-width: 600px) {
+  .ph { flex-wrap: wrap; }
+  .tools { flex-wrap: wrap; }
+  .tools input { width: 100%; }
+  .tools .sp { display: none; }
+  .card:has(> .tbl) { overflow-x: auto; }
+}
 </style></head>
 <!-- P3 人员维护（D-170 名单卡片和编辑、D-171、D-172、D-177、D-178；W-03、W-06、W-07、W-36、W-42、W-43、W-44、W-46、W-55、W-73）。
      今天 2027-03-04（周四），用 D1 的标准日子和承接，统一账号模式（pick 是选人模式），正式实例。
      ?level= 看 5、4、3、2 级各看到什么；有的状态固定一个默认等级 -->
 <body data-page="people" data-nav="v11" data-instance="正式" data-today="3 月 4 日（周四）" data-asof="3 月 4 日 10:30"
   data-who-level="5:管理员甲 · 5 级|4:开发经理乙 · 4 级|3:测试经理甲 · 3 级|2:开发 1 · 2 级"
-  data-asof-s="rc:3 月 4 日 10:41|moverc:3 月 4 日 10:52"
-  data-states="list:名单|ok:够级|low:不够级（只读和原因）|pv:预览|rc:回执|err:没保存上|pick:选人模式|move:调池（将来的入池日）|moverc:调池以后（回执）|lend:借调|back:手工改回|leave:请假和并行任务|cancel:取消请假（预览）|id:改工号|hist:历史"
+  data-asof-s="rc:3 月 4 日 10:41|moverc:3 月 4 日 10:52|adminrc:3 月 4 日 10:36"
+  data-states="list:名单|ok:够级|low:不够级（只读和原因）|pv:预览|rc:回执|err:没保存上|pick:选人模式|move:调池（将来的入池日）|moverc:调池以后（回执）|lend:借调|back:手工改回|leave:请假和并行任务|cancel:取消请假（预览）|id:改工号|hist:历史|admin:管理员纳入（预览）|adminrc:管理员纳入以后（回执）"
   data-levels="5:5 级|4:4 级|3:3 级|2:2 级"
-  data-level-s="ok:5|low:3|pv:5|rc:5|err:4|pick:5|move:4|moverc:4|lend:4|back:5|leave:3|cancel:3|id:5|hist:5">
+  data-level-s="ok:5|low:3|pv:5|rc:5|err:4|pick:5|move:4|moverc:4|lend:4|back:5|leave:3|cancel:3|id:5|hist:5|admin:5|adminrc:5">
 <main class="main">
   <div class="proto-note" style="margin-top:0">这一页用 D1 的标准日子：今天 2027 年 3 月 4 日（周四）。名单是 D1 的 28 人，加上管理员甲（配置给的管理员）和今天自己加入的开发丁。和 P1、P2 的 12 月 17 日不是同一天，为的是借 D1 的承接把调池、借调的影响画实。</div>
 
-  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:12px">
+  <div class="ph">
     <div><div class="h1">人力</div><div class="kicker" style="margin-top:4px">谁在哪个池、能投入多少；请假借调和并行任务。</div></div>
     <div class="seg"><a href="v2-people.html">忙闲</a><a class="on" aria-current="page">名单和请假</a></div>
   </div>
@@ -52,10 +62,12 @@
   <div class="proto-note" data-s="pick">选人模式：没有公司账号，打开看板先选身份。十个角色都是复选框，管理员也是普通角色。</div>
 
   <!-- 回执：留在原处，直到关掉或做下一件事（D-170）。真改了的每一项都写上，日期用实际的（D-177） -->
-  <div class="rcpt" style="margin-top:16px" data-s="rc"><span>已把开发组长甲的工具角色改为开发经理。开发组长甲刷新页面以后按新角色看。等级没变（4 级）；他还是开发甲组的组长。</span>
+  <div class="rcpt" style="margin-top:16px" data-s="rc"><span>已把开发组长甲的工具角色改为开发经理。等级没变（4 级）；他还是开发甲组的组长，组长那几类待办照旧。首页多了开发经理那几类；以后会收到“班次的日子变了”的通知。开发组长甲刷新页面以后按新角色看。</span>
     <span class="acts"><a class="link" href="v11-changes.html">看改动记录 →</a><a class="btn text x" href="#">关闭</a></span></div>
-  <div class="rcpt" style="margin-top:16px" data-s="moverc"><span>已把开发 5 调到云组：今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。27.03 开发甲组还剩 3 → 2 人；27.04 云组 4.5 → 5.5 人。需求 B 的开发、配合测试还写着他，还算在开发甲组。</span>
-    <span class="acts"><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a><a class="btn text x" href="#">关闭</a></span></div>
+  <div class="rcpt" style="margin-top:16px" data-s="adminrc"><span>已保存开发丁的 3 项改动：所在池 不占池 → 开发甲组，3 月 4 日起；可投入比例 100% → 50%；工具角色 开发 → 开发、开发组长，2 级 → 4 级。他的待纳入结束了。27.03 开发甲组还剩 3 → 3.5 人。已通知开发丁；他刷新页面以后按 4 级看。</span>
+    <span class="acts"><a class="link" href="v11-changes.html?s=one" data-tip="改动记录里一行列出这 3 项的改前改后；原型画的详情是另一条，样子相同">看改动记录 →</a><a class="link" href="v11-join.html?s=lv" data-tip="本人打开着的页面顶上提示刷新；P2 画的是开发己 2 级 → 3 级，样子相同">他那边怎么提示 →</a><a class="btn text x" href="#">关闭</a></span></div>
+  <div class="rcpt" style="margin-top:16px" data-s="moverc"><span>已把开发 5 调到云组：今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。27.03 开发甲组还剩 3 → 2 人；27.04 云组 4.5 → 5.5 人。<b class="warn">开发 5 个人超载 1 人：</b>需求 B 的开发（3 月 4、5 日）、配合测试（3 月 8～10 日）还指定给他，还算在开发甲组。先去需求 B 把指定的人改成别人。</span>
+    <span class="acts"><a class="link" href="#" data-tip="打开需求 B，承接一节里改指定的人（原型没画）">去需求 B →</a><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a><a class="btn text x" href="#">关闭</a></span></div>
 
   <div id="roster"></div>
 
@@ -94,6 +106,7 @@
 
 <div class="dim" data-s="ok low pv err move lend back id pick cancel" data-level="3 4 5"></div>
 <div class="dim" data-s="hist"></div>
+<div class="dim" data-s="admin" data-level="5"></div>
 
 <!-- ========== 编辑开发组长甲：只改工具角色（T9）。5 级能改角色、工号；3、4 级这两格只读，写原因 ========== -->
 <aside class="drawer fix" data-s="ok low pv" data-level="3 4 5" aria-label="编辑 开发组长甲">
@@ -128,15 +141,52 @@
       <ul>
         <li>工具角色：开发组长 → 开发经理。</li>
         <li>等级不变：4 级 → 4 级，能做的事不变。<a class="link" href="v11-levels.html">每级能做什么 →</a></li>
-        <li>首页（按角色名取数）：“要你处理的”多了开发经理的几类：新提还没分负责组的、等你接纳的、预计延期、到期未验收、超载和缺口；少了开发组长的两类：本组待估算、本组还有开发待定席位的。</li>
-        <li>通知：以后会收到产品改了退回的需求这一类（按角色名发给开发经理）；不再收到“需求分到开发甲组”这一类（按角色名发给那个组的开发组长）。</li>
-        <li>通知不变的：换班、延期按等级发给 4 级以上，他还是 4 级；开发甲组的超载按池的组长发，他还是组长。</li>
+        <li>首页“要你处理的”多了开发经理那几类：等你接纳的、等分配的、预计延期、所有池的超载、长期超载。</li>
+        <li>首页不变的：开发甲组组长那几类（开发甲组的意向等你分配、超期、本池超载）照旧。这几类按“是不是某个池的组长”给，不看角色；他还是开发甲组的组长。</li>
+        <li>通知多一类：“班次的日子变了”（按角色发给开发经理，D-179）。</li>
+        <li>通知可能少一类：“需求分到开发甲组”按角色名发给开发组长，还要他的所在组是开发甲组。如果他的所在组是开发甲组，以后不再收到这一类。</li>
+        <li>通知不变的：产品改了退回的需求、换班、延期按等级发给 4 级以上，他还是 4 级；开发甲组的超载按池的组长发，他还是组长。</li>
         <li>他还是开发甲组的组长。要换组长，去<a class="link" href="v11-zero.html?s=pools">池管理</a>。</li>
         <li>他刷新页面以后按新角色看。</li>
       </ul>
     </div>
   </div>
   <div class="foot"><a class="btn text" href="?s=list">取消</a><a class="btn primary off" href="#" aria-disabled="true" data-s="ok low">保存</a><a class="btn primary" href="?s=rc" data-s="pv">保存</a></div>
+</aside>
+
+<!-- ========== 管理员纳入：开发丁今天自己加入、选了开发甲组。管理员甲在名单里编辑他，一次改所在池、比例、工具角色（D-176、D-172、W-03） ========== -->
+<aside class="drawer fix" data-s="admin" data-level="5" aria-label="编辑 开发丁">
+  <div class="body">
+    <div class="dh"><div class="h1" style="margin:0">编辑 开发丁</div><a class="btn text" href="?s=list">关闭</a></div>
+    <div class="lead">V201 · 不占池 · 开发 · 2 级 · 今天 09:05 自己加入，等着纳入开发甲组（他选的）</div>
+    <div class="seg"><a class="on" aria-current="true">资料</a><a href="#" data-tip="“历史”状态里画的是开发 4 的历史">历史</a></div>
+    <div class="two">
+      <div class="field"><label>姓名</label><input value="开发丁"></div>
+      <div class="field"><label>工号</label><input value="V201"></div>
+    </div>
+    <div class="field"><label>所在池</label><select class="on"><option>开发甲组</option><option>不占池</option><option>云组</option></select><div class="hint chg">原来 不占池；开发甲组是他加入时选的</div></div>
+    <div class="two">
+      <div class="field"><label>入池日</label><input value="" placeholder="空着"><div class="hint">空着就是今天（3 月 4 日）起。</div></div>
+      <div class="field"><label>离池日</label><input value="" placeholder="空着"></div>
+    </div>
+    <div class="field"><label>可投入比例</label><input class="on" value="50%"><div class="hint chg">原来 100%（系统默认）</div></div>
+    <div class="field"><label id="rl-d">工具角色</label>
+      <div class="cbs" role="group" aria-labelledby="rl-d" data-roles="开发、开发组长" data-was="开发"></div>
+    </div>
+    <div class="field"><label>原因</label><input value="调来带开发甲组的新人，一半时间带人"></div>
+    <div class="pv">
+      <div class="pv-h">保存以后</div>
+      <ul>
+        <li>所在池：不占池 → 开发甲组，今天（3 月 4 日）起。他的待纳入结束了，所有能办理的人那里都消失。</li>
+        <li>可投入比例：100% → 50%。27.03 开发甲组还剩 3 → 3.5 人；27.04 4 → 4.5 人。</li>
+        <li>工具角色：开发 → 开发、开发组长。等级 2 级 → 4 级，能做的事按 4 级。<a class="link" href="v11-levels.html">每级能做什么 →</a></li>
+        <li>首页：组长那几类待办按“是不是某个池的组长”给，他不是哪个池的组长，所以没有。要让他当组长，去<a class="link" href="v11-zero.html?s=pools">池管理</a>。</li>
+        <li>通知：以后会收到按 4 级以上发的几类：新提的需求、产品改了退回的需求、预计改班次、延期、上车和没赶上。</li>
+        <li>站内通知开发丁：已纳入开发甲组。他打开着的页面顶上提示刷新，刷新以后按 4 级看。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><a class="btn text" href="?s=list">取消</a><a class="btn primary" href="?s=adminrc">保存</a></div>
 </aside>
 
 <!-- ========== 调池：开发 5 调到云组，入池日 3 月 8 日（W-36、W-43、W-46、W-06、W-07、W-44） ========== -->
@@ -173,9 +223,21 @@
         <li data-s="move">27.04 开发甲组还剩 4 → 3 人；云组 4.5 → 5.5 人。</li>
         <li data-s="err">27.03 开发甲组还剩 2.8 → 2 人；云组 4.5 人不变（3 月 4、5 日他还没算进云组）。</li>
         <li data-s="err">27.04 开发甲组还剩 3.8 → 3 人；云组 4.5 → 5.3 人。</li>
-        <li>已分配给他的承接不会自动转给别人：需求 B 的开发（还剩 2 人天，计划 3 月 5 日做完）、配合测试（3 月 8～10 日）还写着他，还算在开发甲组。</li>
         <li>不想要空档：入池日空着，3 月 8 日当天再改。</li>
       </ul>
+    </div>
+    <!-- 个人超载和整池还剩分开写：他离开开发甲组以后，还指定给他的承接仍算在开发甲组，他在开发甲组的可用按 0 算 -->
+    <div class="pv">
+      <div class="pv-h" style="color:var(--warn)">开发 5 个人超载</div>
+      <div style="font-size:13px;color:var(--ink-2);margin-bottom:6px">已分配给他的承接不会自动转给别人。下面这几段还指定给他，还算在开发甲组；这几天他不在开发甲组，在那里的可用按 0 算。</div>
+      <table class="tbl sm num">
+        <thead><tr><th>承接</th><th>日子</th><th>超几人</th></tr></thead>
+        <tbody>
+          <tr><td>需求 B 的开发（还剩 2 人天）</td><td>3 月 4、5 日</td><td class="warn">1 人</td></tr>
+          <tr><td>需求 B 的配合测试</td><td>3 月 8～10 日</td><td class="warn">1 人</td></tr>
+        </tbody>
+      </table>
+      <div style="font-size:13px;color:var(--ink-2);margin-top:6px">这是他一个人超载，和上面开发甲组整池还剩几人分开算。办法：先去需求 B 把指定的人改成别人；或者等配合测试做完，3 月 10 日以后再调池。入池日往后填不管用：今天就离开开发甲组。</div>
     </div>
   </div>
   <div class="foot"><a class="btn text" href="?s=list">取消</a><a class="btn primary" href="?s=moverc">保存</a></div>
@@ -198,7 +260,7 @@
       <ul>
         <li>开发 4 3 月 8～19 日不在，只从开发甲组扣人：这 10 个工作日开发甲组每天少 1 人。27.03 开发甲组还剩 3 → 2 人，27.04 4 → 3 人。</li>
         <li>借入的组不会多出人力：云组还是 4.5 人。“说明”里写的去向只给人看，不算进云组。</li>
-        <li>要让云组这两周多 1 人，现在只能调池：3 月 8 日当天把他的所在池改成云组，3 月 22 日当天改回开发甲组。当天改就没有空档；提前改，中间几天他不算任何池。</li>
+        <li>要让云组这两周多 1 人，现在只能调池：3 月 8 日当天把他的所在池改成云组，3 月 22 日当天改回开发甲组。当天改就没有空档；提前改，中间几天他不算任何池。调池是替代登记借调的做法，不是两样都做：已登记的请假照样扣他的供给；调池也不会自动解除旧承接。</li>
         <li>已分配给他的承接不会自动转给别人：年度专项（每天 1 人，到 12 月 31 日）还写着他，还算在开发甲组；3 月 8～19 日他会显示超载 1 人（请假和已有安排冲突）。</li>
       </ul>
     </div>
@@ -364,6 +426,7 @@ const put = (gid, p) => G.find((g) => g[0] === gid)[4].push(p);
 const flash = new Set();
 // 各状态下名单的样子
 if (S === 'rc') { const [g, i] = find('开发组长甲'); g[4][i][2] = '开发经理'; flash.add('开发组长甲'); }
+if (S === 'adminrc') { const p = take('开发丁'); p[2] = '开发、开发组长'; p[3] = 4; p[4] = '3 月 4 日起 · 可投入 50%'; put('dev', p); flash.add('开发丁'); }
 if (S === 'moverc') { const p = take('开发 5'); p[5] = '3 月 8 日起算进云组；3 月 4～7 日不算任何池'; put('cloud', p); flash.add('开发 5'); }
 if (S === 'back') { const p = take('测试 3'); p[2] = 'SE'; p[4] = '3 月 3 日起'; put('se', p); }
 if (S === 'hist') { const [g, i] = find('开发 4'); g[4][i][5] = '3 月 8～19 日不在'; }
@@ -372,12 +435,12 @@ if (S === 'pick') { const [g, i] = find('开发经理乙'); g[4][i][2] = '开发
 // 自己加入、等着纳入的人：3 级以上（能办理的人）看到他选了哪个组，能纳入；2 级只看到他不占池（加入申请的内容不给看，D-178）
 const JOIN = '开发丁';
 // 每张卡的“编辑”打开哪个状态
-const EDIT = { '开发组长甲': LV >= 5 ? 'ok' : 'low', '开发 5': 'move', '开发 4': 'hist', '测试 3': 'back', '开发经理甲': 'id', '开发经理乙': S === 'pick' ? 'pick' : '' };
+const EDIT = { '开发丁': LV >= 5 ? 'admin' : '', '开发组长甲': LV >= 5 ? 'ok' : 'low', '开发 5': 'move', '开发 4': 'hist', '测试 3': 'back', '开发经理甲': 'id', '开发经理乙': S === 'pick' ? 'pick' : '' };
 const btn = (n) => {
   if (LV < 3) return `<a class="btn sm" href="${n === '开发 4' ? '?s=hist&level=2' : '#'}" aria-label="看 ${n} 的详情">看详情</a>`;
   const t = EDIT[n];
   let h = `<a class="btn sm" href="${t ? `?s=${t}&level=${LV}` : '#'}" aria-label="编辑 ${n}">编辑</a>`;
-  if (n === JOIN) h += `<a class="btn sm primary" href="v11-join.html?s=pv" aria-label="纳入 ${n}" data-tip="打开的是 P2 的纳入抽屉（同一个抽屉）">纳入</a>`;
+  if (n === JOIN && S !== 'adminrc') h += `<a class="btn sm primary" href="v11-join.html?s=pv" aria-label="纳入 ${n}" data-tip="打开的是 P2 的纳入抽屉（同一个抽屉）">纳入</a>`;
   return h;
 };
 document.getElementById('roster').innerHTML = G.map(([id, name, kind, lead, ps]) => {
@@ -385,7 +448,7 @@ document.getElementById('roster').innerHTML = G.map(([id, name, kind, lead, ps])
     : id === 'acc' ? `${kind} · 名单里 ${ps.length} 人 · 组长 ${lead}` : `${kind} · ${ps.length} 人 · 组长 ${lead}`;
   return `<div class="pool-h" id="g-${id}"><span class="pn">${name}</span><span class="faint num">${head}</span></div>
   <ul class="cards" aria-label="${name}，${ps.length} 人">${ps.map(([n, no, r, lv, note, warn]) => {
-    if (n === JOIN) warn = LV >= 3 ? '今天自己加入 · 等着纳入开发甲组（他选的）' : '';
+    if (n === JOIN && S !== 'adminrc') warn = LV >= 3 ? '今天自己加入 · 等着纳入开发甲组（他选的）' : '';
     return `<li class="pc${flash.has(n) ? ' flash' : ''}"><div class="nm">${n}<span class="faint num">${no || '没填工号'}</span></div>
       <div class="rl">${r} · ${lv} 级</div>${note ? `<div class="mk">${note}</div>` : ''}${warn ? `<div class="mk warn">${warn}</div>` : ''}
       <div class="ft">${btn(n)}</div></li>`;

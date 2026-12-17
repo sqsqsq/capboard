@@ -369,3 +369,17 @@ input.ro, select.ro, .field input.ro, .field select.ro { background: #f4f3f0; co
 .cards .mk { font-size: 12px; color: var(--ink-3); }
 .cards .mk.warn { color: var(--warn); }
 .cards .ft { display: flex; justify-content: flex-end; gap: 6px; margin-top: auto; padding-top: 6px; }
+
+/* 窄屏（≤ 600 宽，PPL-01 第 7 条）：只作用在 1.1.0 的页（body data-nav="v11"）。导航收到顶上一行，名单卡片一列，抽屉占满宽；不用横向滚动 */
+@media (max-width: 600px) {
+  body[data-nav="v11"] .top { height: auto; min-height: 52px; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; }
+  body[data-nav="v11"] .top-right { flex-wrap: wrap; gap: 4px 12px; }
+  body[data-nav="v11"] .proto-bar { flex-wrap: wrap; margin: 8px 12px 0; }
+  body[data-nav="v11"] .shell { grid-template-columns: minmax(0, 1fr); }
+  body[data-nav="v11"] .nav { flex-direction: row; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  body[data-nav="v11"] .nav a { flex: none; padding: 6px 10px; }
+  body[data-nav="v11"] .main { padding: 20px 16px 32px; }
+  body[data-nav="v11"] .cards { grid-template-columns: minmax(0, 1fr); }
+  body[data-nav="v11"] .drawer { width: 100%; border-left: none; padding: 20px 16px; }
+  body[data-nav="v11"] .drawer.fix { padding: 20px 16px 0; }
+}

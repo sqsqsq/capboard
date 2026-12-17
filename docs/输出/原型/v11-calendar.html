@@ -295,8 +295,8 @@
   <div class="body">
     <div class="dh"><div class="h1" style="margin:0">调整班次 · 27.04</div><a class="btn text" href="?s=after">关闭</a></div>
     <div class="seg tabs"><a class="on" href="#">调整</a><a href="?s=hist">历史 · 5</a></div>
-    <div class="lead num" data-s="pv clear">现在 4 月 9 日（周五）封版、4 月 21 日发布。改了只影响这一班；清空一格就用默认值。</div>
-    <div class="lead num" data-s="err">现在 4 月 12 日（周一）封版、4 月 21 日发布。改了只影响这一班；清空一格就用默认值。</div>
+    <div class="lead num" data-s="pv clear">现在 4 月 9 日（周五）封版、4 月 21 日发布。这里只改 27.04 的参数；受影响的日子、需求和人力见下方。清空一格就回到默认值；开发修问题人天没有默认值，清空就是“没指定，不扣”。</div>
+    <div class="lead num" data-s="err">现在 4 月 12 日（周一）封版、4 月 21 日发布。这里只改 27.04 的参数；受影响的日子、需求和人力见下方。清空一格就回到默认值；开发修问题人天没有默认值，清空就是“没指定，不扣”。</div>
     <div class="err-box num" style="margin-top:14px" data-s="err">没保存上：你打开以后，开发经理乙 10:42 把 27.04 的众测天数从 4 天改成了 3 天。下面已换成新值，你改的全量测试天数（4 天）还在。看一遍预览再保存。</div>
 
     <div class="grp-h"><span>发布计划<span class="cf yes">已确认</span></span><span class="lv">4 级 · 开发经理乙 12 月 17 日确认</span></div>
@@ -319,7 +319,7 @@
     <div class="two">
       <div class="field"><label>全量测试天数</label><input class="on" value="4" data-s="pv err"><input value="3" data-s="clear">
         <div class="hint" data-s="pv err">原来 3 天（内置默认）</div><div class="hint" data-s="clear">内置默认</div></div>
-      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 按需求分，都给测试 <a class="link" href="#" data-tip="各池分摊（原型没画）" style="font-size:12px;margin-left:4px">改分摊</a></div></div>
+      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 按承诺 27.04 的已确认测试承接分，都给测试 <a class="link" href="#" data-tip="各池分摊（原型没画）" style="font-size:12px;margin-left:4px">改分摊</a></div></div>
       <div class="field"><label>开发修问题人天</label><input value="" placeholder="没指定"><div class="hint">没指定，不扣</div></div>
     </div>
     <div class="field"><label>原因（必填）</label>
@@ -476,7 +476,8 @@
         <li>2027 年度的测试和修问题的人天标成已确认：<span data-level="3">测试组长甲</span><span data-level="4">开发经理乙</span>，3 月 4 日。</li>
         <li>数都不变。27.03 起各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。</li>
         <li>27.01、27.02 已经过去：确认记在今天，回看那几天照旧是未确认。</li>
-        <li>各池分到多少不变：没手工改过的，照旧按承诺这一班的需求分，没有就按测试池的人数分。</li>
+        <li>确认不改分摊的结果，各池分到多少不变。</li>
+        <li>分摊照旧这样算：手工指定了的池按指定的；其余的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分（测试池看测试承接，开发池看开发承接）；这一班一条这种承接都没有，才按各池在那几天的产能分。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。不是按人数：比例、请假、按人数的池都会让产能和人数不同。</li>
         <li>以后有人再改，不撤销确认；改的那一格写明是谁、哪天改的。</li>
       </ul>
     </div>
