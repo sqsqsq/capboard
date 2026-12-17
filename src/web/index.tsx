@@ -5,7 +5,7 @@ import { previousCivilDay, Workdays, type Train } from '../core/calendar.ts';
 import { availableDays, fullTestOverlap } from '../core/availability.ts';
 import { DrawerLayer, HoverTip, ReceiptBar, ReceiptContext, ReceiptSlot, type Receipt } from './feedback.tsx';
 import { changedRoles, heads, historyNote, leavePreview, levelCanRows, rosterHints, levelChange, levelNote, levelRows, noticeBlock, opsLine, overloadSentence, ownOtherRows,
-  peopleQuery, personPreview, personReceipt, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterFilter, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
+  peopleQuery, personPreview, personReceiptParts, poolActions, recordActions, roleBoxes, roleLevelReceipt, rosterFilter, rosterGroups, shownRoles, type LoadRow, type Permissions } from './roster-view.ts';
 import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, type BoardFilters, defaultCell, tabCell, moveCell, type CellAt, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
@@ -2900,11 +2900,12 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false }: { env: Env
     // 保存的返回里带 roleDiff、move（和预览同算法）：没点“预览影响”直接保存的，回执也每项都写
     const preview = value.roleDiff || value.move ? value : seen.current && JSON.stringify(seen.current.body) === JSON.stringify(body) ? seen.current.value : undefined;
     const capacity = ['poolId', 'pct', 'joinDate', 'leaveDate'].some((key) => (body[key] ?? null) !== (row[key] ?? (key === 'pct' ? 100 : null)));
-    const text = personReceipt({ row, body, pools, today, preview, unified: accounts }).replace(/。$/, '');
+    // 先做了什么，再要紧的数，最后“已通知{人}；他刷新页面以后……”（原型 v11-roster.html 的 adminrc）
+    const { head, tail } = personReceiptParts({ row, body, pools, today, preview, unified: accounts, notices: value.notices });
     // 改了工具角色的，链接是“看改动记录 →”（2026-12-17 架构师补定）
-    const out = await poolReceipt(text, value, body.roles ? { href: '#settings/changes?type=person', destination: '看改动记录', metric: capacity }
+    const out = await poolReceipt(head.replace(/。$/, ''), value, body.roles ? { href: '#settings/changes?type=person', destination: '看改动记录', metric: capacity }
       : { href: '#people', destination: '看人力', metric: capacity });
-    return { ...out, text: out.text + overloadSentence(row.name, preview) };
+    return { ...out, text: out.text + overloadSentence(row.name, preview) + tail };
   });
   const roHead = (kind: 'empNo' | 'roles') => table && (env.actor || accounts) ? heads[kind](table, level, accounts) : '';
   const historyRows: Data[] = history.value?.rows ?? [];

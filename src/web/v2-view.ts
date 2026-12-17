@@ -308,20 +308,19 @@ export function mineRow(row: Data, items: Data[] = [], today = '', { seal, moved
   const forecast = row.forecast ?? {};
   const followed = row.phase === '配合测试';
   const test = followed && items.flatMap((item) => item.assignments ?? []).find((entry: Data) => row.follows?.includes(entry.id));
-  const left = row.remaining != null ? row.remaining * (row.people ?? 1) * (row.pct ?? 100) / 100 : row.personDays;
   const siblings: Data[] = items.find((item) => item.id === row.itemId)?.assignments ?? [];
   const after = !followed && !row.actualStart && !forecast.finished ? afterLine(row, siblings) : '';
   const sub = followed
     ? `跟${spaced(test?.names?.length ? compactNames(test.names) : '测试')}测${row.itemName}，测试结束后自动结束，不用单独点`
     : [row.poolName, row.people != null && `${row.people} 人 × ${row.pct}%`, row.actualStart ? `${day(row.actualStart)}开始` : '', after].filter(Boolean).join(' · ');
   // 右边单列（D-164）：做完日一行，下一行进行中写还剩、没开始写几号开始；配合测试写日子。
-  // 1.1.0 页面对照（原型 v11-remaining）：记过剩余天数的写“还剩 4 天（3 月 4 日记）”；没记过的照旧折成人天。
+  // 1.1.0 页面对照（原型 v11-remaining）：记过剩余天数的写“还剩 4 天（3 月 4 日记）”；没记过的写接口按计划推算的“还剩 {N} 天”（planRemaining），不再折成人天（2026-12-17 架构师补定）。
   // 没开工的写“{从}～{到}”和“离 {班} 封版 N 个工作日”；改剩余天数挪了日子的写“原来 ……”。
   const recorded = row.remaining != null && row.remainingAsOf ? `还剩 ${row.remaining} 天（${day(row.remainingAsOf)}记）` : '';
   const key = followed ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : '' }
     : forecast.finished ? { main: row.actualFinish ? `${day(row.actualFinish)}做完` : '已做完', sub: '' }
     : !row.actualStart && seal ? { main: daySpan(forecast.from, forecast.to), sub: moved ? `原来 ${moved}` : seal }
-    : { main: `计划 ${day(forecast.to)}做完`, sub: row.actualStart ? recorded || (left != null ? `还剩 ${people(left)} 人天` : '') : `${day(forecast.from)}开始` };
+    : { main: `计划 ${day(forecast.to)}做完`, sub: row.actualStart ? recorded || (row.planRemaining != null ? `还剩 ${row.planRemaining} 天` : '') : `${day(forecast.from)}开始` };
   const pendingActual = followed && forecast.finished && row.actualPersonDays == null;
   const status = forecast.finished ? '已完成' : followed ? (today && forecast.from && today >= forecast.from ? '进行中' : '还没开始') : row.actualStart ? '进行中' : '未开始';
   const tags: { text: string; tone: 'warn' | 'bad' }[] = [

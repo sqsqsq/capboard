@@ -12,7 +12,7 @@ import { previewCapacity, previewDates, previewItems } from '../src/web/calendar
 import { spaced as spacedName } from '../src/core/wording.ts';
 import { downstreamLines, downstreamShifts, finishLine, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
 import { personPreview } from '../src/web/roster-view.ts';
-import { afterLine, followLine, mineMenu, mineRow, mineSeal } from '../src/web/v2-view.ts';
+import { afterLine, followLine, mineMenu, mineRow, mineRows, mineSeal } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
 
 /** D1 体验数据，今天可以换；call 返回状态和内容。 */
@@ -172,4 +172,12 @@ test('F-55 / A-16 / F-61 / H-43 原因格：看预览不要先填原因，保存
   const form = web('index.tsx').split('function EditForm(')[1].split('\nfunction ')[0];
   assert.ok(form.indexOf('{cancel && previewBlock}') < form.indexOf('{tail}') && form.indexOf('{tail}') < form.indexOf('drawer-footer'), '原因格在预览下面、底栏上面');
   assert.match(form, /value="preview" formNoValidate=\{!!previewDetails\}/);
+});
+test('F-61 / H-43 我的承接：记过剩余天数的写记的那天', async (t) => {
+  // 规格 assignments“我的承接”的场景“记过剩余天数的写记的那天”（2026-12-17 架构师补定）
+  const { ok } = await d1(t);
+  await ok('/assignments/SW-0003-1/remaining', '开发 5', 'POST', { remaining: 3, remainingAsOf: '2027-03-04', reason: '验收' });
+  const [{ assignments }, board] = await Promise.all([ok('/me/assignments', '开发 5'), ok('/board?types=需求,专项,穿刺', '开发 5')]);
+  const rows = mineRows(assignments, board.items, '2027-03-04').map(({ view }) => `${view.title}｜${view.key.sub}`);
+  assert.deepEqual(rows, ['需求 B · 开发｜还剩 3 天（3 月 4 日记）', '需求 B · 配合测试｜']);
 });

@@ -146,18 +146,21 @@ function autoSupport(rows: Assignment[], prior: Assignment[], item: Item): Assig
   if (!tests.length) return [];
   let serial = rows.reduce((n, row) => Math.max(n, Number(row.id.slice(row.id.lastIndexOf('-') + 1))), item.assignmentSeq ?? 0);
   const existing = rows.filter((row) => row.phase === '配合测试');
-  return rows.filter((row) => row.phase === '开发' && row.confirmed && !row.cancelledOn).flatMap((row): Assignment[] => {
-    const follows = tests.filter((test) => predecessors(test, rows).includes(row.id)).map(({ id }) => id);
-    if (!follows.length) return [];
+  // 按段数带（7.3 节“什么时候带出来”，2026-12-17 架构师补定）：配合测试段数（不论池、选没选池）不少于要带的开发段数的不再带。
+  // 差几段，先给这一次才确认的开发承接带，用它的池
+  const devs = rows.filter((row) => row.phase === '开发' && row.confirmed && !row.cancelledOn)
+    .map((row) => ({ row, follows: tests.filter((test) => predecessors(test, rows).includes(row.id)).map(({ id }) => id) }))
+    .filter(({ follows }) => follows.length)
+    .sort((a, b) => Number(!!prior.find((entry) => entry.id === a.row.id)?.confirmed) - Number(!!prior.find((entry) => entry.id === b.row.id)?.confirmed));
+  let short = devs.length - existing.filter((row) => !row.cancelledOn).length;
+  return devs.flatMap(({ row, follows }): Assignment[] => {
     const oldDev = prior.find((entry) => entry.id === row.id);
     const oldSupport = existing.find((other) => !other.confirmed && (other.supportFor === row.id || !other.supportFor && !!oldDev
       && other.poolId === oldDev.poolId && JSON.stringify(other.named) === JSON.stringify(oldDev.named)
       && other.follows?.some((id) => follows.includes(id))));
     if (oldSupport && oldDev && row.poolId === oldDev.poolId && row.owner === oldDev.owner && row.people === oldDev.people
       && JSON.stringify(row.named) === JSON.stringify(oldDev.named) && JSON.stringify(follows) === JSON.stringify(oldSupport.follows)) return [];
-    // 已经有跟这几条测试的配合测试（同池的，或接纳框里“选了测试”带上、池还没选的），不再带第二段（D-128，H-45）
-    // ponytail: 池没选的那段算哪条开发承接的不分，同一测试前有几条开发承接时都不再带；要分再按 supportFor 认领
-    if (!oldSupport && existing.some((other) => (other.poolId === row.poolId || !other.poolId) && other.follows?.some((id) => follows.includes(id)))) return [];
+    if (!oldSupport && short-- <= 0) return [];
     return [{ id: oldSupport?.id ?? `${item.id}-${++serial}`, itemId: item.id, phase: '配合测试', poolId: row.poolId,
       named: row.named, owner: row.owner, people: row.people, pct: 100, side: '不限', confirmed: false, follows, span: '全程', supportFor: row.id }];
   });

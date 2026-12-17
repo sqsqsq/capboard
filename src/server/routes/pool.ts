@@ -205,7 +205,9 @@ function reach(view: View, person: Person, rules: AccountRules | undefined) {
   return { level, home, kinds };
 }
 
-const diff = (now: string[], after: string[]) => ({ added: after.filter((key) => !now.includes(key)), removed: now.filter((key) => !after.includes(key)) });
+/** kept 是改前改后都有的几类（预览写“首页不变的”“通知不变的”，5.26 节，2026-12-17 架构师补定）。 */
+const diff = (now: string[], after: string[]) => ({ added: after.filter((key) => !now.includes(key)), removed: now.filter((key) => !after.includes(key)),
+  kept: now.filter((key) => after.includes(key)) });
 const poolRef = (view: View, id: string | undefined) => id ? { id, name: view.state.pools.get(id)?.value.name ?? id } : null;
 
 function personPreview(before: View, after: View, draft: Draft, entries: readonly Entry[], rules: AccountRules | undefined): Body {
@@ -218,7 +220,7 @@ function personPreview(before: View, after: View, draft: Draft, entries: readonl
   if (changed('roles') || changed('empNo')) {
     const [was, will] = [reach(before, old, rules), reach(after, now, rules)];
     const notices = diff(was.kinds, will.kinds);
-    const notes = Object.fromEntries([...notices.added, ...notices.removed].flatMap((kind) => kindNotes[kind] ? [[kind, kindNotes[kind]]] : []));
+    const notes = Object.fromEntries([...notices.added, ...notices.removed, ...notices.kept].flatMap((kind) => kindNotes[kind] ? [[kind, kindNotes[kind]]] : []));
     result.roleDiff = {
       level: { now: was.level, after: will.level },
       leaderOf: [...after.state.pools.values()].filter(({ value }) => value.leader === id).map(({ value }) => ({ id: value.id, name: value.name })),

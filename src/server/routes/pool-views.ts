@@ -1,4 +1,5 @@
-import { departingTrains } from '../../core/calendar.ts';
+import { remainingPrefill } from '../../core/assignment-forecast.ts';
+import { departingTrains, previousCivilDay } from '../../core/calendar.ts';
 import { fullTestMark } from '../../core/calendar-confirm.ts';
 import type { Assignment, Item } from '../../core/model.ts';
 import { overloads, poolShortages } from '../../core/pool-impact.ts';
@@ -81,9 +82,12 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
   const { view, url } = ctx;
   if (resource === 'me' && id === 'assignments' && !operation) {
     const actor = requireIdentity(ctx);
+    // 进行中、没记过剩余天数的，按计划推算还剩几天（含今天，即昨天下班时的预填，7.19 节）：右边第二行“还剩 {N} 天”（5.18 节，2026-12-17 架构师补定）
+    const planLeft = (row: ReturnType<typeof assignmentView>) => row.actualStart && row.remainingAsOf == null && row.forecast?.planEnd && !row.forecast.finished
+      ? { planRemaining: remainingPrefill(row.forecast.planEnd, previousCivilDay(view.today), view.calendar.workdays) } : {};
     const rows = [...view.state.items.values()].flatMap(({ value }) =>
       (value.assignments ?? []).filter((row) => row.confirmed && !row.cancelledOn && !value.cancelledOn && ownerOf(view, row) === actor.id)
-        .map((row) => ({ ...assignmentView(view, row), itemName: value.name, committedTrain: value.committedTrain })));
+        .map((row) => assignmentView(view, row)).map((row) => ({ ...row, ...planLeft(row), itemName: value.name, committedTrain: value.committedTrain })));
     const priority = (row: typeof rows[number]) => row.forecast?.finished ? 3 : row.forecast?.overdue ? 0 : row.actualStart ? 1 : 2;
     rows.sort((a, b) => priority(a) - priority(b) || (a.forecast?.from ?? '').localeCompare(b.forecast?.from ?? '') || a.id.localeCompare(b.id));
     return { assignments: rows };

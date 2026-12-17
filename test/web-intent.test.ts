@@ -111,5 +111,22 @@ test('F-57 / H-45 确认开发承接不再带第二段配合测试', async (t) =
     const { item } = await get('/items/SW-0006', '开发组长甲');
     return item.assignments.filter((row: { phase: string }) => row.phase === '配合测试').length;
   };
-  for (const pool of ['P-001', null]) for (const now of [false, true]) assert.equal(await coop(pool, now), 1, `配合测试池 ${pool}，${now ? '接纳时' : '以后'}确认开发`);
+  // 一段开发配一段：池不同（云组）也不再带（7.3 节，按段数，2026-12-17 架构师补定）
+  for (const pool of ['P-001', 'P-006', null]) for (const now of [false, true]) assert.equal(await coop(pool, now), 1, `配合测试池 ${pool}，${now ? '接纳时' : '以后'}确认开发`);
+});
+test('F-57 / H-45 两段开发、一段没选池的配合测试，确认第二段开发时补带一段', async (t) => {
+  // 7.3 节“什么时候带出来”（2026-12-17 架构师补定）：配合测试段数少于开发段数的才带，带的那段用这条开发承接的池
+  const get = await d1(t);
+  const rows = [intents[0], { ...intents[1], predecessors: ['SW-0006-1', 'd2'] }, { ...intents[2], pool: null, people: null, named: [] },
+    { key: 'd2', phase: '开发', pool: 'P-006', people: 1, pct: 100, personDays: 5, confirmed: false }];
+  await get('/items/SW-0006/accept', '开发经理乙', { withTrain: true, committedTrain: '27.04', reason: '排序会接纳', assignments: rows });
+  const coops = async () => (await get('/items/SW-0006', '开发组长甲')).item.assignments.filter((row: { phase: string }) => row.phase === '配合测试');
+  await get('/items/SW-0006/assignments', '开发组长甲', { assignments: [{ ...intents[0], confirmed: true }] });
+  assert.equal((await coops()).length, 1, '第一段开发：已有一段，不带');
+  const second = (await get('/items/SW-0006', '组长乙')).item.assignments.find((row: { poolId: string }) => row.poolId === 'P-006');
+  await get('/items/SW-0006/assignments', '组长乙', { reason: '验收 H-45', assignments: [{ ...rows[3], key: undefined, id: second.id, confirmed: true }] });
+  const after = await coops();
+  assert.equal(after.length, 2, '第二段开发：补带一段');
+  assert.deepEqual(after.filter((row: { supportFor?: string }) => row.supportFor).map(({ poolId, supportFor, confirmed }: any) => [poolId, supportFor, confirmed]),
+    [['P-006', second.id, false]], '用第二段开发的池，是意向');
 });

@@ -137,7 +137,8 @@ const noticeNames: Record<string, string> = {
   'not-boarded': '没赶上', 'to-board': '待上车', 'calendar-ending': '日历快到头', 'train-dates': '班次的日子变了',
   'join-request': '加入申请', assigned: '需求分到某组',
 };
-const quoted = (kinds: readonly string[]) => kinds.map((kind) => `“${noticeNames[kind] ?? kind}”`).join('');
+/** notes 是 roleDiff.notes：带条件的几种（等着纳入的人、没有组长的池超载）用接口写好的名字。 */
+const quoted = (kinds: readonly string[], notes?: Record<string, string>) => kinds.map((kind) => `“${notes?.[kind] ?? noticeNames[kind] ?? kind}”`).join('');
 
 /** 预览的“通知”块：“通知 · {N} 人，每人一条”，按人列标题；没人收的写“不发通知”。 */
 export function noticeBlock(notices: Data[] | undefined): { head: string; lines: string[] } {
@@ -190,12 +191,16 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     lines.push(`工具角色：${was} → ${list(body.roles) || '清空'}。`);
     if (diff) {
       levelAt = lines.push(diff.level.now === diff.level.after ? `等级没变（${diff.level.now} 级）。` : `等级 ${diff.level.now} 级 → ${diff.level.after} 级。`) - 1;
-      lines.push(diff.leaderOf.length ? `他还是${list(diff.leaderOf.map((pool: Data) => pool.name))}的组长；组长那几类待办按“是不是某个池的组长”给，不看角色。`
-        : '他不是哪个池的组长，首页没有组长那几类待办。');
+      const leader = list(diff.leaderOf.map((pool: Data) => pool.name));
+      lines.push(leader ? `他还是${leader}的组长。` : '他不是哪个池的组长，首页没有组长那几类待办。');
       if (diff.home.added.length) lines.push(`首页多了：${list(diff.home.added)}。`);
       if (diff.home.removed.length) lines.push(`首页少了：${list(diff.home.removed)}。`);
-      if (diff.notices.added.length) lines.push(`通知多了：${quoted(diff.notices.added)}。`);
-      if (diff.notices.removed.length) lines.push(`通知少了：${quoted(diff.notices.removed)}。`);
+      // 不变的只列改前改后都有的几类（kept）；组长那几类按是不是某个池的组长给，不看角色（W-03，2026-12-17 架构师补定）
+      const kept = [...diff.home.kept ?? [], ...leader ? [`${leader}组长那几类`] : []];
+      if (kept.length) lines.push(`首页不变的：${list(kept)}${leader ? '；组长那几类按“是不是某个池的组长”给，不看角色' : ''}。`);
+      if (diff.notices.added.length) lines.push(`通知多了：${quoted(diff.notices.added, diff.notes)}。`);
+      if (diff.notices.removed.length) lines.push(`通知少了：${quoted(diff.notices.removed, diff.notes)}。`);
+      if (diff.notices.kept?.length) lines.push(`通知不变的：${quoted(diff.notices.kept, diff.notes)}。`);
     }
     lines.push(`${spaced(name, '刷新页面以后按新角色看。')}`);
   }
@@ -257,10 +262,18 @@ export function leavePreview(result: Data, body: Data) {
 
 // ---- 回执（5.23、5.26 节）----
 
-/** 改人员的回执：改了几项每项都写（W-06、W-07）；调池写实际的日子（W-46）；只改了工具角色的照 5.26 节“改工具角色的回执”。末尾不带句号以外的数。 */
-export function personReceipt({ row, body, pools, today, preview, unified, level }: {
-  row: Data; body: Data; pools: Data[]; today: string; preview?: Data; unified: boolean; level?: number;
-}): string {
+type PersonReceiptArgs = { row: Data; body: Data; pools: Data[]; today: string; preview?: Data; unified: boolean; level?: number; notices?: Data[] };
+
+/** 改人员的回执（整句）：head + tail，没有要紧的数时用。 */
+export function personReceipt(args: PersonReceiptArgs): string {
+  const { head, tail } = personReceiptParts(args);
+  return head + tail;
+}
+
+/** 改人员的回执：改了几项每项都写（W-06、W-07）；调池写实际的日子（W-46）；只改了工具角色的照 5.26 节“改工具角色的回执”。
+ *  head 是做了什么（待纳入结束了也在这里），页面在它后面接要紧的数；tail 是“已通知{人}；他刷新页面以后……”，放最后
+ *  （原型 v11-roster.html 的 adminrc，2026-12-17 架构师补定）。notices 是保存返回的，发给本人的才写“已通知”。 */
+export function personReceiptParts({ row, body, pools, today, preview, unified, level, notices = [] }: PersonReceiptArgs): { head: string; tail: string } {
   const name = row.name;
   const poolName = (id?: string | null) => id ? pools.find((pool) => pool.id === id)?.name ?? id : '不占池';
   const items: { key: string; text: string }[] = [];
@@ -280,29 +293,34 @@ export function personReceipt({ row, body, pools, today, preview, unified, level
     const show = (value?: string | null) => !value ? '没填' : key.endsWith('Date') ? md(value) : value;
     items.push({ key, text: `${fieldNames[key]} ${show(row[key])} → ${show(body[key])}` });
   }
-  // 结尾按等级变没变分（5.25 节，2026-12-17 架构师补定，原型 v11-roster.html 的 rc、adminrc）
-  const refresh = !body.roles ? '' : after != null && after !== row.level ? `他刷新页面以后按 ${after} 级看。` : spaced(name, '刷新页面以后按新角色看。');
-  if (!items.length) return `已保存 ${name} 的人员信息。`;
+  // 结尾按等级变没变分（5.25 节，2026-12-17 架构师补定，原型 v11-roster.html 的 rc、adminrc）；前面有“已通知{人}；”的主语写“他”
+  const mine = notices.find((notice) => notice.to?.id === row.id);
+  const changed = after != null && after !== row.level;
+  const refresh = !body.roles ? '' : spaced(changed || mine ? '他' : name, `刷新页面以后按${changed ? ` ${after} 级` : '新角色'}看。`);
+  const tail = mine ? `已通知${name}${refresh ? `；${refresh}` : '。'}` : refresh;
+  const ended = mine?.kinds?.includes('intake-done') ? '他的待纳入结束了。' : '';
+  const parts = (head: string) => ({ head: head + ended, tail });
+  if (!items.length) return parts(`已保存 ${name} 的人员信息。`);
   if (items.length === 1 && items[0].key === 'roles') {
-    const parts = [after == null ? '' : after === row.level ? `等级没变（${after} 级）` : `等级 ${row.level} 级 → ${after} 级`,
+    const notes = [after == null ? '' : after === row.level ? `等级没变（${after} 级）` : `等级 ${row.level} 级 → ${after} 级`,
       ...diff?.leaderOf.length ? [`他还是${list(diff.leaderOf.map((pool: Data) => pool.name))}的组长`] : [],
       ...diff?.home.added.length ? [`首页多了${list(diff.home.added)}`] : [],
       ...diff?.home.removed.length ? [`首页少了${list(diff.home.removed)}`] : [],
-      ...diff?.notices.added.length ? [`以后会收到${quoted(diff.notices.added)}的通知`] : [],
-      ...diff?.notices.removed.length ? [`以后不再收到${quoted(diff.notices.removed)}的通知`] : []].filter(Boolean);
+      ...diff?.notices.added.length ? [`以后会收到${quoted(diff.notices.added, diff.notes)}的通知`] : [],
+      ...diff?.notices.removed.length ? [`以后不再收到${quoted(diff.notices.removed, diff.notes)}的通知`] : []].filter(Boolean);
     const set = body.roles.length ? `已把${spaced(name, '的工具角色改为')}${list(body.roles)}` : `已清空${spaced(name, '的工具角色')}`;
-    return `${set}。${parts.length ? parts.join('；') + '。' : ''}${refresh}`;
+    return parts(`${set}。${notes.length ? notes.join('；') + '。' : ''}`);
   }
   if (items.length === 1 && items[0].key === 'poolId') {
     const from = poolName(row.poolId);
     const to = poolName(body.poolId);
     if (row.poolId && body.poolId) {
       const gap = joinFrom > today ? `，${md(joinFrom)}起算进${to}，${span(today, prevDay(joinFrom))}他不算任何池` : `，算进${to}`;
-      return `已把${spaced(name, '调到')}${to}：今天（${md(today)}）起不算${from}${gap}。`;
+      return parts(`已把${spaced(name, '调到')}${to}：今天（${md(today)}）起不算${from}${gap}。`);
     }
-    return `已把${spaced(name, '调到')}${to}，${md(joinFrom)}起。`;
+    return parts(`已把${spaced(name, '调到')}${to}，${md(joinFrom)}起。`);
   }
-  return `已保存${spaced(name, '的')} ${items.length} 项改动：${items.map((item) => item.text).join('；')}。${refresh}`;
+  return parts(`已保存${spaced(name, '的')} ${items.length} 项改动：${items.map((item) => item.text).join('；')}。`);
 }
 
 function prevDay(date: string): string {

@@ -166,7 +166,7 @@ test('F-40 我的承接：一行两行字，配合测试不出按钮', async (t)
     ['需求 B · 配合测试', '跟测试 2 测需求 B，测试结束后自动结束，不用单独点', '还没开始', undefined]]);
   const [se, tester] = await Promise.all([get('/me/assignments', 'SE 1'), get('/me/assignments', '测试 1')]);
   const seRow = mineRows(se.assignments, board.items)[0].view;
-  assert.equal(seRow.key.sub, '还剩 3 人天');
+  assert.equal(seRow.key.sub, '还剩 3 天', '1.1.0 起写天，按计划推算（2026-12-17 架构师补定，原为“还剩 3 人天”）');
   assert.equal(seRow.action, 'finish');
   const testRow = mineRows(tester.assignments, board.items)[0].view;
   assert.deepEqual(testRow.key, { main: '计划 4 月 9 日做完', sub: '3 月 19 日开始' });
@@ -1813,11 +1813,11 @@ test('F-40 / V-19 我的承接：右边单列做完日，配合测试的写法�
   const board = await get('/board?types=需求,专项,穿刺', '开发 5');
   const rows = async (name: string) => mineRows((await get('/me/assignments', name)).assignments, board.items, '2027-03-04').map(({ view }) =>
     `${view.title}｜${view.sub}｜${view.key.main}｜${view.key.sub}｜${view.status}`);
-  // 页面对照（12.5，原型 v11-remaining）：记过剩余天数的写“还剩 2 天（3 月 3 日记）”，不折成人天；没记过的（SE 1）照旧写人天。
+  // 页面对照（12.5，原型 v11-remaining）：记过剩余天数的写“还剩 2 天（3 月 3 日记）”，不折成人天；没记过的（SE 1）按计划推算写天（2026-12-17 架构师补定，原为“还剩 3 人天”）。
   // 没开工的行写跟在谁后面（不带日历时右列照旧写几号开始，带日历的写法见 F-57 / H-44）
   assert.deepEqual(await rows('开发 5'), ['需求 B · 开发｜开发甲组 · 1 人 × 100% · 2 月 22 日开始｜计划 3 月 5 日做完｜还剩 2 天（3 月 3 日记）｜进行中',
     '需求 B · 配合测试｜跟测试 2 测需求 B，测试结束后自动结束，不用单独点｜3 月 8～10 日｜｜还没开始']);
-  assert.deepEqual(await rows('SE 1'), ['需求 C · 设计｜SE 组 · 1 人 × 100% · 3 月 4 日开始｜计划 3 月 8 日做完｜还剩 3 人天｜进行中']);
+  assert.deepEqual(await rows('SE 1'), ['需求 C · 设计｜SE 组 · 1 人 × 100% · 3 月 4 日开始｜计划 3 月 8 日做完｜还剩 3 天｜进行中']);
   assert.deepEqual(await rows('测试 1'), ['大需求 A · 测试｜测试 · 1 人 × 100% · 跟在开发后面：开发 1 等 3 人计划 3 月 18 日做完｜计划 4 月 9 日做完｜3 月 19 日开始｜未开始']);
   // 配合测试的日子到了：进行中。
   const co = (await get('/me/assignments', '开发 5')).assignments.find((row: any) => row.phase === '配合测试');
