@@ -186,31 +186,38 @@ test('F-08 / F-42 班次条：按离中线几块插值缩放和透明度，点�
 });
 
 test('F-61 / H-55 班次条停在 27.05', () => {
-  // W-47 复现（2026-12-17，D1，无头 Chrome，CPU 降速 20 倍、取数随机慢 0.2～1.5 秒）：进 27.04 再点条上的 27.05，
+  // W-47 复现（2026-12-17，D1，无头 Chrome，CPU 降速 20 倍、取数随机慢 0.2～1.5 秒）：进 27.04 再点条上的 27.05（旧步骤），
   // 地址先变 27.05，随后跳回 27.04。原因：按下鼠标把条记成“在滑”，点完平滑滚向 27.05 的途中页面忙着重画，
   // 滚动事件隔了 160 毫秒以上，条当成滑停，按半路的位置（还靠 27.04）把班选了回去。点一班之后不再按滑停选。
   const blocks = ['27.03', '27.04', '27.05', '27.06'].map((train) => ({ train, date: '', status: [], off: false, current: train === '27.03' }));
   const picked: string[] = [];
-  const state = { blocks, sel: '27.04', armed: false, down: false, onSelect: (train: string) => picked.push(train) };
-  const sc = { scrollLeft: WHEEL.step as number, scrollTo: () => {} };   // 平滑滚动由浏览器做，这里停在半路不动
+  // H-55 的步骤（2026-12-17 架构师补定）：从首页当前班次卡的“上车 N 条 … →”进班次页（27.03），点条上的 27.04，再点 27.05。
+  const state = { blocks, sel: '27.03', armed: false, down: false, onSelect: (train: string) => picked.push(train) };
+  const sc = { scrollLeft: 0, scrollTo: () => {} };   // 平滑滚动由浏览器做，这里停在半路不动
   const moves = barMoves(state, () => sc, () => 'smooth', () => {});
   state.armed = true;   // 按下鼠标（onPointerDown）
-  moves.go(2);          // 松开，点的是 27.05
-  sc.scrollLeft = WHEEL.step * 1.3;
+  moves.go(1);          // 松开，点的是 27.04
+  sc.scrollLeft = WHEEL.step * 0.3;
   moves.settle();       // 滚动途中隔了 160 毫秒的那一下
-  assert.deepEqual(picked, ['27.05']);
+  assert.deepEqual(picked, ['27.04']);
+  assert.equal(state.sel, '27.04');
+  state.armed = true;
+  moves.go(2);          // 再点 27.05
+  sc.scrollLeft = WHEEL.step * 1.3;
+  moves.settle();
+  assert.deepEqual(picked, ['27.04', '27.05']);
   assert.equal(state.sel, '27.05');
   // 自己滑（滚轮、拖动）停下的照旧按中线选班
   state.armed = true;
   sc.scrollLeft = WHEEL.step * 2.8;
   moves.settle();
-  assert.deepEqual(picked, ['27.05', '27.06']);
+  assert.deepEqual(picked, ['27.04', '27.05', '27.06']);
   // 先点一下条（聚焦，按下鼠标）再按键换班，一样途中停顿不选回去
   state.armed = true;
   moves.step(-1);
   sc.scrollLeft = WHEEL.step * 2.9;
   moves.settle();
-  assert.deepEqual(picked, ['27.05', '27.06', '27.05']);
+  assert.deepEqual(picked, ['27.04', '27.05', '27.06', '27.05']);
 });
 
 test('F-61 / H-55 快速切页：晚回来的旧请求不写进新页面', source, () => {
@@ -577,7 +584,10 @@ test('F-42 人力页：结论、每天还剩几人、池表、负载、展开开
   assert.equal(view.open, 'P-007');
   const [{ people: roster }, all] = await Promise.all([get('/people'), get('/capacity')]);
   const team = teamLine(roster, all.pools);
-  assert.equal(team.full + team.rest, '全团队每天满额 SE 2.5、开发 13.5、测试 5 人 · 6 个池 · 名单上 22 人');
+  // 2026-12-17 架构师补定（5.17 节）：名单数全部人，不占池的加括号（原为只数在池的 22 人）
+  assert.equal(team.full + team.rest, '全团队每天满额 SE 2.5、开发 13.5、测试 5 人 · 6 个池 · 名单上 28 人（6 人不占池）');
+  assert.equal(teamLine(roster.filter((person: any) => all.pools.some((pool: any) => !pool.pending && pool.id === person.poolId)), all.pools).rest,
+    ' · 6 个池 · 名单上 22 人', '没有不占池的不加括号');
   assert.equal(windowLine(all.windows, '27.03'), '3 月 4～15 日（从今天算到封版）');
   assert.equal(windowLine(all.windows, '27.04'), '3 月 16 日～4 月 13 日（27.03 封版第二天到 27.04 封版）');
   assert.equal(laterNote('27.03', '27.03'), '');

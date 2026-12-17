@@ -90,6 +90,8 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.ok(!view3.collapsed);
   assert.equal(view3.groups[0].items[0].text, '还没有池。名单里有 2 人自己加入了，都不占池。');
   assert.deepEqual(view3.groups[1].items[1].actions.map((action) => action.label), ['去名单']);
+  // 2026-12-17 架构师补定：第 5 项只有一个按钮，“保持不占池”只是小字提示，在纳入抽屉里选（原型 v11-init.html 第 156～157 行）
+  assert.equal(view3.groups[1].items[1].note, '办理时也可以选“保持不占池”，这一条就结束。');
   // 页面对照 P1 第 1 条：自己加入的、在等审批的写在第 6 项现状里（原型 v11-init.html 的 S3）
   assert.equal((await call('/join', ['V613', '新同事丁'], 'POST', { baseVersion: await version(), roles: ['开发组长'] })).status, 200);
   assert.equal(await lead((await home('V900')).readiness), '名单里另有 2 人自己加入，都是开发（2 级）；新同事丁申请了开发组长（4 级），在等你审批。');
@@ -108,7 +110,8 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.deepEqual(lines(view4).slice(0, 3), ['必要｜done｜开发、测试各有一个有产能的池｜看池管理 →', '必要｜done｜2027 年度的发布计划已确认｜看日历参数 →',
     '必要｜todo｜确认 2027 年度的测试和修问题的人天｜确认']);
   assert.equal(view4.groups[0].items[1].cf, '已确认');
-  assert.deepEqual(view4.groups[1].items[1].actions.map((action) => action.label), ['纳入'], '有池了，第五项能纳入');
+  assert.deepEqual(view4.groups[1].items[1].actions.map((action) => action.label), ['纳入'], '有池了，第五项能纳入，没有“保持不占池”按钮');
+  assert.equal(view4.groups[1].items[1].note, '办理时也可以选“保持不占池”，这一条就结束。');
   assert.equal(emptyCard(s4.capacity.windows[0], s4.calendar, s4.capacity.pools, true, today, null), undefined, '有池以后卡照常');
   // 3 级、4 级：只看到自己能做的项；看不全的计数、块头；交给你维护的
   await write('/pool/people', 'V900', 'POST', { name: '测试经理甲', empNo: 'V301', roles: ['测试经理'] });

@@ -69,7 +69,8 @@ export async function roleLevelsRoute(ctx: RequestContext) {
     prepare(view) {
       const { state } = view;
       requirePermission(actor, 'roles', '改角色和等级');
-      const reason = reasonText(body, true);
+      // 原因必填（D-110），但看预览不要求先填，保存时才要（2026-12-17 架构师补定）
+      const reason = reasonText(body, !ctx.preview);
       let roleLevels;
       try { roleLevels = updateRoleLevels(body.roleLevels, state.roleLevels); }
       catch (error) { return badRequest((error as Error).message); }

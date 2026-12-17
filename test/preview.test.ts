@@ -56,16 +56,17 @@ test('F-57 / H-39 加开发经理角色的预览', async (t) => {
   const body = { roles: ['开发组长', '开发经理'], pct: 80 };
   assert.deepEqual(personPreview(preview, body, row, '2027-03-04', false).lines, ['可投入比例：100% → 80%。', '工具角色：开发组长 → 开发组长、开发经理。', '等级没变（4 级）。',
     '他还是开发甲组的组长；组长那几类待办按“是不是某个池的组长”给，不看角色。', '首页多了：等你接纳的、等分配的、预计延期、所有池的超载、长期超载。', '通知多了：“班次的日子变了”。', '开发组长甲刷新页面以后按新角色看。']);
+  // 2026-12-17 架构师补定：回执结尾按等级变没变分，等级没变的写“{人}刷新页面以后按新角色看。”（原为“按 4 级看”）
   assert.equal(personReceipt({ row, body, pools: [], today: '2027-03-04', preview, unified: false }),
-    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按 4 级看。');
+    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按新角色看。');
   assert.equal(personReceipt({ row, body: { roles: body.roles }, pools: [], today: '2027-03-04', preview, unified: false }),
-    '已把开发组长甲的工具角色改为开发组长、开发经理。等级没变（4 级）；他还是开发甲组的组长；首页多了等你接纳的、等分配的、预计延期、所有池的超载、长期超载；以后会收到“班次的日子变了”的通知。开发组长甲刷新页面以后按 4 级看。');
+    '已把开发组长甲的工具角色改为开发组长、开发经理。等级没变（4 级）；他还是开发甲组的组长；首页多了等你接纳的、等分配的、预计延期、所有池的超载、长期超载；以后会收到“班次的日子变了”的通知。开发组长甲刷新页面以后按新角色看。');
   // 回执两项都写：保存以后角色、比例都改了
   const real = await ok(person('开发组长甲'), '开发经理乙', 'PATCH', { roles: ['开发组长', '开发经理'], pct: 80, reason: '验收 H-39' });
   // 1.1.0 页面对照 P3 第 9 条：没点“预览影响”直接保存的，真改的结果也带 roleDiff，回执照样每项都写
   assert.deepEqual(real.roleDiff.level, { now: 4, after: 4 });
   assert.equal(personReceipt({ row, body, pools: [], today: '2027-03-04', preview: real, unified: false }),
-    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按 4 级看。');
+    '已保存开发组长甲的 2 项改动：可投入比例 100% → 80%；工具角色 开发组长 → 开发组长、开发经理，等级没变（4 级）。开发组长甲刷新页面以后按新角色看。');
   const saved = (await store.listEntries()).at(-1)!;
   assert.deepEqual([saved.payload.roles, saved.payload.pct], [[['开发组长'], ['开发组长', '开发经理']], [100, 80]]);
   // 只改比例的没有 roleDiff；去掉开发经理，首页、通知那几类少回去
@@ -81,6 +82,12 @@ test('F-57 / H-39 加开发经理角色的预览', async (t) => {
   assert.deepEqual(lead.roleDiff.notices.added, ['intake', 'item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending', 'overload']);
   assert.ok(!lead.roleDiff.notices.added.includes('role-added'));
   assert.deepEqual(lead.roleDiff.notes, { intake: '等着纳入的人（3 级以上，按办理人顺序找到你时）', overload: '没有组长的池超载' });
+  // 等级变了的回执结尾写“他刷新页面以后按 {N} 级看。”（2026-12-17 架构师补定）
+  const three = ((await ok('/pool')).people as any[]).find(({ name }) => name === '开发 3');
+  assert.match(personReceipt({ row: three, body: { roles: ['开发', '开发组长'] }, pools: [], today: '2027-03-04', preview: lead, unified: false }),
+    /^已把开发 3 的工具角色改为开发、开发组长。等级 2 级 → 4 级；.*。他刷新页面以后按 4 级看。$/);
+  assert.match(personReceipt({ row: three, body: { roles: ['开发', '开发组长'], pct: 50 }, pools: [], today: '2027-03-04', preview: lead, unified: false }),
+    /，2 级 → 4 级。他刷新页面以后按 4 级看。$/);
   // 5 级没有“交给你维护的”
   const admin = await ok(`${person('开发 3')}?preview=true`, '开发经理乙', 'PATCH', { roles: ['开发', '管理员'] });
   assert.deepEqual([admin.roleDiff.level.after, admin.roleDiff.home.added], [5, ['准备清单']]);
@@ -180,6 +187,10 @@ test('F-61 / H-43 预填和跨周末', async (t) => {
   assert.deepEqual(preview.downstream.map(({ id, phase, from }: any) => [id, phase, from.now, from.after]),
     [['SW-0001-2', '测试', '2027-03-19', '2027-03-24'], ['SW-0001-3', '配合测试', '2027-03-19', '2027-03-24']]);
   assert.ok(Array.isArray(preview.notices));
+  // 2026-12-17 架构师补定：预计班次会变时，看预览不要求原因，保存时才要
+  const far = await ok('/assignments/SW-0001-1/remaining?preview=true', '开发 1', 'POST', { remaining: 30 });
+  assert.notEqual(far.forecast.after, far.forecast.now, '这一下预计班次会变');
+  assert.equal((await call('/assignments/SW-0001-1/remaining', '开发 1', 'POST', { remaining: 30 })).status, 422, '保存没原因不行');
   // ② 3 月 5 日记剩 9 天；今天 3 月 8 日（周一）打开：预填 8（中间的周末不算），填 8 保存，计划还是 3 月 18 日，不发通知
   setNow('2027-03-05T02:00:00Z');
   assert.deepEqual((await ok('/assignments/SW-0001-1/remaining', '开发 1', 'POST', { remaining: 9 })).notices, []);

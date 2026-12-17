@@ -1127,9 +1127,11 @@ async function writeReceipt(path: string, method: string, value: Data, body: Dat
   return { ...formatted, text: formatted.text + tail };
 }
 
-function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText, quietImpact }: {
+function EditForm({ env, path, method = 'POST', fields, title = '保存', disabled, children, tail, preview = false, afterSave, previewDetails, cancel, receipt, subject, validateAfterFields = false, onError, errorText, quietImpact }: {
   env: Env; path: string; method?: string; fields: (form: FormData) => Data; title?: string;
   disabled?: boolean; children: ComponentChildren; preview?: boolean;
+  /** 放在预览下面、底栏上面的格子（改对应表的“原因（必填）”，原型 v11-levels.html）。 */
+  tail?: ComponentChildren;
   subject?: Data;
   receipt?: (result: Data, body: Data) => Receipt | Promise<Receipt>;
   afterSave?: (result: Data, body: Data) => void;
@@ -1169,6 +1171,7 @@ function EditForm({ env, path, method = 'POST', fields, title = '保存', disabl
     <div class="form-grid">{children}</div>
     {/* 抽屉里预览放在底栏上面（原型的 .pv 都在 .foot 前）；不是抽屉的照旧放按钮下面 */}
     {cancel && previewBlock}
+    {tail}
     {!disabled && <div class={cancel ? "toolbar drawer-footer" : "toolbar"}>{cancel && <button type="button" onClick={() => env.drawer(null)}>取消</button>}{preview && <button value="preview" formNoValidate={!!previewDetails} aria-busy={busy}>预览影响</button>}
       <button class="primary" aria-busy={busy}>{title}</button></div>}
     {error && <p class="alert error" role="alert">{error}</p>}
@@ -2142,7 +2145,9 @@ function RoleLevelsDrawer({ env, levels, admins }: { env: Env; levels: Record<st
   const [next, setNext] = useState(levels);
   const rows = roleLevelRows(next).filter(({ role }) => !(accounts && role === '管理员'));
   return <><h2>改角色和等级的对应表</h2><p class="sub">对所有有这个角色的人生效。只改某个人，去名单。</p>
+    {/* 原因必填（D-110），放在预览下面；看预览不要求先填（“预览影响”不校验），保存时才要（2026-12-17 架构师补定） */}
     <EditForm env={env} path="/role-levels" method="PUT" preview cancel title="保存对应表" fields={(form) => ({ roleLevels: next, reason: str(form, 'reason') })}
+      tail={<div class="field"><label for="levels-reason">原因（必填）</label><input id="levels-reason" name="reason" required placeholder="例：试点期间组长不排序"/></div>}
       previewDetails={(value) => <div class="pv"><div class="pv-h">保存以后，{value.levelChanges.length} 个人的等级会变</div>
         {value.levelChanges.length > 0 && <table class="tbl sm"><thead><tr><th>人</th><th>角色</th><th>现在</th><th>改后</th></tr></thead><tbody>
           {value.levelChanges.map((row: Data) => <tr key={row.id}><td>{row.name}</td><td>{row.roles.join('、')}</td><td>{row.now} 级</td><td class="warn">{row.after} 级</td></tr>)}</tbody></table>}
@@ -2156,8 +2161,7 @@ function RoleLevelsDrawer({ env, levels, admins }: { env: Env; levels: Record<st
           <td class="warn">{level !== levels[role] ? `原来 ${levels[role]} 级` : ''}</td></tr>)}
         {accounts && <tr><td>管理员（配置）</td><td>5 级</td><td class="faint">{admins.some((admin) => admin.name) ? adminsLine(admins.filter((admin) => admin.name)) + ' · ' : ''}由服务器配置给，找运维改</td></tr>}
       </tbody></table>
-      {accounts && <p class="faint">管理员以外的角色最高 4 级。</p>}
-      <label>原因<input name="reason" required/></label></EditForm></>;
+      {accounts && <p class="faint">管理员以外的角色最高 4 级。</p>}</EditForm></>;
 }
 
 /** 设置 · 角色和等级（5.22、5.27 节）：对应表、每级能做什么、找运维的事、分自己的和别人的；都从 GET /permissions 取。 */
@@ -2897,7 +2901,9 @@ function V2PersonDrawer({ env, row, pools, table, readOnly = false }: { env: Env
     const preview = value.roleDiff || value.move ? value : seen.current && JSON.stringify(seen.current.body) === JSON.stringify(body) ? seen.current.value : undefined;
     const capacity = ['poolId', 'pct', 'joinDate', 'leaveDate'].some((key) => (body[key] ?? null) !== (row[key] ?? (key === 'pct' ? 100 : null)));
     const text = personReceipt({ row, body, pools, today, preview, unified: accounts }).replace(/。$/, '');
-    const out = await poolReceipt(text, value, { href: '#people', destination: '看人力', metric: capacity });
+    // 改了工具角色的，链接是“看改动记录 →”（2026-12-17 架构师补定）
+    const out = await poolReceipt(text, value, body.roles ? { href: '#settings/changes?type=person', destination: '看改动记录', metric: capacity }
+      : { href: '#people', destination: '看人力', metric: capacity });
     return { ...out, text: out.text + overloadSentence(row.name, preview) };
   });
   const roHead = (kind: 'empNo' | 'roles') => table && (env.actor || accounts) ? heads[kind](table, level, accounts) : '';

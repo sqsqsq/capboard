@@ -50,9 +50,8 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
     if (save && needReason && !reason.trim()) { setError('预计班次会变，原因必填'); return; }
     setBusy(true); setError('');
     try {
-      // 服务端预计班次要变时没原因就 422，预览也一样；预览不写，没填原因的先带一句占位拿到表（通知标题里照写这句），保存时再要真原因（上面已拦）
-      const result = await send(`/assignments/${encodeURIComponent(row.id)}/remaining${save ? '' : '?preview=true'}`,
-        { ...body, ...save ? {} : { reason: body.reason ?? '保存时填的那句' }, baseVersion: env.version });
+      // 服务端预览不校验原因（预计班次会变时保存才要，上面已拦）
+      const result = await send(`/assignments/${encodeURIComponent(row.id)}/remaining${save ? '' : '?preview=true'}`, { ...body, baseVersion: env.version });
       if (!save) { setPreview({ key, value: result }); return; }
       const receipt = remainingReceipt(sibling, row, n, fresh, (fresh?.impact?.newOverloads ?? []).length ? previewCapacity({ impact: { newOverloads: fresh!.impact.newOverloads } }) : [], workdays);
       // 挪了日子的后面几段：“我的承接”那一行写“原来 ……”

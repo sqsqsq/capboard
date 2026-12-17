@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { Workdays } from '../src/core/calendar.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
@@ -157,4 +159,17 @@ test('F-57 / H-54 ③ 预览里的数都带单位', async (t) => {
   const page = personPreview(move, change, person, '2027-03-04', false);
   const moveLines = [...page.lines, ...page.load.flatMap(({ days, overload }) => [days, overload]), ...page.loadNote];
   assert.deepEqual(bare(moveLines), []);
+});
+
+// 发布包里没有源码，源码检查跳过（同 web-v2.test.ts）。
+test('F-55 / A-16 / F-61 / H-43 原因格：看预览不要先填原因，保存时才要（页面）', { skip: !existsSync(join(process.cwd(), 'src', 'web')) && '没有源码' }, () => {
+  const web = (name: string) => readFileSync(join(process.cwd(), 'src', 'web', name), 'utf8');
+  // 2026-12-17 架构师补定：改剩余天数的预览不再塞占位原因
+  assert.ok(!web('remaining-drawer.tsx').includes('保存时填的那句'));
+  // 改对应表：预览下面一格“原因（必填）”（原型 v11-levels.html），“预览影响”不校验
+  const drawer = web('index.tsx').split('function RoleLevelsDrawer(')[1].split('\nfunction ')[0];
+  assert.match(drawer, /tail=\{<div class="field"><label for="levels-reason">原因（必填）<\/label><input id="levels-reason" name="reason" required/);
+  const form = web('index.tsx').split('function EditForm(')[1].split('\nfunction ')[0];
+  assert.ok(form.indexOf('{cancel && previewBlock}') < form.indexOf('{tail}') && form.indexOf('{tail}') < form.indexOf('drawer-footer'), '原因格在预览下面、底栏上面');
+  assert.match(form, /value="preview" formNoValidate=\{!!previewDetails\}/);
 });

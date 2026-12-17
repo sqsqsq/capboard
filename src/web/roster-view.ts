@@ -280,7 +280,8 @@ export function personReceipt({ row, body, pools, today, preview, unified, level
     const show = (value?: string | null) => !value ? '没填' : key.endsWith('Date') ? md(value) : value;
     items.push({ key, text: `${fieldNames[key]} ${show(row[key])} → ${show(body[key])}` });
   }
-  const refresh = body.roles ? `${spaced(name, '刷新页面以后按')}${after == null ? '新角色' : ` ${after} 级`}看。` : '';
+  // 结尾按等级变没变分（5.25 节，2026-12-17 架构师补定，原型 v11-roster.html 的 rc、adminrc）
+  const refresh = !body.roles ? '' : after != null && after !== row.level ? `他刷新页面以后按 ${after} 级看。` : spaced(name, '刷新页面以后按新角色看。');
   if (!items.length) return `已保存 ${name} 的人员信息。`;
   if (items.length === 1 && items[0].key === 'roles') {
     const parts = [after == null ? '' : after === row.level ? `等级没变（${after} 级）` : `等级 ${row.level} 级 → ${after} 级`,

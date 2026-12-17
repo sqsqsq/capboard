@@ -100,3 +100,16 @@ test('F-57 / H-45 三段都是意向', async (t) => {
   assert.equal(startHint(dev, [{ id: 'D-1', phase: '设计', confirmed: true, forecast: { to: '2027-03-08' } }], ['D-1'], '2027-03-09'), '设计 3 月 8 日做完，开发从 3 月 9 日起。');
   assert.equal(intentStatus({ poolId: 'P-001', poolName: '开发甲组', owner: '姓名:开发 7', ownerName: '开发 7' }), '等开发 7 确认');
 });
+
+test('F-57 / H-45 确认开发承接不再带第二段配合测试', async (t) => {
+  // 接纳框里“选了测试，配合测试跟着自动带上”的那一段（池可以还没选）已经在了，确认开发时不能再按 D-128 带一段
+  const coop = async (pool: string | null, confirmDevAtAccept: boolean) => {
+    const get = await d1(t);
+    const rows = [{ ...intents[0], confirmed: confirmDevAtAccept }, intents[1], { ...intents[2], pool, people: pool ? 3 : null, named: [] }];
+    await get('/items/SW-0006/accept', '开发经理乙', { withTrain: true, committedTrain: '27.04', reason: '排序会接纳', assignments: rows });
+    if (!confirmDevAtAccept) await get('/items/SW-0006/assignments', '开发组长甲', { assignments: [{ ...intents[0], confirmed: true }] });
+    const { item } = await get('/items/SW-0006', '开发组长甲');
+    return item.assignments.filter((row: { phase: string }) => row.phase === '配合测试').length;
+  };
+  for (const pool of ['P-001', null]) for (const now of [false, true]) assert.equal(await coop(pool, now), 1, `配合测试池 ${pool}，${now ? '接纳时' : '以后'}确认开发`);
+});

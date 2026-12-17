@@ -907,15 +907,16 @@ export function upcomingWorkdays(trains: Data[]): string[] {
 
 // ---- 人力页顶部（D-159，说明书 5.17 节）----
 
-/** 总人力一行：全团队每天满额 SE 2.5、开发 13.5、测试 5 人 · 6 个池 · 名单上 22 人。list 是 GET /people。 */
+/** 总人力一行：全团队每天满额 SE 2.5、开发 13.5、测试 5 人 · 6 个池 · 名单上 28 人（6 人不占池）。list 是 GET /people。
+ *  名单数全部人，所在池为空或是待确认池的算不占池，有才加括号（5.17 节，2026-12-17 架构师补定）。 */
 export function teamLine(list: Data[], pools: Data[]) {
   const real = pools.filter((pool) => !pool.pending);
   const full = (category: string) => round(real.filter((pool) => pool.category === category).reduce((sum, pool) => sum + (pool.source === '按人数'
     ? (pool.tiers ?? []).reduce((n: number, tier: Data) => n + tier.people * tier.pct / 100, 0)
     : list.filter((person) => person.poolId === pool.id).reduce((n, person) => n + (person.pct ?? 100) / 100, 0)), 0));
-  const members = list.filter((person) => real.some((pool) => pool.id === person.poolId)).length;
+  const outside = list.filter((person) => !real.some((pool) => pool.id === person.poolId)).length;
   return { full: `全团队每天满额 ${categories.map((category) => `${category} ${people(full(category))}`).join('、')} 人`,
-    rest: ` · ${real.length} 个池 · 名单上 ${members} 人` };
+    rest: ` · ${real.length} 个池 · 名单上 ${list.length} 人${outside ? `（${outside} 人不占池）` : ''}` };
 }
 
 /** 窗口一行：3 月 4～15 日（从今天算到封版）；3 月 16 日～4 月 13 日（27.03 封版第二天到 27.04 封版）。windows 是 GET /capacity 的 windows。 */

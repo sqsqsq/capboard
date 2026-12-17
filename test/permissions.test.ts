@@ -198,6 +198,10 @@ test('F-55 / A-16 改对应表的预览和之后的 403', async (t) => {
   const tester = await call('/role-levels?preview=true', 'V900', 'PUT', { ...body, roleLevels: { 测试组长: 2 } });
   assert.ok(tester.body.consequences.includes('测试组长甲还是测试、测试二组的组长；首页还看得到组长待办，但办不了（确认承接要 3 级，可以找 测试经理甲）。'),
     JSON.stringify(tester.body.consequences));
+  // 2026-12-17 架构师补定：原因必填（D-110），看预览不要求先填，保存时才要
+  const { reason: _, ...bare } = body;
+  assert.equal((await call('/role-levels?preview=true', 'V900', 'PUT', bare)).status, 200, '预览不要原因');
+  assert.equal((await call('/role-levels', 'V900', 'PUT', bare)).status, 422, '保存要原因');
   assert.equal((await call('/role-levels', 'V900', 'PUT', body)).status, 200);
   const denied = await call('/calendar/trains/27.04', 'V104', 'PUT', { baseVersion: 75, releaseDate: '2027-04-23' });
   assert.equal(denied.status, 403);

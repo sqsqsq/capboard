@@ -155,7 +155,9 @@ function autoSupport(rows: Assignment[], prior: Assignment[], item: Item): Assig
       && other.follows?.some((id) => follows.includes(id))));
     if (oldSupport && oldDev && row.poolId === oldDev.poolId && row.owner === oldDev.owner && row.people === oldDev.people
       && JSON.stringify(row.named) === JSON.stringify(oldDev.named) && JSON.stringify(follows) === JSON.stringify(oldSupport.follows)) return [];
-    if (!oldSupport && existing.some((other) => other.poolId === row.poolId && other.follows?.some((id) => follows.includes(id)))) return [];
+    // 已经有跟这几条测试的配合测试（同池的，或接纳框里“选了测试”带上、池还没选的），不再带第二段（D-128，H-45）
+    // ponytail: 池没选的那段算哪条开发承接的不分，同一测试前有几条开发承接时都不再带；要分再按 supportFor 认领
+    if (!oldSupport && existing.some((other) => (other.poolId === row.poolId || !other.poolId) && other.follows?.some((id) => follows.includes(id)))) return [];
     return [{ id: oldSupport?.id ?? `${item.id}-${++serial}`, itemId: item.id, phase: '配合测试', poolId: row.poolId,
       named: row.named, owner: row.owner, people: row.people, pct: 100, side: '不限', confirmed: false, follows, span: '全程', supportFor: row.id }];
   });
@@ -631,7 +633,8 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
       const next = { ...item, assignments: item.assignments!.map((entry) => entry.id === id ? updated : entry) };
       const train = itemSummary(next, forecastsFor(next, view.calendar, view.today), undefined, missedCandidate(view.calendar, view.state.boarding.get(item.id))).train;
       const previousTrain = view.pooled?.items.get(item.id)?.train;
-      if (operation === 'remaining' && train !== previousTrain && !reasonText(body)) {
+      // 预览不校验原因，保存时才要（2026-12-17 架构师补定）
+      if (operation === 'remaining' && !ctx.preview && train !== previousTrain && !reasonText(body)) {
         invalid(`${item.name} 的预计班次会从 ${previousTrain ?? '未定'} 变成 ${train ?? '未定'}，请填原因`);
       }
       const reason = reasonText(body);
