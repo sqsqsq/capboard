@@ -13,8 +13,6 @@ export interface Receipt {
   destination?: string;
   /** href 后面再跟的链接（如调整班次的“看 27.04 →”）。 */
   links?: { href: string; label: string }[];
-  /** 不出“看谁收到什么 →”（接纳的回执照原型只链“看这条需求 →”）。 */
-  hideWho?: boolean;
   /** 改剩余天数以后挪了日子的承接：承接编号 → 原来的日子，“我的承接”那一行写“原来 ……”。 */
   moved?: Record<string, string>;
   item?: string;
@@ -140,7 +138,7 @@ export function ReceiptBar({ receipt, hasImpact, onClose }: { receipt: Receipt; 
   return <div class="rcpt" role="status"><div><span>{receipt.text}{hasImpact && '影响见页面顶部。'}</span>
     {second && <div class="sub">{second}</div>}
     {open && <ul class="rcpt-notices">{notices.map((notice, index) => <li key={index}>{notice.to?.name}：{notice.title}</li>)}</ul>}</div>
-    <span class="acts">{notices.length > 0 && !receipt.hideWho && <button type="button" class="link" aria-expanded={open} onClick={() => setOpen((value) => !value)}>看谁收到什么 →</button>}
+    <span class="acts">{notices.length > 0 && <button type="button" class="link" aria-expanded={open} onClick={() => setOpen((value) => !value)}>看谁收到什么 →</button>}
       {receipt.href && <a class="link" href={receipt.href}>{receipt.destination ?? '查看详情'} →</a>}
       {receipt.links?.map((link) => <a key={link.href} class="link" href={link.href}>{link.label} →</a>)}
       <button type="button" class="text x" onClick={onClose}>关闭</button></span></div>;

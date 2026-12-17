@@ -367,7 +367,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         waitingPool: waitingPool.map((row) => ({ id: row.id, name: ctx.view.state.pools.get(row.poolId!)?.value.name })) };
     });
     return { ...await queueSummary(ctx.view, ctx.store), waiting, unassigned: [...ctx.view.pooled!.items].filter(([, row]) => row.status === '待分配')
-      .map(([id, summary]) => ({ id, name: itemAt(ctx.view, id).name, ...summary })),
+      .map(([id, summary]) => ({ id, name: itemAt(ctx.view, id).name, committedTrain: itemAt(ctx.view, id).committedTrain, ...summary })),
     capacity: ctx.view.pooled!.windows[0],
     seal: departingTrains(ctx.view.calendar).find((train) => train.train === ctx.view.pooled?.windows[0]?.train)?.seal,
     bottlenecks: poolShortages(ctx.view.pooled!, ctx.view.state, ctx.view.pooled!.windows[0]?.days ?? []),

@@ -1199,6 +1199,10 @@ export function trialCell(row: Data, response?: Data): { text: string; bad: bool
   return { text: row.confirmed ? '' : '意向，不占人', bad: false };
 }
 
+/** 排序会“待分配”一行的小字：承诺 27.04 · 开发待分配 · 测试待分配（原型 v11-intent.html onlyrc）。 */
+export const unassignedSub = (row: { committedTrain?: string; marks?: string[] }): string =>
+  [row.committedTrain && `承诺 ${row.committedTrain}`, ...row.marks ?? []].filter(Boolean).join(' · ');
+
 /** 接纳框、分配抽屉的结果块（5.15 节）：变了的池各一格，下一行，再下面做完那一句。capacity 是 /capacity?train=…（这一班的每天还剩）。 */
 /** 分配抽屉标题下一行：沿用已保存的需求（不跟试算变），待分配 · 承诺 27.03 · 预计至少 27.04。 */
 export function drawerFacts(item: Data): string {

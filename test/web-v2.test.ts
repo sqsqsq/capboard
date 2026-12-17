@@ -8,7 +8,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
-import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, WHEEL, barMoves, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock } from '../src/web/v2-view.ts';
+import { boardOrder, day, daySpan, slash, slashSpan, stamp, people, statusTone, boardCard, identityGroups, itemDates, queueRow, peopleView, trialBlock, trialCell, itemDetail, mineRows, overloadTip, productRow, roleLevelRows, todoRows, trainCard, wheel, WHEEL, barMoves, rideBar, peopleBar, overloadedTrains, currentTrain, partsText, barDot, ridePage, rideSummary, foldGroups, releaseReport, awaitingLine, upcomingWorkdays, teamLine, windowLine, laterNote, pickTrain, fallbackNote, pageNote, endFallbacks, wrapFocus, isTabStop, setsField, pastWindow, longTermBlock, pastPeopleLine, poolSources, segmentSources, sourceWrite, sourceWrites, barCell, forecastWords, forecastInput, boardRange, peopleCells, poolTip, categoryLeft, tightest, summaryCard, homeLayout, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, defaultCell, tabCell, moveCell, mineRow, mineMenu, productOverload, sealGap, sealText, sealRows, itemOverload, trialIdle, promiseHint, drawerFacts, promiseLine, delayLine, OUTSIDE, type BarBlock, unassignedSub } from '../src/web/v2-view.ts';
 import { Workdays, type CalendarConfig } from '../src/core/calendar.ts';
 import { readinessView, todoHead } from '../src/web/home-view.ts';
 
@@ -733,6 +733,17 @@ test('F-12 / V-22 排序会顶部、本周要处理：当前班次卡开发 7.4�
     { date: '2027-03-10', pool: 'P', poolName: '甲池', shortage: 0.2, assignments: ['b'] }, { date: '2027-03-16', pool: 'P', poolName: '甲池', shortage: 1, assignments: ['c'] }] };
   const items = [{ name: '需求 X', assignments: [{ id: 'a' }] }, { name: '需求 Y', assignments: [{ id: 'b' }] }, { name: '需求 Z', assignments: [{ id: 'c' }] }];
   assert.deepEqual(queueWork({ items, capacity: made }).map((row) => row.text), ['甲池 3 月 4～5 日每天超载 0.1 人、3 月 10 日超载 0.2 人，涉及需求 X、需求 Y']);
+});
+
+test('F-57 / H-45 接纳时只选了池的意向算待分配，排序会那一行写“承诺 27.04 · 开发待分配 · 测试待分配”（原型 v11-intent.html onlyrc）', async (t) => {
+  const { call, get } = await live(t);
+  const intents = acceptK02.assignments.map(({ confirmed, ...row }) => row);
+  const accepted = await call('/items/SW-0006/accept', 'POST', { ...acceptK02, committedTrain: '27.04', assignments: intents });
+  assert.equal(accepted.status, 200, JSON.stringify(await accepted.json()));
+  const row = (await get('/queue')).unassigned.find(({ id }: { id: string }) => id === 'SW-0006');
+  assert.ok(row);
+  assert.equal(unassignedSub(row), '承诺 27.04 · 开发待分配 · 测试待分配');
+  assert.equal(unassignedSub({ marks: ['开发待分配'] }), '开发待分配');
 });
 
 test('F-12 / H-09 本周要处理：个人超载一个人一行，涉及的只列需求，去云组带上人', async (t) => {

@@ -10,7 +10,7 @@ import { PeopleBoard, type PeopleDay } from './people-board.tsx';
 import { terms } from './terms.ts';
 import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, cardBody, cardErrorField, cardMoreField, boardFilters, boardQuery, boardMatch, type BoardFilters, defaultCell, tabCell, moveCell, type CellAt, peopleCells, homeLayout, mineMenu, productOverload, summaryCard, type SummaryCell, day, daySpan, delayLine, drawerFacts, promiseHint, promiseLine, trialIdle, mineRows, people as amount, productRow, roleLevelRows, sealDay, showsMine, slash, stamp, statusTone, todoRows, trainCard, boardCard, overloadTip, itemDates, itemDetail, boardOrder, identityGroups, queueRow, peopleView, poolSource, readable, slashSpan, shortageSpans, trialBlock, trialCell, type GridRow,
   awaitingLine, currentTrain as currentTrainOf, laterNote, overloadedTrains, peopleBar, releaseReport, rideBar, ridePage, rideSummary, teamLine, trainStage, upcomingWorkdays, windowLine,
-  pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, poolMode, cellText, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
+  pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, poolMode, cellText, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow, unassignedSub } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinHints, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
   rosterFields, rosterRoles, sameChoice, sameNameLine, signInStep, topLabel, unified, withdrawReceipt } from './accounts.ts';
@@ -2434,12 +2434,12 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
         }
         // 接纳时留成意向的，回执接一句（W-72）
         const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder }) : '';
-        // 接纳的回执只链“看这条需求 →”，不出“看谁收到什么 →”“看 27.04 →”（原型 v11-intent.html 接纳以后，2026-12-17 架构师定）
+        // 接纳的回执链“看这条需求 →”，不出“看 27.04 →”；“看谁收到什么 →”照 5.23 节有人收通知时出（2026-12-17 架构师定）
         active.refresh({ ...await poolReceipt(kept ? `${text}。${kept.replace(/。$/, '')}` : text, response, { item: id, name, train,
           ...accept ? { href: itemLinkV2(id), destination: '看这条需求' }
             : legacy ? { href: itemLinkV2(id), destination: '看需求' } : mode === 'force' ? { href: '#people', destination: '看人力' }
             : train ? { href: trainHref(train), destination: `看 ${train}` } : { href: itemLinkV2(id), destination: '看需求' } }),
-          ...accept ? { hideWho: true } : {}, ...flash }, response.impact);
+          ...flash }, response.impact);
       }
     } catch (error) {
       // 确认承接撞上别人先改（5.31 节）：换成新值，你切的“确认”留着，再看一遍
@@ -3619,7 +3619,7 @@ function V2Queue({ env }: { env: Env }) {
             <LevelButton env={env} level={3} primary={index === 0} action={() => open(row.id, true)}>接纳</LevelButton></div>}</div>;
       })}</div> : <p class="sec-note">没有排队的需求。产品提了需求以后，会排在这里。</p>}</Block>
     <Block title="待分配">{unassigned.length ? <div class="list">{unassigned.map((row: Data) => <Row key={row.id} title={<a href={itemLinkV2(row.id)}>{row.name}</a>}
-      sub={row.marks.join(' · ')}>{!env.asOf && <LevelButton env={env} level={3} action={() => open(row.id)}>分配</LevelButton>}</Row>)}</div>
+      sub={unassignedSub(row)}>{!env.asOf && <LevelButton env={env} level={3} action={() => open(row.id)}>分配</LevelButton>}</Row>)}</div>
       : <p class="sec-note">没有处于“待分配”的需求。</p>}</Block>
     <Block title={`本次结论 · ${conclusions.length}`} right={conclusions.length ? <button type="button" class="link" onClick={() => void navigator.clipboard.writeText(text)}>复制</button> : undefined}>
       {conclusions.length ? <div class="list">{conclusions.map((line: string) => <Row key={line} title={<span class="plain">{line}{conclusionIntents(line, items.value!.items) && <span class="lbl dash">{conclusionIntents(line, items.value!.items)}</span>}</span>}/>)}</div>
