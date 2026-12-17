@@ -1,5 +1,5 @@
 // 1.1.0 名单、人员抽屉、权限说明的字（5.23、5.26、5.27 节，D-170～D-172、D-177）。只拼字，门槛和规则都从接口来。
-import { spaced } from '../core/wording.ts';
+import { leftChange, poolLeftLines, spaced } from '../core/wording.ts';
 import { previewCapacity } from './calendar-view.ts';
 import { defaultRoleLevels, toolRoles } from '../core/role-levels.ts';
 
@@ -189,9 +189,31 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     } else if (to) lines.push(`${joinFrom === today ? now : md(joinFrom)}起算进${to}。`);
     else lines.push(`${now}起不算${from}，不占池。`);
   }
-  if (Object.hasOwn(body, 'pct') && body.pct !== (row.pct ?? 100)) lines.push(`可投入比例：${pct(row.pct)} → ${pct(body.pct)}。`);
-  // 按人写各班各池还剩几人（W-31，原型 v11-roster.html 的 pv、move）；调池的新池没变也写“{池} N 人不变”。个人超载另列在下面的表里
-  lines.push(...previewCapacity(result, { people: false, also: result.move?.to?.id ? [result.move.to.id] : [] }).map((line) => `${line}。`));
+  const ratio = Object.hasOwn(body, 'pct') && body.pct !== (row.pct ?? 100);
+  if (ratio) lines.push(`可投入比例：${pct(row.pct)} → ${pct(body.pct)}。`);
+  // 按人写各班各池还剩几人（W-31，原型 v11-roster.html 的 pv、move）；调池的新池没变也写“{池} N 人不变”，有空档的括号写哪几天他还没算进去。个人超载另列在下面的表里
+  if (ratio && !result.move?.gap) {
+    // 比例变了的：各班合成一句接在比例后面；同一个池第二班起不重写池名和“还剩”（原型 pv：“27.03 开发甲组还剩 3 → 3.5 人；27.04 4 → 4.5 人”）。
+    // 调池有空档的照下面一班一句写（原型 move）
+    const trains = (result.impact?.trains ?? []).map(({ train, pools = [] }: Data) => ({ train,
+      pools: pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b) })).filter(({ pools }: Data) => pools.length);
+    let last = '';
+    const parts: string[] = trains.slice(0, 2).map(({ train, pools }: Data) => {
+      const [one] = pools;
+      const same = pools.length === 1 && one.pool === last && one.people.every((n: number) => n >= 0);
+      last = pools.length === 1 ? one.pool : '';
+      return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还剩 /, '')}` : poolLeftLines([{ train, pools }])[0];
+    });
+    if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班的还剩也变了`);
+    if (parts.length) lines[lines.length - 1] += `${parts.join('；')}。`;
+    lines.push(...previewCapacity({ impact: { newOverloads: result.impact?.newOverloads } }, { people: false }).map((line) => `${line}。`));
+  } else {
+    // ponytail: 括号只看有没有空档的工作日，不看这一班的窗口和空档重不重叠；“人不变”只会是调池的新池（also 只给它）
+    const gap: string[] = result.move?.gap?.workdays ?? [];
+    const moveTo = result.move?.to;
+    lines.push(...previewCapacity(result, { people: false, also: moveTo?.id ? [moveTo.id] : [] })
+      .map((line) => `${gap.length ? line.replace('人不变', `人不变（${dayList(gap)}他还没算进${moveTo.name}）`) : line}。`));
+  }
   if (result.move?.gap) lines.push(`不想要空档：入池日空着，${md(result.move.joinFrom)}当天再改。`);
   if (body.roles) {
     const diff = result.roleDiff;

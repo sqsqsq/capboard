@@ -158,8 +158,8 @@ export function whoCan(permissions: Data | undefined, level: number): string {
   const holders = permissions?.levels?.find((row: Data) => row.level === level)?.holders?.text;
   return `${roles}${holders ? `（${holders}）` : ''}`;
 }
-/** 日历参数页按几级给入口：选了身份的按身份；统一账号模式没登录、还没加入的按 0 级（R-08）；选人模式没选身份的照 D-85 给 undefined（按钮照样给，点了先选身份）。 */
-export const pageLevel = (actor: Data | undefined, accounts: boolean): number | undefined => actor?.level ?? (accounts ? 0 : undefined);
+// 没身份、没登录的照 D-85（2026-12-17 架构师定，撤回 R-08 的“统一账号模式按 0 级藏按钮”）：level 给 undefined，按钮照样给，
+// 点了选人模式先选身份、统一账号模式跳登录（env.runLevel → choose）。
 // 页面块头、调整抽屉里只读那组的原因用 roster-view.ts 的 heads.calendar、heads.releasePlan、heads.testDays（A-22）。
 
 // —— 确认卡（5.28 节）——
@@ -196,7 +196,6 @@ export function confirmCard(calendar: Data, year: number, group: Group, { level,
   const defaultsChanged = (row.defaultsChanged ?? []).map((cell: Data) =>
     `${cell.train} 的${fieldLabel[cell.field] ?? cell.field}：确认时 ${cellValue(cell.field, cell.before)}，现在 ${cellValue(cell.field, cell.after)}（${cell.from === 'file' ? '日历文件' : '内置默认'}）`);
   const allowed = !lookback && (level === undefined || level >= need);
-  // 统一账号模式没登录的按 0 级传进来（pageLevel），不给按钮（R-08）
   const again = confirmed && (row.changedCount > 0 || defaultsChanged.length > 0);
   const button = !allowed || (confirmed && !again) ? undefined
     : confirmed ? { label: '重新确认', primary: false } : { label: `确认 ${year} 年度${groupTitle[group]}`, primary: true };
@@ -227,7 +226,10 @@ export function groupSummary(calendar: Data, year: number, group: Group): string
   for (const field of groupFields[group]) {
     const cells = trains.map((train: Data) => {
       const value = trainValues(train)[field];
-      return { train: train.train, value: cellValue(field, value, field === 'releaseDate'), source: sourceText(field, train.source?.[field], calendar, train.train, value), set: sourceSet(train.source?.[field]) };
+      const raw = train.source?.[field];
+      // 只有一班、手工改的照准备清单的写法（5.24 节）：“27.04 的发布日，开发经理乙 12 月 16 日改成了 4 月 21 日”
+      const manual = raw?.kind === 'manual' && !raw.afterConfirm && !raw.cleared ? `，${raw.byName} ${day(raw.at)}改成了 ${cellValue(field, value)}` : undefined;
+      return { train: train.train, value: cellValue(field, value, field === 'releaseDate'), source: sourceText(field, raw, calendar, train.train, value), set: sourceSet(raw), manual };
     });
     const label = fieldLabel[field];
     const set = cells.filter((cell: Data) => cell.set);
@@ -236,7 +238,7 @@ export function groupSummary(calendar: Data, year: number, group: Group): string
     else for (const group of bySource(set, (cell: Data) => cell.source)) {
       const [first] = group;
       const head = group.length === cells.length ? '各班' : `${group.length} 班`;
-      parts.push(group.length === 1 ? `${first.train} 的${label} ${first.value}（${first.source}）`
+      parts.push(group.length === 1 ? `${first.train} 的${label}${first.manual ?? ` ${first.value}（${first.source}）`}`
         : new Set(group.map((cell: Data) => cell.value)).size === 1 ? `${head}${label} ${first.value}（${first.source}）` : `${head}的${label}（${first.source}）`);
     }
   }

@@ -5,7 +5,7 @@ import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
   adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
-  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, pageLevel, prepareLine,
+  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
   previewCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
   trainYear, weekDay, whoCan, workDay, type Group,
 } from './calendar-view.ts';
@@ -34,7 +34,8 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
   const [howto, setHowto] = useState(false);
   const opened = useRef('');
   const calendar = data.value;
-  const level = pageLevel(env.actor, unified(env.session));
+  // 没身份、没登录的给 undefined：按钮照样显示，点了先选身份或跳登录（D-85）
+  const level: number | undefined = env.actor?.level;
   const today = env.today ?? '';
   const lookback = !!env.asOf;
   const openAdjust = (train: Data, tab: 'adjust' | 'history' = 'adjust') => {

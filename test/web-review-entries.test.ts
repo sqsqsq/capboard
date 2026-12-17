@@ -10,7 +10,8 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { confirmText } from '../src/web/audit-view.ts';
-import { adjustHint, confirmCard, groupHead, pageLevel } from '../src/web/calendar-view.ts';
+import { signInStep } from '../src/web/accounts.ts';
+import { adjustHint, confirmCard, groupHead } from '../src/web/calendar-view.ts';
 import { beijingClock, heads, levelRows, personPreview, roleBoxes, roleLevelReceipt, rosterGroups, type Permissions } from '../src/web/roster-view.ts';
 import { itemDetail } from '../src/web/v2-view.ts';
 import { startAccounts } from './support/accounts.ts';
@@ -42,21 +43,35 @@ async function d1(t: TestContext) {
   } };
 }
 
-test('F-56 / R-08 日历参数页：统一账号模式没登录按 0 级，不给“确认”“调整班次”，块头写一句', async (t) => {
+// 2026-12-17 架构师定，撤回 R-08 的改法：原来断言统一账号模式没登录按 0 级、不给“确认”“调整班次”；日历参数页改成和别的页一样走 D-85。
+test('F-56 / R-08 / D-85 日历参数页没身份、没登录：按钮照样给，点了选人模式弹选身份框、统一账号模式跳登录', async (t) => {
   const { call } = await startAccounts(t);
-  const [calendar, permissions] = await Promise.all([call('/calendar'), call('/permissions')]).then((rows) => rows.map(({ body }) => body));
-  const level = pageLevel(undefined, true);
-  assert.equal(level, 0);
-  assert.equal(confirmCard(calendar, 2027, 'plan', { level, permissions }).button, undefined);
-  assert.equal(confirmCard(calendar, 2027, 'test', { level, permissions }).button, undefined);
-  assert.match(heads.calendar(permissions as Permissions, level, true), /^改测试和修问题的人天要 3 级：.+；改发布计划要 4 级。你现在 0 级。$/);
-  // 选人模式没选身份照 D-85：按钮照样给，点了先选身份
-  assert.equal(pageLevel(undefined, false), undefined);
-  assert.ok(confirmCard(calendar, 2027, 'plan', { level: pageLevel(undefined, false), permissions }).button);
-  assert.equal(pageLevel({ level: 4 }, true), 4);
+  const [calendar, permissions, session] = await Promise.all([call('/calendar'), call('/permissions'), call('/session')]).then((rows) => rows.map(({ body }) => body));
+  // 没登录：没有身份，level 给 undefined，两张确认卡都有按钮
+  assert.equal(session.person ?? undefined, undefined);
+  assert.equal(confirmCard(calendar, 2027, 'plan', { level: undefined, permissions }).button?.label, '确认 2027 年度发布计划');
+  assert.ok(confirmCard(calendar, 2027, 'test', { level: undefined, permissions }).button);
+  // 点了去哪：统一账号模式没登录的跳登录，登录了还没加入的开加入框；选人模式开选身份框
+  assert.equal(signInStep(session), 'login');
+  assert.equal(signInStep({ ...session, account: { empNo: 'V777' }, person: null }), 'join');
+  const { ok } = await d1(t);
+  assert.equal(signInStep(await ok('/session')), 'pick');
   if (!source.skip) {
     const page = read('calendar-page.tsx');
-    assert.match(page, /const level = pageLevel\(env\.actor, unified\(env\.session\)\);/);
+    assert.match(page, /const level: number \| undefined = env\.actor\?\.level;/);
+    assert.doesNotMatch(page, /pageLevel/);
+    // “调整班次”只看等级够不够（没身份算够），点了走 env.runLevel；确认卡的按钮也走 env.runLevel
+    assert.match(page, /const canAdjust = !lookback && \(level === undefined \|\| level >= /);
+    assert.match(page, /onClick=\{\(\) => openAdjust\(train\)\}>调整班次</);
+    assert.match(page.split('const openAdjust = ')[1].split('\n  };')[0], /env\.runLevel\(/);
+    assert.match(page.split('function ConfirmGroup(')[1].split('\nfunction ')[0], /const open = \(\) => env\.runLevel\(/);
+    // env.runLevel 没身份时走 choose：login 跳登录地址，join 开加入框，pick 开选身份框
+    const index = read('index.tsx');
+    assert.match(index, /runLevel: \(level, action\) => \{[\s\S]*?if \(live\.actor\) action\(live\);\s*else choose\(\{ level, action \}\);/);
+    const choose = index.split('function choose(')[1].split('\n  }\n')[0];
+    assert.match(choose, /const step = signInStep\(identity\.value\);/);
+    assert.match(choose, /if \(step === 'join'\) openJoin\(intent\);\s*else location\.assign\(identity\.value!\.loginMode\.url\);/);
+    assert.match(choose, /showDrawer\(<Identity /);
   }
 });
 

@@ -13,7 +13,7 @@ import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, card
   pickTrain, pageNote, endFallbacks, pastWindow, longTermBlock, poolSources, segmentSources, poolMode, cellText, type SegmentPick, type BarPart, sourceWrites, pastPeopleLine, type BarBlock, type Part, type RideCell, type RideRow } from './v2-view.ts';
 import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinAfterLines, joinHints, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
-  rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
+  rosterFields, rosterRoles, sameChoice, sameNameLine, signInStep, topLabel, unified, withdrawReceipt } from './accounts.ts';
 import { CalendarPage, ConfirmDrawer } from './calendar-page.tsx';
 import { previewCapacity } from './calendar-view.ts';
 import { assignFinder, cardFoot, emptyCard, fiveNames, intakeRows, maintainRows, newcomerBlock,
@@ -4173,10 +4173,10 @@ function App() {
     }}/>);
   }
   function choose(intent?: Intent) {
-    const mode = identity.value?.loginMode;
-    if (mode?.kind === 'redirect') {
-      if (unified(identity.value) && identity.value!.account && !identity.value!.person) openJoin(intent);
-      else location.assign(mode.url);
+    const step = signInStep(identity.value);
+    if (step !== 'pick') {
+      if (step === 'join') openJoin(intent);
+      else location.assign(identity.value!.loginMode.url);
       return;
     }
     setIdentityMenu(false);

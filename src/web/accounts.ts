@@ -9,6 +9,10 @@ const spaced = (name: string) => /[A-Za-z0-9]$/.test(name) ? name + ' ' : name;
 /** 统一账号模式：GET /session 带了门槛。 */
 export const unified = (session?: Data) => session?.approveFromLevel != null;
 
+/** 没身份时点写操作去哪（D-85）：统一账号模式没登录的跳登录（login），登录了还没加入的开加入框（join）；选人模式开选身份框（pick）。 */
+export const signInStep = (session?: Data): 'login' | 'join' | 'pick' => session?.loginMode?.kind !== 'redirect' ? 'pick'
+  : unified(session) && session!.account && !session!.person ? 'join' : 'login';
+
 /** 顶栏身份按钮的字：没登录“登录”；不在名单里“{姓名} · 还没加入”；在名单里写姓名。 */
 export function topLabel(session: Data): string {
   if (!session.account) return '登录';

@@ -47,7 +47,8 @@ test('F-61 / H-54 ② 拼接不重字', async (t) => {
   const saved = await call('/calendar/trains/27.04', 'V201', 'PUT', { baseVersion: await version(), fullTestDays: 8, reason: '验收 H-54' });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const product = saved.body.notices.find(({ to }: any) => to.name === '产品甲');
-  assert.match(product.title, /^大需求 A 预计延期（/);
+  // 2026-12-17 架构师定（5.10 节）：换了预计班次的延期，标题写“预计改上 {班}”（原来断言“大需求 A 预计延期（”）
+  assert.match(product.title, /^大需求 A 预计改上 27\.05（/);
   assert.ok(!/[A-Za-z0-9][一-鿿]/.test(product.body), product.body);
 });
 

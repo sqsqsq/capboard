@@ -1,6 +1,6 @@
 // 改剩余天数（5.32、7.19 节，W-52、W-53）：抽屉、预览、回执、没开工的说明的字。纯函数，数取 GET /assignments/{id}/prefill 和改剩余天数的预览。
 import type { Workdays } from '../core/calendar.ts';
-import { poolPhase, spaced } from '../core/wording.ts';
+import { leftChange, overloadSpans, poolPhase, spaced } from '../core/wording.ts';
 import { day, daySpan } from './v2-view.ts';
 
 type Data = Record<string, any>;
@@ -104,6 +104,19 @@ export function downstreamLines(preview: Data): string[] {
 /** 保存以后“我的承接”那几行写“原来 ……”：挪了日子的后面几段（配合测试也算），承接编号 → 原来的日子。 */
 export const movedSpans = (preview?: Data): Record<string, string> => Object.fromEntries((preview?.downstream ?? []).filter(moved)
   .map((next: Data) => [next.id, daySpan(next.from.now, next.to.now)]));
+
+/** 预览的“人力”块（原型 v11-remaining.html）：各班各池写“每天至少还剩 a → b 人”，同当前班次卡；这一班没超载的接“，没有超载。”。
+ *  变成超载的照 R-04 写“还剩 0 人 → 超载 1 人”；新的超载按池按天另列（同调整班次）。只写最先变的两班。 */
+export function remainingCapacity(preview: Data, workdays?: readonly string[]): string[] {
+  const impact = preview.impact ?? {};
+  const left = (impact.trains ?? []).flatMap(({ train, pools = [] }: Data) => {
+    const changed = pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b);
+    if (!changed.length) return [];
+    const parts = changed.map(({ pool, name, people: [a, b] }: Data) => spaced(name ?? pool, leftChange(a, b).replace(/^还剩 (?=[\d.]+ →)/, '每天至少还剩 ')));
+    return [`${train} ${parts.join('；')}${changed.every(({ people: [, b] }: Data) => b >= 0) ? '，没有超载。' : ''}`];
+  });
+  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans((impact.newOverloads ?? []).filter((row: Data) => row.date), workdays)];
+}
 
 /** 原因框的标签：预计班次会变的必填（7.14 节）。 */
 export const reasonLabel = (preview?: Data) => preview && preview.forecast?.now !== preview.forecast?.after ? '原因（必填：预计班次会变）'

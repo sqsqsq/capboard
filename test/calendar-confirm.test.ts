@@ -458,11 +458,14 @@ test('F-59 / H-47 身兼几职只收一条', async (t) => {
   const [notice] = mine;
   const lines = notice.body.split('\n');
   // 标题取新的预计延期（D-179 补定 ⑤），正文逐行列全部（新的预计延期、超载、日子变了、预计换班）
-  assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计延期'), notice.link], ['delay', true, '/#items/SW-0001']);
-  assert.deepEqual([...notice.kinds].sort(), ['delay', 'overload', 'train-changed', 'train-dates'].sort());
+  // 2026-12-17 架构师定（5.10 节的例“大需求 A 预计改上 27.05”）：新的预计延期换了预计班次的，标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”；
+  // 和预计换班那一行同一句，并成一行，种类记 delay（原来断言标题“大需求 A 预计延期”、种类另有 train-changed）
+  assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计改上 27.05'), notice.link], ['delay', true, '/#items/SW-0001']);
+  assert.deepEqual([...notice.kinds].sort(), ['delay', 'overload', 'train-dates'].sort());
   assert.ok(lines.includes(notice.title), '标题那一种也在正文里');
+  assert.equal(lines.filter((line: string) => line.startsWith('大需求 A 预计')).length, 1, '预计改上只列一行');
   // 检视 R-17 改：超载那一行原来断言“测试超载 ”开头（后面接 ISO 日子），现在日子写全：“测试 4 月 13 日超载：……”
-  for (const pattern of [/^大需求 A 预计延期/, /^测试 \d+ 月 \d+ 日超载：/, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
+  for (const pattern of [/^测试 \d+ 月 \d+ 日超载：/, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
     assert.equal(lines.filter((line: string) => pattern.test(line)).length > 0, true, `${pattern} ${notice.body}`);
   }
   const dates = lines.filter((line: string) => line.startsWith('27.04 的日子变了'));

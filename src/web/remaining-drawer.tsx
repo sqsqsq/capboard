@@ -6,7 +6,7 @@ import { spaced } from '../core/wording.ts';
 import { noticeBlock, previewCapacity } from './calendar-view.ts';
 import { errorString, Loading, request, send, useResource, type Env } from './index.tsx';
 import { day } from './v2-view.ts';
-import { downstreamShifts, finishLine, movedSpans, prefillHint, reasonLabel, remainingBy, remainingConflict, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
+import { downstreamShifts, finishLine, movedSpans, prefillHint, reasonLabel, remainingBy, remainingCapacity, remainingConflict, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
 
 type Data = Record<string, any>;
 
@@ -71,7 +71,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
     } finally { setBusy(false); }
   };
   const notices = fresh && noticeBlock(fresh.notices);
-  const capacity = fresh ? previewCapacity(fresh, { workdays: workdays.days }) : [];
+  const capacity = fresh ? remainingCapacity(fresh, workdays.days) : [];
   const later = fresh ? downstreamShifts(fresh, sibling, workdays) : [];
   return <div class="cal-drawer">
     <h2>改剩余天数 · {item.name} · {row.phase}</h2>

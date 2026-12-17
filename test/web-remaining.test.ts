@@ -8,9 +8,10 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
+import { noticeBlock, previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
 import { spaced as spacedName } from '../src/core/wording.ts';
-import { downstreamLines, downstreamShifts, finishLine, movedSpans, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
+import { downstreamLines, downstreamShifts, finishLine, movedSpans, notStartedNote, prefillHint, reasonLabel, remainingBy, remainingCapacity, remainingNow, remainingReceipt,
+  remainingTable } from '../src/web/remaining-view.ts';
 import { assignFinder } from '../src/web/home-view.ts';
 import { personPreview } from '../src/web/roster-view.ts';
 import { afterLine, followLine, mineMenu, mineRow, mineRows, mineSeal } from '../src/web/v2-view.ts';
@@ -133,6 +134,22 @@ test('F-57 / H-44 / R-15 没开工的承接：行上没有“改剩余天数”�
   assert.equal((await call(`/assignments/${row.id}/remaining`, '测试 1', 'POST', { remaining: 5, remainingAsOf: '2027-03-04' })).status, 422);
 });
 
+test('F-61 / H-43 / H-54 改剩余天数预览：通知按人列“预计改上 27.05”，人力写“每天至少还剩”', async (t) => {
+  // 2026-12-17 架构师定：D1 开发 1 给大需求 A 的开发填 13 天（原型 v11-remaining.html 的 pv）
+  const { ok } = await d1(t);
+  const workdays = new Workdays((await ok('/calendar')).config);
+  const preview = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04' });
+  // 通知：标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”（5.10 节）；标题一样的几个人并成一行
+  const notices = noticeBlock(preview.notices);
+  assert.match(notices.head, /^通知 · \d+ 人，每人一条$/);
+  assert.ok(notices.lines.some((line) => /^产品甲(、.+)?：大需求 A 预计改上 27\.05$/.test(line)), notices.lines.join('\n'));
+  assert.ok(!notices.lines.some((line) => line.includes('预计延期')), notices.lines.join('\n'));
+  // 人力：同当前班次卡写“每天至少还剩”，没超载的接“，没有超载。”；新的超载照 R-04 按池按天写
+  const capacity = remainingCapacity(preview, workdays.days);
+  assert.ok(capacity.includes('27.05 开发甲组每天至少还剩 7 → 4 人，没有超载。'), capacity.join('\n'));
+  assert.ok(capacity.every((line) => !/还剩 [\d.]+ → [\d.]+ 人/.test(line) || line.includes('每天至少还剩')), capacity.join('\n'));
+});
+
 test('F-61 / H-43 改完剩余天数，我的承接里配合测试那一行也写“原来 ……”', async (t) => {
   // 1.1.0 页面复查：开发 5 改需求 B 的开发剩余天数，测试、配合测试都跟着挪；配合测试那一行要写原来的 3 月 8～10 日
   const { ok } = await d1(t);
@@ -175,7 +192,7 @@ test('F-57 / H-54 ③ 预览里的数都带单位', async (t) => {
   const { item } = await ok('/items/SW-0001');
   const row = find(item, dev);
   const remaining = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04', reason: '预览' });
-  const remainingLines = [...remainingTable(remaining, row, item).flatMap(({ now, after }) => [now, after]), ...downstreamLines(remaining), ...previewCapacity(remaining),
+  const remainingLines = [...remainingTable(remaining, row, item).flatMap(({ now, after }) => [now, after]), ...downstreamLines(remaining), ...previewCapacity(remaining), ...remainingCapacity(remaining),
     ...downstreamShifts(remaining, item, new Workdays((await ok('/calendar')).config)).map(({ lead, amount, rest }) => `${lead} ${amount}${rest}`)];
   assert.deepEqual(bare(remainingLines), []);
   // 调池

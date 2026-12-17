@@ -135,15 +135,19 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
       else add(listeners, 'not-boarded', `${spaced(item.name, '没赶上')} ${entry.payload.train}，下一候选 ${entry.payload.nextTrain ?? '超出日历范围'}`, link);
     }
   }
-  for (const change of impact.itemTrains) {
-    const item = after.state.items.get(change.item)?.value;
-    if (item && change.from !== change.to) add([...to.proposer(item), ...to.versions], 'train-changed',
-      `${spaced(item.name, '预计改上')} ${change.to ?? '超出日历范围'}${context}`, itemLink(item.id));
-  }
+  const moved = (item: Item) => impact.itemTrains.find((change) => change.item === item.id && change.from !== change.to);
+  const movedTitle = (item: Item, to: string | null) => `${spaced(item.name, '预计改上')} ${to ?? '超出日历范围'}${context}`;
+  // 新的预计延期先加：它在合成时排第一（D-179 ⑤）；换了预计班次的，标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”（5.10 节的例），
+  // 下面同一句的预计换班按标题去重，不再重复一行
   for (const id of 'newRisks' in impact ? impact.newRisks : impact.newDelays) {
     const item = after.state.items.get(id)?.value;
+    const change = item && 'newDelays' in impact ? moved(item) : undefined;
     if (item) add([...to.proposer(item), ...to.versions], 'newDelays' in impact ? 'delay' : 'miss-risk',
-      `${spaced(item.name, 'newDelays' in impact ? '预计延期' : '新增误车风险')}${context}`, itemLink(id));
+      change ? movedTitle(item, change.to) : `${spaced(item.name, 'newDelays' in impact ? '预计延期' : '新增误车风险')}${context}`, itemLink(id));
+  }
+  for (const change of impact.itemTrains) {
+    const item = after.state.items.get(change.item)?.value;
+    if (item && change.from !== change.to) add([...to.proposer(item), ...to.versions], 'train-changed', movedTitle(item, change.to), itemLink(item.id));
   }
   // 用到未确认的全量测试人天的新超载，标题末尾加一句（7.20 节，D-174）
   const unconfirmed = after.pooled && fullTestMark(after.pooled.daily, after.state.confirmations);

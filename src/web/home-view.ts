@@ -29,7 +29,7 @@ export function sourceNote(item: Data, total: number, builtin = '内置默认'):
     for (const cells of bySource(rows.filter((row) => row.field === field), from)) {
       const [row] = cells;
       if (cells.length === 1) parts.push(row.value == null ? `${row.train} 的${row.name}是${from(row)}`
-        : row.kind === 'import' ? `${row.train} 的${row.name}是${from(row)}（${value(row)}）` : `${row.train} 的${row.name}${row.byName} ${day(row.at)}改成了 ${value(row)}`);
+        : row.kind === 'import' ? `${row.train} 的${row.name}是${from(row)}（${value(row)}）` : `${row.train} 的${row.name}，${row.byName} ${day(row.at)}改成了 ${value(row)}`);
       else {
         const head = cells.length === total ? '每班' : `${cells.length} 班`;
         parts.push(row.value != null && new Set(cells.map(value)).size === 1 ? `${head}${String(row.name).replace(/人天$/, '')} ${value(row)}，是${from(row)}`
