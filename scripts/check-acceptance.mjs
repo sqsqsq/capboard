@@ -18,10 +18,10 @@ for (const line of chapter.split(/\r?\n/)) {
   if (cases.has(cells[0])) throw new Error(`说明书重复列出 ${cells[0]}`);
   cases.set(cells[0], cells[expectationColumn] || cells.at(-2) || '—');
 }
-const expectedCount = 171;
+const expectedCount = 231;
 if (cases.size !== expectedCount) throw new Error(`第 13 章应有 ${expectedCount} 条用例，实际解析到 ${cases.size} 条`);
 const effective = [...cases].filter(([id]) => !cancelled.has(id));
-if (effective.length !== 160) throw new Error(`第 13 章第二版有效用例应有 160 条，实际 ${effective.length} 条`);
+if (effective.length !== 220) throw new Error(`第 13 章第二版有效用例应有 220 条，实际 ${effective.length} 条`);
 
 const run = spawnSync(process.execPath, ['--experimental-strip-types', '--test', '--test-reporter=tap',
   'test/*.test.ts', 'scripts/*.test.mjs'], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });

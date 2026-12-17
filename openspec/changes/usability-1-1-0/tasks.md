@@ -430,7 +430,7 @@
 
 依据：说明书 13.1、13.10 节、D-183；《发布说明》1.1.0 一节；ops-cli-and-deploy 的“发布压缩包和打包命令”（基线）。
 
-- [ ] 11.1 验收脚本的两个数
+- [x] 11.1 验收脚本的两个数
   - 文件：`scripts/check-acceptance.mjs`。
   - 核对（现状）：第 21 行 `expectedCount = 171`，第 24 行有效 160；取消的集合写死 X-05～X-08、E-23、T-01～T-05、A-03。
   - 做法：改成 231、220；取消的集合不变。
@@ -438,7 +438,7 @@
   - 测试：就是这个脚本。
   - 功能：—（D-183）。
 
-- [ ] 11.2 版本号改成 1.1.0
+- [x] 11.2 版本号改成 1.1.0
   - 文件：`package.json`；`package-lock.json`（第 3 行和 `packages[""]` 一处）。
   - 做法：手改，不跑 `npm install`、`npm version`。
   - 验收：`GET /version` 的 `version` 是 1.1.0；`selfcheck` 第一行“capboard 1.1.0，构建于 ……”。
