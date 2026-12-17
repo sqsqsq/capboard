@@ -1112,3 +1112,9 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
 .col.unconf b { text-decoration: underline dashed var(--warn); text-underline-offset: 3px; }
 .cnote.warn { color: var(--warn); }
 .cnote .link { margin-left: 6px; }
+/* 改剩余天数抽屉的“现在”、没开工的说明（5.32 节，原型 v11-remaining.html）；意向提示（5.31 节，原型 v11-intent.html） */
+.cal-drawer .now { margin-top: 16px; padding: 10px 14px; border-radius: var(--r); background: #f4f3f0; font-size: 14px; line-height: 1.6; }
+.cal-drawer .now .m { font-size: 12px; color: var(--ink-3); }
+.why-box { margin-top: 14px; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); font-size: 14px; line-height: 1.7; }
+.why-box ul { margin: 4px 0 0; padding-left: 18px; }
+.intent-hint { margin: 12px 0; padding: 10px 14px; border-radius: var(--r); border: 1px dashed var(--line-2); font-size: 13px; line-height: 1.6; color: var(--ink-2); }

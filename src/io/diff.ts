@@ -33,7 +33,12 @@ export interface Preview {
   converted?: { pools: number; assignments: number };
   unclaimed?: ReturnType<typeof convertV1>['unclaimed'];
   overdue?: ReturnType<typeof convertV1>['overdue'];
+  /** 人员表里列了的人，现在和导入以后各在哪个池（6.6 节、E-29）；没列出的人不在这里，档案不动。 */
+  placements?: Placement[];
 }
+
+type PoolRef = { id: string; name: string; new?: boolean; pending?: boolean } | null;
+export interface Placement { person: { id: string; name: string; added?: boolean }; now: PoolRef; after: PoolRef }
 
 function example(row: ExcelRow): boolean {
   return ['name', 'person'].some((key) => typeof row.values[key] === 'string' && row.values[key].startsWith('【示例】'));
@@ -94,6 +99,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
   const changes: Change[] = [];
   const issues: Issue[] = [];
   const drafts: Draft[] = [];
+  const listed = new Set<string>();
   let lastItem = lastItemId(view.state.items.keys());
   let queueOrder = nextQueueOrder([...view.state.items.values()].map(({ value }) => value));
   for (const sheet of order) {
@@ -353,6 +359,7 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
             break;
           }
         }
+        if (sheet === '人员' && id) listed.add(id);
         const payload = fieldChanges(current ?? {}, next);
         if (sheet === '人员' && convert && current?.poolId && typeof next.group === 'string') {
           const own = view.state.pools.get(String(current.poolId))?.value;
@@ -408,5 +415,16 @@ export function previewImport(sheets: Partial<Record<Sheet, ReadSheet>>, origina
   });
   return { ...preview, drafts: [...result.drafts, ...existingDrafts],
     converted: { pools: result.pools.size - original.state.pools.size,
-      assignments: result.items.reduce((count, item) => count + (item.assignments?.length ?? 0), 0) }, unclaimed: result.unclaimed, overdue: result.overdue };
+      assignments: result.items.reduce((count, item) => count + (item.assignments?.length ?? 0), 0) }, unclaimed: result.unclaimed, overdue: result.overdue,
+    placements: [...listed].flatMap((id) => {
+      const person = result.people.get(id);
+      if (!person) return [];
+      const ref = (poolId: string | undefined, pools: Snapshot['pools']): PoolRef => {
+        const pool = poolId ? pools.get(poolId)?.value : undefined;
+        return pool ? { id: pool.id, name: pool.name, ...pool.pending ? { pending: true } : {} } : null;
+      };
+      const after = ref(person.poolId, result.pools);
+      return [{ person: { id, name: person.name, ...original.state.people.has(id) ? {} : { added: true } }, now: ref(original.state.people.get(id)?.value.poolId, original.state.pools),
+        after: after && !original.state.pools.has(after.id) ? { ...after, new: true } : after }];
+    }) };
 }

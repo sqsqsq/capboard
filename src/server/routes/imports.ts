@@ -21,6 +21,8 @@ function summary(preview: Preview, level = 0) {
       : { ...change, fields: change.fields.map((field) => field.field === '说明' ? { ...field, from: '不在', to: '不在' } : field) }),
     issues: preview.issues, canConfirm: preview.missingLevels.length === 0,
     converted: preview.converted, unclaimed: preview.unclaimed, overdue: preview.overdue,
+    // 1.1.0（W-61、E-29）：人员表里列了的人落到哪个池；有人员表时页面写“文件里没列出的人，档案不会被删除或覆盖”
+    hasPeopleSheet: preview.hasPeopleSheet, placements: preview.placements,
     errors: preview.issues.filter((issue) => issue.level === '错误').length,
     warnings: preview.issues.filter((issue) => issue.level === '提醒').length,
   };

@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test, type TestContext } from 'node:test';
+import { Workdays } from '../src/core/calendar.ts';
+import { SQLiteStore } from '../src/data/sqlite-store.ts';
+import { createClock } from '../src/server/clock.ts';
+import { createApplication } from '../src/server/http.ts';
+import { demoData } from '../src/server/ops/demo.ts';
+import { previewCapacity, previewDates, previewItems } from '../src/web/calendar-view.ts';
+import { downstreamLines, finishLine, notStartedNote, prefillHint, reasonLabel, remainingNow, remainingReceipt, remainingTable } from '../src/web/remaining-view.ts';
+import { personPreview } from '../src/web/roster-view.ts';
+import { mineMenu, mineRow } from '../src/web/v2-view.ts';
+import { config } from './support/d1.ts';
+
+/** D1 体验数据，今天可以换；call 返回状态和内容。 */
+async function d1(t: TestContext) {
+  let today = '2027-03-04';
+  const clock = createClock(undefined, () => new Date(`${today}T02:00:00Z`));
+  const store = await SQLiteStore.open(':memory:', clock);
+  const { entries, batch, supplement } = await demoData(config);
+  await store.resetDemo(entries, batch, supplement);
+  const server = createApplication({ store, clock, calendar: config, instance: '体验' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  t.after(async () => { server.close(); server.closeAllConnections(); await once(server, 'close'); store.close(); });
+  const call = async (path: string, name?: string, method = 'GET', data?: object) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+      method, body: data && JSON.stringify({ baseVersion: await store.currentVersion(), ...data }),
+      headers: { ...name ? { 'X-Capboard-User': encodeURIComponent(name) } : {}, ...data ? { 'Content-Type': 'application/json' } : {} } });
+    return { status: response.status, body: await response.json() };
+  };
+  const ok = async (path: string, name?: string, method = 'GET', data?: object) => {
+    const result = await call(path, name, method, data);
+    assert.equal(result.status, 200, `${path}：${JSON.stringify(result.body)}`);
+    return result.body;
+  };
+  return { call, ok, setToday: (value: string) => { today = value; } };
+}
+
+const dev = 'SW-0001-1';
+const find = (item: any, id: string) => item.assignments.find((row: any) => row.id === id);
+
+test('F-61 / H-43 改剩余天数：预填说明、新的做完日、预览、回执', async (t) => {
+  const { ok, setToday } = await d1(t);
+  const workdays = new Workdays((await ok('/calendar')).config);
+  // ① 3 月 4 日打开，填 13
+  const { item } = await ok('/items/SW-0001');
+  const row = find(item, dev);
+  const prefill = await ok(`/assignments/${dev}/prefill?date=2027-03-04`, '开发 1');
+  assert.equal(prefill.prefill, 10);
+  assert.equal(remainingNow(row, prefill), '开发：计划 3 月 18 日做完；3 月 3 日记的剩余 11 天');
+  assert.equal(prefillHint(prefill, workdays), '按计划到 3 月 4 日还剩 10 天；3 月 3 日记的是 11 天。');
+  assert.equal(finishLine(13, '2027-03-04', workdays), '3 月 23 日是从 3 月 5 日起数第 13 个工作日。');
+  const preview = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04', reason: '预览' });
+  assert.equal(reasonLabel(preview), '原因（必填：预计班次会变）');
+  assert.deepEqual(remainingTable(preview, row, item).map(({ name, now, after, tone }) => `${name}｜${now}｜${after}｜${tone}`), [
+    '开发做完｜3 月 18 日｜3 月 23 日｜chg',
+    '测试 · 测试｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg',
+    '配合测试 · 开发甲组｜3 月 19 日～4 月 9 日｜3 月 24 日～4 月 14 日｜chg',
+    '离 27.04 封版｜17 个工作日｜14 个工作日｜chg',
+    '预计｜27.04｜27.05（承诺 27.04，预计延期）｜bad']);
+  assert.equal(remainingReceipt(item, row, 13, preview).text, '已把大需求 A 的开发剩余天数改为 13 天。计划 3 月 23 日做完，预计 27.04 → 27.05。');
+  // ② 3 月 5 日记过剩 9 天；3 月 8 日打开，预填 8，中间隔了周末
+  setToday('2027-03-05');
+  await ok(`/assignments/${dev}/remaining`, '开发 1', 'POST', { remaining: 9, remainingAsOf: '2027-03-05' });
+  setToday('2027-03-08');
+  const monday = await ok(`/assignments/${dev}/prefill?date=2027-03-08`, '开发 1');
+  assert.equal(monday.prefill, 8);
+  assert.equal(prefillHint(monday, workdays), '按计划到 3 月 8 日还剩 8 天；3 月 5 日记的是 9 天。中间的周六、周日不算，只少了 1 天。');
+  const same = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 8, remainingAsOf: '2027-03-08' });
+  assert.deepEqual([same.finish.now, same.finish.after, same.notices.length], ['2027-03-18', '2027-03-18', 0]);
+  assert.equal(reasonLabel(same), '原因（选填：预计班次不变）');
+  assert.equal(remainingReceipt(item, row, 8, same).text, '已把大需求 A 的开发剩余天数改为 8 天。计划不变，还是 3 月 18 日做完。');
+  // ③ 更新日期改成 3 月 5 日：预填 9
+  const friday = await ok(`/assignments/${dev}/prefill?date=2027-03-05`, '开发 1');
+  assert.equal(friday.prefill, 9);
+  assert.equal(prefillHint(friday, workdays), '3 月 5 日记的是 9 天');
+});
+
+test('F-57 / H-44 没开工的承接：行上没有“改剩余天数”，写说明', async (t) => {
+  const { call, ok } = await d1(t);
+  const mine = (await ok('/me/assignments', '测试 1')).assignments;
+  const row = mine.find((one: any) => one.itemId === 'SW-0001' && one.phase === '测试');
+  const board = await ok('/board?types=需求,专项,穿刺', '测试 1');
+  assert.equal(mineRow(row, board.items).remaining, false);
+  assert.deepEqual(mineMenu(row, 2, () => true), []);
+  const leader = (await ok('/pools')).pools.find((pool: any) => pool.id === row.poolId).leaderName;
+  const level = (await ok('/people')).people.find((person: any) => person.name === '测试 1').level;
+  assert.deepEqual(notStartedNote(level, leader), ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
+    '你现在 2 级：改预估要 3 级，找组长 测试组长甲。', '提前开工：点“开始”，以后就能改剩余天数。']);
+  assert.equal(notStartedNote(3, leader).length, 3, '3 级的不写“你现在 N 级”');
+  assert.equal((await call(`/assignments/${row.id}/prefill?date=2027-03-04`, '测试 1')).status, 422);
+  assert.equal((await call(`/assignments/${row.id}/remaining`, '测试 1', 'POST', { remaining: 5, remainingAsOf: '2027-03-04' })).status, 422);
+});
+
+/** 预览里没写单位的数：日子、班次、人名里的数先去掉，剩下的数后面要跟人、人天、天、工作日（或 %、级、条、段；“N → M 单位”算带了）。 */
+function bare(lines: string[]): string[] {
+  return lines.flatMap((line) => {
+    const text = line.replace(/\d{4} 年/g, '').replace(/\d+ 月 \d+(?:[、～]\d+)* 日/g, '·').replace(/\d+(?:[、～]\d+)* 日/g, '·')
+      .replace(/\d\d\.\d\d/g, '·').replace(/(开发|测试|SE|配置|需求) \d+/g, '·').replace(/\d\d:\d\d/g, '·');
+    return [...text.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d.])(?!\s*(?:→|人天|人|天|个工作日|工作日|%|级|条|段|个))/g)].map((match) => `${match[0]} 在“${line}”`);
+  });
+}
+
+test('F-57 / H-54 ③ 预览里的数都带单位', async (t) => {
+  const { ok } = await d1(t);
+  assert.deepEqual(bare(['3 人', '2 → 1 个工作日', '4 月 14～16 日，3 天', '开发 5 个人超载 1 人']), []);
+  assert.deepEqual(bare(['还剩 3', '3 → 1']), ['3 在“还剩 3”', '1 在“3 → 1”']);
+  // 调整班次
+  const train = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, fullTestPersonDays: 150, reason: 'H-54' });
+  const dates = previewDates(train);
+  const items = previewItems(train, '27.04');
+  const trainLines = [...dates.rows.flatMap(({ name, now, after }) => [name, now, after]), dates.unchanged,
+    ...items.rows.flatMap(({ finish, toSeal, forecast }) => [finish, toSeal, forecast]), ...items.notes, ...previewCapacity(train)];
+  assert.ok(trainLines.length > 5);
+  assert.deepEqual(bare(trainLines), []);
+  // 改剩余天数
+  const { item } = await ok('/items/SW-0001');
+  const row = find(item, dev);
+  const remaining = await ok(`/assignments/${dev}/remaining?preview=true`, '开发 1', 'POST', { remaining: 13, remainingAsOf: '2027-03-04', reason: '预览' });
+  const remainingLines = [...remainingTable(remaining, row, item).flatMap(({ now, after }) => [now, after]), ...downstreamLines(remaining), ...previewCapacity(remaining)];
+  assert.deepEqual(bare(remainingLines), []);
+  // 调池
+  const person = (await ok('/pool')).people.find(({ name }: any) => name === '开发 5');
+  const change = { poolId: 'P-006', joinDate: '2027-03-08', pct: 80, reason: 'H-54' };
+  const move = await ok(`/pool/people/${encodeURIComponent(person.id)}?preview=true`, '开发组长甲', 'PATCH', change);
+  const page = personPreview(move, change, person, '2027-03-04', false);
+  const moveLines = [...page.lines, ...page.load.flatMap(({ days, overload }) => [days, overload]), ...page.loadNote];
+  assert.deepEqual(bare(moveLines), []);
+});

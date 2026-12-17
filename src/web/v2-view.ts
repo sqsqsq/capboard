@@ -1,6 +1,7 @@
 // 第二版页面上要写的字和数。只放纯函数，测试直接引。
 
 import { poolPhase } from '../core/wording.ts';
+import { intentRows, intentRule, intentStatus } from './intent-view.ts';
 
 type Data = Record<string, any>;
 
@@ -160,7 +161,7 @@ export function summaryCard(capacity: Data, detail: Data | undefined, items: Dat
     link: { text: card.link, href: to() } };
 }
 
-export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string }
+export interface TodoRow { key: string; title: string; sub?: string; label?: string; href?: string; assign?: string; /** 意向行：打开确认承接抽屉的那一段（5.31 节） */ confirm?: string }
 
 /** 名字以字母或数字结尾的，后面接汉字时空一格。 */
 export const spaced = (name: string) => /[A-Za-z0-9]$/.test(name) ? name + ' ' : name;
@@ -222,20 +223,12 @@ export function todoRows({ roles, actor, pools, items, queue, load, finder }: {
     if (longTerm && (longTerm.people.length || longTerm.pools.length)) add({ key: 'long', title: `长期超载：${longTerm.people.length} 人、${longTerm.pools.length} 个池`,
       sub: `最近 ${longTerm.windowDays} 个工作日里超载日不少于 ${longTerm.minDays} 天的人和池`, label: '看人力', href: '#people?focus=longterm' });
   }
+  for (const row of intentRows(actor, items, roles)) add(row); // 意向一段一行，等负责人确认（5.31 节）
   if (leader) {
     const scope = pools.filter((pool) => pool.leader === actor.id || roles.includes('测试经理') && pool.category === '测试');
     const mine = (row: Data) => scope.some((pool) => pool.id === row.poolId) || roles.includes('测试经理') && !row.poolId && row.phase === '测试';
     for (const item of items) {
       if (item.decision !== '已接纳' || ended.includes(item.status)) continue;
-      const seen = new Set<string>();
-      for (const row of item.assignments) {
-        if (row.confirmed || !mine(row) || seen.has(row.poolId ?? '')) continue;
-        seen.add(row.poolId ?? '');
-        const pool = scope.find((entry) => entry.id === row.poolId);
-        const promise = item.withTrain && item.committedTrain ? `承诺 ${item.committedTrain}` : '不随火车';
-        add({ key: `assign:${item.id}:${row.poolId ?? ''}`, title: pool && !pool.pending ? `${item.name}：${pool.name}的意向等你分配` : `${item.name}：${row.phase}的意向还没定池，等你分配`,
-          sub: short ? `${promise} · 分配要 3 级，可以找 ${short(pool?.category ?? row.phase)}` : promise, label: '分配', assign: item.id });
-      }
       for (const row of item.assignments) if (row.forecast?.overdue && mine(row)) add({ key: `overdue:${row.id}`, title: `${item.name}的${row.phase}：超期`,
         sub: `计划 ${day(row.forecast.planEnd ?? row.forecast.to)}做完，${row.ownerName ?? '负责人'}还没点完成`, label: '看需求', href: `#items/${encodeURIComponent(item.id)}` });
     }
@@ -302,7 +295,8 @@ export function mineRow(row: Data, items: Data[] = [], today = '') {
     ...forecast.overdue ? [{ text: '超期', tone: 'bad' as const }] : [], ...forecast.late ? [{ text: '晚开工', tone: 'warn' as const }] : [],
     ...pendingActual ? [{ text: '待确认', tone: 'warn' as const }] : []];
   const action = pendingActual ? 'actual' : followed || forecast.finished ? undefined : row.actualStart ? 'finish' : 'start';
-  return { title: `${row.itemName} · ${row.phase}`, sub, key, status, tone: status === '进行中' ? 'run' : '', tags, action,
+  // 进行中的行“改剩余天数”是看得见的次按钮（5.32 节，D-170），不在“更多 ▾”里
+  return { title: `${row.itemName} · ${row.phase}`, sub, key, status, tone: status === '进行中' ? 'run' : '', tags, action, remaining: !followed && !forecast.finished && !!row.actualStart,
     first: forecast.overdue || forecast.late || pendingActual ? 0 : 1, start: forecast.from ?? '' };
 }
 
@@ -311,10 +305,9 @@ export function mineRows(rows: Data[], items: Data[] = [], today = '') {
     .sort((a, b) => a.view.first - b.view.first || a.view.start.localeCompare(b.view.start));
 }
 
-/** 我的承接一行的“更多 ▾”（5.18 节）：先按等级滤，一项都没有不出。level 是这一行要的等级（本人 2 级，代别人 3 级），can 判断够不够。 */
+/** 我的承接一行的“更多 ▾”（5.18 节；1.1.0 起“改剩余天数”放到行上，D-170）：先按等级滤，一项都没有不出。level 是这一行要的等级（本人 2 级，代别人 3 级），can 判断够不够。 */
 export function mineMenu(row: Data, level: number, can: (level: number) => boolean) {
   return [
-    { action: 'remaining', label: '改剩余天数', level, show: !row.forecast?.finished && !!row.actualStart && row.phase !== '配合测试' },
     { action: 'correct', label: '更正', title: '更正实际日期', level: 5, show: !!(row.actualStart || row.actualFinish) },
   ].filter((entry) => entry.show && can(entry.level)).map(({ show, ...entry }) => entry);
 }
@@ -968,7 +961,7 @@ export function historyLine(entry: Data, rows: Data[] = []): string {
 }
 
 /** 需求详情（5.14 节）：顶部一行、结论两句和琥珀行、格子、承接一行一条、这条需求、变更记录。dates 是从今天到预计班次封版日的工作日。 */
-export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [] }: { trains?: Data[]; workdays?: readonly string[] } = {}) {
+export function itemDetail(item: Data, history: Data[], dates: string[], { trains = [], workdays = [], me }: { trains?: Data[]; workdays?: readonly string[]; me?: string } = {}) {
   const rows: Data[] = item.assignments ?? [];
   const known = (row: Data) => row.poolId && !/待确认/.test(row.poolName ?? '');
   const waiting = item.decision === '待接纳';
@@ -986,9 +979,10 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
   const sure = counted.filter((row) => row.confirmed);
   const last = sure.filter((row) => row.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
   // 琥珀条（5.14 节“结论卡（2026-12-12）”）：第一句已写“还有 N 条承接没分配”的只列池，第一句是预计延期的连条数一起写。
-  const pools = [...new Set(idle.map((row) => known(row) ? row.poolName : `${row.phase}（池未定）`))].join('、');
+  // 1.1.0（5.31 节，W-66）：写成“意向：{池}的{阶段}、……。意向不算数，确认以后才占人力，也才算进预计。”
+  const pools = [...new Set(idle.map((row) => known(row) ? row.poolName === row.phase ? row.poolName : `${row.poolName}的${row.phase}` : `${row.phase}（池未定）`))].join('、');
   const gap = !waiting && idle.length && item.decision === '已接纳' && item.withTrain
-    ? words && ['floor', 'intents'].includes(words.kind) ? `没分配：${pools}` : `还有 ${idle.length} 条承接没分配：${pools}` : '';
+    ? `${words && ['floor', 'intents'].includes(words.kind) ? '意向' : `还有 ${idle.length} 段意向`}：${pools}。${intentRule}，也才算进预计。` : '';
   const cells = waiting ? [] : conclusionCells(item, history, { words, rows, sure, idle, last, seal, gapToSeal, trains, workdays });
   const grid: GridRow[] = rows.map((row) => {
     if (!row.confirmed) return { name: known(row) ? row.poolName : row.phase, cells: dates.map(() => ({ fill: -1, tip: '意向，还没排' })),
@@ -1003,7 +997,7 @@ export function itemDetail(item: Data, history: Data[], dates: string[], { train
     if (!row.confirmed) {
       const size = [row.people && `${row.people} 人`, row.personDays && `${people(row.personDays)} 人天`].filter(Boolean).join(' · ') || '人数和人天没写';
       return { row, title: `${row.phase} · ${known(row) ? row.poolName : '池未定'}`, intent: true, sub: known(row) ? `${size} · 还没排日子` : size,
-        status: known(row) ? `等${row.ownerName ?? '组长'}分配` : '分配时选池', tone: '', action: '' };
+        status: intentStatus(row, me), tone: '', action: '' };
     }
     const f = row.forecast ?? {};
     const sub = [row.people != null && `${row.people} 人 × ${row.pct}%`, row.personDays != null && `${people(row.personDays)} 人天`,

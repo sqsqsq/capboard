@@ -142,15 +142,7 @@ export function whoCan(permissions: Data | undefined, level: number): string {
   const holders = permissions?.levels?.find((row: Data) => row.level === level)?.holders?.text;
   return `${roles}${holders ? `（${holders}）` : ''}`;
 }
-/** 2 级以下：班次表和确认卡上方的块头（A-22）。3 级以上不写。 */
-export function pageNeedLine(permissions: Data | undefined, level: number): string | undefined {
-  const [test, plan] = [threshold(permissions, 'test'), threshold(permissions, 'plan')];
-  if (level >= Math.min(test, plan)) return undefined;
-  return `改测试和修问题的人天要 ${test} 级：${whoCan(permissions, test)}；改发布计划要 ${plan} 级。你现在 ${level} 级。`;
-}
-/** 调整班次抽屉里够不着的那组的组头（A-16、A-17）。 */
-export const readonlyLine = (permissions: Data | undefined, group: Group, level: number) =>
-  `${groupTitle[group]}要 ${threshold(permissions, group)} 级：${whoCan(permissions, threshold(permissions, group))}。你现在 ${level} 级，这几格只能看。`;
+// 页面块头、调整抽屉里只读那组的原因用 roster-view.ts 的 heads.calendar、heads.releasePlan、heads.testDays（A-22）。
 
 // —— 确认卡（5.28 节）——
 
@@ -367,8 +359,11 @@ export function noticeBlock(notices: readonly Data[] = []) {
   return { head: `通知 · ${notices.length} 人，每人一条`, lines: [...byTitle].map(([title, people]) => `${people.join('、')}：${title}`) };
 }
 
-/** 回执（5.23、5.28 节）：第一行做了什么、要紧的数；第二行“真改了的：……通知了 N 人，每人一条。” */
-export function adjustReceipt(train: string, body: Data, result: Data, defaults: Data = {}): { text: string; second: string } {
+/**
+ * 回执（5.23、5.28 节）：第一行做了什么、要紧的数；第二行“真改了的：……通知了 N 人，每人一条。”
+ * actual 交给 ReceiptBar 拼第二行（不带“真改了的：”和末尾句号）；没有真改了的日子、超载时，“没有需求换班或延期。”接在第一行后面。
+ */
+export function adjustReceipt(train: string, body: Data, result: Data, defaults: Data = {}): { text: string; second: string; actual?: string; line: string } {
   const fields = Object.keys(body).filter((key) => key !== 'reason' && key !== 'baseVersion' && !/Shares$/.test(key));
   const cleared = fields.filter((key) => body[key] == null);
   const set = fields.filter((key) => body[key] != null);
@@ -389,7 +384,7 @@ export function adjustReceipt(train: string, body: Data, result: Data, defaults:
   const steady = (result.items ?? []).length && !moved.length ? '没有需求换班或延期。' : '';
   const told = (result.notices ?? []).length ? `通知了 ${result.notices.length} 人，每人一条。` : '';
   const second = `${real ? `真改了的：${real}。` : ''}${steady}${told}`;
-  return { text, second };
+  return { text, second, actual: real ? `${real}。${steady}`.replace(/。$/, '') : undefined, line: real ? text : `${text}${steady}` };
 }
 
 /** 调整抽屉的 lead。 */

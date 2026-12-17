@@ -12,6 +12,7 @@ import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
+import { keptNote, placementRows } from '../src/web/import-view.ts';
 
 const d1 = readAsset('demo');
 const versionManager = '版本经理甲';
@@ -523,4 +524,39 @@ test('C-11 / E-24 承诺不发车是错误，并行占用改开始日期按新�
   const preview = await upload(candidate, 39, versionManager, true);
   assert.equal(preview.body.counts.并行占用.added, 1);
   assert.match(preview.body.issues.find((entry: { sheet: string }) => entry.sheet === '并行占用').message, /日期重叠/);
+});
+
+test('F-57 / E-29 文件里没列出的人，档案不会被删除或覆盖；每个人落到哪个池', async (t) => {
+  const { upload, store, root } = await fixture(t);
+  const { entries, batch, supplement } = await demoData(config);
+  await store.resetDemo(entries, batch, supplement);
+  const exported = await fetch(`${root}/downloads/export`);
+  const book = await readWorkbook(Buffer.from(await exported.arrayBuffer()));
+  for (const sheet of [...book.worksheets]) if (sheet.name !== '人员') book.removeWorksheet(sheet.id);
+  const people = book.getWorksheet('人员')!;
+  const find = (name: string) => Array.from({ length: people.rowCount - 1 }, (_, i) => i + 2).find((n) => people.getRow(n).getCell(1).value === name)!;
+  people.spliceRows(find('测试组长甲'), 1);
+  people.getRow(find('开发 5')).getCell(4).value = '云组';
+  const bytes = Buffer.from(await book.xlsx.writeBuffer());
+  const preview = await upload(bytes, 73, '开发经理乙', true);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.hasPeopleSheet, true);
+  const placed = (name: string) => preview.body.placements.find((row: { person: { name: string } }) => row.person.name === name);
+  assert.deepEqual([placed('开发 5').now.name, placed('开发 5').after.name], ['开发甲组', '云组']);
+  assert.equal(placed('测试组长甲'), undefined);
+  // 页面：一句、一张表（人、现在的池、导入以后的池）
+  assert.equal(keptNote, '文件里没列出的人，档案不会被删除或覆盖。');
+  const rows = placementRows(preview.body);
+  assert.deepEqual(rows.find(([name]) => name === '开发 5'), ['开发 5', '开发甲组', '云组']);
+  assert.equal(rows.length, preview.body.placements.length);
+  assert.ok(rows.every(([, now, after]) => now && after), JSON.stringify(rows));
+  // 新建的池标“新建”，不占池的写“不占池”，名单里还没有的人现在一格空着
+  assert.deepEqual(placementRows({ placements: [{ person: { name: '甲', added: true }, now: null, after: { name: '新组', new: true } }, { person: { name: '乙' }, now: { name: '测试' }, after: null }] }),
+    [['甲', '', '新组（新建）'], ['乙', '测试', '不占池']]);
+  // 正式导入以后，文件里没有的测试组长甲照旧在名单里
+  const saved = await upload(bytes, 73, '开发经理乙');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const list = await (await fetch(`${root}/people`)).json();
+  assert.ok(list.people.some((person: { name: string }) => person.name === '测试组长甲'));
+  assert.equal(list.people.find((person: { name: string }) => person.name === '开发 5').poolId, 'P-006');
 });

@@ -11,6 +11,7 @@ import type { NewEntry } from '../src/data/store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { buildView } from '../src/server/views.ts';
 import { startAccounts } from './support/accounts.ts';
+import { approveAfter, approveLead, chosenPool, poolPickHint, poolPicks } from '../src/web/accounts.ts';
 import { config } from './support/d1.ts';
 
 // 第 4 组断言接口和推算；H-35～H-38 里 intake、intake-done、role-added 的通知表和已读是第 7 组（tasks 7.3）补的
@@ -246,4 +247,34 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.equal(twice.body.error.details.conflicts[0].kind, 'intake.keep');
   assert.equal((await call('/intake/姓名:开发 1/keep', 'V101', 'POST', { baseVersion: await version() })).status, 422, '不是自己加入的人');
   assert.equal((await call('/intake/V612/keep', 'V612', 'POST', { baseVersion: await version() })).status, 403, '要 3 级');
+});
+
+test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {
+  const { call, version } = await startAccounts(t);
+  // 加入框：现有的池一个一个列，待确认池不列，最后“不知道”
+  const pools = (await call('/pools', ['V601', '新同事丙'])).body.pools;
+  const picks = poolPicks(pools);
+  assert.deepEqual(picks.map(({ name }) => name), ['开发甲组', '测试', 'SE 组', '云组', '接入组', '测试二组', '不知道']);
+  assert.ok(!picks.some(({ name }) => /待确认/.test(name)));
+  assert.equal(poolPickHint, '由能办理的人把你纳入这个组。可投入比例、从哪天起算由他定，默认 100%、他办理那天起。');
+  const pick = picks.find(({ name }) => name === '开发甲组')!;
+  const join = async (as: [string, string], roles: string[], pool?: string) => {
+    const result = await call('/join', as, 'POST', { baseVersion: await version(), roles, ...pool ? { pool } : {} });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+  };
+  await join(['V630', '新同事甲'], ['开发组长'], pick.id);
+  await join(['V631', '新同事乙'], ['开发组长']);
+  await join(['V632', '新同事丁'], ['开发', '开发组长']);
+  const rows = (await call('/join', 'V900')).body.requests as any[];
+  const row = (name: string) => rows.find((one) => one.name === name);
+  const after = async (name: string) => {
+    const preview = await call(`/join/${row(name).id}/approve?preview=true`, 'V900', 'POST', { baseVersion: await version() });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    return approveAfter(row(name), preview.body, pools);
+  };
+  assert.equal(approveLead, '批是整条批；要少给，驳回让他重新申请。');
+  assert.deepEqual([chosenPool(row('新同事甲'), pools), chosenPool(row('新同事乙'), pools)], ['开发甲组', '不知道']);
+  assert.equal((await after('新同事甲'))[0], '产生一条待纳入。他选了开发甲组：首页和通知给开发组长甲。');
+  assert.match((await after('新同事乙'))[0], /^产生一条待纳入。他选了“不知道”：名单里能办理入池的人都看得到；首页和通知给管理员以外能办理的 \d+ 个人（.+ 等）。$/);
+  assert.equal((await after('新同事丁'))[0], '不再产生待纳入：他加入时开发就生效了，那时已有一条。批了以后还是那一条。');
 });

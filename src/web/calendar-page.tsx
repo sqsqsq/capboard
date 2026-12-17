@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
   adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
-  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, pageNeedLine, prepareLine,
-  previewCapacity, previewConfirm, previewDates, previewItems, readonlyLine, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
+  deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
+  previewCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
   trainYear, weekDay, whoCan, type Group,
 } from './calendar-view.ts';
+import { heads, type Permissions } from './roster-view.ts';
+import { unified } from './accounts.ts';
 import { CalendarShares, errorString, Loading, request, send, useResource, type Env } from './index.tsx';
 
 type Data = Record<string, any>;
@@ -54,7 +56,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
   const trains = calendar.trains.filter((train: Data) => trainYear(train.train) === shown);
   const lines = sourceLines(calendar, today);
   const ending = lookback ? undefined : endingBlock(calendar);
-  const need = pageNeedLine(permissions.value, level ?? 5);
+  const need = permissions.value && level !== undefined ? heads.calendar(permissions.value as Permissions, level, unified(env.session)) : '';
   const canAdjust = !lookback && (level === undefined || level >= Math.min(threshold(permissions.value, 'plan'), threshold(permissions.value, 'test')));
   const status = (y: number) => (['plan', 'test'] as Group[]).every((group) => calendar.confirmations?.find((row: Data) => row.year === y && row.group === group)?.status === '已确认');
   const to = calendar.calendarSource?.range?.to;
@@ -275,8 +277,7 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
       if (!save) { setPreview({ key, value }); return; }
       const receipt = adjustReceipt(id, payload, value, calendar.defaults);
       env.drawer(null);
-      // ponytail: 回执组件只有一行 text，两行先拼成一句；9.1 的回执组件分两行以后改用它
-      env.refresh({ text: `${receipt.text}${receipt.second}`, href: '#settings/changes?type=train', destination: '看改动记录' });
+      env.refresh({ text: receipt.line, actual: receipt.actual, href: '#settings/changes?type=train', destination: '看改动记录' });
     } catch (failure) {
       if ((failure as Data).status === 409) await onConflict(failure as Data);
       else setError(errorString(failure));
@@ -320,11 +321,11 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
       <p class="lead num">{adjustLead(train)}</p>
       {error && <div class="err-box num" role="alert">{error}</div>}
       {head('plan')}
-      {!canPlan && <div class="ro-why">{readonlyLine(permissions, 'plan', level)}</div>}
+      {!canPlan && permissions && <div class="ro-why">{heads.releasePlan(permissions as Permissions, level, unified(env.session))}</div>}
       <div class="two">{planFields.map((name) => field(name, canPlan))}</div>
       {field('note', canPlan)}
       {head('test')}
-      {!canTest && <div class="ro-why">{readonlyLine(permissions, 'test', level)}</div>}
+      {!canTest && permissions && <div class="ro-why">{heads.testDays(permissions as Permissions, level, unified(env.session))}</div>}
       <div class="two">{testFields.map((name) => field(name, canTest))}</div>
       {canTest && shareFields.some(([, category]) => candidates(category).length > 0) && <details class="shares"><summary>改分摊</summary>
         {shareFields.map(([key, category]) => candidates(category).map((pool) => {

@@ -45,6 +45,7 @@ export const heads = {
     : gateLine(table, [{ what: '改测试和修问题的人天', level: 3 }, { what: '改发布计划', level: 4, brief: true }], me, unified),
   /** 调整班次抽屉里发布计划那一组，3 级只读（5.27 节“只读的格子”）。 */
   releasePlan: (table: Permissions, me: number, unified: boolean) => me >= 4 ? '' : gateLine(table, [{ what: '发布计划', level: 4 }], me, unified, '，这几格只能看'),
+  testDays: (table: Permissions, me: number, unified: boolean) => me >= 3 ? '' : gateLine(table, [{ what: '测试和修问题的人天', level: 3 }], me, unified, '，这几格只能看'),
   roleLevels: (table: Permissions, me: number, unified: boolean) => me >= 5 ? '' : gateLine(table, [{ what: '改对应表', level: 5 }], me, unified),
   empNo: (table: Permissions, me: number, unified: boolean) => gateLine(table, [{ what: '改已有人员的工号', level: 5 }], me, unified),
   roles: (table: Permissions, me: number, unified: boolean) => gateLine(table, [{ what: '改工具角色', level: 5 }], me, unified),

@@ -133,3 +133,34 @@ export function decisionReceipt(row: Data, action: 'approve' | 'reject', result:
   const tail = resolution?.personId ? `已把工号 ${row.empNo} 补给 ${who}。` : resolution?.name ? `已用“${resolution.name}”加入。` : '';
   return `已批 ${name} 的申请：${list(row.pending)}，${spaced(who)}现在是 ${result.level} 级。${tail}`;
 }
+
+// ---- 1.1.0 加入时选组、审批抽屉（5.25 节，D-176，原型 v11-join.html）----
+
+export const UNKNOWN_POOL = '不知道';
+export const poolPickHint = '由能办理的人把你纳入这个组。可投入比例、从哪天起算由他定，默认 100%、他办理那天起。';
+
+/** 加入框“我在哪个组”的选项：现有的池（待确认池不列），最后“不知道”。还不在名单里的人才有这一项。 */
+export function poolPicks(pools: Data[] = []): { id: string; name: string }[] {
+  return [...pools.filter((pool) => !pool.pending).map((pool) => ({ id: pool.id, name: pool.name })), { id: '', name: UNKNOWN_POOL }];
+}
+
+export const approveLead = '批是整条批；要少给，驳回让他重新申请。';
+
+/** 审批抽屉“他选的组”：池名；没选的写“不知道”。 */
+export const chosenPool = (row: Data, pools: Data[] = []) => row.pool ? pools.find((pool) => pool.id === row.pool)?.name ?? row.pool : UNKNOWN_POOL;
+
+/** 审批抽屉“批了以后”（5.25 节）：会不会产生待纳入、首页和通知给谁；其余通知一人一行。preview 是批的预览（POST /join/{id}/approve?preview=true）。 */
+export function approveAfter(row: Data, preview: Data | undefined, pools: Data[] = []): string[] {
+  const notices: Data[] = preview?.notices ?? [];
+  // 预览的通知一人一条，几种合在 kinds 里（5.10 节）
+  const isIntake = (notice: Data) => (notice.kinds ?? [notice.kind]).includes('intake');
+  const intake = notices.filter(isIntake);
+  const names = (rows: Data[]) => rows.map((notice) => notice.to?.name ?? '');
+  const who = intake.length > 3 ? ` ${intake.length} 个人（${list(names(intake.slice(0, 3)))} 等）` : list(names(intake));
+  const lines: string[] = [];
+  if (intake.length) lines.push(row.pool ? `产生一条待纳入。他选了${chosenPool(row, pools)}：首页和通知给${who.trim()}。`
+    : `产生一条待纳入。他选了“${UNKNOWN_POOL}”：名单里能办理入池的人都看得到；首页和通知给管理员以外能办理的${who}。`);
+  else if (row.granted?.length) lines.push(`不再产生待纳入：他加入时${list(row.granted)}就生效了，那时已有一条。批了以后还是那一条。`);
+  for (const notice of notices.filter((one) => !isIntake(one))) lines.push(`${notice.to?.name ?? ''}会收到通知“${notice.title}”。`);
+  return lines;
+}

@@ -7,9 +7,10 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { auditHeader, auditTabs, batchSummary, changeParts, historyItems, whatLines, whoText } from '../src/web/audit-view.ts';
 import {
-  adjustReceipt, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, pageNeedLine, previewDates,
-  previewItems, readonlyLine, saveConflictText, sourceLines, sourceText, trainValues,
+  adjustReceipt, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, previewDates,
+  previewItems, saveConflictText, sourceLines, sourceText, trainValues,
 } from '../src/web/calendar-view.ts';
+import { heads } from '../src/web/roster-view.ts';
 import { config } from './support/d1.ts';
 
 /** D1（今天 3 月 4 日，选人模式）；网页的页面函数直接吃接口的返回。 */
@@ -60,8 +61,9 @@ test('F-56 / C-17 确认卡（页面）', async (t) => {
   // 2 级：卡上没有按钮、也不重复写，块头写一句（A-22）
   const plan2 = confirmCard(calendar, 2027, 'plan', { level: 2, permissions });
   assert.deepEqual([plan2.button, plan2.perm], [undefined, undefined]);
-  assert.match(pageNeedLine(permissions, 2)!, /^改测试和修问题的人天要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 .+）；改发布计划要 4 级。你现在 2 级。$/);
-  assert.equal(pageNeedLine(permissions, 3), undefined);
+  // 收尾：块头统一用 roster-view.ts 的 heads.calendar（原 calendar-view.ts 的 pageNeedLine 重复，删了），断言的原文不变
+  assert.match(heads.calendar(permissions, 2, false), /^改测试和修问题的人天要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 .+）；改发布计划要 4 级。你现在 2 级。$/);
+  assert.equal(heads.calendar(permissions, 3, false), '');
   // 没选身份（选人模式）：按钮照样给，点了先选身份；回看时不给
   assert.ok(confirmCard(calendar, 2027, 'plan', { permissions }).button);
   assert.equal(confirmCard(calendar, 2027, 'plan', { level: 5, permissions, lookback: true }).button, undefined);
@@ -133,7 +135,7 @@ test('F-56 / C-13 各格的来源和日历来源块（页面）', async (t) => {
   assert.match(sourceLines(file).head, /^运维配的日历文件 · /);
   assert.match(confirmDrawerText(file, 2027, 'test').lead, /默认值来自运维配的日历文件，不是程序内置的。$/);
   // 3 级打开调整班次抽屉：发布计划那组的组头（A-17）
-  assert.match(readonlyLine(await ok('/permissions'), 'plan', 3), /^发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这几格只能看。$/);
+  assert.match(heads.releasePlan(await ok('/permissions'), 3, false), /^发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这几格只能看。$/);
 });
 
 test('F-57 / C-24 调整班次的预览和回执（页面）', async (t) => {
