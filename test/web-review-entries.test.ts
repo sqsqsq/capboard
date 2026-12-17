@@ -235,3 +235,14 @@ test('F-57 / H-45 接纳回执链“看谁收到什么 →”“看这条需求 
   assert.match(bar, /\{notices\.length > 0 && <button type="button" class="link" aria-expanded=\{open\}/);
   assert.match(bar, /\{receipt\.href && <a class="link" href=\{receipt\.href\}>\{receipt\.destination \?\? '查看详情'\} →<\/a>\}/);
 });
+
+test('F-57 / C-24 / H-43 先预览、后填原因：预览块和“保存”还在（N-01，原因不进预览的判断）', source, () => {
+  // 预览块和“保存”按钮都看 fresh（preview.key === key）；原因进了 key，填原因就把它们一起收掉
+  for (const [file, key] of [['calendar-page.tsx', 'const key = JSON.stringify(changes);'], ['remaining-drawer.tsx', 'const key = JSON.stringify([n, date]);']] as const) {
+    const text = read(file);
+    assert.ok(text.includes(key), file);
+    const line = text.split('\n').find((row) => /const key = JSON\.stringify/.test(row))!;
+    assert.doesNotMatch(line, /reason/, file);
+    assert.match(text, /\{fresh \? <button type="button" class="primary"[^>]*onClick=\{\(\) => void run\(true\)\}>保存<\/button>/, file);
+  }
+});

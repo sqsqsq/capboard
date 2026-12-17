@@ -2433,7 +2433,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
           return;
         }
         // 接纳时留成意向的，回执接一句（W-72）
-        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder, me: env.actor?.id }) : '';
+        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder, me: active.actor?.id }) : '';
         // 接纳的回执链“看这条需求 →”，不出“看 27.04 →”；“看谁收到什么 →”照 5.23 节有人收通知时出（2026-12-17 架构师定）
         active.refresh({ ...await poolReceipt(kept ? `${text}。${kept.replace(/。$/, '')}` : text, response, { item: id, name, train,
           ...accept ? { href: itemLinkV2(id), destination: '看这条需求' }
@@ -2462,7 +2462,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
   // 确认承接抽屉（5.31 节）：从首页或需求详情的“确认”打开，只显示那一段
   const focusRow0 = focus ? rows.find((row) => row.id === focus) : undefined;
   const focusPool = focusRow0 && poolList.find((pool) => pool.id === focusRow0.pool);
-  const intentLine = !focus && !legacy ? intentHint(rows, poolList, accept ? '接纳' : '分配', people.value?.people, finder) : '';
+  const intentLine = !focus && !legacy ? intentHint(rows, poolList, accept ? '接纳' : '分配', people.value?.people, finder, env.actor?.id) : '';
   // 意向的池的还剩取承诺的那一班，同回执（R-20）；没选承诺的取试算的班
   const cells = block ? [...block.cells, ...focus ? [] : intentCells(rows, poolList, capacity.value, { verb: accept ? '接纳以后' : '分配以后',
     train: (withTrain && committedTrain) || trial?.train, shown: block.cells.map((cell) => cell.label) })] : [];
@@ -2991,7 +2991,7 @@ function V2RosterEditor({ env, target, row, pools, people, deleting: removing = 
     {target === 'leaves' && !deleting && <p class="sub">看板里请假和借调是一回事：这几天这个人不算他所在的池。</p>}
     {deleting && <p class="sub">{[row!.person ?? row!.name ?? row!.type, row!.note, daySpan(row!.from, row!.to), '还没开始'].filter(Boolean).join(' · ')}</p>}
     <EditForm env={env} path={path} method={deleting ? 'DELETE' : row ? 'PATCH' : 'POST'} preview cancel fields={field} title={deleting ? `取消这条${target === 'leaves' ? '请假' : '并行任务'}` : '保存'} ownImpact
-      previewDetails={target === 'leaves' && !deleting ? (value, body) => <PreviewBlock {...leavePreview(value, body, pools)} notices={value.notices}/>
+      previewDetails={target === 'leaves' && !deleting ? (value, body) => <PreviewBlock {...leavePreview(value, body)} notices={value.notices}/>
         : (value) => <PreviewBlock lines={[...deleting ? ['这一条删掉；改动记录里留着原来的日子和说明。'] : [], ...previewCapacity(value).map((line) => `${line}。`)]} notices={value.notices}/>}
       receipt={async (value, body) => {
         const busy = { href: '#people', destination: '看人力' };

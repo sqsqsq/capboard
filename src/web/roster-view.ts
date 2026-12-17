@@ -288,9 +288,9 @@ function leftParts(impact: Data | undefined): string[] {
 const num = (value: number) => String(Math.round(value * 100) / 100);
 
 /** 请假借调的预览（W-31，原型 v11-roster.html 的 lend）：只从所在池扣人、这几个工作日每天少几人、各班还剩；
- *  说明里有“借调”的写借入的组不会多出人力（D-177 ②），说明里写了哪个池就写那个池“还是 N 人”；
- *  已分配给他的承接不转走，个人超载连成一句“3 月 8～19 日他会显示超载 1 人”。pools 是池的列表（认说明里的池名）。 */
-export function leavePreview(result: Data, body: Data, pools: Data[] = []) {
+ *  说明里有“借调”的写借入的组不会多出人力（D-177 ②），不从说明里认池名；
+ *  已分配给他的承接不转走，个人超载连成一句“3 月 8～19 日他会显示超载 1 人”。 */
+export function leavePreview(result: Data, body: Data) {
   const lines: string[] = [];
   const who = body.person && body.from && body.to ? `${body.person} ${body.from === body.to ? md(body.from) : span(body.from, body.to)}不在，` : '';
   const from = result.deductFrom?.name;
@@ -302,13 +302,10 @@ export function leavePreview(result: Data, body: Data, pools: Data[] = []) {
   } else lines.push(...previewCapacity(result, { people: false }).map((line) => `${line}。`));
   // 池超载另列（个人超载在最后一句）
   if (from) lines.push(...previewCapacity({ impact: { newOverloads: result.impact?.newOverloads } }, { people: false }).map((line) => `${line}。`));
-  const note = String(body.note ?? '');
-  if (note.includes('借调')) {
-    // 说明里写的池（名字长的先认，“测试二组”不认成“测试”）
-    const to = [...pools].sort((a, b) => b.name.length - a.name.length).find((pool) => pool.id !== result.deductFrom?.id && note.includes(pool.name));
-    const left = to && (result.impact?.trains ?? []).map((train: Data) => train.pools?.find((one: Data) => one.pool === to.id)?.people?.[0]).find((n: unknown) => typeof n === 'number');
-    lines.push(to ? `借入的组不会多出人力：${spaced(to.name, typeof left === 'number' ? `还是 ${num(left)} 人` : '不会因此多人')}。“说明”里写的去向只给人看，不算进${to.name}。` : '借入的组不会多出人力。');
-    lines.push(`要让${to?.name ?? '借入的组'}算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。`);
+  // 说明是随手写的，不从里面认池名（N-02，5.26 节），固定两句
+  if (String(body.note ?? '').includes('借调')) {
+    lines.push('借入的组不会多出人力。“说明”里写的去向只给人看，不算进任何池。');
+    lines.push('要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。');
   }
   const load = loadRows(result.assignments);
   if (load.length) {

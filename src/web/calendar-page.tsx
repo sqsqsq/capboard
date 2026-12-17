@@ -262,7 +262,8 @@ function AdjustDrawer({ env, calendar: opened, train: openedTrain, permissions, 
     return changes;
   };
   const changes = body();
-  const key = JSON.stringify([changes, reason.trim()]);
+  // 原因不进 key：先预览、后填原因，预览和“保存”照样在（N-01，5.23 节看预览不要求原因）
+  const key = JSON.stringify(changes);
   const fresh = preview?.key === key ? preview.value : undefined;
   const onConflict = async (failure: Data) => {
     const conflicts: Data[] = failure.details?.conflicts ?? [];

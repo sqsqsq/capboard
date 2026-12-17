@@ -34,14 +34,23 @@ function who(intents: Data[], pools: Data[], people: Data[] = [], finder?: Finde
   };
 }
 
+/** 等谁确认：里面有看的人自己（me 是人员编号）的，写“你”排第一，“你和测试组长甲”，代词“你们”；只有自己写“你”（5.31 节，2026-12-17 架构师定）。
+ *  接纳框、分配抽屉的提示块和接纳回执共用。 */
+function confirmers(leaders: string[], people: Data[], me?: string): { text: string; they: string } {
+  const myName = me && (people.find((person) => person.id === me)?.name ?? me);
+  const others = leaders.filter((name) => name !== myName);
+  if (others.length === leaders.length) return { text: list(leaders), they: leaders.length > 1 ? '他们' : '他' };
+  return others.length ? { text: `你和${list(others)}`, they: '你们' } : { text: '你', they: '你' };
+}
+
 /** 接纳框、分配抽屉的意向提示块（W-66）。verb 是“接纳”“分配”。没有意向的返回空。 */
-export function intentHint(rows: Data[], pools: Data[], verb: string, people: Data[] = [], finder?: Finder): string {
+export function intentHint(rows: Data[], pools: Data[], verb: string, people: Data[] = [], finder?: Finder, me?: string): string {
   const intents = intentsOf(rows);
   if (!intents.length) return '';
   const all = intents.length === rows.filter((row) => !row.cancelledOn && !row.forecast?.finished).length;
   const { pools: names, leaders } = who(intents, pools, people, finder);
   return `${intents.length} 段${all ? '都' : ''}是意向。${intentRule}：现在${verb}，${names.length ? `${list(names)}的` : ''}还剩不变${all ? '，预计还没排定' : ''}。`
-    + `要现在就占人，把那一段切到“确认”；不切也行，${leaders.length ? `${list(leaders)}以后在首页确认` : '以后再确认'}。`;
+    + `要现在就占人，把那一段切到“确认”；不切也行，${leaders.length ? `${confirmers(leaders, people, me).text}以后在首页确认` : '以后再确认'}。`;
 }
 
 /** 某个池在这一班窗口里每天至少还剩几人。capacity 是 GET /capacity?level=pool（windows、days[].pools[id].remaining）。
@@ -78,13 +87,9 @@ export function intentReceipt(rows: Data[], pools: Data[], capacity?: Data, peop
   const left = ids.map((id) => poolLeft(capacity, id, train));
   const counts = left.every((value) => value !== undefined) && left.length ? `（${list(left.map((value) => `${amount(value)} 人`))}）` : '';
   // 要确认的人里有接纳的人自己的，写“你”，排第一（5.31 节，2026-12-17 架构师定）
-  const myName = me && (people.find((person) => person.id === me)?.name ?? me);
-  const others = leaders.filter((name) => name !== myName);
-  const mine = others.length < leaders.length;
-  const confirmers = mine ? (others.length ? `你和${list(others)}` : '你') : list(leaders);
-  const they = mine ? (others.length ? '你们' : '你') : leaders.length > 1 ? '他们' : '他';
+  const { text, they } = confirmers(leaders, people, me);
   return `${intents.length} 段承接已记为意向，不占人力：${names.length ? `${list(names)}的` : ''}还剩不变${counts}${all ? '，预计还没排定' : ''}。`
-    + (leaders.length ? `${confirmers}确认以后才占人，${they}首页“要你处理的”里有${intents.length > 1 ? '这几条' : '这一条'}。` : '');
+    + (leaders.length ? `${text}确认以后才占人，${they}首页“要你处理的”里有${intents.length > 1 ? '这几条' : '这一条'}。` : '');
 }
 
 /** 排序会“本次结论”一行的小标签“{N} 段意向”：按行首的需求名找需求。 */

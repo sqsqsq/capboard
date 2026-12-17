@@ -40,8 +40,8 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
   const sibling = detail.value?.item ?? item;
   const n = Number(value);
   const body = { remaining: n, remainingAsOf: date, reason: reason.trim() || undefined };
-  // 原因也进 key：通知标题里带原因，改了原因要重看一遍预览
-  const key = JSON.stringify([n, date, reason.trim()]);
+  // 原因不进 key：先预览、后填原因，预览和“保存”照样在（N-01，5.23 节看预览不要求原因）
+  const key = JSON.stringify([n, date]);
   const fresh = preview?.key === key ? preview.value : undefined;
   const needReason = !!fresh && fresh.forecast?.now !== fresh.forecast?.after;
   const seal = calendar.value.trains?.find((train: Data) => train.train === item.committedTrain)?.seal;

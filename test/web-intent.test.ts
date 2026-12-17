@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
@@ -11,6 +13,9 @@ import { assignFinder } from '../src/web/home-view.ts';
 import { gateLine, noticeBlock, type Permissions } from '../src/web/roster-view.ts';
 import { itemDates, itemDetail, todoRows, trialBlock, trialHead } from '../src/web/v2-view.ts';
 import { config } from './support/d1.ts';
+
+/** 发布包里没有源码，源码检查跳过。 */
+const source = { skip: !existsSync(join(process.cwd(), 'src', 'web')) && '没有源码' };
 
 /** D1 体验数据，今天 2027-03-04；返回按身份调接口的函数（带 data 是 POST）。 */
 async function d1(t: TestContext) {
@@ -164,6 +169,23 @@ test('F-57 / H-45 开发组长甲自己接纳：要确认的人里有他自己�
   assert.match(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', finder, me })), /^你和.+确认以后才占人，你们首页/);
   // 看的人不在要确认的人里，照旧第三人称
   assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me: '姓名:开发经理乙' })), '开发组长甲、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+});
+
+test('F-57 / H-45 接纳框的意向提示块：组长里有看的人自己，写“你”排第一，同接纳回执（5.31 节补定）', async (t) => {
+  const get = await d1(t);
+  const [{ pools }, { people }] = await Promise.all([get('/pools'), get('/people')]);
+  const me = people.find((person: any) => person.name === '开发组长甲').id;
+  const tail = (text: string) => text.slice(text.indexOf('不切也行，'));
+  assert.equal(tail(intentHint(intents, pools, '接纳', people, undefined, me)), '不切也行，你和测试组长甲以后在首页确认。');
+  assert.equal(tail(intentHint(intents.filter((row) => row.pool === 'P-001'), pools, '接纳', people, undefined, me)), '不切也行，你以后在首页确认。');
+  assert.equal(tail(intentHint(intents, pools, '接纳', people)), '不切也行，开发组长甲、测试组长甲以后在首页确认。');
+});
+
+test('F-57 / H-45 没身份时接纳、在选身份框里选了组长：回执按选完的身份写“你”（N-03）', source, () => {
+  // 选身份框选完以后 execute 拿到的是 active（选完身份的 env），回执的 me 要取它，不取打开抽屉时的 env
+  const drawer = readFileSync(join(process.cwd(), 'src', 'web', 'index.tsx'), 'utf8').split('// 接纳时留成意向的，回执接一句（W-72）')[1].split('\n')[1];
+  assert.match(drawer, /intentReceipt\(.*me: active\.actor\?\.id \}\)/);
+  assert.doesNotMatch(drawer, /env\.actor/);
 });
 
 test('F-57 / H-45 补截图：确认承接抽屉负责人选中“不填”、看的人是负责人写“你的”；接纳框全是意向不挂“依据不完整”', async (t) => {
