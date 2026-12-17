@@ -70,7 +70,7 @@
 
 依据：说明书 2.3、5.27、8.2 节；D-171；identity-and-permissions 的“权限表下发”“本人和他人照服务端的实际判断”“403 列出有这一级的人”，http-api 的“错误格式和状态码”。
 
-- [ ] 2.1 `GET /permissions`
+- [x] 2.1 `GET /permissions`
   - 文件：`src/server/permissions.ts`；新路由（放在 `src/server/http.ts` 或新文件 `src/server/routes/permissions.ts`）。
   - 核对（现状）：`permissions.ts` 有 `minimum`（create、saveTrial 1；accept、manageItem、person、leave、parallel、trainTesting、trainDevelopment、devEstimate、testEstimate、devNames、testNames 3；legacy、queue、buffer、boarding、train、bufferLine、import 4；roles、correction、join、empNo 5）和 `ownMinimum`（request [1,4]、revokeTrial [1,4]、execute [2,3]、remainingDevelopment [2,3]、remainingTesting [2,3]、acceptance [2,3]）。`src/server/routes/items.ts` 的 `updateRemaining` 调 `requirePermission(actor, remainingDevelopment|remainingTesting, '改剩余天数')` 不传 `own`，实际总按 3 级；`src/server/routes/assignments.ts` 第 466～467 行 `if (!ctx.view.pooled && ctx.view.state.people.size) return undefined;`，之后 `POST /items/{id}/status|remaining|acceptance` 返回 404，所以池模式和空库都 404。
   - 做法：
@@ -81,7 +81,7 @@
   - 测试：新测试“F-55 / A-14 权限表逐项一致”：空库 12-17 调 `GET /permissions`，拿 `permissions.ts` 导出的两张表逐项比 `minimum`、`own`、`other`；`reachable` 三项 `false`、其余 `true`；改对应表以后再取，对应表和每一级的人变、门槛不变。“F-55 / A-15 ③ 旧接口 404 且 reachable 为 false”：D1 上两个旧接口 404，`GET /permissions` 里三项 `false`。
   - 功能：F-55。
 
-- [ ] 2.2 403 带 `holders`，message 末尾加“名单里有 {人}”
+- [x] 2.2 403 带 `holders`，message 末尾加“名单里有 {人}”
   - 文件：`src/server/permissions.ts` 的 `requirePermission`；调它的地方要能拿到名单（`view`）。
   - 核对（现状）：`requirePermission(person, action, label, context)` 抛 403，`details` 是 `{ required, have, roles }`，拿不到名单。
   - 做法：写一个纯函数 `holders(view, level, { configAdminOnly5 })`，照 5.27 节列人规则：在册、等级不低于 N；配置管理员不列（5 级的事除外）；先列正好 N 级的，再列更高的，同一级按名单的顺序；不超过 5 人全列，多于 5 人列前 2 人加“等 {总数} 人”；一个都没有写“名单里还没有”。`requirePermission` 多收一个可选的 `view`（或改成在 HTTP 层统一补），`details.holders` 是人的数组（`id`、`name`、`level`），`message` 末尾加“名单里有 {列人的那句}”。块头（第 9 组）、首页“可以找 {人}”（第 9 组）、待纳入（第 4 组）都用这个函数。
@@ -89,7 +89,7 @@
   - 测试：新测试“F-55 / A-23 2 级改发布日”：D1，2 级调 `PUT /calendar/trains/27.04` 改发布日，403，`message` 末尾含“名单里有”，`details.holders` 非空、都不低于 4 级、不含配置管理员。`holders` 的纯函数单测：0 人、3 人、6 人（前 2 人加“等 6 人”）、正好 N 级排前面。改已有的 A-02、A-12 等断言 403 原文的测试：前半句不变，末尾多“名单里有 ……”。
   - 功能：F-55。
 
-- [ ] 2.3 本人和他人照实际判断
+- [x] 2.3 本人和他人照实际判断
   - 文件：`src/server/routes/assignments.ts`、`items.ts`、`queue.ts`（撤销试算）、`calendar.ts`。
   - 核对（现状）：A-15 的五种现在的结果先逐条跑一遍，记下来；说明书 2.3 节“本人和他人”的表是照服务端实际写的，应当已经一致。
   - 做法：哪一条和 2.3 节的表不一致，提给架构师，不要自己改门槛。确认承接不分本人，3 级（D-171 ④）。
@@ -97,7 +97,7 @@
   - 测试：新测试“F-55 / A-15 同级的本人和别人”，照 13.10 节逐条断言。
   - 功能：F-55。
 
-- [ ] 2.4 改对应表的预览；工具角色和工号的写入
+- [x] 2.4 改对应表的预览；工具角色和工号的写入
   - 文件：`src/server/routes/role-levels.ts`（`PUT /role-levels`）；`src/server/routes/pool.ts`（`PATCH /pool/people/{id}`）；`src/server/routes/imports.ts`（Excel 改工号）；`src/core/role-levels.ts`。
   - 核对（现状）：开发先看 `PUT /role-levels` 有没有预览、`PATCH /pool/people/{id}` 收到 `roles` 时怎么校验、库里存的“版本经理”怎么算等级、不认识的角色值怎么处理。
   - 做法：
@@ -109,7 +109,7 @@
   - 测试：新测试“F-55 / A-16 改对应表的预览和之后的 403”“F-55 / A-18 改工号的五种情形”“F-55 / A-19 清空、只改比例、不认识的角色”，照 13.10 节断言。
   - 功能：F-55。
 
-- [ ] 2.5 `GET /session` 加 `roles`；权限变了推送
+- [x] 2.5 `GET /session` 加 `roles`；权限变了推送
   - 文件：`src/server/http.ts`（`GET /session`，第 222～230 行）；推送（`GET /events`）。
   - 核对（现状）：`GET /session` 已返回 `level`（`ctx.who?.level ?? 0`）和 `person`；开发看 `person` 里有没有 `roles`。
   - 做法：顶层加 `roles`（有了就不重复加）；`intake`、`readinessNeeded` 在第 4、5 组加。改工具角色、改对应表、批加入申请以后照旧推送（已有的写入推送就够，网页收到后重取 `GET /session`，第 9 组）。

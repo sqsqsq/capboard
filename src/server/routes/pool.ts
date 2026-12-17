@@ -1,10 +1,10 @@
 import type { Identity, Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
 import { freeSoon } from '../../core/capacity.ts';
-import { effectiveRoleLevels, newPersonId, roleLevel, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
+import { effectiveLevel, effectiveRoleLevels, newPersonId, roleLevel, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
 import { requireIdentity, findPerson } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
-import { ensureRequiredLevels, leaveNote, requirePermission } from '../permissions.ts';
+import { ensureRequiredLevels, isConfigAdmin, leaveNote, requirePermission } from '../permissions.ts';
 import { fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import { overloads } from '../../core/pool-impact.ts';
 import type { View } from '../views.ts';
@@ -42,17 +42,22 @@ function editableDates(old: Leave | Parallel | undefined, next: Leave | Parallel
   }
 }
 
-function personDraft(view: View, who: Person, body: Body, id: string | undefined, rules: AccountRules | undefined): (Draft & { withheld: { role: string; level: number }[] }) | undefined {
+type ConfigAdminChange = 'becomes' | 'stays' | 'stops' | 'no';
+
+function personDraft(view: View, who: Person, body: Body, id: string | undefined, rules: AccountRules | undefined)
+  : (Draft & { withheld: { role: string; level: number }[]; configAdmin?: ConfigAdminChange }) | undefined {
   const values = draftFields(body, ['name', 'empNo', 'pool', 'group', 'poolId', 'pct', 'joinDate', 'leaveDate', 'roles']);
   const existing = id ? view.state.people.get(id)?.value : undefined;
   if (id && !existing) return missing('人员不存在');
   if (rules && (values.roles as Role[] | undefined)?.includes('管理员')) invalid('管理员只由配置 admins 给');
-  if (rules && existing && Object.hasOwn(values, 'roles')) {
-    // 统一账号模式两边都不看“管理员”、不看顺序：一样的不写这一项；改了的把存着的“管理员”接在最后（2.3、8.2 节，D-168 ③）
-    const now = (values.roles as Role[] | null) ?? [];
-    const was: Role[] = existing.roles.filter((role) => role !== '管理员');
+  if (existing && Object.hasOwn(values, 'roles')) {
+    // 两边不看顺序，“版本经理”按开发经理比：一样的不写这一项。库里存着的看板不认识的值（统一账号模式另有“管理员”）
+    // 不算改，改了的原样接在最后（2.3、8.2 节，D-168 ③、D-172）
+    const kept = existing.roles.filter((role) => !toolRoles.includes(toolRole(role)) || (rules && role === '管理员'));
+    const now = values.roles as Role[];
+    const was: Role[] = existing.roles.filter((role) => !kept.includes(role)).map(toolRole);
     if (new Set(now).size === new Set(was).size && now.every((role) => was.includes(role))) delete values.roles;
-    else if (existing.roles.includes('管理员')) values.roles = [...now, '管理员'];
+    else values.roles = [...now, ...kept];
   }
   const merged = { ...existing, ...values };
   const poolId = textValue(merged.poolId, '所在池');
@@ -62,10 +67,15 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
   const name = textValue(merged.name, '姓名');
   if (!name) return invalid('姓名必填');
   const empNo = textValue(merged.empNo, '工号');
+  let configAdmin: ConfigAdminChange | undefined;
   if (rules) {
     // 统一账号模式改已有人员的工号要 5 级（2.3 节，D-166）
     if (existing && Object.hasOwn(values, 'empNo') && (empNo ?? undefined) !== (existing.empNo ?? undefined)) {
       requirePermission(who, 'empNo', '改已有人员的工号');
+      // 预览写明会不会因此变成配置管理员，或不再是（5.26 节，D-172）
+      const was = isConfigAdmin(existing, rules);
+      const will = isConfigAdmin({ ...existing, empNo }, rules);
+      configAdmin = was ? will ? 'stays' : 'stops' : will ? 'becomes' : 'no';
     }
   }
   const key = existing?.id ?? newPersonId((taken) => view.state.people.has(taken), empNo, name);
@@ -94,7 +104,7 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
     return change?.some((date) => date && date < view.today);
   });
   return { kind: 'person.upsert', target: { type: 'person', id: key }, payload: changes, reason: reasonText(body, !!pastDateChanged),
-    withheld: withheld.map((role) => ({ role: toolRole(role), level: levels[toolRole(role)] })) };
+    withheld: withheld.map((role) => ({ role: toolRole(role), level: levels[toolRole(role)] })), configAdmin };
 }
 
 export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promise<Body | undefined> {
@@ -109,7 +119,10 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
       && ctx.view.calendar.workdays.idx(day) >= 0 && (month !== ctx.view.today.slice(0, 7) || day >= ctx.view.today));
     return {
       month, workdays: days.length, people: ctx.view.capacity.people.filter((person) =>
-        (!pool || pool === person.pool || pool === person.poolId) && (!group || group === person.group)),
+        (!pool || pool === person.pool || pool === person.poolId) && (!group || group === person.group)).map((person) => ({
+        ...person, level: effectiveLevel(person, ctx.view.state.roleLevels, ctx.accounts), configAdmin: isConfigAdmin(person, ctx.accounts),
+        unknownRoles: person.roles.filter((role) => !toolRoles.includes(toolRole(role))),
+      })),
       totals: ctx.view.capacity.months.get(month) ?? null,
       leaves: [...ctx.view.state.leaves.values()].filter(({ value }) => value.to >= `${month}-01`)
         .map(({ value }) => ({ ...value, note: leaveNote(ctx.who, value.note),
@@ -139,13 +152,15 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
     targets: id ? [{ type, id }] : undefined,
     prepare(view) {
       let withheld: { role: string; level: number }[] = [];
+      let configAdmin: ConfigAdminChange | undefined;
       let draft: Draft | undefined;
       if (group === 'people') {
         const made = personDraft(view, actor, body, id, ctx.accounts);
-        if (made) ({ withheld, ...draft } = made);
+        if (made) ({ withheld, configAdmin, ...draft } = made);
       } else draft = group === 'leaves' ? leaveDraft(view, actor, body, id, method) : parallelDraft(view, actor, body, id, method);
-      // withheld：统一账号模式下没给的默认角色，网页回执加一句（5.12 节）
-      return { drafts: draft ? [draft] : [], result: { id: draft?.target.id ?? id, ...(withheld.length ? { withheld } : {}) } };
+      // withheld：统一账号模式下没给的默认角色，网页回执加一句（5.12 节）；configAdmin：改工号时（5.26 节）
+      return { drafts: draft ? [draft] : [], result: { id: draft?.target.id ?? id, ...(withheld.length ? { withheld } : {}),
+        ...(configAdmin ? { configAdmin } : {}) } };
     },
   });
   return { ...change.result, dataVersion: change.version, impact: change.impact };

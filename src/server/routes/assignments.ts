@@ -7,7 +7,7 @@ import { comparePools, poolShortages } from '../../core/pool-impact.ts';
 import { requireIdentity } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, object, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
-import { isProposer, requirePermission } from '../permissions.ts';
+import { isProposer, legacyItemRoutes, requirePermission } from '../permissions.ts';
 import type { View } from '../views.ts';
 import { assignmentChanges, fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import { lastItemId } from './items.ts';
@@ -463,7 +463,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
     return execute(ctx, id, operation);
   }
   if (resource !== 'items') return undefined;
-  if (!ctx.view.pooled && ctx.view.state.people.size) return undefined;
+  if (legacyItemRoutes(ctx.view)) return undefined;
   if (method === 'GET' && !id || method === 'POST' && ['status', 'remaining', 'acceptance'].includes(operation)) return missing('接口不存在');
   const mutation = method === 'POST' && (!id || ['accept', 'assignments', 'reject', 'track', 'cancel', 'close', 'resubmit', 'recommit'].includes(operation))
     || method === 'PATCH' && id && !operation;

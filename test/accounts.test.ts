@@ -26,7 +26,8 @@ test('F-01 / H-20 ① 统一账号模式的三种状态：没登录、不在名�
   const anonymous = await call('/session');
   assert.equal(anonymous.status, 200);
   const { dataVersion, asOf, ...state } = anonymous.body;
-  assert.deepEqual(state, { account: null, person: null, level: 0, admin: false, request: null, approveFromLevel: 3, loginMode });
+  // 1.1.0 起 GET /session 顶层加 roles（F-55，D-171）
+  assert.deepEqual(state, { account: null, person: null, level: 0, roles: [], admin: false, request: null, approveFromLevel: 3, loginMode });
   const stranger = await call('/session', ['V201', '开发丁']);
   assert.deepEqual([stranger.body.account, stranger.body.person, stranger.body.level, stranger.body.admin], [{ empNo: 'V201', name: '开发丁' }, null, 0, false]);
   const member = await call('/session', 'V105');
@@ -528,7 +529,8 @@ test('F-07 / F-04 / H-25 统一账号模式下改工号要 5 级，人员 id 不
   await write(path('姓名:开发经理乙'), 'V900', 'PATCH', { empNo: 'V320' });
   // ① 3 级改工号 403；加带工号的人照旧可以
   const denied = await call(path('姓名:开发 5'), 'V310', 'PATCH', { baseVersion: version, empNo: 'V105' });
-  assert.deepEqual([denied.status, denied.body.error.message], [403, '改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）']);
+  // 1.1.0 起 403 末尾加“名单里有 ……”（D-171、D-183）
+  assert.deepEqual([denied.status, denied.body.error.message], [403, '改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）。名单里有 管理员甲。']);
   const { poolId } = await find('开发 5');
   assert.equal((await write('/pool/people', 'V310', 'POST', { name: '开发 10', empNo: 'V110', poolId })).id, 'V110');
   const ten = (await call('/session', 'V110')).body;
@@ -677,7 +679,9 @@ test('F-02 / F-07 / H-26 ④ ⑤ 统一账号模式下改工具角色两边不�
   const lead = (await call('/session', 'V330')).body;
   assert.deepEqual([lead.person.name, lead.level], ['开发组长甲', 0]);
   const order = await call('/queue/order', 'V330', 'POST', { baseVersion: 78, ids: ['SW-0006'] });
-  assert.deepEqual([order.status, order.body.error.message], [403, '调排队顺序需要 4 级（开发经理、开发组长、管理员），你现在是 0 级（无工具角色）']);
+  // 1.1.0 起 403 末尾加“名单里有 ……”，不列配置管理员（D-171、D-183）
+  assert.deepEqual([order.status, order.body.error.message],
+    [403, '调排队顺序需要 4 级（开发经理、开发组长、管理员），你现在是 0 级（无工具角色）。名单里有 开发经理甲、开发经理乙、组长乙、接入组长甲。']);
   // 管理员甲给自己加、再清空业务角色，仍是 5 级
   assert.deepEqual(await patch('V900', { roles: ['开发经理'] }, 79), ['person.upsert', { roles: [[], ['开发经理']] }]);
   assert.deepEqual(await patch('V900', { roles: [] }, 80), ['person.upsert', { roles: [['开发经理'], []] }]);

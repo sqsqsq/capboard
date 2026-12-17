@@ -324,7 +324,10 @@ test('H-03 / H-08 / A-08 / A-02 角色等级写入、权限变化和请假说明
   const { call } = await instance(t);
   const restricted = await call('/items/SW-0006/accept', 'POST', acceptance, '产品甲');
   assert.equal(restricted.status, 403);
-  assert.deepEqual((await restricted.json()).error.details, { required: 3, have: 1, roles: ['产品'] });
+  // 1.1.0 起 details 另有 holders（D-171、D-183），原有三项不变
+  const { holders, ...details } = (await restricted.json()).error.details;
+  assert.deepEqual(details, { required: 3, have: 1, roles: ['产品'] });
+  assert.ok(holders.length && holders.every((person: { level: number }) => person.level >= 3));
   for (const [name, expected] of [[manager, 5], ['开发组长甲', 4], ['测试组长甲', 3], ['开发 5', 2], ['产品甲', 1], [undefined, 0]] as const) {
     assert.equal((await (await call('/session', 'GET', undefined, name)).json()).level, expected);
   }
@@ -1049,7 +1052,10 @@ test('V-07 / V-08 / H-01 / A-11 分配、硬派、预计延期和本人权限', 
   assert.equal(start.status, 200);
   const wrong = await call(`/assignments/${item}-1/remaining`, 'POST', { baseVersion: 77, remaining: 9 }, '开发 6');
   assert.equal(wrong.status, 403);
-  assert.deepEqual((await wrong.json()).error.details, { required: 3, have: 2, roles: ['开发'] });
+  // 1.1.0 起 details 另有 holders（D-171、D-183），原有三项不变
+  const { holders, ...details } = (await wrong.json()).error.details;
+  assert.deepEqual(details, { required: 3, have: 2, roles: ['开发'] });
+  assert.ok(holders.length);
   const late = await call(`/assignments/${item}-1/remaining`, 'POST', { baseVersion: 77, remaining: 9, reason: '工作量变化' }, '接入组长甲');
   assert.equal(late.status, 200);
   assert.deepEqual((await late.json()).impact.newDelays, [item]);

@@ -1,9 +1,42 @@
-import { effectiveRoleLevels, updateRoleLevels } from '../../core/role-levels.ts';
+import type { Level, RoleLevels } from '../../core/model.ts';
+import { effectiveLevel, effectiveRoleLevels, effectiveRoles, toolRoles, updateRoleLevels, type AccountRules } from '../../core/role-levels.ts';
 import { requireIdentity } from '../auth.ts';
 import { badRequest, invalid } from '../errors.ts';
 import { readJson, type RequestContext } from '../http.ts';
-import { ensureRequiredLevels, requirePermission } from '../permissions.ts';
+import { ensureRequiredLevels, holders, onRoster, requirePermission } from '../permissions.ts';
+import type { View } from '../views.ts';
 import { fieldChanges, reasonText, writeBase } from '../write.ts';
+
+const levelExamples = ['', '提需求', '操作自己负责的承接', '接纳、分配、建池、改测试人天', '排队、改发布日、正式导入', '改工具角色和对应表'];
+
+/** 改对应表的预览：等级会变的人和“还会怎样”（5.27 节，W-05）。 */
+function levelPreview(view: View, next: RoleLevels, rules?: AccountRules) {
+  const levelChanges = onRoster(view).map((person) => ({ id: person.id, name: person.name, roles: effectiveRoles(person, rules),
+    now: effectiveLevel(person, view.state.roleLevels, rules), after: effectiveLevel(person, next, rules) }))
+    .filter(({ now, after }) => now !== after);
+  const consequences: string[] = [];
+  const crossed = new Set(levelChanges.flatMap(({ now, after }) =>
+    Array.from({ length: Math.abs(after - now) }, (_, i) => Math.min(now, after) + i + 1)));
+  const later = { ...view, state: { ...view.state, roleLevels: next } };
+  for (const level of [...crossed].sort((a, b) => b - a)) {
+    consequences.push(`${level} 级的事（${levelExamples[level]}）以后能做的：${holders(later, level as Level, rules).text}${rules ? '，另有配置给的管理员' : ''}。`);
+  }
+  for (const change of levelChanges.filter(({ now, after }) => now >= 3 && after < 3)) {
+    const pools = [...view.state.pools.values()].filter(({ value }) => value.leader === change.id).map(({ value }) => value.name);
+    if (pools.length) consequences.push(`${change.name}还是${pools.join('、')}的组长；首页还看得到组长待办，但办不了（分配要 3 级）。`);
+  }
+  if (rules) {
+    const before = effectiveRoleLevels(view.state.roleLevels, rules);
+    const after = effectiveRoleLevels(next, rules);
+    const gate = rules.approveFromLevel;
+    for (const role of toolRoles.filter((role) => role !== '管理员')) {
+      if (before[role] >= gate && after[role] < gate) consequences.push(`${role}低于加入的审批门槛（${gate} 级）：以后有人申请${role}，提交就生效，不用批。`);
+      if (before[role] < gate && after[role] >= gate) consequences.push(`${role}达到加入的审批门槛（${gate} 级）：以后有人申请${role}，要管理员批。`);
+    }
+  }
+  if (levelChanges.length) consequences.push(`这 ${levelChanges.length} 个人打开着的页面会提示刷新；已经做完的事、已经排好的需求都不变。`);
+  return { levelChanges, consequences };
+}
 
 export async function roleLevelsRoute(ctx: RequestContext) {
   if (ctx.path.length !== 1 || ctx.path[0] !== 'role-levels') return undefined;
@@ -23,7 +56,8 @@ export async function roleLevelsRoute(ctx: RequestContext) {
   const target = { type: 'rolelevel', id: 'default' };
   const saved = await ctx.writer({
     actor, client: ctx.client, baseVersion: writeBase(body), targets: [target], preview: ctx.preview,
-    prepare({ state }) {
+    prepare(view) {
+      const { state } = view;
       requirePermission(actor, 'roles', '改角色和等级');
       const reason = reasonText(body, true);
       let roleLevels;
@@ -37,7 +71,7 @@ export async function roleLevelsRoute(ctx: RequestContext) {
       ensureRequiredLevels([...state.people.values()].map(({ value }) => value), roleLevels, rules);
       const payload = fieldChanges(state.roleLevels, roleLevels);
       const drafts = Object.keys(payload).length ? [{ kind: 'rolelevel.set' as const, target, payload, reason }] : [];
-      return { drafts, result: { roleLevels: rules ? effectiveRoleLevels(roleLevels, rules) : roleLevels } };
+      return { drafts, result: { roleLevels: rules ? effectiveRoleLevels(roleLevels, rules) : roleLevels, ...levelPreview(view, roleLevels, rules) } };
     },
   });
   return { ...saved.result, dataVersion: saved.version, impact: saved.impact };

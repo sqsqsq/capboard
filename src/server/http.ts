@@ -30,7 +30,7 @@ import { poolViewsRoute } from './routes/pool-views.ts';
 import { deliveryReviewRoute } from './routes/delivery-review.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { errorTrace } from './ops/log.ts';
-import { isProposer, visibleEntry } from './permissions.ts';
+import { isProposer, permissionTable, visibleEntry, withHolders } from './permissions.ts';
 import { describePeopleOccupations } from './people-occupations.ts';
 import { withSavedTrials } from './saved-trials.ts';
 import { createViewReader, type View, type ViewReader } from './views.ts';
@@ -222,12 +222,13 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (method === 'GET' && resource === 'session' && !id) {
     const rules = options.accounts;
     return {
-      account: ctx.account ?? null, person: ctx.who ?? null, level: ctx.who?.level ?? 0,
+      account: ctx.account ?? null, person: ctx.who ?? null, level: ctx.who?.level ?? 0, roles: ctx.who?.roles ?? [],
       admin: !!rules && !!ctx.account && rules.admins.includes(ctx.account.empNo),
       request: rules ? ownRequest(view, ctx.account?.empNo) : null, approveFromLevel: rules?.approveFromLevel ?? null,
       loginMode: (options.identity ?? selfDeclared).loginMode(),
     };
   }
+  if (method === 'GET' && resource === 'permissions' && !id) return permissionTable(view, options.accounts);
   if (method === 'GET' && resource === 'changes' && !id) {
     const entries = await store.listEntries({
       afterSeq: csvSince(url.searchParams.get('since')), untilTime: `${view.today}T23:59:59+08:00`,
@@ -485,6 +486,8 @@ export function createApplication(options: AppOptions) {
     response.setHeader('X-Request-Id', requestId);
     response.setHeader('Cache-Control', 'no-store');
     let meta = { dataVersion: 0, asOf: { today: clock.today(), lastWriteAt: null as string | null, lastImportAt: null as string | null } };
+    /** 今天的数据；403 按它补有这一级的人。 */
+    let current: View | undefined;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
       pathname = url.pathname;
@@ -542,7 +545,8 @@ export function createApplication(options: AppOptions) {
         dataVersion: view.state.version,
         asOf: { today: view.today, lastWriteAt: view.state.lastWriteAt, lastImportAt: imports.at(-1)?.at ?? null },
       };
-      const identityState = asOf && asOf !== clock.today() ? (await reader.read()).state : view.state;
+      current = asOf && asOf !== clock.today() ? await reader.read() : view;
+      const identityState = current.state;
       const people = [...identityState.people.values()].map(({ value }) => value);
       // 统一账号模式只按当前工号认人（D-166）；选人模式按请求头的工号或姓名、Cookie 的人员 id
       const person = options.identity ? account && people.find((one) => one.empNo === account!.empNo) : selfDeclared.resolve(request, people);
@@ -577,7 +581,9 @@ export function createApplication(options: AppOptions) {
         }
         sendJson(response, 200, { ...meta, ...payload });
       }
-    } catch (error) {
+    } catch (thrown) {
+      // 所有 requirePermission 的 403 在这一处补 holders，各路由不用传名单（D-171、D-183）
+      const error = current ? withHolders(thrown, current, rules) : thrown;
       if (response.headersSent) {
         options.logError?.(requestId, error);
         response.destroy();
