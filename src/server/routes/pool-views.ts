@@ -2,7 +2,7 @@ import { departingTrains } from '../../core/calendar.ts';
 import { fullTestMark } from '../../core/calendar-confirm.ts';
 import type { Assignment, Item } from '../../core/model.ts';
 import { overloads, poolShortages } from '../../core/pool-impact.ts';
-import { poolCapacity } from '../../core/pool-capacity.ts';
+import { poolCapacity, zeroState } from '../../core/pool-capacity.ts';
 import { toHundredths } from '../../core/quantities.ts';
 import { requireIdentity } from '../auth.ts';
 import { badRequest, missing } from '../errors.ts';
@@ -14,6 +14,8 @@ import { releasedOn } from './delivery-review.ts';
 const fraction = (amount: number) => amount / 100;
 /** 未确认的全量测试人天的标记（7.20 节，D-174）：有就带 `unconfirmedFullTest: true`，没有就不带这个字段。 */
 const flag = (marked: boolean) => marked ? { unconfirmedFullTest: true as const } : {};
+/** 空和零（7.18 节，D-175）：窗口里产能、占用都是 0 的池带 `noCapacity: true`，没有就不带。 */
+const idle = (zero: { noCapacity: string[] }, id: string) => zero.noCapacity.includes(id) ? { noCapacity: true as const } : {};
 
 function savedOverlay(view: View) {
   const items = new Map(view.state.items);
@@ -126,10 +128,11 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
     const summary = (window: typeof view.pooled.windows[number] | undefined, capacity: { daily: typeof view.pooled.daily }) => {
       const marked = fullTestMark(capacity.daily, view.state.confirmations);
       const hit = (id: string) => !!window?.days.some((date) => marked(date, id));
-      return window && ({
+      const zero = window && zeroState([...view.state.pools.values()].map(({ value }) => value), capacity.daily, window.days);
+      return window && zero && ({ zero,
         se: measure(window.categories.SE), dev: measure(window.categories.开发), test: { ...measure(window.categories.测试), ...flag(testPools.some(hit)) },
         pools: Object.entries(window.pools).map(([id, row]) => ({ id, name: view.state.pools.get(id)?.value.name, ...measure(row),
-          alwaysFree: row.alwaysFree, shortageDays: row.shortageDays, ...flag(hit(id)) })),
+          alwaysFree: row.alwaysFree, shortageDays: row.shortageDays, ...flag(hit(id)), ...idle(zero, id) })),
       });
     };
     return { trains: view.calendar.trains.map((train) => ({ ...train, capacity: summary(byTrain.get(train.train), view.pooled!),
@@ -216,12 +219,13 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
   const testPools = pools.filter((pool) => pool.category === '测试').map((pool) => pool.id);
   const capacityWindows = capacity.windows.map((window) => {
     const hit = (pool: string) => window.days.some((date) => marked(date, pool));
-    return { ...window,
+    const zero = zeroState(pools, capacity.daily, window.days);
+    return { ...window, zero,
       categories: Object.fromEntries(Object.entries(window.categories).map(([category, row]) => [category,
         { remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people),
           ...flag(category === '测试' && testPools.some(hit)) }])),
       pools: Object.fromEntries(Object.entries(window.pools).map(([pool, row]) => [pool,
-        { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people), ...flag(hit(pool)) }])),
+        { ...row, remaining: fraction(row.remaining), capacity: fraction(row.capacity), people: row.people == null ? null : fraction(row.people), ...flag(hit(pool)), ...idle(zero, pool) }])),
     };
   });
   const aggregate = (ids: string[]) => {
@@ -237,7 +241,8 @@ export async function poolViewsRoute(ctx: RequestContext, longTerm = { windowDay
       ...flag(days.some((day) => ids.some((id) => marked(day.date, id)))) };
   };
   const categories = Object.fromEntries(['SE', '开发', '测试'].map((category) => [category, aggregate(pools.filter((pool) => pool.category === category).map((pool) => pool.id))]));
-  const poolTotals = Object.fromEntries(pools.map(({ id }) => [id, aggregate([id])]));
-  return { from, to, level, days, pools, people, overloads: incidents.map(markOverload), windows: capacityWindows, freeSoon: current.freeSoon, categories, poolTotals,
+  const zero = zeroState(pools, capacity.daily, days.map(({ date }) => date));
+  const poolTotals = Object.fromEntries(pools.map(({ id }) => [id, { ...aggregate([id]), ...idle(zero, id) }]));
+  return { from, to, level, days, pools, people, overloads: incidents.map(markOverload), windows: capacityWindows, freeSoon: current.freeSoon, categories, poolTotals, zero,
     trains: departingTrains(view.calendar), shared: capacity.shared, trialOccupations: overlay?.trials };
 }

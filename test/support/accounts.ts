@@ -46,6 +46,9 @@ export interface AccountSetup {
   empNos?: Record<string, string>;
   /** 默认模拟公司账号的插件；`gateway` 用示例服务端插件。 */
   plugin?: 'mock' | { gateway: Record<string, unknown> };
+  /** 今天（默认 D1 的 2027-03-04）和钟的时刻（ISO，定住时分，回执和 422 写的“{时:分}”用）。 */
+  today?: string;
+  now?: string;
 }
 
 /** 账号：工号，或 [工号, 姓名]。 */
@@ -59,7 +62,7 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
   const gateway = typeof setup.plugin === 'object' ? setup.plugin.gateway : undefined;
   const pluginFile = join(dir, gateway ? 'gateway-header.cjs' : 'mock-account.cjs');
   await writeFile(pluginFile, readAsset(gateway ? 'gatewayPlugin' : 'mockPlugin'));
-  const clock = createClock('2027-03-04');
+  const clock = createClock(setup.today ?? '2027-03-04', setup.now ? () => new Date(setup.now!) : undefined);
   const store = await SQLiteStore.open(':memory:', clock);
   if (setup.data !== 'empty') {
     const { entries, batch, supplement } = await demoData(calendar);

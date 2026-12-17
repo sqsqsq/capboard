@@ -23,6 +23,8 @@ import { estimated, itemMutation } from './routes/items.ts';
 import { importsRoute } from './routes/imports.ts';
 import { isJoinEntry, joinRoute, ownRequest } from './routes/join.ts';
 import { intakeRoute, ownIntake } from './routes/intake.ts';
+import { readinessRoute } from './routes/readiness.ts';
+import { readinessNeeded } from '../core/readiness.ts';
 import { poolRoute } from './routes/pool.ts';
 import { queueRoute } from './routes/queue.ts';
 import { roleLevelsRoute } from './routes/role-levels.ts';
@@ -230,6 +232,7 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
       request: rules ? ownRequest(view, ctx.account?.empNo) : null, approveFromLevel: rules?.approveFromLevel ?? null,
       loginMode: (options.identity ?? selfDeclared).loginMode(),
       intake: await ownIntake(ctx),
+      readinessNeeded: readinessNeeded(view),
     };
   }
   if (method === 'GET' && resource === 'permissions' && !id) return permissionTable(view, options.accounts);
@@ -253,6 +256,8 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
   if (joined) return joined;
   const intake = await intakeRoute(ctx);
   if (intake) return intake;
+  const ready = await readinessRoute(ctx, options.calendar);
+  if (ready) return ready;
   const assigned = await assignmentsRoute(ctx);
   if (assigned) return assigned;
   const review = await deliveryReviewRoute(ctx);

@@ -155,9 +155,14 @@ test('F-56 / C-18 打开以后被改过', async (t) => {
 
 test('F-56 / C-19 只确认了一组', async (t) => {
   const { ok } = await start(t);
+  // 准备清单（第 5 组补）：D1 下 5 级看全部 6 项，第 1、4、5、6 项打勾，第 2、3 项没做（说明书 5.11 节“D1 下各角色的首页”表下）
+  const statuses = async () => (await ok('/readiness', '开发经理乙')).items.map(({ status }: any) => status);
+  assert.deepEqual(await statuses(), ['done', 'todo', 'todo', 'done', 'done', 'done']);
   await ok('/calendar/confirm', '开发经理乙', 'POST', confirm('plan'));
   const body = await ok('/calendar');
   assert.deepEqual([confirmation(body, 2027, 'plan').status, confirmation(body, 2027, 'test').status], ['已确认', '未确认']);
+  assert.deepEqual(await statuses(), ['done', 'done', 'todo', 'done', 'done', 'done'], '准备清单少一项没做');
+  assert.equal((await ok('/readiness', '开发经理乙')).requiredTodo, 1);
   const capacity = await ok('/capacity?from=2027-03-15&to=2027-03-19');
   assert.equal(capacity.categories.测试.unconfirmedFullTest, true);
 });

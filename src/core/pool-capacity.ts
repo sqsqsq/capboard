@@ -2,7 +2,7 @@ import { boardingRows, forecastsFor, itemSummary, missedCandidate } from './assi
 import { departingTrains, previousCivilDay, trainWindows, type CalendarResult } from './calendar.ts';
 import { categories, memberCap, poolCap } from './pools.ts';
 import { largestRemainder, splitDays, toHundredths } from './quantities.ts';
-import type { DateString, PoolCategory } from './model.ts';
+import type { DateString, PoolCategory, WorkPool } from './model.ts';
 import type { Snapshot } from '../data/replay.ts';
 
 export interface FrozenCapacity {
@@ -168,3 +168,23 @@ export function poolCapacity(state: Snapshot, calendar: CalendarResult, today: D
 }
 
 export type PoolCapacity = ReturnType<typeof poolCapacity>;
+
+/**
+ * 空和零（7.18 节，D-175）：只加判断，上面的算法不改。days 是窗口里的工作日（7.4 节）。
+ * kind：no-pools 一个池都没有（含待确认池）；pending-only 只有待确认池；missing 缺开发或测试一类（待确认池不算，SE 不要求）；
+ * no-capacity 有“没有产能”的池（窗口里产能、占用都是 0）；null 照常。超载、排满照旧由已有的数判断。
+ * noCapacity 是“没有产能”的池；zeroCapacity 是产能都是 0 但已有占用的池（照算超载，不写“没有产能”）。
+ * enoughAllowed：空和零这边允许写“人手够”（每一类至少有一个有产能的池，也没有“没有产能”的池）；还要没有池超载、没有排满的日子才写。
+ */
+export function zeroState(pools: readonly WorkPool[], daily: PoolCapacity['daily'], days: readonly DateString[]) {
+  const counted = pools.filter((pool) => !pool.pending);
+  const missing = (['开发', '测试'] as const).filter((category) => !counted.some((pool) => pool.category === category));
+  const none = (pool: WorkPool, key: 'cap' | 'occ') => days.every((date) => !daily.get(date)?.pools[pool.id]?.[key]);
+  const zero = days.length ? counted.filter((pool) => none(pool, 'cap')) : [];
+  const noCapacity = zero.filter((pool) => none(pool, 'occ')).map(({ id }) => id);
+  const zeroCapacity = zero.filter(({ id }) => !noCapacity.includes(id)).map(({ id }) => id);
+  const staffed = (category: PoolCategory) => counted.some((pool) => pool.category === category && !zero.includes(pool));
+  const kind = !pools.length ? 'no-pools' as const : !counted.length ? 'pending-only' as const : missing.length ? 'missing' as const
+    : noCapacity.length ? 'no-capacity' as const : null;
+  return { kind, missing, noCapacity, zeroCapacity, enoughAllowed: !missing.length && !noCapacity.length && staffed('开发') && staffed('测试') };
+}

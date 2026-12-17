@@ -1,4 +1,6 @@
+import { dayText } from '../../core/audit.ts';
 import type { WorkPool } from '../../core/model.ts';
+import type { Entry } from '../../data/store.ts';
 import { categories, enrolled, nextPoolId, poolCap } from '../../core/pools.ts';
 import { requireIdentity } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
@@ -18,7 +20,7 @@ function describePool(view: View, pool: WorkPool) {
     leaderName: pool.leader && view.state.people.get(pool.leader)?.value.name };
 }
 
-function preparePool(view: View, body: Body, id?: string) {
+function preparePool(view: View, body: Body, entries: readonly Entry[], id?: string) {
   const old = id ? view.state.pools.get(id)?.value : undefined;
   if (id && !old) return missing('人力池不存在');
   for (const key of Object.keys(body)) {
@@ -32,7 +34,14 @@ function preparePool(view: View, body: Body, id?: string) {
   if (input.source !== '按成员' && input.source !== '按人数') return invalid('产能来源请填按成员或按人数');
   const leader = textValue(input.leader, '组长');
   if (leader && !view.state.people.has(leader)) invalid('人员表里没有这个组长');
-  if ([...view.state.pools.values()].some(({ value }) => value.id !== id && value.name === name)) invalid('池名称已存在');
+  // 池名不许重名（7.18 节，D-175）：新建、改名都查，去掉首尾空格比，待确认池也算；存的池名已经去掉了首尾空格（textValue）
+  const same = [...view.state.pools.values()].find(({ value }) => value.id !== id && value.name.trim() === name);
+  if (same) {
+    const made = entries.find((entry) => entry.kind === 'pool.upsert' && entry.target.id === same.value.id);
+    const when = made && (made.at.slice(0, 10) === view.today ? made.at.slice(11, 16) : `${dayText(made.at.slice(0, 10))} ${made.at.slice(11, 16)}`);
+    invalid(`没建上：已经有一个池叫“${same.value.name.trim()}”（${made ? `${made.byName} ${when} 建的` : '已经建了'}）。换个名字，或者去编辑那个池。你填的都还在。`,
+      { pool: { id: same.value.id, name: same.value.name }, by: made?.by, byName: made?.byName, at: made?.at });
+  }
   if (old && old.category !== category && [...view.state.items.values()].some(({ value }) =>
     value.decision !== '已取消' && value.assignments?.some((row) => row.poolId === id && !row.finished && !row.cancelledOn))) {
     invalid('这个池还有没完成的承接，不能改类别');
@@ -70,9 +79,9 @@ export async function workPoolsRoute(ctx: RequestContext): Promise<Body | undefi
   const saved = await ctx.writer({
     actor, client: ctx.client, baseVersion: writeBase(body), preview: ctx.preview,
     targets: id ? [{ type: 'pool', id }] : undefined,
-    prepare(view) {
+    async prepare(view) {
       requirePermission(actor, 'person', id ? '改池' : '建池');
-      const { data, draft } = preparePool(view, body, id);
+      const { data, draft } = preparePool(view, body, await ctx.store.listEntries(), id);
       const pool = describePool(view, data);
       const previous = id && view.state.pools.get(id)?.value;
       return { drafts: Object.keys(draft.payload).length ? [draft] : [],
