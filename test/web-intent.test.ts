@@ -148,6 +148,24 @@ test('R-14 / R-20 接纳的意向提示和回执：组长不到 3 级换成能�
   assert.notEqual(left('27.04', 'P-001'), left('27.03', 'P-001'), 'D1 里两班的数不一样，才看得出取的是哪一班');
 });
 
+test('F-57 / H-45 开发组长甲自己接纳：要确认的人里有他自己，写“你”排第一（5.31 节）', async (t) => {
+  const get = await d1(t);
+  const [{ pools }, { people }, capacity] = await Promise.all([get('/pools'), get('/people'), get('/capacity?level=pool')]);
+  const me = people.find((person: any) => person.name === '开发组长甲').id;
+  const tail = (text: string) => text.slice(text.indexOf('。') + 1);
+  // 有别人：你和测试组长甲
+  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me })), '你和测试组长甲确认以后才占人，你们首页“要你处理的”里有这几条。');
+  // 只有他自己：只留开发甲组的两段
+  const own = intents.filter((row) => row.pool === 'P-001');
+  assert.equal(tail(intentReceipt(own, pools, capacity, people, { train: '27.04', me })), '你确认以后才占人，你首页“要你处理的”里有这几条。');
+  // 组长不到 3 级换成能确认的人，同样处理：开发组长甲是第 2 档里的人
+  const permissions = { levels: [{ level: 3, holders: { people: [{ id: me, name: '开发组长甲' }, { id: '姓名:开发经理乙', name: '开发经理乙' }] } }] };
+  const finder = assignFinder(permissions, people);
+  assert.match(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', finder, me })), /^你和.+确认以后才占人，你们首页/);
+  // 看的人不在要确认的人里，照旧第三人称
+  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me: '姓名:开发经理乙' })), '开发组长甲、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+});
+
 test('F-57 / H-45 补截图：确认承接抽屉负责人选中“不填”、看的人是负责人写“你的”；接纳框全是意向不挂“依据不完整”', async (t) => {
   const get = await d1(t);
   const [{ item }, { people }, { pools }] = await Promise.all([get('/items/SW-0007', '开发组长甲'), get('/people'), get('/pools')]);

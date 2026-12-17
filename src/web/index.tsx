@@ -2433,7 +2433,7 @@ export function V2AssignDrawer({ env, item, accept = false, legacy = false, focu
           return;
         }
         // 接纳时留成意向的，回执接一句（W-72）
-        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder }) : '';
+        const kept = accept ? intentReceipt(body.assignments, poolList, capacity.value, people.value?.people, { train, finder, me: env.actor?.id }) : '';
         // 接纳的回执链“看这条需求 →”，不出“看 27.04 →”；“看谁收到什么 →”照 5.23 节有人收通知时出（2026-12-17 架构师定）
         active.refresh({ ...await poolReceipt(kept ? `${text}。${kept.replace(/。$/, '')}` : text, response, { item: id, name, train,
           ...accept ? { href: itemLinkV2(id), destination: '看这条需求' }
