@@ -319,7 +319,7 @@
     <div class="two">
       <div class="field"><label>全量测试天数</label><input class="on" value="4" data-s="pv err"><input value="3" data-s="clear">
         <div class="hint" data-s="pv err">原来 3 天（内置默认）</div><div class="hint" data-s="clear">内置默认</div></div>
-      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 按承诺 27.04 的已确认测试承接分，都给测试 <a class="link" href="#" data-tip="各池分摊（原型没画）" style="font-size:12px;margin-left:4px">改分摊</a></div></div>
+      <div class="field"><label>全量测试人天</label><input value="9"><div class="hint">第 1 批导入 · 现在都给测试。没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。<a class="link" href="#" data-tip="各池分摊（原型没画）" style="font-size:12px;margin-left:4px">改分摊</a></div></div>
       <div class="field"><label>开发修问题人天</label><input value="" placeholder="没指定"><div class="hint">没指定，不扣</div></div>
     </div>
     <div class="field"><label>原因（必填）</label>
@@ -477,7 +477,7 @@
         <li>数都不变。27.03 起各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。</li>
         <li>27.01、27.02 已经过去：确认记在今天，回看那几天照旧是未确认。</li>
         <li>确认不改分摊的结果，各池分到多少不变。</li>
-        <li>分摊照旧这样算：手工指定了的池按指定的；其余的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分（测试池看测试承接，开发池看开发承接）；这一班一条这种承接都没有，才按各池在那几天的产能分。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。不是按人数：比例、请假、按人数的池都会让产能和人数不同。</li>
+        <li>分摊照旧这样算：手工指定了的池按指定的；没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。相应承接：测试池看测试承接，开发池看开发承接。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。不是按人数：比例、请假、按人数的池都会让产能和人数不同。</li>
         <li>以后有人再改，不撤销确认；改的那一格写明是谁、哪天改的。</li>
       </ul>
     </div>

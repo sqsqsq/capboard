@@ -66,8 +66,8 @@
     <span class="acts"><a class="link" href="v11-changes.html">看改动记录 →</a><a class="btn text x" href="#">关闭</a></span></div>
   <div class="rcpt" style="margin-top:16px" data-s="adminrc"><span>已保存开发丁的 3 项改动：所在池 不占池 → 开发甲组，3 月 4 日起；可投入比例 100% → 50%；工具角色 开发 → 开发、开发组长，2 级 → 4 级。他的待纳入结束了。27.03 开发甲组还剩 3 → 3.5 人。已通知开发丁；他刷新页面以后按 4 级看。</span>
     <span class="acts"><a class="link" href="v11-changes.html?s=one" data-tip="改动记录里一行列出这 3 项的改前改后；原型画的详情是另一条，样子相同">看改动记录 →</a><a class="link" href="v11-join.html?s=lv" data-tip="本人打开着的页面顶上提示刷新；P2 画的是开发己 2 级 → 3 级，样子相同">他那边怎么提示 →</a><a class="btn text x" href="#">关闭</a></span></div>
-  <div class="rcpt" style="margin-top:16px" data-s="moverc"><span>已把开发 5 调到云组：今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。27.03 开发甲组还剩 3 → 2 人；27.04 云组 4.5 → 5.5 人。<b class="warn">开发 5 个人超载 1 人：</b>需求 B 的开发（3 月 4、5 日）、配合测试（3 月 8～10 日）还指定给他，还算在开发甲组。先去需求 B 把指定的人改成别人。</span>
-    <span class="acts"><a class="link" href="#" data-tip="打开需求 B，承接一节里改指定的人（原型没画）">去需求 B →</a><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a><a class="btn text x" href="#">关闭</a></span></div>
+  <div class="rcpt" style="margin-top:16px" data-s="moverc"><span>已把开发 5 调到云组：今天（3 月 4 日）起不算开发甲组，3 月 8 日起算进云组，3 月 4～7 日他不算任何池。27.03 开发甲组还剩 3 → 2 人；27.04 云组 4.5 → 5.5 人。<b class="warn">开发 5 个人超载 1 人：</b>需求 B 的开发（3 月 4、5 日）、配合测试（3 月 8～10 日）还指定给他，还算在开发甲组。需求 B 的开发已经开始，不能换指定的人。调早了，可以把他调回开发甲组；只改以后，过去的快照不重写。</span>
+    <span class="acts"><a class="link" href="#" data-tip="打开需求 B，看这两段承接哪几天超载（原型没画）">看需求 B 的冲突 →</a><a class="link" href="v2-people.html?train=27.03">看 27.03 的人力 →</a><a class="btn text x" href="#">关闭</a></span></div>
 
   <div id="roster"></div>
 
@@ -233,11 +233,11 @@
       <table class="tbl sm num">
         <thead><tr><th>承接</th><th>日子</th><th>超几人</th></tr></thead>
         <tbody>
-          <tr><td>需求 B 的开发（还剩 2 人天）</td><td>3 月 4、5 日</td><td class="warn">1 人</td></tr>
-          <tr><td>需求 B 的配合测试</td><td>3 月 8～10 日</td><td class="warn">1 人</td></tr>
+          <tr><td>需求 B 的开发（2 月 22 日已开始，还剩 2 人天）</td><td>3 月 4、5 日</td><td class="warn">1 人</td></tr>
+          <tr><td>需求 B 的配合测试（还没开始）</td><td>3 月 8～10 日</td><td class="warn">1 人</td></tr>
         </tbody>
       </table>
-      <div style="font-size:13px;color:var(--ink-2);margin-top:6px">这是他一个人超载，和上面开发甲组整池还剩几人分开算。办法：先去需求 B 把指定的人改成别人；或者等配合测试做完，3 月 10 日以后再调池。入池日往后填不管用：今天就离开开发甲组。</div>
+      <div style="font-size:13px;color:var(--ink-2);margin-top:6px">这是他一个人超载，和上面开发甲组整池还剩几人分开算。办法：需求 B 的开发已经开始（2 月 22 日），已开始的承接不能换指定的人；需求 B 的配合测试还没开始，可以先在需求 B 改给别人。最稳的是等开发做完、配合测试改给别人或做完以后再调池。入池日往后填不管用：今天就离开开发甲组。</div>
     </div>
   </div>
   <div class="foot"><a class="btn text" href="?s=list">取消</a><a class="btn primary" href="?s=moverc">保存</a></div>
