@@ -103,7 +103,7 @@
 | 写接口的预览统一加 `notices`（按人一条：`to`、`kinds`、`title`、`body`、`link`）；保存后的“看谁收到什么”用同一个字段 | 预览和实际发的一致（H-46） |
 | 各写操作另给的预览字段见 8.2 节：`roleDiff`、`move`、`configAdmin`、`levelChanges`、`consequences`、`deductFrom`、`assignments`、调整班次的 `dates`、`unchanged`、`items`、`confirmation`，改剩余天数的 `finish`、`toFreeze`、`forecast`、`downstream` | 网页只照返回写，不在前端重算规则 |
 | 改剩余天数的预填 `GET /assignments/{id}/prefill`：更新日期之后、到计划结束日为止（含计划结束日）的工作日数（7.19 节的公式） | W-52、W-53：中间隔周末时用户会填错 |
-| 首页组长待办按“是不是某个池的组长”给；组长低于 3 级照样看得到，写“分配要 3 级，可以找 {人}” | W-03：改了角色以后待办消失却没人说 |
+| 首页组长待办按“是不是某个池的组长”给；组长低于 3 级照样看得到，写“确认承接要 3 级，可以找 {人}” | W-03：改了角色以后待办消失却没人说 |
 
 ### D-178 改动记录（5.29、7.22 节）
 
@@ -187,7 +187,7 @@
 | `GET /permissions` | 0 级 | 权限表、对应表、每级能做什么、每级在册的人、`reachable` |
 | `GET /readiness` | 0 级（不到 3 级空清单） | 每项 `done`、`todo`、`na`，涉及的年度，是不是升级来的 |
 | `POST /calendar/confirm` | `plan` 4 级、`test` 3 级（权限表里的 `train`、`trainTesting`） | `{ baseVersion, year, group }`，支持 `preview=true`，409 带 `conflicts` |
-| `GET /intake` | 3 级 | 每条的人、选的池、从哪天起、找到的那一档、能办理的人数、`mine` |
+| `GET /intake` | 3 级 | 每条的人、选的池、从哪天起、找到的那一档、能办理的人数、`mine`、`noPoolsThen` |
 | `POST /intake/{personId}/keep` | 3 级 | 已经不是待纳入的 409 |
 | `GET /audit` | 0 级 | `type`、`by`、`from`、`to`、`target`、`cursor`；按 2.5 节脱敏 |
 | `GET /assignments/{id}/prefill` | 0 级 | 没开工的 422 |
