@@ -4,7 +4,7 @@ import {
   accessSync, constants, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statfsSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Server } from 'node:http';
 import { readAsset } from '../../assets.ts';
 import { client, smoke } from '../../cli/client.ts';
@@ -14,7 +14,7 @@ import { createClock } from '../clock.ts';
 import { readConfig, type Config } from '../config.ts';
 import { dailyTasks } from '../daily-tasks.ts';
 import { createApplication } from '../http.ts';
-import { accountRules, createNotifier, loadPlugin, openStore } from '../providers.ts';
+import { accountRules, createNotifier, inspectStore, loadPlugin, openStore } from '../providers.ts';
 import { createViewReader } from '../views.ts';
 import { demoData } from './demo.ts';
 import { SQLiteStore } from '../../data/sqlite-store.ts';
@@ -58,12 +58,12 @@ export async function migrate(config: Config) {
   finally { unlock(); }
 }
 
+/** 还没有的目录看它最近的上一级。 */
+const existingDir = (dir: string): string => existsSync(dir) || dirname(dir) === dir ? dir : existingDir(dirname(dir));
+
+/** 数据目录和 backups/ 能写；只检查不建（D-182）。 */
 function beforeOpen(config: Config): void {
-  mkdirSync(config.dataDir, { recursive: true });
-  const backupDir = join(config.dataDir, 'backups');
-  mkdirSync(backupDir, { recursive: true });
-  accessSync(config.dataDir, constants.W_OK);
-  accessSync(backupDir, constants.W_OK);
+  for (const dir of [config.dataDir, join(config.dataDir, 'backups')]) accessSync(existingDir(dir), constants.W_OK);
 }
 
 const dailyDateFile = (config: Config) => join(config.dataDir, 'daily-tasks.date');
@@ -80,31 +80,37 @@ async function checkedStore(config: Config, nodeWarning?: string) {
     if (rules) console.log(`管理员（admins）：${rules.admins.length} 个`);
   } else console.log('服务端插件：未配置');
   beforeOpen(config);
-  const store = await openStore(config.db, clock, true, config.roleLevels);
+  // 只检查，不建库、不升级（10.4 节，D-182）
+  const opened = inspectStore(config.db, clock);
+  const store = opened?.store;
   try {
-    const health = await store.health();
-    if (!health.writable || !health.readable || health.schemaVersion !== SCHEMA_VERSION) throw new Error(health.detail);
-    const entries = await store.listEntries();
-    if (entries.some((entry, index) => entry.seq !== index + 1)) throw new Error('录入记录的 seq 不连续，请核对数据库和备份');
+    if (!opened) console.log('正式库还没有，第一次启动时建');
+    else {
+      if (opened.version < SCHEMA_VERSION) console.log(`库结构版本 ${opened.version}，启动时会升到 ${SCHEMA_VERSION}，升级前自动备份`);
+      const health = await opened.store.health();
+      if (!health.writable || !health.readable || health.schemaVersion !== opened.version) throw new Error(health.detail);
+      const entries = await opened.store.listEntries();
+      if (entries.some((entry, index) => entry.seq !== index + 1)) throw new Error('录入记录的 seq 不连续，请核对数据库和备份');
+    }
     const realBeijing = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', dateStyle: 'short' }).format(new Date());
     if (realBeijing !== createClock().today()) throw new Error('北京时间核对失败');
-    const space = statfsSync(config.dataDir);
+    const space = statfsSync(existingDir(config.dataDir));
     if (space.bavail * space.bsize <= 0) throw new Error('数据目录所在磁盘空间已用尽');
     const calendarEnd = Date.parse(`${config.calendar.range.to}T00:00:00Z`);
     const today = Date.parse(`${createClock(config.fixedToday).today()}T00:00:00Z`);
     if (calendarEnd - today < 90 * 86400000) console.warn(`日历可用范围到 ${config.calendar.range.to}，不到 90 天`);
-    console.log(`自检通过：数据库可读写（库结构版本 ${SCHEMA_VERSION}），时区 Asia/Shanghai，Node.js ${process.versions.node}${nodeWarning ? '' : '，和发布包的大版本一致'}`);
+    const database = opened ? `数据库可读写（库结构版本 ${opened.version}），` : '';
+    console.log(`自检通过：${database}时区 Asia/Shanghai，Node.js ${process.versions.node}${nodeWarning ? '' : '，和发布包的大版本一致'}`);
     if (nodeWarning) console.warn(nodeWarning);
     return store;
   } catch (error) {
-    await store.close();
+    store?.close();
     throw error;
   }
 }
 
 export async function selfcheck(config: Config, nodeWarning?: string) {
-  const store = await checkedStore(config, nodeWarning);
-  await store.close();
+  (await checkedStore(config, nodeWarning))?.close();
 }
 
 export async function manualBackup(config: Config) {
@@ -150,6 +156,11 @@ export async function serve(config: Config, nodeWarning?: string) {
     } catch (error) {
       log('startup-error', { message: error instanceof Error ? error.message : String(error) });
       throw error;
+    }
+    if (store.upgrade) {
+      const message = `已升级库结构 ${store.upgrade.from} → ${SCHEMA_VERSION}，升级前的备份：${store.upgrade.backup}`;
+      log('schema-upgrade', { from: store.upgrade.from, to: SCHEMA_VERSION, backup: store.upgrade.backup, message });
+      console.log(message);
     }
     if (config.demo && await store.isFresh()) {
       const { entries, batch, supplement } = await demoData(config.calendar, config.roleLevels);
@@ -255,7 +266,8 @@ export async function verify(entry: string, explicit?: string, trialFile?: strin
       }
       await trialStore.close();
     }
-    const file = await store.backup(join(config.dataDir, 'backups'));
-    console.log(`可以更新正式实例。已备份 ${file}`);
-  } finally { await store.close(); }
+    // 正式库还没有的不备份（10.5 节）
+    if (store) console.log(`可以更新正式实例。已备份 ${await store.backup(join(config.dataDir, 'backups'))}`);
+    else console.log('可以更新正式实例');
+  } finally { store?.close(); }
 }

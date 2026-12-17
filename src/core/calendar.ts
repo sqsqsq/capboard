@@ -1,3 +1,4 @@
+import type { TrainParamDefaults } from '../data/store.ts';
 import type { DateString, SourceRef, Sourced, TrainParam } from './model.ts';
 
 export interface CalendarConfig {
@@ -9,6 +10,8 @@ export interface CalendarConfig {
   trainYears: number[];
   noDepartTrains: string[];
   scheduleFrom: DateString;
+  /** 默认值从哪来：配了 calendar.file 的是 file，内置的是 builtin（readConfig 填；没填按 builtin，7.20 节）。 */
+  from?: 'builtin' | 'file';
 }
 
 export const OUTSIDE_CALENDAR = '超出日历范围';
@@ -161,6 +164,21 @@ function defaultRelease(config: CalendarConfig, train: string): DateString | und
   if (!match) return undefined;
   const year = match[1].length === 2 ? `20${match[1]}` : match[1];
   return `${year}-${match[2]}-${pad(config.defaults.releaseDay)}`;
+}
+
+/** `train.param` 的 `defaults`（6.12 节）：fields 里每个字段写入时的默认值和来源，单位同存的覆盖值（scale 同 calculateCalendar）；
+ *  没有默认值的（开发修问题人天、分摊、备注）记 null。 */
+export function trainParamDefaults(config: CalendarConfig, train: string, fields: readonly string[], scale = 1) {
+  const nominal = defaultRelease(config, train);
+  const { crowdDays, fullTestDays, cloudAheadDays, fullTestPersonDays } = config.defaults;
+  const values: Record<string, unknown> = {
+    releaseDate: nominal && new Workdays(config).atOrBefore(nominal), crowdDays, fullTestDays, cloudAheadDays,
+    fullTestPersonDays: scale === 1 ? fullTestPersonDays : Math.round(fullTestPersonDays * scale),
+    depart: config.noDepartTrains.includes(train) ? '否' : '是',
+  };
+  const from = config.from ?? 'builtin';
+  return Object.fromEntries(fields.filter((field) => field !== 'train')
+    .map((field) => [field, values[field] == null ? null : { value: values[field], from }])) as TrainParamDefaults;
 }
 
 function calculateTrain(config: CalendarConfig, wd: Workdays, key: string, source: Sourced<TrainParam> | undefined, scale: number): Train {

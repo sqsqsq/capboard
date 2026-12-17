@@ -62,6 +62,7 @@ export function readConfig(entry: string, explicit?: string) {
   }
   const calendar = JSON.parse((input.calendar?.file
     ? readFileSync(resolve(root, input.calendar.file)) : readAsset('calendar')).toString('utf8').replace(/^\uFEFF/, '')) as CalendarConfig;
+  calendar.from = input.calendar?.file ? 'file' : 'builtin';
   const wd = new Workdays(calendar);
   if (!wd.days.length) throw new Error('日历范围里没有工作日');
   if (!validDate(calendar.scheduleFrom)) throw new Error('calendar.scheduleFrom 无效');

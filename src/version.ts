@@ -1,7 +1,7 @@
 import packageInfo from '../package.json' with { type: 'json' };
 
 export const VERSION = packageInfo.version;
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** CLI 和服务端版本号第一段相同才兼容；两边都要是三段数字（8.3、10.7 节，D-169 ②）。 */
 export function sameMajor(cli: string, server: unknown): boolean {

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { readAsset } from '../../src/assets.ts';
 import { calculateCalendar, type CalendarConfig } from '../../src/core/calendar.ts';
 import { calculateCapacity } from '../../src/core/capacity.ts';
+import type { RoleLevels } from '../../src/core/model.ts';
+import { defaultRoleLevels } from '../../src/core/role-levels.ts';
 import { replay } from '../../src/data/replay.ts';
+import { SQLiteStore } from '../../src/data/sqlite-store.ts';
 import type { Entry, EntryKind } from '../../src/data/store.ts';
 import { readXlsx, type ExcelRow } from '../../src/io/read-xlsx.ts';
+import { createClock } from '../../src/server/clock.ts';
+import { demoData } from '../../src/server/ops/demo.ts';
 
 export const config = JSON.parse(readAsset('calendar').toString('utf8')) as CalendarConfig;
 export const today = '2027-03-04';
@@ -59,6 +65,17 @@ export function extraEntry(seq: number, kind: EntryKind, target: Entry['target']
 export const accepted = extraEntry(35, 'item.accept', { type: 'item', id: 'SW-0006' }, {
   startDate: '2027-03-04', committedTrain: '27.03', dev: { people: 3, names: [] }, test: { people: 1, names: [] },
 });
+
+/** 1.0.0 的 D1 库（库结构 2）：建库、灌 D1，再把 schema_version 改回只有 2 那一行（tasks 1.2）。建库时间 2027-03-03。 */
+export async function schema2D1(path: string, roleLevels: RoleLevels = defaultRoleLevels): Promise<void> {
+  const store = await SQLiteStore.open(path, createClock('2027-03-03', () => new Date('2027-03-03T10:00:00Z')), roleLevels);
+  try {
+    const { entries, batch, supplement } = await demoData(config, roleLevels);
+    await store.resetDemo(entries, batch, supplement);
+  } finally { store.close(); }
+  const db = new DatabaseSync(path);
+  try { db.exec("UPDATE schema_version SET version = 2, app_version = '1.0.0'"); } finally { db.close(); }
+}
 
 export function calculate(entries: Entry[], date = today) {
   const state = replay(entries);

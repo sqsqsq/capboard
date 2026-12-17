@@ -12,7 +12,7 @@
 
 依据：说明书 6.9、6.12、10.4、10.5、10.8 节；D-182；本变更 data-store-and-audit 的“SQLite 存储”，ops-cli-and-deploy 的“服务端包自带的命令”“自检”“发布验证四步”“备份和回退”“存量实例升级到 1.1.0”，v1-migration 的“migrate-v1 迁移正式实例”。
 
-- [ ] 1.1 库结构版本改成 3；网页不再拿库结构版本判断池模式
+- [x] 1.1 库结构版本改成 3；网页不再拿库结构版本判断池模式
   - 文件：`src/version.ts`；`src/web/index.tsx`；全仓库搜 `schemaVersion`。
   - 核对（现状）：`src/version.ts` 第 4 行 `SCHEMA_VERSION = 2`。`src/web/index.tsx` 第 3972 行 `const pooled = current.value?.schemaVersion === 2;`：升到 3 以后整站会按第一版的页面画。`scripts/build.test.mjs` 第 50 行断言 `schemaVersion` 是 2；`scripts/rehearsal.test.mjs` 第 83、139 行是第一版的服务端，返回 1，不动。
   - 做法：`SCHEMA_VERSION = 3`。网页那一处改成 `schemaVersion >= 2`（第二版以后的程序打不开库结构 1，这里就是“第二版以后的库”；2026-12-17 架构师同意）；全仓库再搜一遍，别处拿库结构版本做判断的一起改，只用来显示的不动。`scripts/build.test.mjs` 的断言改成取 `SCHEMA_VERSION`，不写死。
@@ -20,7 +20,7 @@
   - 测试：`scripts/build.test.mjs` 照上改。网页那一处用 1.3 的升级测试起服务以后取首页，断言是第二版的页面（如有“人力”页的池）；改之前按第一版画，失败。
   - 功能：F-62。
 
-- [ ] 1.2 打开库：新建和升级分开，升级只跑增量
+- [x] 1.2 打开库：新建和升级分开，升级只跑增量
   - 文件：`src/data/sqlite-store.ts` 的 `SQLiteStore.open`、`initializeRoleLevels`、`backup`。
   - 核对（现状）：`open`（第 75～106 行）：没有 `schema_version` 表又有别的表的拒绝；版本 1 拒绝；比程序新的拒绝；`version < SCHEMA_VERSION` 时，有库就 `store.backup(backups)`（普通命名 `capboard-<时间>.db`），再在一个事务里重跑 `initialSchema`、插一行 `schema_version`、`initializeRoleLevels(roleLevels)`。升级时重跑建表、按当时配置再初始化一次角色等级，违反 D-182。
   - 做法：
@@ -38,7 +38,7 @@
     - 新测试“F-62 / O-13 库结构 2 升到 3”：库结构 2 的 D1 库，建库时配置的角色等级和默认不同；用另一套配置（和建库时不同）打开两次。第一次：多一份“升级前-库结构2”的备份，内容和升级前一致；`schema_version` 有 2、3 两行；记录条数、最大 seq 不变；没有新的 `rolelevel.set`；各人等级不变。第二次：不备份、不升级。改之前第一次会多出 `rolelevel.set`、备份名不对，失败。
   - 功能：F-62。
 
-- [ ] 1.3 `serve` 打印升级结果；`verify`、`selfcheck` 只检查、不建库
+- [x] 1.3 `serve` 打印升级结果；`verify`、`selfcheck` 只检查、不建库
   - 文件：`src/server/index.ts`（`serve`）；`src/server/ops/commands.ts` 的 `checkedStore`、`verify`；`src/server/providers.ts` 的 `openStore`。
   - 核对（现状）：`checkedStore`（第 71～103 行）调 `openStore`，库不存在会建、库结构 2 会升（1.1.0 以后）；第 86 行要求 `health.schemaVersion === SCHEMA_VERSION`；第 96 行打印“自检通过：数据库可读写（库结构版本 N）……”。`verify`（第 223～261 行）第 2 步用 `checkedStore`，第 258 行通过以后一律 `store.backup`。
   - 做法：
@@ -50,7 +50,7 @@
   - 测试：新测试“F-62 / O-14 verify 和 selfcheck 不建库、不升级”：① 空数据目录跑 `selfcheck`、`verify`：输出含“正式库还没有，第一次启动时建”，退出码 0，跑完没有 `capboard.db`；② 库结构 2 的库跑 `verify`：输出含“库结构版本 2，启动时会升到 3，升级前自动备份”，跑完 `schema_version` 最大还是 2；③ 插一行版本 4 的库：不过，输出“数据库是新版本建的……”。O-13 的打印在 `serve` 的测试里断言。改之前 ① 会建库、② 会升级，失败。
   - 功能：F-62。
 
-- [ ] 1.4 `migrate-v1` 出库结构 3
+- [x] 1.4 `migrate-v1` 出库结构 3
   - 文件：`src/server/ops/migrate-v1.ts`。
   - 核对（现状）：第 85 行 `schemaVersion !== 2`，第 100 行打印“已迁移到库结构版本 2”，写死了 2。
   - 做法：都改取 `SCHEMA_VERSION`；新库走 1.2 的“新建”。
@@ -58,7 +58,7 @@
   - 测试：改已有的 migrate-v1 测试里写死 2 的断言为 `SCHEMA_VERSION`；新测试“F-62 / O-17 migrate-v1 出库结构 3”：第一版的库跑 `migrate-v1`，新库最大版本 3、只有一行，输出“已迁移到库结构版本 3”，接着 `verify` 通过。
   - 功能：F-45、F-62。
 
-- [ ] 1.5 新记录种类和字段
+- [x] 1.5 新记录种类和字段
   - 文件：`src/core` 里录入记录的类型定义（`Entry` 的 `kind`、payload 类型）；`src/data/replay.ts`；写 `train.param`、`join.request` 的路由（`src/server/routes/calendar.ts`、`join.ts`）。
   - 核对（现状）：`replay.ts` 的 `switch` 认得的种类见第 121～274 行，没有 `train.confirm`、`intake.keep`；`train.param` 的 payload 没有 `defaults`；`join.request` 没有 `pool`。
   - 做法：照说明书 6.12 节加 `train.confirm`（target `calendar-year`；payload `group`、`values`）和 `intake.keep`（target `person`；payload `pool`）；重放时这两种不改任何算出来的数（只供 3、4、5、8 组的推算用）。`train.param` 写入时加 `defaults`（这次改的每个字段写入时的默认值和来源；开发修问题人天记 `null`）；`join.request` 加可选的 `pool`。1.0.0 写的记录没有这些字段，照旧能读。

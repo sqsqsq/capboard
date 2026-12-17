@@ -39,7 +39,7 @@ test('F-16 / O-01 ①② CLI 和服务端版本号第一段不同退出 3，第�
   } finally { endpoint.close(); endpoint.closeAllConnections(); }
 });
 
-test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两种冒烟、重置和回退；三处的版本号一样', { timeout: 45000 }, async (t) => {
+test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两种冒烟、重置和回退；三处的版本号一样', { timeout: 90000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-release-'));
   const processes = new Set();
   const server = join(dir, 'capboard-server.cjs');
@@ -70,15 +70,10 @@ test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两�
   await writeFile(demoConfig, JSON.stringify(instance('trial')));
   const verify = await run(node, [server, 'verify', '--config', formalConfig, '--trial-config', demoConfig], { cwd: dir });
   assert.match(verify.stdout, /可以更新正式实例/);
-  assert.ok((await readdir(join(dir, 'data/prod/backups'))).some((file) => file.endsWith('.db')));
-  const db = join(dir, 'data/prod/capboard.db');
-  await chmod(db, 0o444);
-  try {
-    if (process.platform === 'win32' || process.getuid?.() !== 0) {
-      await assert.rejects(run(node, [server, 'selfcheck', '--config', formalConfig]), (error) =>
-        error.code === 2 && /数据库不能写.*只读/.test(error.stderr));
-    }
-  } finally { await chmod(db, 0o644); }
+  // 1.1.0 起 verify 只检查、不建正式库，正式库还没有的不备份（O-14 ①，D-182）；原为第一次 verify 建库并备份。
+  // 所以先由 serve 建库，再跑一次 verify 看备份（超时因此从 45 秒放宽到 90 秒）
+  assert.match(verify.stdout, /正式库还没有，第一次启动时建/);
+  await assert.rejects(readdir(join(dir, 'data/prod')), { code: 'ENOENT' });
   async function start(config) {
     const child = spawn(node, [server, 'serve', '--config', config], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
     processes.add(child);
@@ -92,6 +87,17 @@ test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两�
     assert.ok(address, line);
     return { child, address };
   }
+  await stop((await start(formalConfig)).child);
+  assert.match((await run(node, [server, 'verify', '--config', formalConfig, '--trial-config', demoConfig], { cwd: dir })).stdout, /可以更新正式实例。已备份/);
+  assert.ok((await readdir(join(dir, 'data/prod/backups'))).some((file) => file.endsWith('.db')));
+  const db = join(dir, 'data/prod/capboard.db');
+  await chmod(db, 0o444);
+  try {
+    if (process.platform === 'win32' || process.getuid?.() !== 0) {
+      await assert.rejects(run(node, [server, 'selfcheck', '--config', formalConfig]), (error) =>
+        error.code === 2 && /数据库不能写.*只读/.test(error.stderr));
+    }
+  } finally { await chmod(db, 0o644); }
   let prod = await start(formalConfig);
   // O-06 ②：/version 没有 cliVersion；selfcheck 第一行、verify、capboard version 的版本号都一样
   const info = await (await fetch(`${prod.address}/api/v1/version`)).json();

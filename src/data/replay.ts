@@ -139,9 +139,13 @@ export function replay(entries: readonly Entry[]): Snapshot {
       case 'parallel.delete':
         state.parallel.delete(id);
         break;
-      case 'train.param':
-        apply(state.trainParams, id, entry, { ...changes(payload), train: id });
+      case 'train.param': {
+        // defaults 只记写入时的默认值（6.12 节），不是班次参数
+        const fields = changes(payload);
+        delete fields.defaults;
+        apply(state.trainParams, id, entry, { ...fields, train: id });
         break;
+      }
       case 'item.create':
       case 'item.update':
       case 'item.status':
@@ -253,7 +257,7 @@ export function replay(entries: readonly Entry[]): Snapshot {
         }
         break;
       case 'join.request': {
-        const fields = changes(payload) as Pick<JoinRequest, 'empNo' | 'name' | 'roles' | 'granted' | 'pending' | 'sameName' | 'nameTyped'>;
+        const fields = changes(payload) as Pick<JoinRequest, 'empNo' | 'name' | 'roles' | 'granted' | 'pending' | 'sameName' | 'nameTyped' | 'pool'>;
         // 同一次写入的 person.upsert 还没重放：这里看到的是提交时的名单
         const listed = [...state.people.values()].some(({ value }) => value.empNo === fields.empNo);
         state.joins.set(id, { ...fields, id, listed, status: fields.pending.length ? '待批' : '已批', submittedAt: entry.at,
@@ -272,6 +276,9 @@ export function replay(entries: readonly Entry[]): Snapshot {
         break;
       }
       case 'entry.revoke':
+      // 只是标记，不改任何算出来的数；确认状态、待纳入由各自的推算读记录（6.12 节）
+      case 'train.confirm':
+      case 'intake.keep':
         break;
     }
   }

@@ -10,6 +10,7 @@ import { convertV1, firstLegacyCommits } from '../../core/v1-conversion.ts';
 import { replay, type Snapshot } from '../../data/replay.ts';
 import { SQLiteStore } from '../../data/sqlite-store.ts';
 import type { NewEntry } from '../../data/store.ts';
+import { SCHEMA_VERSION } from '../../version.ts';
 import { createClock } from '../clock.ts';
 import type { Config } from '../config.ts';
 
@@ -82,7 +83,7 @@ export async function migrateV1(config: Config) {
       publicWork = poolCapacity(state, calculateCalendar(config.calendar, state.trainParams, 100), clock.today()).shared
         .filter(({ budget, charged }) => budget !== 0 || charged !== 0).map(({ totals, ...row }) => row);
       const health = await next.health();
-      if (!health.readable || !health.writable || health.schemaVersion !== 2) throw new Error('新库自检失败');
+      if (!health.readable || !health.writable || health.schemaVersion !== SCHEMA_VERSION) throw new Error('新库自检失败');
     } finally { next.close(); }
     if (existsSync(archived) || existsSync(`${config.db}-wal`) || existsSync(`${config.db}-shm`)) {
       throw new Error('留档文件同名或第一版的库仍在使用，请检查数据目录和实例状态');
@@ -97,7 +98,7 @@ export async function migrateV1(config: Config) {
     for (const path of [staged, `${staged}-wal`, `${staged}-shm`]) if (existsSync(path)) unlinkSync(path);
     rmdirSync(temporary);
   }
-  console.log(`已迁移到库结构版本 2。第一版留档：${archived}`);
+  console.log(`已迁移到库结构版本 ${SCHEMA_VERSION}。第一版留档：${archived}`);
   console.log(`核对 1：${checks.queueChecks} 条排队需求的意向不占；已接纳按确认的承接扣减`);
   console.log(`核对 2：${checks.checks} 个需求×类别×工作日，差异 ${checks.differences.length} 个；公共工作按原预算人天核对`);
   console.log(JSON.stringify({ ...checks, publicWork, bufferDifferences: converted.bufferDifferences, unclaimed: converted.unclaimed, issues: converted.issues }, null, 2));

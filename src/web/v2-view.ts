@@ -9,6 +9,9 @@ export function roleLevelRows(roleLevels: Record<string, number>): { role: strin
 
 export type { Data };
 
+/** 按第二版（池）画页面：第二版以后的程序打不开库结构 1，库结构 2 以后的都是（1.1.0 起库结构 3）。 */
+export const poolMode = (schemaVersion?: number) => (schemaVersion ?? 0) >= 2;
+
 /** 人数：一位小数，整数不写 .0，负号用“−”。 */
 export function people(value?: number | null): string {
   if (value == null) return '';

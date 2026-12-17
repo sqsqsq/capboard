@@ -1,4 +1,4 @@
-import { calculateCalendar } from '../../core/calendar.ts';
+import { calculateCalendar, trainParamDefaults } from '../../core/calendar.ts';
 import type { CalendarConfig } from '../../core/calendar.ts';
 import type { TrainParam } from '../../core/model.ts';
 import { requireIdentity } from '../auth.ts';
@@ -61,7 +61,8 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
         .map(({ value }) => ({ id: value.id, name: value.name })) : [];
       if (blockers.length && !ctx.preview) invalid(`${blockers.map((item) => item.name).join('、')}承诺的是 ${train}，请先改承诺`, { blockers });
       return {
-        drafts: Object.keys(payload).length ? [{ kind: 'train.param', target, payload, reason }] : [],
+        drafts: Object.keys(payload).length ? [{ kind: 'train.param', target, reason,
+          payload: { ...payload, defaults: trainParamDefaults(config, train, Object.keys(payload), view.pooled ? 100 : 1) } }] : [],
         result: { oldTrain: view.calendar.trains.find((value) => value.train === train), train: next, blockers },
       };
     },

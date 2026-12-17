@@ -104,6 +104,8 @@ export interface JoinRequest {
   submittedAt: string;
   /** 附言（join.request 的原因）。 */
   note?: string;
+  /** 加入时选的池（池 id，1.1.0 起）；选了“不知道”的、1.0.0 的申请没有。 */
+  pool?: string;
   /** 处理人的人员 id；只有马上生效的没有。 */
   decidedBy?: string;
   decidedByName?: string;

@@ -14,6 +14,12 @@ import type {
 type Row = Record<string, SQLOutputValue>;
 
 const initialSchema = readAsset('schema').toString('utf8');
+const missingVersion = '数据库缺少库结构版本，请从备份恢复';
+
+/** 库结构的增量步骤（6.12 节）：键是升级前的版本，跑完升一级、加一行 schema_version。以后每一级加一段。 */
+const migrations: Record<number, (db: DatabaseSync) => void> = {
+  2: () => {}, // 2 → 3：不改表，只加一行 schema_version
+};
 
 const parse = <T>(value: SQLOutputValue): T => JSON.parse(value as string) as T;
 const nullableJson = (value: unknown): string | null => value == null ? null : JSON.stringify(value);
@@ -72,37 +78,77 @@ export class SQLiteStore implements StoreProvider {
     } finally { store.close(); }
   }
 
+  /** 这次打开时升级了库结构：升级前的版本和那份备份（serve 打印用，10.8 节）。 */
+  upgrade: { from: number; backup: string } | undefined;
+
+  /** 打开库（6.9 节，D-182）：一张表都没有的新建，比程序旧的先备份再逐级跑增量步骤。自检不走这里，走 inspect。 */
   static async open(path: string, clock: Clock = createClock(), roleLevels = defaultRoleLevels): Promise<SQLiteStore> {
     const memory = path === ':memory:';
     if (!memory) mkdirSync(dirname(path), { recursive: true });
     const store = new SQLiteStore(new DatabaseSync(path), clock);
     try {
-      store.db.exec('PRAGMA busy_timeout = 5000');
-      store.checkIntegrity();
-      const tables = store.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
-      const initialized = tables.some((row) => row.name === 'schema_version');
-      if (!initialized && tables.length) throw new Error('数据库缺少库结构版本，请从备份恢复');
-      const version = initialized ? store.schemaVersion() : 0;
-      if (version === 1) throw new Error('这是第一版的库，请先跑 migrate-v1');
-      if (version > SCHEMA_VERSION) {
-        throw new Error('数据库是新版本建的，请用新版本，或用升级前的备份恢复');
-      }
+      const version = store.existingVersion();
       if (!memory) store.db.exec('PRAGMA journal_mode = WAL');
       store.db.exec('PRAGMA synchronous = FULL');
-      if (version < SCHEMA_VERSION) {
-        if (initialized && !memory) await store.backup(join(dirname(path), 'backups'));
+      if (version === undefined) {
         store.transaction(() => {
           store.db.exec(initialSchema);
-          store.db.prepare('INSERT INTO schema_version VALUES (?, ?, ?)')
-            .run(SCHEMA_VERSION, clock.now(), VERSION);
+          store.db.prepare('INSERT INTO schema_version VALUES (?, ?, ?)').run(SCHEMA_VERSION, clock.now(), VERSION);
           store.initializeRoleLevels(roleLevels);
         });
+      } else if (version < SCHEMA_VERSION) {
+        // 升级不重跑建表、不重新初始化角色和等级（D-182）
+        const backup = await store.backup(join(dirname(path), 'backups'), `升级前-库结构${version}`);
+        store.transaction(() => {
+          for (let step = version; step < SCHEMA_VERSION; step++) {
+            migrations[step](store.db);
+            store.db.prepare('INSERT INTO schema_version VALUES (?, ?, ?)').run(step + 1, clock.now(), VERSION);
+          }
+        });
+        store.upgrade = { from: version, backup };
       }
       return store;
     } catch (error) {
       store.close();
       throw error;
     }
+  }
+
+  /** 自检用（10.4 节，D-182）：只检查，不建库、不升级。库文件不存在或一张表都没有的返回 undefined；
+   *  比程序旧、有增量步骤的照样打开，库结构不动。 */
+  static inspect(path: string, clock: Clock): { store: SQLiteStore; version: number } | undefined {
+    if (!existsSync(path)) return undefined;
+    const store = new SQLiteStore(new DatabaseSync(path), clock);
+    try {
+      const version = store.existingVersion();
+      if (version !== undefined) return { store, version };
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+    store.close();
+    return undefined;
+  }
+
+  /** 按库结构版本放行或拒绝（6.9、6.12 节）；一张表都没有的返回 undefined。 */
+  private existingVersion(): number | undefined {
+    this.db.exec('PRAGMA busy_timeout = 5000');
+    this.checkIntegrity();
+    const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
+    if (!tables.length) return undefined;
+    if (!tables.some((row) => row.name === 'schema_version')) throw new Error(missingVersion);
+    const version = this.schemaVersion();
+    if (version === 1) throw new Error('这是第一版的库，请先跑 migrate-v1');
+    if (version > SCHEMA_VERSION) throw new Error('数据库是新版本建的，请用新版本，或用升级前的备份恢复');
+    for (let step = version; step < SCHEMA_VERSION; step++) if (!Object.hasOwn(migrations, step)) throw new Error(missingVersion);
+    return version;
+  }
+
+  /** 从旧版升级来的：schema_version 里有 3，又有比 3 小的；返回升级到 3 的时间，不是的返回 null（6.12 节）。 */
+  async upgradedAt(): Promise<string | null> {
+    const rows = this.db.prepare('SELECT version, applied_at FROM schema_version').all();
+    const three = rows.find((row) => Number(row.version) === 3);
+    return three && rows.some((row) => Number(row.version) < 3) ? three.applied_at as string : null;
   }
 
   private initializeRoleLevels(levels: RoleLevels): void {
@@ -294,13 +340,13 @@ export class SQLiteStore implements StoreProvider {
     return Number(row?.version ?? 0);
   }
 
-  async backup(toDir: string): Promise<string> {
+  async backup(toDir: string, label?: string): Promise<string> {
     mkdirSync(toDir, { recursive: true });
     const timestamp = this.clock.now().slice(0, 19).replace(/-/g, '').replace('T', '-').replace(/:/g, '');
     let suffix = 0;
     let destination: string;
     for (;;) {
-      destination = join(toDir, `capboard-${timestamp}${suffix ? `-${suffix}` : ''}.db`);
+      destination = join(toDir, `capboard-${timestamp}${label ? `-${label}` : ''}${suffix ? `-${suffix}` : ''}.db`);
       try {
         closeSync(openSync(destination, 'wx'));
         break;

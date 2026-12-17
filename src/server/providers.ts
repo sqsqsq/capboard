@@ -101,14 +101,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function requireWritableFile(path: string): void {
+  if (!existsSync(path)) return;
+  try { accessSync(path, constants.W_OK); }
+  catch { throw new Error(`数据库不能写：${path} 只读。请检查数据目录的权限`); }
+}
+
+/** 打开库：没有就建，比程序旧就先备份再升级（6.9 节）。 */
 export async function openStore(path: string, clock: Clock, requireWritable = false,
   roleLevels?: Parameters<typeof SQLiteStore.open>[2],
 ) {
-  if (requireWritable && existsSync(path)) {
-    try { accessSync(path, constants.W_OK); }
-    catch { throw new Error(`数据库不能写：${path} 只读。请检查数据目录的权限`); }
-  }
+  if (requireWritable) requireWritableFile(path);
   return SQLiteStore.open(path, clock, roleLevels);
+}
+
+/** 自检用：只检查，不建库、不升级（10.4 节，D-182）。库不存在的返回 undefined。 */
+export function inspectStore(path: string, clock: Clock) {
+  requireWritableFile(path);
+  return SQLiteStore.inspect(path, clock);
 }
 
 export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Notifier, log?: Log): Notifier {

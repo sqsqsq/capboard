@@ -68,6 +68,16 @@ test('L1 / E-01 / E-02 / E-03 / E-19 从空库只校验、正式导入和重复�
   assert.equal(first.body.importId, 1);
   assert.equal(first.body.asOf.lastImportAt, '2027-03-04T18:30:00+08:00');
   assert.ok((await store.listEntries()).every((line) => line.importId === 1 && line.by === '系统:初始导入'));
+  // 1.1.0：导入写的班次参数也记下写入时的默认值和来源（6.12 节），人天按百分之一
+  const params = (await store.listEntries()).filter(({ kind }) => kind === 'train.param');
+  assert.equal(params.length, 12);
+  for (const { target, payload: { defaults, ...fields } } of params) {
+    assert.deepEqual(Object.keys(defaults as object), Object.keys(fields).filter((key) => key !== 'train'), target.id);
+    for (const [key, value] of Object.entries(defaults as object)) {
+      if (key === 'fullTestPersonDays') assert.deepEqual(value, { value: 12000, from: 'builtin' });
+      else assert.ok(value === null || value.from === 'builtin', `${target.id} ${key}`);
+    }
+  }
   const overview = await (await fetch(`${root}/capacity?train=27.03`)).json();
   const march = overview.windows.find((train: { train: string }) => train.train === '27.03');
   assert.equal(march.pools['P-001'].remaining, 24, '仅导入时专项 P、穿刺 S 按 D-124 当天继续占用');

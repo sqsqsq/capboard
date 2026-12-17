@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { CalendarConfig } from '../../core/calendar.ts';
+import { trainParamDefaults, type CalendarConfig } from '../../core/calendar.ts';
 import type { Person } from '../../core/model.ts';
 import { replay } from '../../data/replay.ts';
 import { previewImport, type Preview } from '../../io/diff.ts';
@@ -113,7 +113,9 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
       }
       const publicResult = summary(preview, ctx.who?.level);
       return {
-        drafts: preview.drafts.map((draft) => ({ ...draft, reason })),
+        // 班次参数记下写入时的默认值（6.12 节）；正式导入转成第二版，人天按百分之一存
+        drafts: preview.drafts.map((draft) => ({ ...draft, reason, ...draft.kind === 'train.param' ? { payload: { ...draft.payload,
+          defaults: trainParamDefaults(config, draft.target.id, Object.keys(draft.payload), 100) } } : {} })),
         batch: {
           at: initialActor.id === actor.id ? ctx.view.today + 'T00:00:00+08:00' : '',
           by: actor.id, byName: actor.name, client: ctx.client, reason, fileName: file.name,

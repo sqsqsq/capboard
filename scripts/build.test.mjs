@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { SCHEMA_VERSION } from '../src/version.ts';
 
 const run = promisify(execFile);
 const build = fileURLToPath(new URL('./build.mjs', import.meta.url));
@@ -47,7 +48,7 @@ test('1.2 两个单文件可独立启动，下载 CLI 与同次构建完全一�
     const info = await (await fetch(`${address}/api/v1/version`)).json();
     assert.ok(Number.isFinite(Date.parse(info.builtAt)));
     assert.equal(info.nodeMajor, Number(process.versions.node.split('.')[0]));
-    assert.equal(info.schemaVersion, 2);
+    assert.equal(info.schemaVersion, SCHEMA_VERSION);
   } finally {
     if (server?.exitCode === null && server.signalCode === null) {
       server.kill();
