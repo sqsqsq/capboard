@@ -1,0 +1,125 @@
+// 设置 · 改动记录和各对象的“历史”页签（5.29 节，D-178）：拼句子、分组，纯函数。数据取 GET /audit，脱敏在服务端做完了。
+
+import { clock, yearDay } from './calendar-view.ts';
+
+type Data = Record<string, any>;
+
+/** 页签：全部、班次、需求、人员和请假、池、试算、导入；统一账号模式下 5 级多一个“加入申请”（选人模式没有加入申请）。 */
+export function auditTabs(level: number, unified: boolean): [string, string][] {
+  const tabs: [string, string][] = [['', '全部'], ['train', '班次'], ['item', '需求'], ['person', '人员和请假'], ['pool', '池'], ['trial', '试算'], ['import', '导入']];
+  return unified && level >= 5 ? [...tabs, ['join', '加入申请']] : tabs;
+}
+
+/** 块头（5.29 节）：不到 5 级的写看不到什么；3、4 级去掉请假那半句；选人模式没有加入申请，去掉后半句。 */
+export function auditHeader(level: number, unified: boolean): string | undefined {
+  const leave = level < 3 ? '请假只写“不在”，请假说明 3 级以上才看得到' : '';
+  const join = unified && level < 5 ? '加入申请的记录只有管理员（5 级）看得到，这里不列' : '';
+  const parts = [leave, join].filter(Boolean);
+  return parts.length ? `你现在 ${level} 级：${parts.join('；')}。` : undefined;
+}
+
+export const footLine = '改动记录只记下来，不能在这里改或撤销；要改回，去改那个对象。“带来的”是这次写入当时算出的影响，跟着这一条记下，受影响的需求在自己的历史里也能看到。';
+
+const typeNames: Record<string, string> = {
+  train: '班次', 'calendar-year': '班次', item: '需求', assignment: '需求', queue: '需求', person: '人员', leave: '请假', parallel: '并行任务',
+  pool: '池', trial: '试算', join: '加入申请', 'role-levels': '角色和等级', import: '导入',
+};
+/** 对象的类型（表里“对象”下面一行小字）。 */
+export const kindName = (row: Data) => row.kind === 'trial.save' || row.kind === 'entry.revoke' ? '试算'
+  : row.kind?.startsWith('join.') ? '加入申请' : row.kind === 'rolelevel.set' ? '角色和等级' : typeNames[row.target?.type] ?? row.target?.type ?? '';
+
+/** 谁（带等级）：“测试组长甲（3 级）”；系统写的不带。 */
+export const whoText = (row: Data) => row.level == null || String(row.by ?? '').startsWith('系统:') ? row.byName : `${row.byName}（${row.level} 级）`;
+
+/** 在哪改的（看详情）。 */
+export const clientText = (row: Data) => row.importId != null ? '导入' : row.client === 'cli' ? 'CLI' : '网页';
+export const batchText = (row: Data) => row.importId != null ? `第 ${row.importId} 批导入${row.importRow ? ` · ${row.importRow}` : ''}`
+  : row.client === 'cli' ? '不是导入，是用 CLI 改的' : '不是导入，是在页面上改的';
+
+/** 一个字段的改动拆成 字段、改前、改后，给页面分开上色；拆不开的整句给 text。 */
+export function changeParts(change: Data): { label: string; before?: string; after?: string; text: string } {
+  const label = String(change.label ?? '');
+  const text = String(change.text ?? '');
+  if (!text.startsWith(`${label}：`)) return { label, text };
+  const rest = text.slice(label.length + 1);
+  const at = rest.indexOf('→');
+  return at < 0 ? { label, text: rest } : { label, before: rest.slice(0, at).trim(), after: rest.slice(at + 1).trim(), text: rest };
+}
+
+/** 这条写入改了什么，一行一句（新建的前面写“新建：”，删除、确认这类写 summary）。target 是历史页签看的那个对象（班次的确认只列这一班）。 */
+export function whatLines(row: Data, target?: string): string[] {
+  if (row.recorded && target?.startsWith('train:')) {
+    const train = target.slice(6);
+    const head = String(row.summary ?? '').split('。')[0];
+    return [`${head}。记下 ${train}：${row.recorded[train] ?? '没有这一班'}`];
+  }
+  if (row.summary) return [row.summary];
+  const texts: string[] = (row.changes ?? []).map((change: Data) => change.text);
+  // 新建的一个对象只列了字段值（“名称：大需求 A”），前面写“新建：”；带“改前 → 改后”的照常逐条写
+  if (row.created && texts.length && !texts.some((text) => text.includes('→'))) return [`新建：${texts.join('；')}`];
+  return texts.length ? texts : ['没有字段变化'];
+}
+
+/** 导入批次一行写这批改了什么（5.29 节）。 */
+export function batchSummary(batch: Data): string {
+  if (batch.noChange) return '没有改动：表里的人和现在的名单一样。没有改动也记下这一批，免得以为没导进来。';
+  const entries: Data[] = batch.entries ?? [];
+  const groups: [string, string, (row: Data) => boolean][] = [
+    ['需求', '条', (row) => row.category === 'item'], ['人员', '个', (row) => row.target?.type === 'person'], ['池', '个', (row) => row.category === 'pool'],
+    ['请假和并行任务', '条', (row) => ['leave', 'parallel'].includes(row.target?.type)], ['班次参数', '班', (row) => row.category === 'train'],
+  ];
+  const touched: string[] = [];
+  const quiet: string[] = [];
+  for (const [name, unit, match] of groups) {
+    const rows = entries.filter(match);
+    if (!rows.length) { if (name !== '请假和并行任务') quiet.push(name); continue; }
+    // 班次参数没有“新建”：导入只是给已有的班填值
+    const created = name === '班次参数' ? 0 : rows.filter((row) => row.created).length;
+    touched.push(created ? `新建 ${created} ${unit}${name}${rows.length > created ? `，改 ${rows.length - created} ${unit}` : ''}` : `改 ${rows.length} ${unit}${name}`);
+  }
+  const quietText = quiet.length && touched.length ? `；${quiet.join('、')}没动` : '';
+  return touched.length ? `${touched.join('，')}${quietText}` : `${entries.length} 条记录`;
+}
+
+/** 按日分组，新的在上（列表已按 seq 倒序）。今天的写“（今天）”，不是今年的写年份。 */
+export function dayGroups<T extends { at?: any }>(rows: readonly T[], today?: string): { day: string; rows: T[] }[] {
+  const groups: { day: string; rows: T[] }[] = [];
+  for (const row of rows) {
+    const date = String(row.at).slice(0, 10);
+    const name = `${yearDay(date, today)}${date === today ? '（今天）' : ''}`;
+    if (groups.at(-1)?.day === name) groups.at(-1)!.rows.push(row); else groups.push({ day: name, rows: [row] });
+  }
+  return groups;
+}
+
+/** 历史页签：这个对象的写入，加上需求的“别处的改动”，合在一起新的在上（同一时刻的按 seq）。 */
+export function historyItems(value: Data | undefined): Data[] {
+  if (!value) return [];
+  const own = (value.rows ?? []).filter((row: Data) => row.kind !== 'upgrade');
+  const elsewhere = (value.elsewhere ?? []).map((row: Data) => ({ ...row, elsewhere: true }));
+  return [...own, ...elsewhere].sort((a, b) => a.at === b.at ? (b.seq ?? 0) - (a.seq ?? 0) : a.at < b.at ? 1 : -1);
+}
+
+/** 历史页签的一条：头一行“3 月 4 日 10:31 · 测试组长甲”，导入的加“第 N 批导入”。 */
+export function historyHead(row: Data, today?: string): string {
+  return [`${yearDay(row.at.slice(0, 10), today)} ${clock(row.at)}`, row.byName, row.kind === 'import' ? `第 ${row.importId} 批导入`
+    : row.importId != null ? `第 ${row.importId} 批导入` : ''].filter(Boolean).join(' · ');
+}
+
+/** 看详情的“后来”：这个对象在这条以后的改动，一条一句。 */
+export function laterLines(rows: readonly Data[], seq: number, today?: string): string[] {
+  return rows.filter((row) => row.kind !== 'upgrade' && row.kind !== 'import' && row.seq > seq).sort((a, b) => a.seq - b.seq)
+    .map((row) => `${yearDay(row.at.slice(0, 10), today)} ${clock(row.at)}，${row.byName}：${whatLines(row).join('；')}${row.reason ? `，原因“${row.reason}”` : ''}。`);
+}
+
+/** 去处（看详情底部）：改回要去改那个对象。 */
+export function destination(row: Data): { href: string; label: string } | undefined {
+  const { type, id, name } = row.target ?? {};
+  if (type === 'train') return { href: `#settings/calendar?train=${encodeURIComponent(id)}`, label: `去调整 ${id}` };
+  if (type === 'item') return { href: `#items/${encodeURIComponent(id)}`, label: `去看${name}` };
+  if (type === 'assignment') return { href: `#items/${encodeURIComponent(String(id).slice(0, String(id).lastIndexOf('-')))}`, label: `去看${name}` };
+  if (type === 'person' || type === 'leave' || type === 'parallel') return { href: '#people/roster', label: '去名单' };
+  if (type === 'pool') return { href: '#settings/pools', label: '去池管理' };
+  if (type === 'calendar-year') return { href: '#settings/calendar', label: '去日历参数' };
+  return undefined;
+}

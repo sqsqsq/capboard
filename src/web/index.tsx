@@ -14,12 +14,14 @@ import { boardRange, itemRedBar, foldLines, queueWork, trialHead, cardForm, card
 import { TrainBar } from './train-bar.tsx';
 import { adminsLine, decisionReceipt, doneRow, homeJoin, identityLine, joinIntro, joinReceipt, joinRoleRows, joinTodo, menuItems, pendingRow,
   rosterFields, rosterRoles, sameChoice, sameNameLine, topLabel, unified, withdrawReceipt } from './accounts.ts';
+import { CalendarPage } from './calendar-page.tsx';
+import { AuditPage, HistoryBlock } from './history.tsx';
 import { Fragment, render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { usedSources, type CapacityWindow, type Conflict } from '../core/capacity.ts';
 
 type Data = Record<string, any>;
-interface Env {
+export interface Env {
   asOf: string;
   today?: string;
   version: number;
@@ -53,10 +55,11 @@ async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
 /** 本页写入带回的数据版本号：推送来的是这些号的，不再提示“数据已更新”（回执已经说了，2.5 节）。 */
 const written = new Set<number>();
 
-async function request(path: string, init?: RequestInit): Promise<Data> {
+export async function request(path: string, init?: RequestInit): Promise<Data> {
   const response = await fetchApi(path, init);
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error?.message ?? `请求失败（${response.status}）`);
+  // 409 的 conflicts 这类 details 跟着错误带回去（5.23 节“没保存上”要写谁改了什么）
+  if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `请求失败（${response.status}）`), { status: response.status, details: body.error?.details });
   if (init?.method && init.method !== 'GET' && typeof body.dataVersion === 'number') written.add(body.dataVersion);
   // 写入（不是预览）带回的 notices 留给这次的回执（5.23 节第二行）
   if (init?.method && init.method !== 'GET' && !path.includes('preview=true')) lastNotices = Array.isArray(body.notices) ? body.notices : undefined;
@@ -64,7 +67,7 @@ async function request(path: string, init?: RequestInit): Promise<Data> {
 }
 let lastNotices: Receipt['notices'];
 
-const send = (path: string, body: Data, method = 'POST') => request(path, {
+export const send = (path: string, body: Data, method = 'POST') => request(path, {
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 const rowRoute = (page: string, id: string) => `${page}/${encodeURIComponent(id)}`;
@@ -83,7 +86,7 @@ const role = (env: Env, ...roles: string[]) => !env.asOf && !!env.actor?.roles.s
 const record = (form: HTMLFormElement) => new FormData(form);
 const str = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
 const number = (form: FormData, name: string) => Number(str(form, name));
-const errorString = (error: unknown) => (error instanceof Error ? error.message : String(error))
+export const errorString = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/，见 [DQRFK]-\d+/g, '').replace(/\b[DQRFK]-\d+\b/g, '');
 
 const canWrite = (env: Env, roles: readonly string[]) => !env.asOf
@@ -133,7 +136,7 @@ function WriteButton({ env, roles, onAction, children, primary, available = true
     onClick={() => env.runWrite(roles, onAction)}>{children}</button>;
 }
 
-function useResource(path: string | undefined, env: Pick<Env, 'asOf' | 'stamp'>, keepOnRefresh = false) {
+export function useResource(path: string | undefined, env: Pick<Env, 'asOf' | 'stamp'>, keepOnRefresh = false) {
   const [value, setValue] = useState<Data>();
   const [error, setError] = useState('');
   const resourceKey = useRef('');
@@ -153,7 +156,7 @@ function useResource(path: string | undefined, env: Pick<Env, 'asOf' | 'stamp'>,
   return { value, error };
 }
 
-function Loading({ error }: { error?: string }) {
+export function Loading({ error }: { error?: string }) {
   return error ? <p class="alert error" role="alert">{error}</p> : <p class="muted" role="status">正在读取数据…</p>;
 }
 
@@ -2076,96 +2079,15 @@ function Pool({ env, today, leave, initialMonth }: { env: Env; today?: string; l
   </>;
 }
 
-function Calendar({ env }: { env: Env }) {
-  const data = useResource('/calendar', env);
+/** 日历参数页下面的“公共工作分摊”（页面本身在 calendar-page.tsx）。 */
+export function CalendarShares({ env, value }: { env: Env; value: Data }) {
   const pools = useResource('/pools', env, true);
-  if (!data.value) return <Loading error={data.error}/>;
-  const value = data.value;
-  const defaults = value.config.defaults;
-  const calendarDate = (day: string) => `${day.slice(0, 4)} 年 ${date(day)}`;
-  const trainEdit = (active: Env, train: Train) => {
-    const shareFields = [['fullTestShares', '测试'], ['devFixShares', '开发']] as const;
-    const candidates = (category: string): Data[] => {
-      const eligible = value.shared?.find((row: Data) => row.train === train.train && row.category === category)?.totals;
-      return (pools.value?.pools ?? []).filter((pool: Data) => eligible && Object.hasOwn(eligible, pool.id));
-    };
-    const initial = {
-      releaseDate: 'release' in train ? train.release : undefined,
-      crowdDays: train.params.crowdDays,
-      cloudAheadDays: train.params.cloudAheadDays,
-      fullTestDays: train.params.fullTestDays,
-      fullTestPersonDays: train.params.fullTestPersonDays,
-      devFixPersonDays: train.params.devFixPersonDays,
-      depart: train.depart ? '是' : '否',
-      note: train.params.note,
-    };
-    active.drawer(<><h2>调整 {train.train}</h2>
-    <EditForm env={active} path={`/calendar/trains/${train.train}`} method="PUT" preview validateAfterFields previewDetails={(value) => {
-      const describe = (row: Data) => [date(row.seal), range(row.fullTestDays?.[0], row.fullTestDays?.at(-1)),
-        row.fullTestSeats ?? '—', row.depart ? '发车' : '不发车'];
-      return <><Table headings={['方案', '端侧封版', '全量测试', '测试人数', '发车状态']}
-        rows={[[ '调整前', ...describe(value.oldTrain)], ['调整后', ...describe(value.train)]]}/>
-        {!!value.blockers.length && <p class="alert error">{value.blockers.map((item: Data) => item.name).join('、')}
-          承诺的是 {train.train}，请先改承诺。</p>}</>;
-    }} fields={(form) => {
-      const changes: [string, unknown][] = Object.entries(initial).flatMap(([key, previous]): [string, unknown][] => {
-        if (!form.has(key)) return [];
-        const input = str(form, key);
-        if (input === String(previous ?? '').trim()) return [];
-        const next = input === '' ? null : ['releaseDate', 'depart', 'note'].includes(key) ? input : Number(input);
-        return next === previous ? [] : [[key, next]];
-      });
-      for (const [key, category] of shareFields) {
-        const current = value.shares?.[train.train]?.[key] ?? {};
-        const updated: Record<string, number> = {};
-        const available = candidates(category);
-        if (!available.length) continue;
-        for (const pool of available) {
-          const input = str(form, `${key}-${pool.id}`);
-          if (input !== '') updated[pool.id] = Number(input);
-        }
-        const previous = Object.fromEntries(available.flatMap((pool) => current[pool.id] == null ? [] : [[pool.id, current[pool.id] / 100]]));
-        if (JSON.stringify(updated) !== JSON.stringify(previous)) changes.push([key, updated]);
-      }
-      if (!changes.length) throw new Error('没有改动');
-      return { ...Object.fromEntries(changes), reason: str(form, 'reason') };
-    }}>
-      {active.actor?.level >= 4 && <>
-        <label>发布日<input name="releaseDate" type="date" defaultValue={initial.releaseDate}/><small>这班计划上线的日期。</small></label>
-        <label>众测天数<input name="crowdDays" type="number" min="1" defaultValue={initial.crowdDays}/><small>众测占用的工作日数。</small></label>
-        <label>云侧提前天数<input name="cloudAheadDays" type="number" min="1" defaultValue={initial.cloudAheadDays}/><small>云侧相对端侧提前的工作日数。</small></label>
-        <label>是否发车<Select name="depart" initial={initial.depart}><option>是</option><option>否</option></Select></label>
-        <label>备注<input name="note" defaultValue={initial.note}/><small>补充这班的发布安排。</small></label>
-      </>}
-      {active.actor?.level >= 3 && <><label>全量测试天数<input name="fullTestDays" type="number" min="1" defaultValue={initial.fullTestDays}/><small>全量测试持续的工作日数。</small></label>
-        <label>全量测试总人天<input name="fullTestPersonDays" type="number" step="0.01" min="0" defaultValue={initial.fullTestPersonDays}/><small>本班全量测试用人的总量。</small></label></>}
-      {active.actor?.level >= 3 && <label>开发修问题总人天<input name="devFixPersonDays" type="number" step="0.01" min="0" defaultValue={initial.devFixPersonDays}/><small>本班留给开发修问题的总人天。</small></label>}
-      {active.actor?.level >= 3 && shareFields.map(([key, category]) => candidates(category).map((pool) => {
-        const stored = value.shares?.[train.train]?.[key]?.[pool.id];
-        return <label key={`${key}-${pool.id}`}>{pool.name}分摊（人天）<input name={`${key}-${pool.id}`} type="number" min="0" step="0.01"
-          placeholder="自动分摊" defaultValue={stored == null ? '' : stored / 100}/></label>;
-      }))}
-      <label>原因<input name="reason" required/></label>
-    </EditForm></>);
-  };
-  return <><Panel title="全年默认值"><p>每月 {defaults.releaseDay} 日发布 · 众测 {defaults.crowdDays} 天 · 全量测试 {defaults.fullTestDays} 天、{defaults.fullTestPersonDays} 人天 · 云侧提前 {defaults.cloudAheadDays} 天</p>
-    <p>起排日 {date(value.config.scheduleFrom)} · 日历范围 {calendarDate(value.config.range.from)}～{calendarDate(value.config.range.to)} · {value.config.source}</p></Panel>
-    <Panel title="班次日历"><Table headings={['班次', '云侧封版', '端侧封版', '全量测试', '众测包', '发布', '测试人数', '发车状态']}
-      rows={value.trains.map((train: Data) => [train.train, date(train.cloudSeal), date(train.seal), range(train.fullTestDays?.[0], train.fullTestDays?.at(-1)),
-        date(train.crowd), date(train.release), train.fullTestSeats, train.depart ? '发车' : '不发车'])}
-      openRow={(index) => {
-        const train = value.trains[index];
-        if (canLevel(env, 3)) env.runLevel(3, (active) => trainEdit(active, train));
-        else env.drawer(<><h2>{train.train} 班</h2><p>{date(train.seal)}封版 · {date(train.release)}发布</p><p>{train.depart ? '发车' : '不发车'}</p></>);
-      }}
-      muted={value.trains.map((train: Data) => !train.depart)}/></Panel>
-    {!!value.shared?.length && <Panel title="公共工作分摊"><Table headings={['班次', '类别', '填报总人天', '各池分摊', '实际扣减']} rows={value.shared
-      .filter((row: Data) => row.budget || row.charged).map((row: Data) => [row.train, row.category, humanNumber(row.budget / 100),
-        Object.entries(row.totals as Record<string, number>).filter(([, amount]) => amount).map(([id, amount]) =>
-          `${pools.value?.pools.find((pool: Data) => pool.id === id)?.name ?? id} ${humanNumber(amount / 100)}`).join('、'),
-        row.unallocated ? `${humanNumber(row.unallocated / 100)} 人天待分摊` : row.budget === row.charged ? humanNumber(row.charged / 100)
-          : `${humanNumber(row.charged / 100)} · 比填的总数${row.charged > row.budget ? '多' : '少'} ${humanNumber(Math.abs(row.charged - row.budget) / 100)} 人天`])}/></Panel>}
-  </>;
+  return !!value.shared?.length && <Panel title="公共工作分摊"><Table headings={['班次', '类别', '填报总人天', '各池分摊', '实际扣减']} rows={value.shared
+    .filter((row: Data) => row.budget || row.charged).map((row: Data) => [row.train, row.category, humanNumber(row.budget / 100),
+      Object.entries(row.totals as Record<string, number>).filter(([, amount]) => amount).map(([id, amount]) =>
+        `${pools.value?.pools.find((pool: Data) => pool.id === id)?.name ?? id} ${humanNumber(amount / 100)}`).join('、'),
+      row.unallocated ? `${humanNumber(row.unallocated / 100)} 人天待分摊` : row.budget === row.charged ? humanNumber(row.charged / 100)
+        : `${humanNumber(row.charged / 100)} · 比填的总数${row.charged > row.budget ? '多' : '少'} ${humanNumber(Math.abs(row.charged - row.budget) / 100)} 人天`])}/></Panel>;
 }
 
 function Identity({ env, people: available, onSelected }: { env: Env; people?: Data[]; onSelected: (person: Data) => void }) {
@@ -2247,7 +2169,7 @@ function RoleLevelsPage({ env, focus }: { env: Env; focus?: string }) {
 
 const humanNumber = (value?: number | null) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value);
 const peopleAmount = (values: (number | null)[]) => values.map((value) => amount(value)).join(' → ');
-const canLevel = (env: Env, level: number) => !env.asOf && (!env.actor || env.actor.level >= level);
+export const canLevel = (env: Env, level: number) => !env.asOf && (!env.actor || env.actor.level >= level);
 const itemLinkV2 = (id: string) => `#items/${encodeURIComponent(id)}`;
 /** 第二版的空格子留空，不写“—”（5.12 节）。 */
 const blank = (value: unknown) => value == null || value === '' ? '' : Array.isArray(value) ? value.join('、') : String(value);
@@ -2774,7 +2696,6 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
   const calendar = useResource('/calendar', env, true);
   const [opened, setOpened] = useState(false);
   const [open, setOpen] = useState<string[]>([]);
-  const [all, setAll] = useState(false);
   const item = data.value?.item;
   // 红条（5.14 节“需求的超载怎么写”）：看板标了超载的才取 /capacity，从今天取到这条需求承接的最后一天。
   const board = useResource(item ? '/board?types=需求,专项,穿刺' : undefined, env, true);
@@ -2829,9 +2750,7 @@ function V2Item({ env, id, openTrial }: { env: Env; id: string; openTrial?: bool
       {item.firstCommit && item.firstCommit.train !== item.committedTrain && <div class="kv"><span class="k">首次承诺</span><span class="num">{item.firstCommit.train}{item.fromImport ? '（从导入起算）' : ''}</span></div>}
       {item.dependency && <div class="kv"><span class="k">依赖</span><span>{item.dependency} {day(item.dependencyReady)}</span></div>}
       {item.preconditions && <div class="kv"><span class="k">承诺的前提</span><span>{item.preconditions}</span></div>}</div></Block>
-    <Block title={`变更记录 · ${view.history.length} 条`} right={<button type="button" class="link" onClick={() => setAll(!all)}>{all ? '收起 ▴' : '展开 ▾'}</button>}>
-      {all ? <div class="list">{view.history.map(({ entry, text }, i) => <Row key={i} title={text} sub={entry.reason}/>)}</div>
-        : view.history[0] && <p class="faint num">最近一次：{view.history[0].text}。</p>}</Block></>;
+    <HistoryBlock env={env} target={`item:${id}`}/></>;
 }
 
 function V2PoolEditor({ env, pool }: { env: Env; pool?: Data }) {
@@ -4141,8 +4060,8 @@ function App() {
     }
     case 'queue': content = pooled ? <V2Queue env={env}/> : <Queue env={env}/>; break;
     case 'settings': content = <><PageTabs current={settingsTab} tabs={[[ 'transfer', '导入和导出', '#settings/transfer'],
-      ['calendar', '日历参数', '#settings/calendar'], ['pools', '池管理', '#settings/pools'], ['levels', '角色和等级', '#settings/levels']]}/>
-      {settingsTab === 'calendar' ? <Calendar env={env}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env} focus={new URLSearchParams(search).get('focus') ?? undefined}/>
+      ['calendar', '日历参数', '#settings/calendar'], ['pools', '池管理', '#settings/pools'], ['levels', '角色和等级', '#settings/levels'], ['changes', '改动记录', '#settings/changes']]}/>
+      {settingsTab === 'calendar' ? <CalendarPage env={env} search={search}/> : settingsTab === 'changes' ? <AuditPage key={search} env={env} search={search}/> : settingsTab === 'levels' ? <RoleLevelsPage env={env} focus={new URLSearchParams(search).get('focus') ?? undefined}/>
         : settingsTab === 'pools' ? <V2PoolSettings env={env}/> : <Imports env={env} hasPeople={availablePeople.length > 0} v2={pooled}/>}</>; break;
     case 'overview': content = pooled ? <V2Trains env={env} id={id && decodeURIComponent(id)}/>
       : id ? <TrainDetails key={id} env={env} id={decodeURIComponent(id)} overlay={new URLSearchParams(search).get('overlay') === 'true'}/> : <Overview env={env}/>; break;
@@ -4192,7 +4111,7 @@ function App() {
       href={navHref(key)} aria-current={key === resource ? 'page' : undefined}>{label}</a>)}</nav>
     <main class={`main${resource === 'items' && !id ? ' wide' : ''}`}>{stale && <div class="stale" role="alert"><div><div class="t">{stale.title}</div><div class="sub">{stale.sub}</div></div>
       <button type="button" class="primary" onClick={() => location.reload()}>刷新页面</button></div>}
-      {resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">{pooled ? '导入导出 Excel，每一班的日子，人力池，角色和等级。' : '导入导出 Excel，看每一班的日子。'}</p></>}
+      {resource === 'settings' && <><h1>{title}</h1><p class="kicker page-description">{pooled ? '导入导出 Excel，每一班的日子，人力池，角色和等级，改动记录。' : '导入导出 Excel，看每一班的日子。'}</p></>}
 
       {asOf && <p class="alert readonly-banner">正在看 {date(asOf)}的状态，只读 · <button class="link" onClick={() => setAsOf('')}>回到今天</button></p>}
       {notice && <div class={notice.text.startsWith('你选的身份') ? 'alert error' : 'alert good'} role="status"><div class="toolbar">{notice.text}<button class="link" onClick={() => setNotice(undefined)}>收起</button></div>

@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test, type TestContext } from 'node:test';
+import { SQLiteStore } from '../src/data/sqlite-store.ts';
+import { createClock } from '../src/server/clock.ts';
+import { createApplication } from '../src/server/http.ts';
+import { demoData } from '../src/server/ops/demo.ts';
+import { auditHeader, auditTabs, batchSummary, changeParts, historyItems, whatLines, whoText } from '../src/web/audit-view.ts';
+import {
+  adjustReceipt, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, daysText, endingBlock, lookbackLine, pageNeedLine, previewDates,
+  previewItems, readonlyLine, saveConflictText, sourceLines, sourceText, trainValues,
+} from '../src/web/calendar-view.ts';
+import { config } from './support/d1.ts';
+
+/** D1（今天 3 月 4 日，选人模式）；网页的页面函数直接吃接口的返回。 */
+async function d1(t: TestContext) {
+  const clock = createClock(undefined, () => new Date('2027-03-04T02:00:00Z'));
+  const store = await SQLiteStore.open(':memory:', clock);
+  t.after(() => store.close());
+  const { entries, batch, supplement } = await demoData(config);
+  await store.resetDemo(entries, batch, supplement);
+  const server = createApplication({ store, clock, calendar: config, instance: '体验', logError: (_, error) => t.diagnostic(String(error)) });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const api = `http://127.0.0.1:${address.port}/api/v1`;
+  async function call(url: string, user?: string, method = 'GET', body?: object) {
+    const response = await fetch(api + url, { method, body: body ? JSON.stringify({ baseVersion: await store.currentVersion(), ...body }) : undefined,
+      headers: { ...(user ? { 'X-Capboard-User': encodeURIComponent(user) } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+    return { status: response.status, body: await response.json() as any };
+  }
+  async function ok(url: string, user?: string, method = 'GET', body?: object) {
+    const result = await call(url, user, method, body);
+    assert.equal(result.status, 200, `${method} ${url} ${JSON.stringify(result.body.error)}`);
+    return result.body;
+  }
+  return { call, ok, store };
+}
+
+const train = (calendar: any, id: string) => calendar.trains.find((row: any) => row.train === id);
+const clockText = String.raw`\d\d:\d\d`;
+
+test('F-56 / C-17 确认卡（页面）', async (t) => {
+  const { ok } = await d1(t);
+  const permissions = await ok('/permissions');
+  let calendar = await ok('/calendar');
+  // 4 级以上（开发经理乙 5 级）：两张卡都未确认，发布计划给主按钮
+  const plan = confirmCard(calendar, 2027, 'plan', { level: 5, permissions });
+  assert.deepEqual([plan.title, plan.need, plan.status, plan.by, plan.button], ['发布计划', '4 级确认', '未确认', undefined, { label: '确认 2027 年度发布计划', primary: true }]);
+  assert.equal(plan.notes[0], '发布日、众测天数、云侧提前天数、是否发车。确认只是标记，记下谁、哪天、每一格的值，不改数。');
+  // 3 级（测试经理甲）：测试那张给主按钮、写未确认的标记；发布计划那张没有按钮，写一句要几级
+  const test3 = confirmCard(calendar, 2027, 'test', { level: 3, permissions });
+  assert.deepEqual([test3.title, test3.need, test3.button], ['测试和修问题的人天', '3 级确认', { label: '确认 2027 年度测试和修问题的人天', primary: true }]);
+  assert.ok(test3.notes.includes('没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。'));
+  const plan3 = confirmCard(calendar, 2027, 'plan', { level: 3, permissions });
+  assert.equal(plan3.button, undefined);
+  assert.match(plan3.perm!, /^确认发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这一组只能看。$/);
+  // 2 级：卡上没有按钮、也不重复写，块头写一句（A-22）
+  const plan2 = confirmCard(calendar, 2027, 'plan', { level: 2, permissions });
+  assert.deepEqual([plan2.button, plan2.perm], [undefined, undefined]);
+  assert.match(pageNeedLine(permissions, 2)!, /^改测试和修问题的人天要 3 级：SE 组长、测试经理、测试组长、开发经理、开发组长（名单里有 .+）；改发布计划要 4 级。你现在 2 级。$/);
+  assert.equal(pageNeedLine(permissions, 3), undefined);
+  // 没选身份（选人模式）：按钮照样给，点了先选身份；回看时不给
+  assert.ok(confirmCard(calendar, 2027, 'plan', { permissions }).button);
+  assert.equal(confirmCard(calendar, 2027, 'plan', { level: 5, permissions, lookback: true }).button, undefined);
+  // 确认抽屉的标题、lead、按钮
+  const drawer = confirmDrawerText(calendar, 2027, 'test');
+  assert.deepEqual([drawer.title, drawer.button], ['确认 2027 年度的测试和修问题的人天', '确认 2027 年度测试人天']);
+  assert.equal(drawer.lead, '27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。这一组 3 级就能确认，发布计划另由 4 级确认。');
+  // ① 开发经理乙确认发布计划：卡上“已确认 · 开发经理乙 3 月 4 日确认”，不再给按钮
+  const confirmed = await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
+  assert.equal(confirmReceipt(confirmed.year, 'plan', confirmed.trains), '已确认 2027 年度的发布计划（27.01～27.12）。确认时的值都记下了，班次的日子和还剩没变。');
+  calendar = await ok('/calendar');
+  const done = confirmCard(calendar, 2027, 'plan', { level: 5, permissions });
+  assert.deepEqual([`${done.status} · ${done.by}`, done.changed, done.button], ['已确认 · 开发经理乙 3 月 4 日确认', undefined, undefined]);
+  // 确认以后再改：“确认后改过 1 格 →”，次按钮“重新确认”；那一格的来源写确认人和改的人（C-20 的页面部分）
+  await ok('/calendar/trains/27.04', '开发经理甲', 'PUT', { releaseDate: '2027-04-22', reason: '验收 C-17 页面' });
+  calendar = await ok('/calendar');
+  const again = confirmCard(calendar, 2027, 'plan', { level: 5, permissions });
+  assert.deepEqual([again.changed, again.button], ['确认后改过 1 格 →', { label: '重新确认', primary: false }]);
+  const row = train(calendar, '27.04');
+  assert.equal(sourceText('releaseDate', row.source.releaseDate, calendar, '27.04', trainValues(row).releaseDate), '开发经理乙 3 月 4 日确认后，开发经理甲 3 月 4 日改为 4 月 22 日');
+  // 测试那张照旧未确认
+  assert.equal(confirmCard(calendar, 2027, 'test', { level: 5, permissions }).status, '未确认');
+});
+
+test('F-56 / C-18 没确认上的写法（页面）', async (t) => {
+  const { ok, call, store } = await d1(t);
+  // 说明书 5.28 节的原例
+  assert.equal(confirmConflictText([{ byName: '开发组长甲', at: '2027-03-04T10:42:00+08:00', train: '27.06', field: 'releaseDate', before: null, after: '2027-06-24' }]),
+    '没确认上：你打开以后，开发组长甲 10:42 把 27.06 的发布日改成了 6 月 24 日。确认要记下你看过的值，下面已换成新值，看一遍再确认。');
+  // 接口真返回的 409：测试经理甲打开确认测试那组的抽屉，开发经理乙这时改了 27.04 的全量测试人天
+  const opened = await store.currentVersion();
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { fullTestPersonDays: 12, reason: '验收 C-18 页面' });
+  const conflict = await call('/calendar/confirm', '测试经理甲', 'POST', { year: 2027, group: 'test', baseVersion: opened });
+  assert.equal(conflict.status, 409);
+  assert.match(confirmConflictText(conflict.body.error.details.conflicts),
+    new RegExp(`^没确认上：你打开以后，开发经理乙 ${clockText} 把 27\\.04 的全量测试人天改成了 12 人天。确认要记下你看过的值，下面已换成新值，看一遍再确认。$`));
+  // 调整班次的 409（5.28 节的原例）：开发经理乙改了众测天数，测试组长甲改的全量测试天数还在
+  const before = await store.currentVersion();
+  const seen = trainValues(train(await ok('/calendar'), '27.04'));
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { crowdDays: 3, reason: '验收 C-18 页面' });
+  const saved = await call('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-18 页面', baseVersion: before });
+  assert.equal(saved.status, 409);
+  // 众测天数原来没有覆盖值（409 的改前是空的），改前取打开时看到的 4 天
+  assert.match(saveConflictText(saved.body.error.details.conflicts, '27.04', [{ field: 'fullTestDays', value: '4 天' }], seen),
+    new RegExp(`^没保存上：你打开以后，开发经理乙 ${clockText} 把 27\\.04 的众测天数从 4 天改成了 3 天。下面已换成新值，你改的全量测试天数（4 天）还在。看一遍预览再保存。$`));
+  // 同一格两边都改了：不写“还在”（那一格旁边另写“你填的是 ……”）
+  assert.match(saveConflictText(saved.body.error.details.conflicts, '27.04', [{ field: 'crowdDays', value: '5 天' }]), /下面已换成新值。看一遍预览再保存。$/);
+});
+
+test('F-56 / C-13 各格的来源和日历来源块（页面）', async (t) => {
+  const { ok } = await d1(t);
+  await ok('/calendar/trains/27.04', '开发经理乙', 'PUT', { releaseDate: '2027-04-22', reason: '验收 C-13 页面' });
+  await ok('/calendar/trains/27.05', '测试经理甲', 'PUT', { fullTestDays: 4, reason: '验收 C-13 页面' });
+  await ok('/calendar/trains/27.05', '测试经理甲', 'PUT', { fullTestDays: null, reason: '验收 C-13 页面' });
+  const calendar = await ok('/calendar');
+  const text = (id: string, field: string) => sourceText(field, train(calendar, id).source[field], calendar, id, trainValues(train(calendar, id))[field]);
+  assert.equal(text('27.06', 'crowdDays'), '内置默认');
+  assert.equal(text('27.06', 'fullTestPersonDays'), '第 1 批导入');
+  assert.equal(text('27.04', 'releaseDate'), '开发经理乙 3 月 4 日改');
+  assert.equal(text('27.05', 'fullTestDays'), '用默认值（测试经理甲 3 月 4 日清空）');
+  assert.equal(text('27.06', 'devFixPersonDays'), '不扣');
+  const lines = sourceLines(calendar, '2027-03-04');
+  assert.equal(lines.head, '程序内置的日历 · 2026 年 12 月 1 日～2027 年 12 月 31 日 · 节假日按 国办发明电〔2026〕10 号 · 起排日 2027 年 1 月 4 日');
+  assert.equal(lines.defaults, '每月 25 日发布，遇周末、节假日提前 · 众测 4 天 · 云侧提前 4 天 · 全量测试 3 天、120 人天 · 开发修问题不扣 · 27.01 不发车');
+  assert.equal(lines.imported, '第 1 批 · 3 月 3 日 18:30 · 初始导入 · 改了 12 班的班次参数');
+  // 日历文件默认（C-15 的页面部分）
+  const file = { ...calendar, calendarSource: { ...calendar.calendarSource, from: 'file' }, defaults: { ...calendar.defaults, from: 'file' } };
+  assert.equal(sourceText('crowdDays', { kind: 'file' }, file, '27.06'), '日历文件默认');
+  assert.match(sourceLines(file).head, /^运维配的日历文件 · /);
+  assert.match(confirmDrawerText(file, 2027, 'test').lead, /默认值来自运维配的日历文件，不是程序内置的。$/);
+  // 3 级打开调整班次抽屉：发布计划那组的组头（A-17）
+  assert.match(readonlyLine(await ok('/permissions'), 'plan', 3), /^发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这几格只能看。$/);
+});
+
+test('F-57 / C-24 调整班次的预览和回执（页面）', async (t) => {
+  const { ok } = await d1(t);
+  const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24 页面' });
+  const dates = previewDates(preview);
+  assert.deepEqual(dates.rows.map(({ name }) => name), ['云侧封版', '封版', '全量测试']);
+  assert.deepEqual(dates.rows[2], { name: '全量测试', now: '4 月 14～16 日，3 天', after: '4 月 13～16 日，4 天' });
+  assert.match(dates.unchanged, /^不变：众测 4 月 19 日起、发布日 4 月 23 日 周五/);
+  const items = previewItems(preview, '27.04');
+  assert.deepEqual(items.rows.find(({ name }) => name === '大需求 A'), { name: '大需求 A', finish: '4 月 9 日', toSeal: '2 → 1 个工作日', forecast: '27.04，不变', moved: false });
+  assert.deepEqual(items.notes, ['没有需求换班或延期。', '别的班次的需求不受影响。']);
+  const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24 页面' });
+  const receipt = adjustReceipt('27.04', { fullTestDays: 4, reason: '验收 C-24 页面' }, saved);
+  assert.equal(receipt.text, '已把 27.04 的全量测试天数改为 4 天。');
+  assert.equal(receipt.second, `真改了的：27.04 云侧封版 4 月 7 日 周三 → 4 月 6 日 周二，封版 4 月 13 日 周二 → 4 月 12 日 周一，全量测试改成 4 月 13～16 日。没有需求换班或延期。通知了 ${saved.notices.length} 人，每人一条。`);
+  assert.equal(daysText(['2027-04-09', '2027-04-12', '2027-04-13', '2027-04-14']), '4 月 9 日、12～14 日');
+});
+
+test('F-60 / C-25 日历快到头的页顶（页面）', () => {
+  const calendar = { calendarSource: { range: { from: '2026-12-01', to: '2027-12-31' } }, endsInDays: 89 };
+  const block = endingBlock(calendar)!;
+  assert.equal(block.title, '日历快到头：只到 2027 年 12 月 31 日，还剩 89 天');
+  assert.equal(block.sent, '10 月 3 日进入最后 90 天时，已经提醒过 4 级的人和管理员，各一条，只提醒这一次；重启看板不会再提醒。');
+  assert.equal(endingBlock({ ...calendar, endsInDays: 90 }), undefined, '正好差 90 天不写');
+  assert.equal(endingBlock({ calendarSource: { range: { to: '2028-12-31' } }, endsInDays: 453 }), undefined, '换了日历文件以后不再提示');
+});
+
+test('F-56 / C-26 回看的页顶（页面）', () => {
+  assert.equal(lookbackLine('2027-03-03'), '你在回看 3 月 3 日。下面是那天的日历、来源和确认状态，那天以后的改动和确认都不算进来。回看时不能改。');
+});
+
+test('F-58 / H-52 各级看到的页签和块头', () => {
+  const names = (level: number, unified: boolean) => auditTabs(level, unified).map(([, name]) => name);
+  assert.deepEqual(names(2, true), ['全部', '班次', '需求', '人员和请假', '池', '试算', '导入']);
+  assert.deepEqual(names(3, true), names(2, true));
+  assert.deepEqual(names(5, true), [...names(2, true), '加入申请'], '5 级多一个“加入申请”');
+  assert.deepEqual(names(5, false), names(2, true), '选人模式没有加入申请');
+  assert.equal(auditHeader(2, true), '你现在 2 级：请假只写“不在”，请假说明 3 级以上才看得到；加入申请的记录只有管理员（5 级）看得到，这里不列。');
+  assert.equal(auditHeader(0, true), '你现在 0 级：请假只写“不在”，请假说明 3 级以上才看得到；加入申请的记录只有管理员（5 级）看得到，这里不列。');
+  assert.equal(auditHeader(3, true), '你现在 3 级：加入申请的记录只有管理员（5 级）看得到，这里不列。', '3、4 级去掉请假那半句');
+  assert.equal(auditHeader(4, true), '你现在 4 级：加入申请的记录只有管理员（5 级）看得到，这里不列。');
+  assert.equal(auditHeader(5, true), undefined);
+  assert.equal(auditHeader(2, false), '你现在 2 级：请假只写“不在”，请假说明 3 级以上才看得到。', '选人模式去掉后半句');
+  assert.equal(auditHeader(3, false), undefined);
+});
+
+test('F-58 / H-50 改动记录一行的写法（页面）', async (t) => {
+  const { ok } = await d1(t);
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 H-50 页面' });
+  const audit = await ok('/audit', '开发经理乙');
+  const [latest] = audit.rows;
+  assert.equal(whoText(latest), '测试组长甲（3 级）');
+  assert.deepEqual(changeParts(latest.changes[0]), { label: '全量测试天数', before: '没指定（按默认 3 天）', after: '4 天', text: '没指定（按默认 3 天）→ 4 天' });
+  const batch = audit.rows.find((row: any) => row.kind === 'import');
+  assert.match(batchSummary(batch), /^新建 \d+ 条需求/);
+  // 班次的历史：导入那一批逐条列；确认那条只写这一班
+  await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
+  const history = historyItems(await ok('/audit?target=train:27.04'));
+  assert.equal(whatLines(history[0], 'train:27.04')[0], '确认 2027 年度的发布计划。记下 27.04：发布日 2027-04-23；众测天数 4 天；云侧提前天数 4 天；是否发车 是'
+    .replace('2027-04-23', '4 月 23 日'));
+  assert.deepEqual(history.map((row) => row.kind), ['train.confirm', 'train.param', 'train.param']);
+});
