@@ -13,7 +13,7 @@
 | 自检和发布验证 | `src/server/ops/commands.ts` 的 `checkedStore` 调 `openStore`，没有库就建；`verify` 第 2 步用它，通过后无条件 `backup()` | 只检查：没有库、库结构 2 都算通过，不建、不升；没有库时不备份 |
 | `migrate-v1` | `src/server/ops/migrate-v1.ts` 写死 `schemaVersion !== 2` 和“已迁移到库结构版本 2” | 取程序里的版本 |
 | 网页判断页面版式 | `src/web/index.tsx` 里 `pooled = current.value?.schemaVersion === 2` | 升到 3 以后会把所有库当成第一版的页面，MUST 改成 `>= 2`（架构师 2026-12-17 同意，见“风险”） |
-| 池模式 | `src/data/replay.ts` 的 `pooled`：出现 `pool.upsert`、带 `pct` 的 `person.upsert` 或带 `decision` 的 `item.create` 时为真；`src/server/routes/assignments.ts` 在 `pooled` 或名单为空时，对 `POST /items/{id}/remaining|status|acceptance` 返回 404 | 不改；`GET /permissions` 的 `reachable` 照这个条件算 |
+| 池模式 | `src/data/replay.ts` 的 `pooled`：出现 `pool.upsert`、带 `pct` 的 `person.upsert` 或带 `decision` 的 `item.create` 时为真；`src/server/routes/assignments.ts` 在 `pooled` 或名单为空时，对 `POST /items/{id}/remaining|status|acceptance` 返回 404 | 不改；`GET /permissions` 的 `reachable` 不跟这个条件走，见下（2026-12-17 开发时架构师补定） |
 | 权限表 | `src/server/permissions.ts` 的 `minimum`、`ownMinimum` 两张表；`requirePermission` 拼 403 的 message | 加导出给 `GET /permissions`；403 加 `holders` 和“名单里有 ……” |
 | 首页组长待办 | `src/web/v2-view.ts` 按工具角色（`hasRole(roles, '开发组长', 'SE 组长', '测试组长', '测试经理')`）给 | 按“是不是某个池的组长”给（W-03） |
 | 建池 | `src/core/v1-conversion.ts` 用 `value.pool + (value.group ?? '')` 拼池名 | 组名以类别名开头的不再拼；同一次导入同名只建一个（W-17） |
@@ -45,7 +45,7 @@
 | 决定 | 理由 |
 |---|---|
 | `GET /permissions` 直接从 `permissions.ts` 的两张表生成，网页不另写一份；测试直接拿权限表比（A-14） | 原则 4：门槛只有一份 |
-| 每个操作带 `reachable`。规则：网页两张说明表里出现、当前模式下没有入口的键标 `false`，其余 `true`。现在只有这三个：池模式或空库时 `acceptance`、`remainingDevelopment`、`remainingTesting` 是 `false`；条件和 `assignments.ts` 返回 404 的条件一致（`pooled` 或名单为空） | 架构师 2026-12-17 定：页面说能做的，接口也让做；两张说明表不列 `reachable` 是 `false` 的 |
+| 每个操作带 `reachable`。规则：网页两张说明表里出现、当前模式下没有入口的键标 `false`，其余 `true`。现在只有这三个：网页画第二版（库结构版本不低于 2）时 `acceptance`、`remainingDevelopment`、`remainingTesting` 一律是 `false`，不管有没有池、哪种登录模式；旧接口本身照旧（`pooled` 或名单为空时 404，其余照 1.0.0 可用），不改服务端的池模式判断（开发时补定） | 架构师 2026-12-17 定：页面说能做的，接口也让做；两张说明表不列 `reachable` 是 `false` 的 |
 | `remainingDevelopment`、`remainingTesting` 在需求上的旧接口里调用时不带 `own`，总按别人那一档（3 级）；`ownMeans` 写“不分本人” | 照服务端的实际判断写（2.3 节“老需求改剩余天数 不分本人，3 级”） |
 | 403 的 `details` 加 `holders`（在册、等级不低于要求的人，列人规则同块头），`message` 末尾加“名单里有 {人}” | T17：拒绝得对、用户知道下一步找谁 |
 | 权限变了以后：页面收到推送就重新取 `GET /session`，等级或角色变了提示刷新，不自动刷新 | 抽屉里可能有没保存的 |
