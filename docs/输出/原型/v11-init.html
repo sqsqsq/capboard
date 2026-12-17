@@ -60,6 +60,14 @@
   <section class="sec" data-s="!s1">
     <div class="sec-h"><span>要你处理的</span></div>
 
+    <!-- 原有的待办排在准备清单前面，主按钮给第一个有按钮的行；原有待办一条都没有时，清单里第一个有按钮的项才用主按钮（说明书 5.11、5.24 节） -->
+    <div class="list" style="margin-bottom:16px" data-s="s3">
+      <div class="row">
+        <div><div class="title">新同事丁申请加入：开发组长</div><div class="sub">开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：从别的部门调来带组</div></div>
+        <a class="btn sm primary" href="v11-join.html?s=wait">审批</a>
+      </div>
+    </div>
+
     <!-- 准备清单：每一项从现有数据算，不存“初始化完了没有”；每个人只看到自己有权限做的项，管理员看整张（D-175） -->
     <div class="ready" data-s="!ok">
       <div class="rh">
@@ -79,7 +87,7 @@
           <div class="sub" data-s="s2">还没有池。</div>
           <div class="sub" data-s="s3">还没有池。名单里有 2 人自己加入了，都不占池。</div>
           <div class="sub faint" style="font-size:12px">从今天到日历最后一天（2027 年 12 月 31 日）都算。按人数的池看人数档，按成员的池看入池离池日和比例；请假不算，待确认池不算。</div></div>
-        <div class="r"><div class="acts"><a class="btn sm" href="v11-zero.html?s=pools">建池</a><a class="btn sm primary" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a></div><div class="lv">建池 3 级 · 导入 4 级</div></div>
+        <div class="r"><div class="acts"><a class="btn sm" href="v11-zero.html?s=pools">建池</a><a class="btn sm primary" data-s="s2" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a><a class="btn sm" data-s="s3" href="#" data-tip="设置 › 导入和导出（原型没画）">导入人员表</a></div><div class="lv">建池 3 级 · 导入 4 级</div></div>
       </div>
       <div class="it done" data-s="!s2 !s3">
         <span class="ck"></span>
@@ -180,13 +188,6 @@
     <div class="perm" style="margin-top:12px" data-s="tm file">发布计划要 4 级确认：开发经理、开发组长（名单里有 开发经理乙、开发经理甲、开发组长甲、组长乙、接入组长甲）。你现在 <b>3 级</b>。</div>
     <div class="faint" style="font-size:13px;margin-top:10px" data-s="!ok">角色和等级用的是默认的对应表。<a class="link" href="v11-levels.html">看一下角色和等级 →</a></div>
 
-    <!-- 清单以外的待办 -->
-    <div class="list" style="margin-top:16px" data-s="s3">
-      <div class="row">
-        <div><div class="title">新同事丁申请加入：开发组长</div><div class="sub">开发组长是 4 级，要你批 · 12 月 17 日提交 · 附言：从别的部门调来带组</div></div>
-        <a class="btn sm" href="v11-join.html?s=wait">审批</a>
-      </div>
-    </div>
     <div class="faint" style="font-size:13px;margin-top:10px">其余没有要处理的。</div>
   </section>
 
@@ -267,12 +268,12 @@ document.getElementById('plan').innerHTML = DAYS.map((d, i) => {
   if (t === '27.06' && err) { rel = cell('6 月 24 日 周四', '开发组长甲 12 月 17 日改', true); cls = 'chg'; }
   return `<tr class="${cls}"><td>${t}</td>${rel}${cell('4 天', '内置默认')}${cell('4 天', '内置默认')}${cell(i ? '发车' : '不发车', '内置默认')}</tr>`;
 }).join('');
-// 日历文件给的默认：全量测试 3 天、30 人天，开发修问题 10 人天
+// 日历文件给的默认：全量测试 3 天、30 人天；开发修问题人天没有默认值，没指定就不扣
 document.getElementById('test').innerHTML = DAYS.map((d, i) => {
   const t = '27.' + String(i + 1).padStart(2, '0');
   if (!i) return `<tr class="off"><td>${t}</td><td colspan="3">不发车，没有全量测试</td></tr>`;
   const days = t === '27.04' ? cell('4 天', '测试经理甲 12 月 16 日改', true) : cell('3 天', '日历文件默认');
-  return `<tr><td>${t}</td>${days}${cell('30 人天', '日历文件默认')}${cell('10 人天', '日历文件默认')}</tr>`;
+  return `<tr><td>${t}</td>${days}${cell('30 人天', '日历文件默认')}${cell('没指定', '没有默认值，不扣')}</tr>`;
 }).join('');
 </script>
 </body>
