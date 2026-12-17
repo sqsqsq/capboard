@@ -27,6 +27,15 @@ export interface Notifier {
   }): Promise<void>;
 }
 
+/** 一次写入要发给一个人的那一条（D-177）：`kinds` 是合进这一条的种类，第一个是标题那一种，发出去的 `kind` 就是它。 */
+export interface Notice {
+  to: Person;
+  kinds: NoticeKind[];
+  title: string;
+  body: string;
+  link: string;
+}
+
 type Log = (event: string, details: Record<string, unknown>) => void;
 
 export interface PluginInfo {

@@ -1,4 +1,4 @@
-import { boardingRows, forecastsFor, itemSummary, maxDate, missedCandidate, predecessors } from '../../core/assignment-forecast.ts';
+import { boardingRows, forecastsFor, itemSummary, maxDate, missedCandidate, predecessors, remainingPrefill, workdaysToSeal } from '../../core/assignment-forecast.ts';
 import { trialAssignments } from '../../core/assignment-trial.ts';
 import { departingTrains, OUTSIDE_CALENDAR } from '../../core/calendar.ts';
 import type { Assignment, AssignmentPhase, Item, Person } from '../../core/model.ts';
@@ -448,7 +448,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         target: { type: itemId ? 'item' : 'trial', id: itemId ?? trialId }, payload: { trialId, name, result, input: body }, reason: reasonText(body) }] };
     },
   });
-  return { ...saved.result, impact: saved.impact, dataVersion: saved.version };
+  return { ...saved.result, impact: saved.impact, dataVersion: saved.version, notices: saved.notices };
 }
 
 export async function assignmentsRoute(ctx: RequestContext): Promise<Body | undefined> {
@@ -459,6 +459,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
     if (workflow) return workflow;
   }
   if (resource === 'trials' && method === 'POST' && !id && ctx.view.pooled) return previewTrial(ctx.view, await readJson(ctx.request));
+  if (resource === 'assignments' && method === 'GET' && id && operation === 'prefill' && !force) return prefill(ctx, id);
   if (resource === 'assignments' && method === 'POST' && id && operation && ['start', 'finish', 'remaining', 'actual'].includes(operation) && !force) {
     return execute(ctx, id, operation);
   }
@@ -571,7 +572,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
   });
   const item = saved.result.item;
   return { ...saved.result, item: { ...item, totalPersonDays: item.totalPersonDays == null ? undefined : item.totalPersonDays / 100,
-    assignments: item.assignments?.map(externalAssignment) }, impact: saved.impact, dataVersion: saved.version };
+    assignments: item.assignments?.map(externalAssignment) }, impact: saved.impact, dataVersion: saved.version, notices: saved.notices };
 }
 
 function itemChange(item: Item, drafts: Draft[]) { return { result: { item, trial: undefined }, drafts }; }
@@ -613,7 +614,8 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
           if (!fields.reportNo) invalid('测试承接须填验收报告编号');
         }
       } else if (operation === 'remaining') {
-        if (!row.actualStart || forecast?.finished) invalid('只能给已开始且未完成的承接改剩余天数');
+        if (!row.actualStart) invalid(notStarted);
+        if (forecast?.finished) invalid('只能给已开始且未完成的承接改剩余天数');
         const remaining = numeric(body.remaining ?? body.remainingDays, '剩余天数');
         if (!Number.isSafeInteger(remaining) || remaining < 0) return badRequest('剩余天数须为非负整数');
         const date = draftDate(body, 'remainingAsOf', view.today, '剩余天数更新日期');
@@ -638,5 +640,60 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
       return { drafts, result: { assignment: updated } };
     },
   });
-  return { assignment: externalAssignment(saved.result.assignment), impact: saved.impact, dataVersion: saved.version };
+  const extra = operation === 'remaining' && ctx.preview ? remainingPreview(saved.before, saved.after, id) : {};
+  return { assignment: externalAssignment(saved.result.assignment), ...extra, impact: saved.impact, dataVersion: saved.version, notices: saved.notices };
+}
+
+const notStarted = '还没开工：开工以后才改剩余天数';
+
+/** `GET /assignments/{id}/prefill?date=`（7.19、8.2 节，W-52）：0 级；没开工的 422。 */
+function prefill(ctx: RequestContext, id: string): Body {
+  const view = ctx.view;
+  const item = itemAt(view, id.slice(0, id.lastIndexOf('-')));
+  const row = item.assignments?.find((entry) => entry.id === id) ?? missing(`没有承接 ${id}`);
+  if (!row.actualStart) return invalid(notStarted);
+  const forecast = view.pooled?.forecasts.get(item.id)?.get(id);
+  if (!forecast?.planEnd || forecast.finished) return invalid('只能给已开始且未完成的承接改剩余天数');
+  const date = dateValue(ctx.url.searchParams.get('date') ?? undefined, '更新日期') ?? view.today;
+  if (date > view.today) invalid(`更新日期不能晚于今天（${view.today}）`);
+  if (date < row.actualStart) invalid('更新日期不能早于实际开始日');
+  return { date, prefill: remainingPrefill(forecast.planEnd, date, view.calendar.workdays), plannedEnd: forecast.planEnd,
+    last: row.remainingAsOf && row.remaining != null ? { date: row.remainingAsOf, remaining: row.remaining } : null };
+}
+
+/**
+ * 改剩余天数的预览（5.32 节）：这一段的做完日、离封版（到承诺那一班的封版，截止侧同 7.6 节）、需求的预计，各写现在和改后；
+ * 后面几段承接（前置链上排在它后面的，配合测试跟测试）的日子。
+ */
+function remainingPreview(before: View, after: View, id: string): Body {
+  const itemId = id.slice(0, id.lastIndexOf('-'));
+  const item = after.state.items.get(itemId)?.value;
+  const row = item?.assignments?.find((entry) => entry.id === id);
+  if (!item || !row || !before.pooled || !after.pooled) return {};
+  const at = (view: View, key: string) => view.pooled?.forecasts.get(itemId)?.get(key);
+  const pair = <T>(read: (view: View) => T) => ({ now: read(before), after: read(after) });
+  const toFreeze = (view: View) => {
+    const dated = view.calendar.trains.find((value) => value.train === item.committedTrain);
+    const end = at(view, id)?.planEnd;
+    if (!dated || 'problem' in dated || !end || row.side === '不限' || row.phase === '配合测试') return null;
+    return workdaysToSeal(view.calendar.workdays, end, row.side === '云侧' ? dated.cloudSeal : dated.seal);
+  };
+  const rows = item.assignments ?? [];
+  const later = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const other of rows) if (!later.has(other.id) && (other.phase === '配合测试' ? other.follows ?? [] : predecessors(other, rows)).some((key) => later.has(key))) {
+      later.add(other.id);
+      grew = true;
+    }
+  }
+  return {
+    finish: pair((view) => at(view, id)?.planEnd ?? null),
+    toFreeze: pair(toFreeze),
+    forecast: pair((view) => view.pooled?.items.get(itemId)?.train ?? null),
+    downstream: rows.filter((other) => other.id !== id && later.has(other.id) && other.confirmed && !other.cancelledOn).map((other) => ({
+      id: other.id, phase: other.phase, poolId: other.poolId, poolName: other.poolId ? after.state.pools.get(other.poolId)?.value.name : undefined,
+      from: pair((view) => at(view, other.id)?.from ?? null), to: pair((view) => at(view, other.id)?.to ?? null),
+    })),
+  };
 }

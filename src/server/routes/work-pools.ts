@@ -88,5 +88,5 @@ export async function workPoolsRoute(ctx: RequestContext): Promise<Body | undefi
         result: { pool, capacityChange: [previous ? describePool(view, previous).capacity : 0, pool.capacity] } };
     },
   });
-  return { ...saved.result, dataVersion: saved.version, impact: saved.impact };
+  return { ...saved.result, dataVersion: saved.version, notices: saved.notices, impact: saved.impact };
 }

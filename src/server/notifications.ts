@@ -8,7 +8,7 @@ import { requestFields } from '../core/request-fields.ts';
 import type { Entry, NewImport } from '../data/store.ts';
 import { isProposer } from './permissions.ts';
 import { estimated } from './routes/items.ts';
-import type { NoticeKind, Notifier } from './providers.ts';
+import type { Notice, NoticeKind, Notifier } from './providers.ts';
 import type { View } from './views.ts';
 import { ownerOf } from './routes/assignments.ts';
 import { isJoinEntry } from './routes/join.ts';
@@ -25,10 +25,20 @@ export function recipients(view: View, rules?: AccountRules) {
     proposer: (item: Item) => people.filter((person) => isProposer(person, item)) };
 }
 
-export async function notifyWrite(notifier: Notifier, before: View, after: View, entries: Entry[], impact: Impact | PoolImpact,
-  actor: Person, batch?: NewImport, freeSoonWorkdays?: number, rules?: AccountRules) {
+type Note = { kind: NoticeKind; title: string; link: string };
+
+/** 合成一条时标题取哪一条（D-92）；第 7 组按 D-179 补定 ⑤ 的先后改这里。 */
+function headline(notes: Note[]): Note {
+  return notes[0];
+}
+
+/**
+ * 这次写入要发的通知，按人一条（5.23、8.2 节，D-177）：预览只返回，保存时照这个列表发（`sendNotices`），
+ * 返回里带同一个列表。同一个人的几种合成一条（D-92），正文逐行列全部；加入申请那几种另成一条。
+ */
+export function planNotices(before: View, after: View, entries: Entry[], impact: Impact | PoolImpact,
+  actor: Person, batch?: NewImport, freeSoonWorkdays?: number, rules?: AccountRules): Notice[] {
   const to = recipients(after, rules);
-  type Note = { kind: NoticeKind; title: string; link: string };
   const notes = new Map<string, { person: Person; notes: Note[] }>();
   function add(people: Person[], kind: NoticeKind, title: string, link: string) {
     for (const person of people) {
@@ -128,10 +138,19 @@ export async function notifyWrite(notifier: Notifier, before: View, after: View,
     add([...(after.pooled ? [] : to.versions), ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
       Number(batch?.summary.unclaimedCount ?? 0) > 0 ? '导入有待认领的承接，请查看转换结果' : '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
   }
+  const merged = [...notes.values()].map(({ person, notes: list }): Notice => {
+    const first = headline(list);
+    return { to: person, kinds: [...new Set([first.kind, ...list.map((note) => note.kind)])], title: first.title,
+      body: list.map((note) => note.title).join('\n'), link: first.link };
+  });
   const joins = rules ? joinNotices(before, after, entries.filter((entry) => isJoinEntry(entry.kind)), rules) : [];
-  const results = await Promise.allSettled([...[...notes.values()].map(({ person, notes: [first, ...rest] }) => Promise.resolve().then(() => notifier.send({
-    to: [person], ...first, body: [first, ...rest].map((note) => note.title).join('\n'),
-  }))), ...joins.map((notice) => Promise.resolve().then(() => notifier.send(notice)))]);
+  return [...merged, ...joins.flatMap(({ to, kind, ...notice }) => to.map((person) => ({ to: person, kinds: [kind], ...notice })))];
+}
+
+/** 照 `planNotices` 的列表逐条发；有发失败的，全发完以后一起抛（调用方记 notification-error，不回滚写入）。 */
+export async function sendNotices(notifier: Notifier, notices: readonly Notice[]) {
+  const results = await Promise.allSettled(notices.map(({ to, kinds: [kind], ...notice }) =>
+    Promise.resolve().then(() => notifier.send({ to: [to], kind, ...notice }))));
   const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
   if (failures.length) throw new AggregateError(failures, failures.map(String).join('；'));
 }

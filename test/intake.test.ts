@@ -181,6 +181,10 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   const again = await call('/intake/V601/keep', 'V101', 'POST', { baseVersion: await version() });
   assert.equal(again.status, 409);
   assert.deepEqual(again.body.error.details.conflicts.find(({ field }: { field: string }) => field === 'poolId')?.byName, '开发经理乙');
+  // 改前改后取改动记录的重放（tasks 6.2）：所在池 空 → 开发甲组，每条带 kind
+  const done = again.body.error.details.conflicts.find(({ field }: { field: string }) => field === 'poolId');
+  assert.deepEqual([done.seq, done.kind, done.before, done.after, done.label], [opened + 1, 'person.upsert', null, 'P-001', '池']);
+  assert.match(done.text, /开发甲组/);
   // ② 对 V612 保持不占池：写一条 intake.keep，待办结束，他照旧不占池
   const base = await version();
   const preview = await call('/intake/V612/keep?preview=true', 'V101', 'POST', { baseVersion: base });

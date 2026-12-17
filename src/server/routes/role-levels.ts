@@ -74,5 +74,5 @@ export async function roleLevelsRoute(ctx: RequestContext) {
       return { drafts, result: { roleLevels: rules ? effectiveRoleLevels(roleLevels, rules) : roleLevels, ...levelPreview(view, roleLevels, rules) } };
     },
   });
-  return { ...saved.result, dataVersion: saved.version, impact: saved.impact };
+  return { ...saved.result, dataVersion: saved.version, notices: saved.notices, impact: saved.impact };
 }

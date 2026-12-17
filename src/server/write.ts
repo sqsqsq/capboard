@@ -8,6 +8,8 @@ import type { CalendarConfig } from '../core/calendar.ts';
 import type { Assignment, Identity, Level, Person } from '../core/model.ts';
 import { identify, type AccountRules } from '../core/role-levels.ts';
 import type { Clock } from './clock.ts';
+import { conflictsSince, type Conflict } from '../core/audit.ts';
+import type { Notice } from './providers.ts';
 
 export type Body = Record<string, unknown>;
 
@@ -59,24 +61,23 @@ function changedObject(entry: Entry, target: Target): boolean {
 }
 
 /**
- * 409 的 `conflicts`（8.2 节，D-177）：每条写入按字段一行。`*.upsert` 的 payload 本来就是 [改前, 改后]，直接给；
- * 别的种类先只给字段，改前改后等第 8 组的重放补（tasks 6.2）。另带 `kind`，网页据此写“纳入了”“留在不占池”。
+ * 409 的 `conflicts`（8.2 节，D-177）：`collisions` 每条写入按变了的字段一行，改前改后取改动记录的重放（`conflictsSince`，
+ * 单位同 `GET /audit`）；另带 `kind`，网页据此写“纳入了”“留在不占池”。`all` 是全部写入（重放要从头算）。
  */
-export function conflictRows(entries: readonly Entry[]): Body[] {
-  return entries.flatMap(({ seq, at, by, byName, kind, payload }) => {
-    const base = { seq, at, by, byName, kind };
-    const fields = Object.entries(payload);
-    if (!fields.length) return [{ ...base, field: null }];
-    return fields.map(([field, value]): Body => kind.endsWith('.upsert') && Array.isArray(value) && value.length === 2
-      ? { ...base, field, before: value[0], after: value[1] } : { ...base, field });
-  });
+export function conflictRows(all: readonly Entry[], collisions: readonly Entry[], targets: readonly Target[] = []): (Conflict & { kind: EntryKind })[] {
+  if (!collisions.length) return [];
+  const kinds = new Map(collisions.map((entry) => [entry.seq, entry.kind]));
+  return conflictsSince(all, [...targets, ...collisions.map((entry) => entry.target)], Math.min(...kinds.keys()) - 1)
+    .flatMap((row) => kinds.has(row.seq) ? [{ ...row, kind: kinds.get(row.seq)! }] : []);
 }
 
 export function createWriter(
   store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
   log?: (event: string, details: Record<string, unknown>) => void,
-  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch?: NewImport) => Promise<void>,
+  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, notices: Notice[]) => Promise<void>,
   rules?: AccountRules,
+  /** 算这次写入要发的通知（`planNotices`）；预览、保存用同一个，保存时 onWrite 照它发。 */
+  plan?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch?: NewImport) => Notice[],
 ) {
   let tail: Promise<unknown> = Promise.resolve();
   type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
@@ -107,7 +108,7 @@ export function createWriter(
       if (collision) throw new ApiError(
         409, 'VERSION_CONFLICT',
         `对象在你打开页面以后被 ${collision.byName} 改过（${collision.at}）。请刷新后再改。`,
-        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(collisions) },
+        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(all, collisions, options.targets) },
       );
       const { drafts, batch, result } = await options.prepare(view);
       const at = clock.now();
@@ -124,6 +125,12 @@ export function createWriter(
       const after = drafts.length ? buildView(replay([...all, ...generated]), config, view.today) : view;
       const impact = after.pooled ? comparePools(view.pooled, after.pooled, after.state, view.today)
         : compareCapacity(view.capacity, after.capacity, view.calendar.trains, after.calendar.trains);
+      let notices: Notice[] = [];
+      if (generated.length || batch) {
+        // 算通知出错不挡写入（同 1.0.0 发通知出错只记日志）
+        try { notices = plan?.(view, after, generated, impact, options.actor, batch) ?? []; }
+        catch (error) { log?.('notification-error', { message: String(error), version: after.state.version }); }
+      }
       const persisted = options.preview ? undefined : await store.appendEntries(
         entries.map((entry) => ({ ...entry, effect: { ...impact } })),
         batch ? { ...batch, at, effect: entries.length ? { ...impact } : null } : undefined,
@@ -132,9 +139,13 @@ export function createWriter(
       for (const entry of persisted?.entries ?? []) log?.('entry', { seq: entry.seq, kind: entry.kind, target: entry.target });
       if (persisted?.importId) log?.('import', { importId: persisted.importId, summary: batch?.summary });
       if (persisted && (persisted.entries.length || persisted.importId)) {
-        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch);
-      }
-      return { result, impact, version: persisted ? after.state.version : view.state.version, importId: persisted?.importId };
+        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch, notices);
+      } else if (persisted) notices = [];
+      return { result, impact, version: persisted ? after.state.version : view.state.version, importId: persisted?.importId,
+        /** 按人一条（8.2 节）：预览是要发的，保存是发了的，同一个列表。 */
+        notices: notices.map(({ to, ...notice }) => ({ to: { id: to.id, name: to.name }, ...notice })),
+        /** 写入前后的两个 view：各路由的预览据此另写（如人员抽屉的 roleDiff、move）。 */
+        before: view, after };
     });
     tail = attempt.catch(() => {});
     return attempt;

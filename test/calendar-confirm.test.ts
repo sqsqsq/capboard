@@ -138,8 +138,10 @@ test('F-56 / C-18 打开以后被改过', async (t) => {
   assert.equal(conflict.status, 409);
   const [row, ...rest] = conflict.body.error.details.conflicts;
   assert.deepEqual(rest, []);
-  assert.deepEqual([row.by, row.byName, row.train, row.field, row.before, row.after, row.at.slice(0, 10), row.seq],
-    ['姓名:开发经理乙', '开发经理乙', '27.04', 'fullTestPersonDays', 900, 1200, '2027-03-04', opened + 1]);
+  // 第 6 组起 409 的改前改后统一取改动记录的重放（tasks 6.2），人天按接口的单位写 9 → 12（原为库里存的 900 → 1200）
+  assert.deepEqual([row.by, row.byName, row.train, row.field, row.before, row.after, row.at.slice(0, 10), row.seq, row.kind],
+    ['姓名:开发经理乙', '开发经理乙', '27.04', 'fullTestPersonDays', 9, 12, '2027-03-04', opened + 1, 'train.param']);
+  assert.equal(row.text, '全量测试人天：9 人天 → 12 人天');
   assert.match(conflict.body.error.message, /^没确认上：你打开以后，开发经理乙 改过 27.04 的全量测试人天/);
   assert.ok(!(await store.listEntries()).some((entry) => entry.kind === 'train.confirm'));
   // 看一遍再点
@@ -324,8 +326,43 @@ test('F-57 / C-24 全量测试天数改成 4 的预览', async (t) => {
   assert.ok(big.finish.now && big.finish.now === big.finish.after);
   assert.equal(big.toSeal.after, big.toSeal.now - 1);
   assert.deepEqual(preview.confirmation, [{ year: 2027, group: 'test', status: '未确认' }]);
-  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24' });
+  // 通知块按人列（第 6 组补，D-177）：每人一条，写收件人、种类、标题；保存返回同一个列表（回执“通知了 N 人，每人一条”）。
+  // 这次写入发的“班次的日子变了”第 7 组才加，现在列表可能是空的（不发通知）
+  assert.ok(Array.isArray(preview.notices));
+  for (const notice of preview.notices) {
+    assert.deepEqual(Object.keys(notice).sort(), ['body', 'kinds', 'link', 'title', 'to']);
+    assert.ok(notice.to.id && notice.to.name && notice.kinds.length && notice.title && notice.body.includes(notice.title), JSON.stringify(notice));
+  }
+  assert.equal(new Set(preview.notices.map(({ to }: any) => to.id)).size, preview.notices.length, '每人一条');
+  const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestDays: 4, reason: '验收 C-24' });
+  assert.deepEqual(saved.notices, preview.notices);
   assert.deepEqual((await store.listEntries()).at(-1)!.payload.defaults, { fullTestDays: { value: 3, from: 'builtin' } });
+});
+
+test('F-57 / H-46 预览和实际发的一致', async (t) => {
+  const { ok, store } = await start(t);
+  const people = ((await ok('/people')).people as { id: string }[]).map(({ id }) => id);
+  const inbox = async () => new Map(await Promise.all(people.map(async (id) => [id, await store.listNotifications(id)] as const)));
+  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  // 改全量测试天数；再把全量测试人天调大，让测试池那几天新超载（超载通知给池的组长）
+  const counts: number[] = [];
+  for (const change of [{ fullTestDays: 4 }, { fullTestPersonDays: 400 }]) {
+    const before = await inbox();
+    const preview = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { ...change, reason: '验收 H-46' });
+    assert.deepEqual(await inbox(), before, '预览不发');
+    const saved = await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { ...change, reason: '验收 H-46' });
+    // 预览、保存返回的、通知表里实际写的，逐人逐条相同
+    assert.deepEqual(saved.notices, preview.notices);
+    const after = await inbox();
+    const written = people.flatMap((id) => after.get(id)!.slice(0, after.get(id)!.length - before.get(id)!.length)
+      .map(({ kind, title, body, link }) => ({ id, kind, title, body, link })));
+    assert.deepEqual(written.sort(byId),
+      preview.notices.map(({ to, kinds, title, body, link }: any) => ({ id: to.id, kind: kinds[0], title, body, link })).sort(byId));
+    counts.push(preview.notices.length);
+  }
+  assert.ok(counts[1] > 0, '调大人天以后有超载通知');
+  assert.ok((await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestPersonDays: 800, reason: '验收 H-46' }))
+    .notices.some(({ to, kinds }: any) => to.name === '测试组长甲' && kinds.includes('overload')), '改的人照收超载');
 });
 
 test('F-60 / C-25 90 天的边界', async (t) => {

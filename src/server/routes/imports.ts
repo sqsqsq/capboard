@@ -126,5 +126,5 @@ export async function importsRoute(ctx: RequestContext, config: CalendarConfig):
       };
     },
   });
-  return { ...result.result, dataVersion: result.version, importId: result.importId, impact: result.impact };
+  return { ...result.result, dataVersion: result.version, notices: result.notices, importId: result.importId, impact: result.impact };
 }

@@ -1,4 +1,5 @@
-import { calculateCalendar, nextCivilDay, trainParamDefaults } from '../../core/calendar.ts';
+import { calculateCalendar, trainParamDefaults } from '../../core/calendar.ts';
+import { workdaysToSeal } from '../../core/assignment-forecast.ts';
 import type { CalendarConfig, Train } from '../../core/calendar.ts';
 import { confirmKey, confirmValues, fieldNames, groupFields, groupOf, trainYear, type ConfirmGroup } from '../../core/calendar-confirm.ts';
 import type { Item, TrainParam } from '../../core/model.ts';
@@ -7,7 +8,7 @@ import { ApiError, badRequest, invalid } from '../errors.ts';
 import { dateValue, numeric, object, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
 import { requirePermission } from '../permissions.ts';
 import { buildView, type View } from '../views.ts';
-import { fieldChanges, reasonText, writeBase, type Body } from '../write.ts';
+import { conflictRows, fieldChanges, reasonText, writeBase, type Body } from '../write.ts';
 
 export async function calendarMutation(ctx: RequestContext, config: CalendarConfig): Promise<Body | undefined> {
   const [resource, group, train] = ctx.path;
@@ -74,7 +75,7 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
       };
     },
   });
-  return { ...out.result, dataVersion: out.version, impact: out.impact };
+  return { ...out.result, dataVersion: out.version, impact: out.impact, notices: out.notices };
 }
 
 /** 预览“会变的日子”（W-48）：封版、云侧封版、全量测试、众测、发布日，以及云侧众测、云侧发布；变了的进 dates，没变的进 unchanged。 */
@@ -103,7 +104,7 @@ function committedItems(before: View, after: View, train: string) {
       const to = forecasts?.get(row.id)?.to;
       if (!dated || 'problem' in dated || !to || !row.confirmed || row.phase === '配合测试' || row.side === '不限' || row.cancelledOn) continue;
       const seal = row.side === '云侧' ? dated.cloudSeal : dated.seal;
-      const n = to <= seal ? view.calendar.workdays.between(nextCivilDay(to), seal).length : -view.calendar.workdays.between(nextCivilDay(seal), to).length;
+      const n = workdaysToSeal(view.calendar.workdays, to, seal);
       toSeal = toSeal === null ? n : Math.min(toSeal, n);
     }
     const summary = view.pooled.items.get(item.id);
@@ -143,12 +144,13 @@ async function confirmCalendar(ctx: RequestContext, config: CalendarConfig): Pro
     async prepare(view) {
       const trains = view.calendar.trains.map((value) => value.train).filter((value) => trainYear(value) === year);
       if (!trains.length) invalid(`日历里没有 ${year} 年度的班次`);
-      const conflicts = (await ctx.store.listEntries({ afterSeq: baseVersion }))
-        .filter((entry) => entry.kind === 'train.param' && trains.includes(entry.target.id))
-        .flatMap((entry) => Object.entries(entry.payload).filter(([field]) => groupFields[group].includes(field)).map(([field, pair]) => ({
-          seq: entry.seq, at: entry.at, by: entry.by, byName: entry.byName, train: entry.target.id, field,
-          ...(Array.isArray(pair) && pair.length === 2 ? { before: pair[0], after: pair[1] } : {}),
-        })));
+      // 改前改后同别的 409，取改动记录的重放（conflictRows）；每条另带班次
+      const all = await ctx.store.listEntries();
+      const collisions = all.filter((entry) => entry.seq > baseVersion && entry.kind === 'train.param' && trains.includes(entry.target.id)
+        && Object.keys(entry.payload).some((field) => groupFields[group].includes(field)));
+      const trainOf = new Map(collisions.map((entry) => [entry.seq, entry.target.id]));
+      const conflicts = conflictRows(all, collisions).filter((row) => row.field && groupFields[group].includes(row.field))
+        .map((row) => ({ ...row, field: row.field!, train: trainOf.get(row.seq)! }));
       if (conflicts.length) {
         const first = conflicts[0];
         throw new ApiError(409, 'VERSION_CONFLICT', `没确认上：你打开以后，${first.byName} 改过 ${first.train} 的${fieldNames[first.field] ?? first.field}。`
@@ -159,5 +161,5 @@ async function confirmCalendar(ctx: RequestContext, config: CalendarConfig): Pro
         result: { year, group, trains, values } };
     },
   });
-  return { ...out.result, dataVersion: out.version };
+  return { ...out.result, dataVersion: out.version, notices: out.notices };
 }

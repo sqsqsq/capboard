@@ -43,5 +43,5 @@ export async function correctionRoute(ctx: RequestContext): Promise<Body | undef
       return { drafts: [{ kind: 'correction', target, payload: { date, fields: changed }, reason }], result: { date, target } };
     },
   });
-  return { ...result.result, dataVersion: result.version, impact: result.impact };
+  return { ...result.result, dataVersion: result.version, notices: result.notices, impact: result.impact };
 }

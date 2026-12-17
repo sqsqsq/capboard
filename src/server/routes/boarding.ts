@@ -157,5 +157,5 @@ export async function boardingRoute(ctx: RequestContext): Promise<Body | undefin
       return { drafts: [{ kind: 'train.boarding', target, payload, reason }], result: { id: target.id, ...payload } };
     },
   });
-  return { ...result.result, dataVersion: result.version, impact: result.impact };
+  return { ...result.result, dataVersion: result.version, notices: result.notices, impact: result.impact };
 }

@@ -246,5 +246,5 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
       }] };
     },
   });
-  return { ...out.result, dataVersion: out.version, impact: out.impact };
+  return { ...out.result, dataVersion: out.version, notices: out.notices, impact: out.impact };
 }

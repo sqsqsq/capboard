@@ -1,4 +1,4 @@
-import { departingTrains, OUTSIDE_CALENDAR, type CalendarResult } from './calendar.ts';
+import { departingTrains, nextCivilDay, OUTSIDE_CALENDAR, type CalendarResult } from './calendar.ts';
 import type { Assignment, AssignmentPhase, DateString, Item } from './model.ts';
 
 export const stages = ['设计', '开发', '测试'] as const;
@@ -105,6 +105,19 @@ export function forecastsFor(item: Item, calendar: CalendarResult, today: DateSt
   }
   for (const row of rows) forecast(row.id);
   return result;
+}
+
+/**
+ * 改剩余天数的预填（7.19 节，W-52）：按计划到更新日期那天下班还剩几个工作日，即更新日期之后、到计划结束日为止（含）的工作日数。
+ * 计划结束日是这次改以前的“计划结束(a)”（`AssignmentForecast.planEnd`）。
+ */
+export function remainingPrefill(planEnd: DateString, date: DateString, workdays: CalendarResult['workdays']): number {
+  return date >= planEnd ? 0 : workdays.between(nextCivilDay(date), planEnd).length;
+}
+
+/** 做完日到封版还有几个工作日（不含做完那天）；过了封版的是负数（离封版，7.19 节，同调整班次的预览）。 */
+export function workdaysToSeal(workdays: CalendarResult['workdays'], finish: DateString, seal: DateString): number {
+  return finish <= seal ? workdays.between(nextCivilDay(finish), seal).length : -workdays.between(nextCivilDay(seal), finish).length;
 }
 
 export function boardingRows(item: Item): Assignment[] {

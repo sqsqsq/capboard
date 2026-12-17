@@ -134,7 +134,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         return { drafts, result: { id: joinId, roles, granted, pending, sameName: same?.id ?? null, level } };
       },
     });
-    return { ...change.result, dataVersion: change.version };
+    return { ...change.result, dataVersion: change.version, notices: change.notices };
   }
   const target = { type: 'join', id };
   if (action === 'withdraw') {
@@ -150,7 +150,7 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         return { drafts: [{ kind: 'join.withdraw', target, payload: { status: ['待批', '已撤回'] }, reason: null }], result: { id, pending: request.pending } };
       },
     });
-    return { ...change.result, dataVersion: change.version };
+    return { ...change.result, dataVersion: change.version, notices: change.notices };
   }
   if (action !== 'approve' && action !== 'reject') return undefined;
   const who = requireIdentity(ctx);
@@ -195,5 +195,5 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
       return { drafts, result: { id, personId: added.person.id, level: effectiveLevel(added.person, view.state.roleLevels, rules) } };
     },
   });
-  return { ...change.result, dataVersion: change.version };
+  return { ...change.result, dataVersion: change.version, notices: change.notices };
 }

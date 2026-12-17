@@ -231,7 +231,7 @@
 
 依据：说明书 5.23、5.26、5.31、5.32、7.19、8.2 节；D-177；web-shell 的“预览和 409 的写法”，people-view-and-pool 的“改工具角色的预览和回执”“调池、借调、改回的预览”，assignments 的全部，change-impact-and-notification 的“预览列出要发的通知”“409 带改了什么”。
 
-- [ ] 6.1 预览和保存都返回 `notices`
+- [x] 6.1 预览和保存都返回 `notices`
   - 文件：`src/server/notifications.ts` 的 `notifyWrite`；所有支持 `preview=true` 的写路由。
   - 核对（现状）：`notifyWrite(notifier, before, after, entries, impact, …)` 算完直接发；预览不走它。
   - 做法：把“算出要发给谁什么”和“发出去”拆开：先算出按人一条的 `{ to: { id, name }, kinds, title, body, link }` 列表，预览时只返回，保存时照这个列表发、并在返回里带同一个列表。预览和保存用同一个函数，不各算各的。
@@ -239,21 +239,21 @@
   - 测试：“F-57 / H-46 预览和实际发的一致”：同一次写入，预览的 `notices` 和保存返回的、和通知表里实际写的逐人逐条相同。
   - 功能：F-57。
 
-- [ ] 6.2 409 带 `conflicts`
+- [x] 6.2 409 带 `conflicts`
   - 文件：写入时比较数据版本号的地方（7.8 节的冲突检查）。
   - 做法：409 的 `details` 加 `conflicts`：`baseVersion` 以后改过这个对象的写入，每条 `{ seq, at, by, byName, field, before, after }`（改前改后用第 8 组的重放；第 8 组还没做时先只给 `seq`、`at`、`by`、`byName`、`field`，第 8 组做完补 `before`、`after`）。`code`、`message`、已有字段不变。
   - 验收：C-18、H-37 ①；A-06 的新字段。
   - 测试：并进 C-18、H-37 的测试，断言 `conflicts` 的内容。
   - 功能：F-57。
 
-- [ ] 6.3 人员抽屉的预览：`roleDiff`、`move`；请假借调的 `deductFrom`、`assignments`
+- [x] 6.3 人员抽屉的预览：`roleDiff`、`move`；请假借调的 `deductFrom`、`assignments`
   - 文件：`src/server/routes/pool.ts`（`PATCH /pool/people/{id}`、`POST /pool/leaves`、`PATCH /pool/leaves/{id}`）。
   - 做法：`roleDiff` 照 5.26 节（等级、是哪些池的组长、首页多了和少了的块、通知多了和少了的种类，“需求分到某组”池模式下不列）；`move`（离开旧池的日子、进新池的日子、空档、没做完的承接和个人超载）；请假借调的 `deductFrom`、`assignments`。改回原来的值的预览说明“只改以后”，过去的快照不动（冻结规则不变）。
   - 验收：H-39、H-40、H-41、H-42 的接口部分。
   - 测试：“F-57 / H-39 加开发经理角色的预览”“F-57 / H-40 调池有空档”“F-57 / H-41 登记借调”“F-57 / H-42 改回原来的比例”。
   - 功能：F-57、F-61（W-06、W-07、W-46）。
 
-- [ ] 6.4 改剩余天数的预填和预览
+- [x] 6.4 改剩余天数的预填和预览
   - 文件：新路由 `GET /assignments/{id}/prefill`；`src/server/routes/assignments.ts`（`POST /assignments/{id}/remaining` 的预览）。
   - 做法：预填照 7.19 节的公式写成纯函数（输入：计划结束日、更新日期、日历）；没开工的 422“还没开工：开工以后才改剩余天数”。预览加 `finish`、`toFreeze`（离封版，到承诺那一班的封版的工作日数）、`forecast`、`downstream`。
   - 验收：H-43、H-44。

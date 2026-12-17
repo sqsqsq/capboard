@@ -158,7 +158,7 @@ export async function itemMutation(ctx: RequestContext): Promise<Body | undefine
       return passAcceptance(view, actor, existing, body);
     },
   });
-  return { ...write.result, dataVersion: write.version, impact: write.impact };
+  return { ...write.result, dataVersion: write.version, notices: write.notices, impact: write.impact };
 }
 
 function createItem(view: View, actor: Person, body: Body): Prepared {

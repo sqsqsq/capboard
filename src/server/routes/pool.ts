@@ -1,6 +1,8 @@
 import type { Identity, Leave, Parallel, Person, Role, Sourced } from '../../core/model.ts';
 import { freeSoon } from '../../core/capacity.ts';
-import { effectiveLevel, effectiveRoleLevels, newPersonId, roleLevel, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
+import { effectiveLevel, effectiveRoleLevels, effectiveRoles, newPersonId, roleLevel, toolRole, toolRoles, type AccountRules } from '../../core/role-levels.ts';
+import { previousCivilDay } from '../../core/calendar.ts';
+import type { Entry } from '../../data/store.ts';
 import { requireIdentity, findPerson } from '../auth.ts';
 import { badRequest, invalid, missing } from '../errors.ts';
 import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue, type RequestContext } from '../http.ts';
@@ -147,13 +149,14 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
   const id = parameter ?? textValue(body.id, '编号');
   if (method !== 'POST' && !id) return badRequest('请填写要修改的记录编号');
   const type = group === 'people' ? 'person' : group === 'leaves' ? 'leave' : 'parallel';
+  let draft: Draft | undefined;
   const change = await ctx.writer({
     actor, baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview,
     targets: id ? [{ type, id }] : undefined,
     prepare(view) {
       let withheld: { role: string; level: number }[] = [];
       let configAdmin: ConfigAdminChange | undefined;
-      let draft: Draft | undefined;
+      draft = undefined;
       if (group === 'people') {
         const made = personDraft(view, actor, body, id, ctx.accounts);
         if (made) ({ withheld, configAdmin, ...draft } = made);
@@ -163,7 +166,112 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
         ...(configAdmin ? { configAdmin } : {}) } };
     },
   });
-  return { ...change.result, dataVersion: change.version, impact: change.impact };
+  // 预览另写的（5.26 节，8.2 节，D-177）：改已有人员的 roleDiff、move、revert；请假借调的 deductFrom、assignments
+  const extra = !ctx.preview || !draft || method === 'DELETE' ? {}
+    : group === 'people' ? method === 'PATCH' ? personPreview(change.before, change.after, draft, await ctx.store.listEntries(), ctx.accounts) : {}
+      : group === 'leaves' ? leavePreview(change.after, draft.target.id) : {};
+  return { ...change.result, ...extra, dataVersion: change.version, notices: change.notices, impact: change.impact };
+}
+
+/** 首页“要你处理的”里按工具角色给的几类（5.11 节）；组长那几类按“是不是某个池的组长”给，不随角色变（W-03）。 */
+const roleHome: Partial<Record<Role, string[]>> = {
+  开发经理: ['等你接纳的', '等分配的', '预计延期', '所有池的超载', '长期超载'],
+  测试经理: ['测试池的意向等你分配', '测试池的超期', '测试池的超载'],
+  产品: ['你提的需求延期、超期、被退回', '我提的'],
+  开发: ['我的承接'], SE: ['我的承接'], 测试: ['我的承接'],
+};
+/** 按 4 级以上发的通知（5.10 节“第二版的通知”，D-142；日历快到头 D-180）。 */
+const levelFourKinds = ['item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending'];
+
+/** 一个人按角色和等级拿到的首页块、通知种类；roleDiff 比改前改后两份。 */
+function reach(view: View, person: Person, rules: AccountRules | undefined) {
+  const level = effectiveLevel(person, view.state.roleLevels, rules);
+  const roles = effectiveRoles(person, rules);
+  const home = [...new Set([...roles.flatMap((role) => roleHome[role] ?? []), ...level >= 3 ? ['准备清单'] : []])];
+  const kinds = [
+    ...level >= 4 ? levelFourKinds : [],
+    // 班次的日子变了按角色发给开发经理（D-179）；需求分到某组池模式下没有入口，不列（D-177 补定 ⑤）
+    ...roles.includes('开发经理') ? ['train-dates'] : [],
+    ...!view.pooled && roles.some((role) => role === '开发组长' || role === '测试经理') ? ['assigned'] : [],
+    ...isConfigAdmin(person, rules) ? ['join-request'] : [],
+  ];
+  return { level, home, kinds };
+}
+
+const diff = (now: string[], after: string[]) => ({ added: after.filter((key) => !now.includes(key)), removed: now.filter((key) => !after.includes(key)) });
+const poolRef = (view: View, id: string | undefined) => id ? { id, name: view.state.pools.get(id)?.value.name ?? id } : null;
+
+function personPreview(before: View, after: View, draft: Draft, entries: readonly Entry[], rules: AccountRules | undefined): Body {
+  const id = draft.target.id;
+  const old = before.state.people.get(id)?.value;
+  const now = after.state.people.get(id)?.value;
+  if (!old || !now) return {};
+  const changed = (field: string) => Object.hasOwn(draft.payload, field);
+  const result: Body = {};
+  if (changed('roles') || changed('empNo')) {
+    const [was, will] = [reach(before, old, rules), reach(after, now, rules)];
+    result.roleDiff = {
+      level: { now: was.level, after: will.level },
+      leaderOf: [...after.state.pools.values()].filter(({ value }) => value.leader === id).map(({ value }) => ({ id: value.id, name: value.name })),
+      home: diff(was.home, will.home), notices: diff(was.kinds, will.kinds),
+    };
+  }
+  if (changed('poolId')) {
+    // 所在池保存时就改：今天离开旧池，入池日起算进新池，中间的日子他不算任何池（5.26 节“调池”）
+    const today = after.today;
+    const joinFrom = now.poolId ? now.joinDate && now.joinDate > today ? now.joinDate : today : null;
+    const gapTo = joinFrom && joinFrom > today ? previousCivilDay(joinFrom) : null;
+    result.move = {
+      from: poolRef(before, old.poolId), to: poolRef(after, now.poolId), leaveFrom: old.poolId ? today : null, joinFrom,
+      gap: gapTo ? { from: today, to: gapTo, workdays: after.calendar.workdays.between(today, gapTo) } : null,
+      assignments: personLoad(after, id, today),
+    };
+  }
+  // 改回原来的值（W-55）：这次改成的值就是上一次改这一格以前的值。只改以后，过去的快照不重写（6.7 节）
+  const fields = Object.entries(draft.payload).filter(([field, pair]) => {
+    const last = entries.findLast((entry) => entry.kind === 'person.upsert' && entry.target.id === id && Object.hasOwn(entry.payload, field));
+    const previous = last?.payload[field];
+    return Array.isArray(previous) && Array.isArray(pair) && JSON.stringify(previous[0]) === JSON.stringify(pair[1]);
+  }).map(([field]) => field);
+  if (fields.length) result.revert = { fields, from: after.today, pastUnchanged: previousCivilDay(after.today) };
+  return result;
+}
+
+/** 请假借调的预览（5.26 节“请假借调”）：只从他所在的池扣人；这几天他已分配的承接和个人超载。 */
+function leavePreview(after: View, id: string): Body {
+  const leave = after.state.leaves.get(id)?.value;
+  const person = leave && findPerson([...after.state.people.values()].map(({ value }) => value), leave.person);
+  if (!leave || !person) return {};
+  return { deductFrom: poolRef(after, person.poolId), assignments: personLoad(after, person.id, leave.from < after.today ? after.today : leave.from, leave.to) };
+}
+
+/** 他从 from 起（到 to 为止）已分配的承接、挂人的并行任务：哪几天、个人超载几人（取这几天里最多的一天）。 */
+function personLoad(view: View, personId: string, from: string, to?: string) {
+  if (!view.pooled) return [];
+  const rows = new Map<string, { days: string[]; overload: number }>();
+  for (const [date, day] of view.pooled.daily) {
+    if (date < from || (to && date > to)) continue;
+    for (const { src } of day.persons[personId]?.occ ?? []) {
+      const row = rows.get(src) ?? { days: [], overload: 0 };
+      if (!row.days.includes(date)) row.days.push(date);
+      rows.set(src, row);
+    }
+  }
+  for (const entry of overloads(view.pooled, view.state, from, to)) {
+    if (entry.person !== personId) continue;
+    for (const src of entry.assignments) {
+      const row = rows.get(src);
+      if (row) row.overload = Math.max(row.overload, entry.shortage);
+    }
+  }
+  return [...rows].map(([src, { days, overload }]) => {
+    const parallel = view.state.parallel.get(src)?.value;
+    const item = parallel ? undefined : view.state.items.get(src.slice(0, src.lastIndexOf('-')))?.value;
+    const row = item?.assignments?.find((entry) => entry.id === src);
+    const source = parallel ? { kind: 'parallel', name: parallel.name ?? parallel.type }
+      : { kind: 'assignment', item: item && { id: item.id, name: item.name }, phase: row?.phase, pool: poolRef(view, row?.poolId), started: !!row?.actualStart };
+    return { id: src, ...source, from: days[0], to: days.at(-1), days, overload };
+  });
 }
 
 function leaveDraft(view: View, actor: Person, body: Body, id: string | undefined, method: string): Draft | undefined {
