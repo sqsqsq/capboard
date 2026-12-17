@@ -9,12 +9,13 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { startAccounts } from './support/accounts.ts';
+import { leaderEmpNos, startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 import {
   assignFinder, cardFoot, emptyCard, fiveNames, intakeConflict, intakeLead, intakePoolHint, intakePreview, intakeReceipt, intakeRows, keepReceipt, maintainRows,
   newcomerBlock, poolCreateLines, poolCreateReceipt, readinessView, sourceNote, todoHead,
 } from '../src/web/home-view.ts';
+import { groupSummary } from '../src/web/calendar-view.ts';
 import { cellText, peopleBar, peopleCells, peopleView, todoRows, trainCard, UNCONFIRMED, windowLine } from '../src/web/v2-view.ts';
 
 const today = '2026-12-17';
@@ -335,7 +336,8 @@ test('F-57 / H-39 组长待办按池给', async (t) => {
 });
 
 test('F-43 / H-35 首页：待纳入（新人那一块、办理人那一行、纳入抽屉）', async (t) => {
-  const { call, version } = await startAccounts(t, { data: 'd1', empNos: { 开发组长甲: 'V401', 开发经理乙: 'V002', 测试经理甲: 'V301' } });
+  // 检视 R-13 改：办理人要有工号，D1 的组长、经理都配上工号（原来只配了三人，后面“多于 5 人”靠的是没工号的人）
+  const { call, version } = await startAccounts(t, { data: 'd1', empNos: { ...leaderEmpNos, 开发组长甲: 'V401', 开发经理乙: 'V002', 测试经理甲: 'V301' } });
   // V601 加入，勾开发，选开发甲组
   const joined = await call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await version(), roles: ['开发'], pool: 'P-001' });
   assert.equal(joined.status, 200, JSON.stringify(joined.body));
@@ -462,6 +464,34 @@ test('F-52 / H-31 准备清单的小字按导入、手工改的拼（D1）', asy
   assert.match(view.perm[0], /^发布计划要 4 级确认：开发经理、开发组长（名单里有 .+）。你现在 3 级。$/);
   // 单独改了一班的：列出那一格
   const one = { ...test, overrides: [{ train: '27.04', field: 'fullTestDays', name: '全量测试天数', kind: 'web', byName: '测试经理甲', at: '2026-12-16T10:00:00+08:00', value: 4 }] };
-  assert.equal(sourceNote(one, 12), '现在27.04 的全量测试天数测试经理甲 12 月 16 日改成了 4 天；开发修问题人天没指定。');
+  // 检视 R-16 改：原来断言“现在27.04 ……”，把缺空格的错写法当成了对的；“现在”后面接数字要空一格（W-75，5.24 节的例“现在 11 班……”）
+  assert.equal(sourceNote(one, 12), '现在 27.04 的全量测试天数测试经理甲 12 月 16 日改成了 4 天；开发修问题人天没指定。');
+});
+
+test('F-52 / H-31 R-01 准备清单第 2 项写改过的发布日，不写“没指定”（D1）', async (t) => {
+  const get = await d1(t);
+  const put = await get('/calendar/trains/27.04', '开发经理乙', { baseVersion: (await get('/calendar')).dataVersion, releaseDate: '2027-04-26', reason: '检视 R-01' }, 'PUT');
+  assert.ok(!put.error, JSON.stringify(put.error));
+  const plan = (await get('/readiness', '开发经理乙')).items.find((item: any) => item.key === 'plan');
+  assert.deepEqual(plan.overrides.map(({ train, field, value }: any) => [train, field, value]), [['27.04', 'releaseDate', '2027-04-26']]);
+  assert.equal(sourceNote(plan, 12), '现在 11 班是内置默认；27.04 的发布日开发经理乙 3 月 4 日改成了 4 月 26 日。');
+  // 是否发车也取得到值
+  await get('/calendar/trains/27.05', '开发经理乙', { baseVersion: (await get('/calendar')).dataVersion, depart: '否', reason: '检视 R-01' }, 'PUT');
+  const again = (await get('/readiness', '开发经理乙')).items.find((item: any) => item.key === 'plan');
+  assert.deepEqual(again.overrides.find(({ train }: any) => train === '27.05').value, false);
+  assert.match(sourceNote(again, 12)!, /27\.05 的是否发车开发经理乙 3 月 4 日改成了 不发车/);
+});
+
+test('F-52 / H-31 R-11 来源小字同一来源的并成一句，不逐班列（D1）', async (t) => {
+  const get = await d1(t);
+  await get('/calendar/trains/27.04', '测试经理甲', { baseVersion: (await get('/calendar')).dataVersion, fullTestPersonDays: 12, reason: '检视 R-11' }, 'PUT');
+  const item = (await get('/readiness', '测试经理甲')).items.find((row: any) => row.key === 'test');
+  assert.equal(sourceNote(item, 12), '现在 11 班全量测试 9 人天，是第 1 批导入的；27.04 的全量测试人天测试经理甲 3 月 4 日改成了 12 人天；开发修问题人天没指定。');
+  // 日历参数页测试那张确认卡的来源小字
+  assert.equal(groupSummary(await get('/calendar'), 2027, 'test'),
+    '11 班全量测试人天 9 人天（第 1 批导入）；27.04 的全量测试人天 12 人天（测试经理甲 3 月 4 日改）；开发修问题没指定，不扣；其余是内置默认。');
+  // 同一批导入、各班值不一样的：不写值，只写几班、哪来的
+  const rows = Array.from({ length: 12 }, (_, i) => ({ train: `27.${String(i + 1).padStart(2, '0')}`, field: 'fullTestPersonDays', name: '全量测试人天', kind: 'import', importId: 2, value: i + 1 }));
+  assert.equal(sourceNote({ key: 'test', status: 'todo', overrides: rows }, 12), '现在每班的全量测试人天是第 2 批导入的；开发修问题人天没指定。');
 });
 

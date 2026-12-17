@@ -206,7 +206,15 @@ export function confirmCard(calendar: Data, year: number, group: Group, { level,
   };
 }
 
-/** 卡上一句来源概况（原型的写法）：各班一样的导入、手工值写“各班 X（来源）”，各班不一样的列出改过的格子，没人动过的并成“其余是内置默认”。 */
+/** 改过的格子按来源并成几组（R-11）：同一来源的一组，组的先后按第一次出现，不逐班列。 */
+export function bySource<T>(cells: readonly T[], key: (cell: T) => string): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const cell of cells) groups.set(key(cell), [...groups.get(key(cell)) ?? [], cell]);
+  return [...groups.values()];
+}
+
+/** 卡上一句来源概况（原型的写法）：各班一样的导入、手工值写“各班 X（来源）”；同一来源的几班并成“N 班 X（来源）”，
+ *  只有一班的写“{班次} 的 X（来源）”；没人动过的并成“其余是内置默认”。 */
 export function groupSummary(calendar: Data, year: number, group: Group): string {
   const trains = (calendar.trains ?? []).filter((train: Data) => trainYear(train.train) === year);
   const builtin = calendar.defaults?.from === 'file' ? '日历文件默认' : '内置默认';
@@ -221,8 +229,12 @@ export function groupSummary(calendar: Data, year: number, group: Group): string
     const set = cells.filter((cell: Data) => cell.set);
     if (field === 'devFixPersonDays' && !set.length && cells.every((cell: Data) => cell.value === '没指定')) parts.push('开发修问题没指定，不扣');
     else if (!set.length) untouched++;
-    else if (set.length === cells.length && new Set(cells.map((cell: Data) => `${cell.value}\u0000${cell.source}`)).size === 1) parts.push(`各班${label} ${set[0].value}（${set[0].source}）`);
-    else parts.push(...set.map((cell: Data) => `${cell.train} 的${label} ${cell.value}（${cell.source}）`));
+    else for (const group of bySource(set, (cell: Data) => cell.source)) {
+      const [first] = group;
+      const head = group.length === cells.length ? '各班' : `${group.length} 班`;
+      parts.push(group.length === 1 ? `${first.train} 的${label} ${first.value}（${first.source}）`
+        : new Set(group.map((cell: Data) => cell.value)).size === 1 ? `${head}${label} ${first.value}（${first.source}）` : `${head}的${label}（${first.source}）`);
+    }
   }
   if (!parts.length) return `${trains.length} 班都是${builtin}，还没人改过。`;
   return `${parts.join('；')}${untouched ? `；其余是${builtin}` : ''}。`;

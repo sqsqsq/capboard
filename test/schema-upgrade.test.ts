@@ -146,6 +146,23 @@ test('F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000
   await assert.rejects(captured(t, () => verify(passing, newerFile, trial)), /数据库是新版本建的，请用新版本，或用升级前的备份恢复/);
 });
 
+test('F-62 / O-14 R-31 数据目录还没有、配了插件：verify 和 selfcheck 不建 logs 目录', { timeout: 90_000 }, async (t) => {
+  const dir = await workspace(t);
+  const passing = join(dir, 'passing-test.cjs');
+  await writeFile(passing, 'process.exit(0);');
+  const trial = await configFile(dir, 'trial', { instance: '体验', data: { dir: join(dir, 'trial') }, clock: { fixedToday: '2027-03-04' }, demo: true });
+  const plugin = join(dir, 'mock-account.cjs');
+  await writeFile(plugin, readAsset('mockPlugin'));
+  const missing = join(dir, 'missing');
+  const file = await configFile(dir, 'plugin', { instance: '正式', data: { dir: missing }, admins: ['V900'], plugin: { file: plugin } });
+  for (const run of [() => selfcheck(readConfig(file, file)), () => verify(passing, file, trial)]) {
+    const out = await captured(t, run);
+    assert.match(out, /服务端插件：.*mock-account\.cjs/);
+    assert.match(out, /自检通过/);
+    assert.equal(existsSync(missing), false, '数据目录、logs/ 都不建');
+  }
+});
+
 test('F-62 / O-14 ④ backup 不建库、不升级', async (t) => {
   const dir = await workspace(t);
   // 空数据目录：报错，不建库、不建 backups/

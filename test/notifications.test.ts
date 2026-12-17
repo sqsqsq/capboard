@@ -15,7 +15,7 @@ const note = (kind: Note['kind'], title: string, commit?: boolean): Note => ({ k
 
 test('F-59 / D-179 ⑤ 合成一条的标题先后', () => {
   const delay = note('delay', '大需求 A 预计延期');
-  const overload = note('overload', '测试超载 2027-04-09 已分配的承接');
+  const overload = note('overload', '测试 4 月 9 日超载：已分配的承接');
   const commit = note('train-changed', '需求 C 承诺班次改为 27.05', true);
   const dates = note('train-dates', '27.04 的日子变了：封版提前到 4 月 12 日');
   const ranked = [delay, overload, commit, dates];
@@ -59,11 +59,22 @@ test('F-61 / H-49 ① 超载通知写池名、链到那一天', async (t) => {
   assert.equal(added.status, 200, JSON.stringify(added.body));
   const [notice] = await store.listNotifications('姓名:开发组长甲');
   assert.equal(notice.kind, 'overload');
-  assert.match(notice.title, /^开发甲组超载 2027-03-08 /, '标题写池名');
+  // 检视 R-17 改：原来断言“开发甲组超载 2027-03-08 …”，把 ISO 写法当成了对的；日子写全（5.23 节）
+  assert.match(notice.title, /^开发甲组 3 月 8 日超载：/, '标题写池名');
   assert.ok(!/P-00\d/.test(notice.body), `不写池编号：${notice.body}`);
   assert.ok(!notice.body.includes('已有安排'), `“已有安排”写明是什么：${notice.body}`);
   assert.match(notice.title, /并行任务/);
   assert.equal(notice.link, '/#people?train=27.03&day=2027-03-08', '链接带班次和日子');
+});
+
+test('F-61 / H-54 R-17 通知标题和预览里的日子写全，不写 ISO', async (t) => {
+  const { call, version } = await startAccounts(t, { empNos: { 开发组长甲: 'V101' } });
+  const body = { type: '公共事务', poolId: 'P-001', from: '2027-03-08', to: '2027-03-09', personDays: 20 };
+  const preview = await call('/pool/parallel?preview=true', 'V101', 'POST', { baseVersion: await version(), ...body });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const titles = preview.body.notices.map(({ title }: any) => title);
+  assert.deepEqual(titles, ['开发甲组 3 月 8 日超载：已分配的承接、并行任务']);
+  for (const { title, body: text } of preview.body.notices) assert.doesNotMatch(`${title}\n${text}`, /\d{4}-\d\d-\d\d/, '不写 ISO 日子');
 });
 
 test('F-61 / H-49 ② 批了以后 join-request 算已读', async (t) => {

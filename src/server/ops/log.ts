@@ -16,13 +16,14 @@ export function errorTrace(error: unknown): string {
 
 export function createLogger(dir: string, clock: Clock, retentionDays: number) {
   const logs = join(dir, 'logs');
-  mkdirSync(logs, { recursive: true });
   let lastClean = '';
+  // 第一次真要写时才建目录：selfcheck、verify 只加载插件不写日志，不留下 logs/（R-31）
   return (event: string, details: Record<string, unknown>) => {
     const at = clock.now();
     const day = at.slice(0, 10).replace(/-/g, '');
     try {
       if (day !== lastClean) {
+        mkdirSync(logs, { recursive: true });
         lastClean = day;
         const cutoff = new Date(Date.parse(`${clock.today()}T00:00:00Z`) - retentionDays * 86400000)
           .toISOString().slice(0, 10).replace(/-/g, '');

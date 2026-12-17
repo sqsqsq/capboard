@@ -1,7 +1,7 @@
 // 首页 1.1.0 的几块（5.24、5.25、5.30 节）：准备清单、交给你维护的、新人那一块、待纳入一行、纳入抽屉的字、没有池时的当前班次卡、建池的预览和回执。
 // 只放纯函数，测试直接引。
 
-import { cellValue, findConfirmation, sourceText, trainYear } from './calendar-view.ts';
+import { bySource, cellValue, findConfirmation, sourceText, trainYear } from './calendar-view.ts';
 import { day, people, sealDay } from './v2-view.ts';
 
 type Data = Record<string, any>;
@@ -24,17 +24,25 @@ export function sourceNote(item: Data, total: number, builtin = '内置默认'):
   const from = (row: Data) => row.kind === 'import' ? `第 ${row.importId} 批导入的` : `${row.byName} ${day(row.at)}改的`;
   const parts: string[] = [];
   for (const field of [...new Set(rows.map((row) => row.field as string))]) {
-    const cells = rows.filter((row) => row.field === field);
     const value = (row: Data) => cellValue(field, row.value);
-    if (cells.length === total && new Set(cells.map((row) => `${value(row)}\u0000${from(row)}`)).size === 1) {
-      parts.push(`每班${String(cells[0].name).replace(/人天$/, '')} ${value(cells[0])}，是${from(cells[0])}`);
-    } else parts.push(...cells.map((row) => row.kind === 'import' ? `${row.train} 的${row.name}是${from(row)}（${value(row)}）`
-      : `${row.train} 的${row.name}${row.byName} ${day(row.at)}改成了 ${value(row)}`));
+    // 同一来源的几班并成一句（R-11）；分摊之类没给值的不写值
+    for (const cells of bySource(rows.filter((row) => row.field === field), from)) {
+      const [row] = cells;
+      if (cells.length === 1) parts.push(row.value == null ? `${row.train} 的${row.name}是${from(row)}`
+        : row.kind === 'import' ? `${row.train} 的${row.name}是${from(row)}（${value(row)}）` : `${row.train} 的${row.name}${row.byName} ${day(row.at)}改成了 ${value(row)}`);
+      else {
+        const head = cells.length === total ? '每班' : `${cells.length} 班`;
+        parts.push(row.value != null && new Set(cells.map(value)).size === 1 ? `${head}${String(row.name).replace(/人天$/, '')} ${value(row)}，是${from(row)}`
+          : `${head}的${row.name}是${from(row)}`);
+      }
+    }
   }
   const untouched = total - new Set(rows.map((row) => row.train)).size;
   if (item.key === 'plan' && untouched > 0) parts.unshift(`${untouched} 班是${builtin}`);
   if (item.key === 'test' && !rows.some((row) => row.field === 'devFixPersonDays')) parts.push('开发修问题人天没指定');
-  return `现在${parts.join('；')}。`;
+  const text = parts.join('；');
+  // “现在”后面接数字、字母的空一格（R-16，W-75）：“现在 11 班……”“现在 27.04 的……”“现在每班……”
+  return `现在${/^[0-9A-Za-z]/.test(text) ? ' ' : ''}${text}。`;
 }
 
 /** 这一年度有几班：班次号是“年.月”，第一班到最后一班。 */

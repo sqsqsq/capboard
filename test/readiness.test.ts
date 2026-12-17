@@ -220,7 +220,8 @@ test('F-53 / H-34 空库一步步建池', async (t) => {
   assert.deepEqual(sixth.overloads.filter(({ pool }: any) => pool === idle).map(({ date, shortage }: any) => [date, shortage]),
     ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08'].map((date) => [date, 2]));
   const notices = await store.listNotifications('V900');
-  assert.ok(notices.some(({ kind, title }) => kind === 'overload' && title.includes('2027-01-04')), JSON.stringify(notices));
+  // 检视 R-17 改：标题里的日子原来是 ISO 写法（“2027-01-04”），现在写全
+  assert.ok(notices.some(({ kind, title }) => kind === 'overload' && title.startsWith('开发丙组 1 月 4 日超载：')), JSON.stringify(notices));
 });
 
 test('F-53 / H-34 ⑧ 只有一个没产能的开发池', async (t) => {

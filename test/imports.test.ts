@@ -13,6 +13,7 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { config } from './support/d1.ts';
 import { keptNote, placementRows } from '../src/web/import-view.ts';
+import { peopleWorkbook } from './support/accounts.ts';
 
 const d1 = readAsset('demo');
 const versionManager = '版本经理甲';
@@ -524,6 +525,24 @@ test('C-11 / E-24 承诺不发车是错误，并行占用改开始日期按新�
   const preview = await upload(candidate, 39, versionManager, true);
   assert.equal(preview.body.counts.并行占用.added, 1);
   assert.match(preview.body.issues.find((entry: { sheet: string }) => entry.sheet === '并行占用').message, /日期重叠/);
+});
+
+test('F-61 / E-30 空库正式导入人员表：组名以类别名开头的不再拼', async (t) => {
+  // 检视补（测试缺口 E-30）：v2.test.ts 只测了纯函数 convertV1，这里走一次正式导入
+  const { upload, root } = await fixture(t);
+  const bytes = await peopleWorkbook([
+    ['甲', undefined, '开发', '开发甲组'], ['乙', undefined, 'SE', 'SE 组'], ['丙', undefined, '测试', '测试二组'], ['丁', undefined, '开发', '乙组'],
+    ['戊', undefined, '测试'], ['己', undefined, '开发', '开发甲组'], ['管理员甲', undefined, '不占池', undefined, undefined, undefined, '管理员'],
+  ]);
+  const saved = await upload(bytes, 0);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const { pools } = await (await fetch(`${root}/pools`)).json();
+  const names = pools.map(({ name }: { name: string }) => name);
+  assert.deepEqual([...names].sort(), ['SE 组', '开发乙组', '开发甲组', '测试', '测试二组'].sort(), '“开发甲组”只建一个');
+  assert.ok(!names.some((name: string) => /^(开发开发|SESE|测试测试)/.test(name)), names.join('、'));
+  const { people } = await (await fetch(`${root}/people`)).json();
+  const poolOf = (name: string) => pools.find(({ id }: { id: string }) => id === people.find((person: { name: string }) => person.name === name).poolId)?.name;
+  assert.deepEqual(['甲', '己', '丁', '戊'].map(poolOf), ['开发甲组', '开发甲组', '开发乙组', '测试']);
 });
 
 test('F-57 / E-29 文件里没列出的人，档案不会被删除或覆盖；每个人落到哪个池', async (t) => {

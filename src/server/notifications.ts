@@ -1,7 +1,7 @@
 import type { Impact } from '../core/impact.ts';
 import { fullTestMark } from '../core/calendar-confirm.ts';
 import type { PoolImpact } from '../core/pool-impact.ts';
-import { effectiveLevel, effectiveRoleLevels, roleLevel, type AccountRules } from '../core/role-levels.ts';
+import { effectiveLevel, effectiveRoleLevels, roleLevel, toolRole, type AccountRules } from '../core/role-levels.ts';
 import { freeSoon } from '../core/capacity.ts';
 import { dayText } from '../core/audit.ts';
 import type { Train } from '../core/calendar.ts';
@@ -23,7 +23,8 @@ const itemLink = (id: string) => `/#items/${encodeURIComponent(id)}`;
 export function recipients(view: View, rules?: AccountRules) {
   const people = [...view.state.people.values()].map(({ value }) => value)
     .filter((person) => !person.leaveDate || person.leaveDate >= view.today);
-  const withRole = (role: Role) => people.filter((person) => person.roles.includes(role));
+  // 按有效角色找（D-172，R-18）：存着旧的“版本经理”的人按开发经理算；第一版找“版本经理”的照旧
+  const withRole = (role: Role) => people.filter((person) => person.roles.some((own) => own === role || toolRole(own) === role));
   return { people, withRole, versions: view.pooled ? people.filter((person) => effectiveLevel(person, view.state.roleLevels, rules) >= 4) : withRole('版本经理'), testers: withRole('测试经理'),
     lead: (group?: string) => group ? withRole('开发组长').filter((person) => person.group === group) : [],
     proposer: (item: Item) => people.filter((person) => isProposer(person, item)) };
@@ -154,8 +155,10 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
       : [...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')];
     // 写池名不写池编号；“已有安排”写明是什么（W-18）；链到那一班那一天（W-19）
     const who = 'date' in issue ? issue.person ? issue.personName ?? issue.person : pool?.name ?? issue.pool : issue.person ?? `${issue.pool}池`;
-    const when = 'date' in issue ? `${issue.date} ${overloadCause(after, issue)}` : `${issue.from}～${issue.to} ${issue.type}`;
-    add(recipients, 'overload', `${spaced(who, '超载')} ${when}${context}${marked}`, overloadLink(after, 'date' in issue ? issue.date : issue.from));
+    // 第二版日子写全（5.23 节，R-17）：“测试 4 月 13 日超载：前一段延期推进来的”；第一版的缺口照旧
+    const title = 'date' in issue ? `${who} ${dayText(issue.date)}超载：${overloadCause(after, issue)}`
+      : `${spaced(who, '超载')} ${issue.from}～${issue.to} ${issue.type}`;
+    add(recipients, 'overload', `${title}${context}${marked}`, overloadLink(after, 'date' in issue ? issue.date : issue.from));
   }
   // 班次的日子变了（D-179）：比写入前后各班的日子，不看记录种类（网页、CLI、导入都发）；改的人不收这一种
   for (const next of after.calendar.trains) {
@@ -185,7 +188,10 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
     relate(managers);
     for (const item of committed) relate(managers, item);
     const title = `${next.train} 的日子变了：${changes[0]}`;
-    for (const { person, items } of related.values()) add([person], 'train-dates', title, `/#trains?train=${encodeURIComponent(next.train)}`,
+    // 链到人力页那一班、封版那天（D-179 ④，R-07），写法同超载；停发的取原来的封版日
+    const seal = 'seal' in next ? next.seal : old && 'seal' in old ? old.seal : undefined;
+    const link = `/#people?${new URLSearchParams({ train: next.train, ...seal ? { day: seal } : {} })}`;
+    for (const { person, items } of related.values()) add([person], 'train-dates', title, link,
       { line: `${next.train} 的日子变了：${changes.join('，')}${items.size ? `。相关的需求：${[...items.values()].join('、')}` : ''}` });
   }
   if (after.pooled) for (const { value: item } of after.state.items.values()) {

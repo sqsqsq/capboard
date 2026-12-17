@@ -53,6 +53,10 @@ export interface AccountSetup {
   notify?: string;
 }
 
+/** D1 里管理员以外 3 级以上的人的工号。统一账号模式下没工号的登不上，不算办理人（检视 R-13，7.21 节），
+ *  测办理人怎么找的用例给他们配上；开发组长甲、开发经理乙由各用例自己给。 */
+export const leaderEmpNos: Record<string, string> = { 测试经理甲: 'V701', 'SE 组长甲': 'V702', 开发经理甲: 'V703', 组长乙: 'V704', 接入组长甲: 'V705', 测试组长甲: 'V706' };
+
 /** 账号：工号，或 [工号, 姓名]。 */
 export type As = string | [string, string];
 
@@ -73,7 +77,8 @@ export async function startAccounts(t: TestContext, setup: AccountSetup = {}) {
   if (setup.data !== 'empty') {
     const { entries, batch, supplement } = await demoData(calendar);
     for (const [name, empNo] of Object.entries(setup.empNos ?? {})) {
-      const entry = entries.find(({ kind, payload }) => kind === 'person.upsert' && Array.isArray(payload.name) && payload.name[1] === name);
+      // 测试组长甲、SE 组长甲、组长乙、接入组长甲这些人是补充数据里加的
+      const entry = [...entries, ...supplement].find(({ kind, payload }) => kind === 'person.upsert' && Array.isArray(payload.name) && payload.name[1] === name);
       assert.ok(entry, `D1 里没有 ${name}`);
       entry.payload.empNo = [null, empNo];
     }

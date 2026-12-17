@@ -11,7 +11,7 @@ import type { NewEntry } from '../src/data/store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { buildView, createViewReader } from '../src/server/views.ts';
-import { startAccounts } from './support/accounts.ts';
+import { leaderEmpNos, startAccounts } from './support/accounts.ts';
 import { approveAfter, approveLead, chosenPool, poolPickHint, poolPicks } from '../src/web/accounts.ts';
 import { config } from './support/d1.ts';
 
@@ -44,7 +44,8 @@ test('F-54 / H-35 加入时选组', async (t) => {
 });
 
 test('F-54 / H-35 三档办理人', async (t) => {
-  const { call, version, store } = await startAccounts(t, { empNos: { 开发组长甲: 'V101', 开发经理乙: 'V102' } });
+  // 检视 R-13 改：统一账号模式下办理人要有工号，第 2 档的人都配上工号（原来只配了两人，没工号的也算进了第 2 档）
+  const { call, version, store } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
   const join = async (as: [string, string], roles: string[], pool?: string) => {
     const result = await call('/join', as, 'POST', { baseVersion: await version(), roles, ...(pool ? { pool } : {}) });
     assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -92,8 +93,28 @@ test('F-54 / H-35 三档办理人', async (t) => {
   assert.ok(denied.body.error.details.holders.length > 0, '403 带 holders');
 });
 
+test('F-54 / H-35 R-13 统一账号模式下没工号的不算办理人', async (t) => {
+  // 从 1.0.0 升级来的库，D1 导入的人都没工号，登不上、收不到：只有开发经理乙配了工号
+  const { call, version, store } = await startAccounts(t, { empNos: { 开发经理乙: 'V102' } });
+  await call('/session', ['V900', '管理员甲']);
+  const joined = await call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await version(), roles: ['开发'], pool: 'P-001' });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  // 开发甲组的组长开发组长甲没工号：第 1 档跳过；第 2 档只有开发经理乙；配置管理员算进能办理的人数
+  const [intake] = (await call('/intake', 'V900')).body.intakes;
+  assert.deepEqual([intake.tier, names(intake.handlers), intake.eligible], [2, ['开发经理乙'], 2]);
+  const people = (await call('/people', 'V900')).body.people as { id: string; name: string }[];
+  assert.deepEqual((await received(store, people, 'intake', '新同事丙')).map(({ name }) => name), ['开发经理乙']);
+  // 谁都没工号：到第 3 档，配置管理员
+  const bare = await startAccounts(t);
+  await bare.call('/session', ['V900', '管理员甲']);
+  assert.equal((await bare.call('/join', ['V601', '新同事丙'], 'POST', { baseVersion: await bare.version(), roles: ['开发'], pool: 'P-001' })).status, 200);
+  const [only] = (await bare.call('/intake', 'V900')).body.intakes;
+  assert.deepEqual([only.tier, names(only.handlers)], [3, ['管理员甲']]);
+});
+
 test('F-54 / H-36 什么时候产生待纳入', async (t) => {
-  const { call, version, store } = await startAccounts(t);
+  // 检视 R-13 改：办理人要有工号，D1 的组长、经理配上工号（不配的话第 2 档只剩新同事一，收件人不在下面的名单里）
+  const { call, version, store } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
   await call('/session', ['V900', '管理员甲']);
   const people = (await call('/people', 'V900')).body.people as { id: string; name: string }[];
   const count = async (kind: string, text: string) => (await received(store, people, kind, text)).length;
@@ -280,7 +301,8 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
 });
 
 test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {
-  const { call, version } = await startAccounts(t);
+  // 检视 R-13 改：办理人要有工号，D1 的组长、经理配上工号
+  const { call, version } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
   // 加入框：现有的池一个一个列，待确认池不列，最后“不知道”
   const pools = (await call('/pools', ['V601', '新同事丙'])).body.pools;
   const picks = poolPicks(pools);

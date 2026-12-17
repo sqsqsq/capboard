@@ -20,7 +20,11 @@ const minimumOf: Record<ReadinessKey, Level> = { capacity: 3, plan: 4, test: 3, 
 const requiredKeys: readonly ReadinessKey[] = ['capacity', 'plan', 'test'];
 
 /** 日历里一班的来源（GET /calendar 每一班的 source，calendarDetails 算的）。 */
-export interface CalendarRow { train: string; params?: Record<string, unknown>; source: Record<string, { kind: string; byName?: string; at?: string; importId?: number }> }
+export interface CalendarRow { train: string; release?: string; depart?: boolean; params?: Record<string, unknown>; source: Record<string, { kind: string; byName?: string; at?: string; importId?: number }> }
+
+/** 一格现在的值：发布日、是否发车在班次上，其余在 params 里；分摊 params 里没有，不给值（R-01）。 */
+const cellOf = (row: CalendarRow, field: string): unknown =>
+  field === 'releaseDate' ? row.release : field === 'depart' ? row.depart : row.params?.[field];
 
 export interface ReadinessItem {
   key: ReadinessKey;
@@ -136,7 +140,7 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     const overrides = trains.flatMap((row) => groupFields[group].flatMap((field) => {
       const source = row.source[field];
       return source && (source.kind === 'manual' || source.kind === 'import')
-        ? [{ train: row.train, field, name: fieldNames[field], kind: source.kind, byName: source.byName, at: source.at, importId: source.importId, value: row.params?.[field] }] : [];
+        ? [{ train: row.train, field, name: fieldNames[field], kind: source.kind, byName: source.byName, at: source.at, importId: source.importId, value: cellOf(row, field) }] : [];
     }));
     const allDefault = !!options.calendarRows && !overrides.length;
     const note = !allDefault || !trains.length ? null : group === 'plan' ? `现在 ${trains.length} 班都是${defaultName}。`

@@ -10,6 +10,11 @@ import { demoData } from '../src/server/ops/demo.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
 import { config } from './support/d1.ts';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { peopleQuery } from '../src/web/roster-view.ts';
 
 const marker = '（按未确认的全量测试人天算）';
 const fileCalendar = (fullTestDays: number, extra: Partial<CalendarConfig['defaults']> = {}): CalendarConfig =>
@@ -263,8 +268,9 @@ test('F-56 / C-23 全量测试那几天才标', async (t) => {
   const loaded = await ok('/capacity/load?from=2027-03-15&to=2027-03-19');
   assert.ok(loaded.overloads.some((row: any) => row.pool === 'P-002' && row.unconfirmedFullTest));
   const titles = (await store.listNotifications('姓名:测试组长甲')).filter(({ kind }) => kind === 'overload').map(({ title }) => title);
-  assert.ok(titles.some((title) => title.includes('2027-03-16') && title.endsWith(marker)), titles.join('\n'));
-  assert.ok(titles.every((title) => !title.includes('2027-03-15') || !title.endsWith(marker)));
+  // 检视 R-17 改：标题里的日子原来是 ISO 写法（“2027-03-16”），现在写全（“3 月 16 日”）
+  assert.ok(titles.some((title) => title.includes('3 月 16 日') && title.endsWith(marker)), titles.join('\n'));
+  assert.ok(titles.every((title) => !title.includes('3 月 15 日') || !title.endsWith(marker)));
   // 确认以后标去掉，字段也不带了，数不变
   const before = await Promise.all([range, '/overview', '/capacity/load?from=2027-03-15&to=2027-03-19'].map((path) => ok(path)));
   await ok('/calendar/confirm', '测试经理甲', 'POST', confirm('test'));
@@ -379,8 +385,9 @@ test('F-59 / H-46 改全量测试天数、备注、人天、停发', async (t) =
   assert.deepEqual(sent.map(({ to }: any) => to.name).sort(), ['SE 1', '产品甲', '开发 1', '开发经理乙', '开发经理甲', '测试 1'].sort());
   assert.equal(new Set(saved.notices.map(({ to }: any) => to.id)).size, saved.notices.length, '每人一条');
   const byName = (name: string) => sent.find(({ to }: any) => to.name === name);
+  // 检视 R-07 改：原来断言链接是“/#trains?train=27.04”，网页没有这个路由，点开落到首页；改成人力页那一班、封版那天（D-179 ④）
   assert.deepEqual([byName('开发 1').kinds[0], byName('开发 1').title, byName('开发 1').link],
-    ['train-dates', '27.04 的日子变了：封版提前到 4 月 12 日', '/#trains?train=27.04']);
+    ['train-dates', '27.04 的日子变了：封版提前到 4 月 12 日', '/#people?train=27.04&day=2027-04-12']);
   assert.equal(line(byName('开发 1')), '27.04 的日子变了：封版提前到 4 月 12 日，云侧封版提前到 4 月 6 日，全量测试改为 4 月 13 日～4 月 16 日。相关的需求：大需求 A');
   assert.match(line(byName('产品甲')), /。相关的需求：大需求 A、需求 C$/);
   assert.match(line(byName('开发经理甲')), /。相关的需求：大需求 A、需求 C$/);
@@ -389,7 +396,7 @@ test('F-59 / H-46 改全量测试天数、备注、人天、停发', async (t) =
   assert.ok(!saved.notices.some(({ to, kinds }: any) => to.name === '测试组长甲' && kinds.includes('train-dates')));
   // 写进通知表的和返回的一样
   const stored = await store.listNotifications('姓名:开发 1');
-  assert.deepEqual([stored[0].kind, stored[0].title, stored[0].link], ['train-dates', byName('开发 1').title, '/#trains?train=27.04']);
+  assert.deepEqual([stored[0].kind, stored[0].title, stored[0].link], ['train-dates', byName('开发 1').title, '/#people?train=27.04&day=2027-04-12']);
   // ② 开发经理甲只改 27.04 的备注：不发
   assert.deepEqual(dates((await ok('/calendar/trains/27.04', '开发经理甲', 'PUT', { note: '备注', reason: '验收 H-46' })).notices), []);
   // ③ 测试组长甲只改 27.04 的全量测试人天：不发这一种
@@ -397,6 +404,36 @@ test('F-59 / H-46 改全量测试天数、备注、人天、停发', async (t) =
   // ④ 开发经理甲把 27.05 标成不发车：只有开发经理乙收到（开发经理甲是改的人）
   const stop = dates((await ok('/calendar/trains/27.05', '开发经理甲', 'PUT', { depart: '否', reason: '验收 H-46' })).notices);
   assert.deepEqual(stop.map(({ to, title, body }: any) => [to.name, title, body]), [['开发经理乙', '27.05 的日子变了：停发', '27.05 的日子变了：停发']]);
+});
+
+test('F-59 / H-46 R-07 / D-179 ④ “日子变了”的链接落到人力页那一班那一天', async (t) => {
+  const { ok } = await start(t);
+  const saved = await ok('/calendar/trains/27.06', '开发经理乙', 'PUT', { releaseDate: '2027-06-18', reason: '检视 R-07' });
+  const train = (await ok('/calendar')).trains.find((row: any) => row.train === '27.06');
+  const notice = saved.notices.find(({ kinds }: any) => kinds.includes('train-dates'));
+  assert.ok(notice, JSON.stringify(saved.notices));
+  // 网页怎么认这条链接：hash 的“?”前是路由，“/”前是页面；人力页的 train、day 照 peopleQuery 取（index.tsx 的 switch）
+  const [route, search] = notice.link.replace(/^\/#/, '').split('?');
+  const [page, tab] = route.split('/');
+  assert.deepEqual([page, tab, peopleQuery(search)], ['people', undefined, { train: '27.06', pool: undefined, focus: undefined, person: undefined, date: train.seal }]);
+  const web = join(process.cwd(), 'src', 'web', 'index.tsx');
+  if (existsSync(web)) assert.match(readFileSync(web, 'utf8'), /case 'people':[\s\S]*?<V2Capacity env=\{env\} \{\.\.\.peopleQuery\(search\)\}\/>/, '人力页按 peopleQuery 选班、选日子');
+  // 停发的班没有封版日：取原来的封版日
+  const before = (await ok('/calendar')).trains.find((row: any) => row.train === '27.05');
+  const stop = (await ok('/calendar/trains/27.05', '开发经理乙', 'PUT', { depart: '否', reason: '检视 R-07' })).notices
+    .find(({ kinds }: any) => kinds.includes('train-dates'));
+  assert.equal(stop.link, `/#people?train=27.05&day=${before.seal}`);
+});
+
+test('F-59 / H-46 R-18 存着旧的“版本经理”的人按开发经理收“日子变了”', async (t) => {
+  const { ok, store } = await start(t);
+  // 造数据：库里开发经理甲的角色存的是旧的“版本经理”（D-172：按开发经理算）
+  await store.appendEntries([{ at: '2027-03-04T09:40:00+08:00', by: '姓名:开发经理乙', byName: '开发经理乙', roles: ['开发经理', '管理员'], level: 5,
+    client: 'web', reason: '造数据 R-18', baseVersion: await store.currentVersion(), kind: 'person.upsert', target: { type: 'person', id: '姓名:开发经理甲' },
+    payload: { roles: [['开发经理'], ['版本经理']] } }]);
+  assert.deepEqual((await store.listEntries()).at(-1)!.payload.roles, [['开发经理'], ['版本经理']]);
+  const saved = await ok('/calendar/trains/27.05', '开发经理乙', 'PUT', { depart: '否', reason: '检视 R-18' });
+  assert.deepEqual(saved.notices.filter(({ kinds }: any) => kinds.includes('train-dates')).map(({ to }: any) => to.name), ['开发经理甲']);
 });
 
 test('F-59 / H-47 身兼几职只收一条', async (t) => {
@@ -418,7 +455,8 @@ test('F-59 / H-47 身兼几职只收一条', async (t) => {
   assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计延期'), notice.link], ['delay', true, '/#items/SW-0001']);
   assert.deepEqual([...notice.kinds].sort(), ['delay', 'overload', 'train-changed', 'train-dates'].sort());
   assert.ok(lines.includes(notice.title), '标题那一种也在正文里');
-  for (const pattern of [/^大需求 A 预计延期/, /^测试超载 /, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
+  // 检视 R-17 改：超载那一行原来断言“测试超载 ”开头（后面接 ISO 日子），现在日子写全：“测试 4 月 13 日超载：……”
+  for (const pattern of [/^大需求 A 预计延期/, /^测试 \d+ 月 \d+ 日超载：/, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
     assert.equal(lines.filter((line: string) => pattern.test(line)).length > 0, true, `${pattern} ${notice.body}`);
   }
   const dates = lines.filter((line: string) => line.startsWith('27.04 的日子变了'));
@@ -432,13 +470,19 @@ test('F-59 / H-47 身兼几职只收一条', async (t) => {
 test('F-60 / C-25 90 天的边界', async (t) => {
   const { ok, store, clock, setToday, stop, serve } = await start(t);
   const people = (await ok('/people')).people as { id: string; level: number }[];
-  const levels = Object.fromEntries((await ok('/permissions')).levels.map(({ level, people }: any) => [level, people.map(({ id }: any) => id)]));
-  assert.ok(levels[4].length && levels[5].length);
+  // 检视补（测试缺口 C-25）：预期收件人写死 D1 的人（2.3 节默认对应表：开发经理、开发组长 4 级，管理员 5 级），不取被测的 /permissions
+  const levels: Record<number, string[]> = {
+    4: ['姓名:开发经理甲', '姓名:开发组长甲', '姓名:组长乙', '姓名:接入组长甲'],
+    5: ['姓名:开发经理乙'],
+  };
   const endings = async () => (await Promise.all(people.map(async ({ id }) => (await store.listNotifications(id))
     .filter(({ kind }) => kind === 'calendar-ending').map((row) => ({ ...row, toId: id }))))).flat();
-  let last = '';
-  const runner = (calendar: CalendarConfig, loaded = () => last) => dailyTasks(clock, createViewReader(store, calendar, clock), createNotifier(store, clock),
-    () => {}, loaded, (date) => { last = date; }, undefined, store);
+  // 定时任务的“当天跑过了”记号照 serve 的做法存在文件里（ops/commands.ts 的 daily-tasks.date）
+  const dir = await mkdtemp(join(tmpdir(), 'capboard-c25-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dateFile = join(dir, 'daily-tasks.date');
+  const runner = (calendar: CalendarConfig) => dailyTasks(clock, createViewReader(store, calendar, clock), createNotifier(store, clock),
+    () => {}, () => existsSync(dateFile) ? readFileSync(dateFile, 'utf8').trim() : '', (date) => writeFileSync(dateFile, date), undefined, store);
   const daily = runner(config);
   setToday('2027-10-02');
   await daily(true);
@@ -452,8 +496,15 @@ test('F-60 / C-25 90 天的边界', async (t) => {
   assert.ok(sent.every(({ link }) => link === '/#settings/calendar?ends=2027-12-31'));
   assert.match(sent.find(({ toId }) => toId === levels[4][0])!.body, /^日历到 2027 年 12 月 31 日。定 2028 年哪几班不发车/);
   assert.equal((await ok('/calendar')).endsInDays, 89);
-  // 10 月 3 日重启（当天的记号丢了也一样）、10 月 4 日都不再发
-  await runner(config, () => '')(true);
+  // 10 月 3 日重启：停服务、重开，新的定时任务读记号文件，不再发；记号文件丢了，按通知表去重，也不再发
+  await stop();
+  await serve(config);
+  await runner(config)(true);
+  assert.equal((await endings()).length, sent.length);
+  rmSync(dateFile);
+  await runner(config)(true);
+  assert.equal(readFileSync(dateFile, 'utf8'), '2027-10-03', '记号丢了的重跑了一遍，只是没再发');
+  // 10 月 4 日也不再发
   setToday('2027-10-04');
   await daily(true);
   assert.equal((await endings()).length, sent.length);

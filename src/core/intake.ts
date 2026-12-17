@@ -55,11 +55,13 @@ function ends(entry: Entry, personId: string, seq: number): boolean {
 }
 
 /**
- * 办理人（7.21 节）：3 级以上、在册，不算他自己；按档找，找到就停：① 池的组长（他能办理时）；② 其余能办理的人，
+ * 办理人（7.21 节）：3 级以上、在册（统一账号模式下还要有工号），不算他自己；按档找，找到就停：① 池的组长（他能办理时）；② 其余能办理的人，
  * 不含配置管理员（顺序同 5.27 节块头）；③ 配置管理员。`poolId` 空着的从第 2 档起（role-added 不占池的人也这样找）。
  */
 export function intakeHandlers(scope: Scope, poolId: string | undefined, exclude: string, rules?: AccountRules) {
-  const second = holders(scope, minimum.person, rules).people.filter(({ id }) => id !== exclude);
+  // 统一账号模式下还要有工号：没工号的登不上、收不到，跳过（同 7.18 节“能登录的人”，R-13）；配置管理员都有工号
+  const second = holders(scope, minimum.person, rules).people
+    .filter(({ id }) => id !== exclude && (!rules || !!scope.state.people.get(id)?.value.empNo));
   const third = onRoster(scope).filter((person) => person.id !== exclude && isConfigAdmin(person, rules))
     .map((person) => ({ id: person.id, name: person.name, level: effectiveLevel(person, scope.state.roleLevels, rules) }))
     .filter(({ level }) => level >= minimum.person);
