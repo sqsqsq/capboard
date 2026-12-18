@@ -14,7 +14,8 @@ const clock = (at: string) => at.slice(11, 16);
 
 // ---- 准备清单（5.24、7.17 节）----
 
-export interface ReadyAction { label: string; href?: string; open?: 'plan' | 'test' | 'intake'; link?: boolean; primary?: boolean }
+/** year：第 2、3 项“确认”打开的年度（同标题那一年）。 */
+export interface ReadyAction { label: string; href?: string; open?: 'plan' | 'test' | 'intake'; year?: number; link?: boolean; primary?: boolean }
 export interface ReadyItem { key: string; status: string; title: string; cf?: '未确认' | '已确认'; text: string; note: string | null; who: string; actions: ReadyAction[]; lead?: string }
 
 /** 第 2、3 项的小字：服务端只给全是默认值的那句；有改过、导入过的格子，按 overrides 拼（5.24 节的例）。total 是这一年度的班数。 */
@@ -111,7 +112,7 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     if (item.key === 'capacity') {
       if (done) actions.push({ label: '看池管理 →', href: '#settings/pools', link: true });
       else actions.push({ label: '建池', href: '#settings/pools' }, ...data!.level >= 4 ? [{ label: '导入人员表', href: '#settings/transfer' }] : []);
-    } else if (confirm) actions.push(done ? { label: '看日历参数 →', href: '#settings/calendar', link: true } : { label: '确认', open: item.key });
+    } else if (confirm) actions.push(done ? { label: '看日历参数 →', href: '#settings/calendar', link: true } : { label: '确认', open: item.key, year: item.year });
     else if (item.key === 'leaders' && todo(item)) actions.push({ label: '指定组长', href: '#settings/pools' });
     else if (item.key === 'intake' && todo(item)) {
       if (!own || pending.length > 1) actions.push(pools.some((pool) => !pool.pending) ? { label: '纳入', open: 'intake' } : { label: '去名单', href: '#people/roster' });
@@ -119,7 +120,9 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     const extra = item.key !== 'intake' ? '' : own ? ownIntakeText(own.handlers ?? []) : pending.length === 1 ? intakeLine(pending[0], me, pools, roster) : '';
     // 发布计划确认了、测试人天还没确认：小字再接一句没确认时怎么算（原型 v11-init.html 的“确认以后”，句子用 5.28 节确认卡上的）
     const unconfirmed = item.key === 'test' && todo(item) && items.find((row) => row.key === 'plan')?.status === 'done' ? testUnconfirmed : '';
-    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed].filter(Boolean).join(' ') || null : item.note;
+    // 还有别的年度没确认这一组的，小字末尾加一句（5.24 节，2026-12-17 Codex 验收后架构师定）
+    const rest = confirm && todo(item) && item.rest?.length ? `确认完还要确认 ${item.rest.join('、')} 年度。` : '';
+    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed, rest].filter(Boolean).join(' ') || null : item.note;
     return { key: item.key, status: item.status, title: confirm && done ? `${String(item.title).replace(/^确认 /, '')}已确认` : item.title,
       cf: confirm && item.status !== 'na' ? done ? '已确认' : '未确认' : undefined, text: item.text + extra,
       note, who: item.who, actions, ...item.key === 'handover' && todo(item) && handoverLine(item, roster, me) ? { lead: handoverLine(item, roster, me) } : {} };

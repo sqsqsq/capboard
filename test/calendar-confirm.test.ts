@@ -13,7 +13,9 @@ import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
-import { adjustHint, adjustReceipt, confirmCard, previewConfirm, previewDates, previewItems, sourceText, threshold, trainValues } from '../src/web/calendar-view.ts';
+import { adjustHint, adjustReceipt, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmWaiting, previewConfirm, previewDates, previewItems,
+  shareCell, sourceText, threshold, trainValues } from '../src/web/calendar-view.ts';
+import { readinessView } from '../src/web/home-view.ts';
 import { heads, peopleQuery } from '../src/web/roster-view.ts';
 import { config } from './support/d1.ts';
 
@@ -591,4 +593,82 @@ test('F-55 / A-17 3 级打开调整班次（页面）：发布计划那组和备
     assert.match(drawer, /\{head\('plan'\)\}\s*\{!canPlan && permissions && <div class="ro-why">\{heads\.releasePlan\(/);
     assert.match(drawer, /\{field\('note', canPlan\)\}/);
   }
+});
+
+// ---- Codex 验收返修（2026-12-17 架构师定，说明书 5.24、5.28 节）----
+
+/** 日历配到 2028 年底：2027、2028 两个年度都涉及。 */
+const twoYears: CalendarConfig = { ...config, range: { from: config.range.from, to: '2028-12-31' }, trainYears: [2027, 2028] };
+
+test('F-56 / C-19 / Codex-5 跨年度确认取还没确认这一组的第一个年度', async (t) => {
+  const { ok } = await start(t, { calendar: twoYears });
+  const pools = (await ok('/pools')).pools;
+  const view = async () => {
+    const data = await ok('/readiness', '开发经理乙');
+    const items = readinessView(data, { primary: false, pools })!.groups[0].items;
+    return Object.fromEntries(['plan', 'test'].map((key) => {
+      const item = items.find((one) => one.key === key)!;
+      return [key, { title: item.title, year: item.actions[0].year, note: item.note ?? '' }];
+    }));
+  };
+  const after = async (group: 'plan' | 'test', year: number) => {
+    const calendar = await ok('/calendar');
+    return confirmAfterLines(group, '你', '2027-03-04', [], year, undefined, confirmWaiting(calendar, group, '2027-03-04', year)).at(-1);
+  };
+  // 两年都没确认：标题、按钮都取 2027，小字末尾说还要确认 2028
+  let now = await view();
+  assert.deepEqual([now.plan.title, now.plan.year, now.test.title, now.test.year],
+    ['确认 2027 年度的发布计划', 2027, '确认 2027 年度的测试和修问题的人天', 2027]);
+  assert.ok(now.plan.note.endsWith('确认完还要确认 2028 年度。'), now.plan.note);
+  assert.ok(now.test.note.endsWith('确认完还要确认 2028 年度。'), now.test.note);
+  assert.equal(await after('plan', 2027), '准备清单这一项还要等 2028 年度确认。');
+
+  // 一种顺序：先确认 2027 发布计划，清单第 2 项打开 2028，不再提别的年度
+  await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
+  now = await view();
+  assert.deepEqual([now.plan.title, now.plan.year], ['确认 2028 年度的发布计划', 2028]);
+  assert.ok(!now.plan.note.includes('确认完还要确认'), now.plan.note);
+  assert.equal(confirmDrawerText(await ok('/calendar'), 2028, 'plan').button, '确认 2028 年度发布计划');
+  assert.equal(await after('plan', 2028), '准备清单这一项打勾，管理员那里也打勾。');
+  // 第 3 项照旧 2027，还要确认 2028
+  assert.deepEqual([now.test.title, now.test.year], ['确认 2027 年度的测试和修问题的人天', 2027]);
+  assert.ok(now.test.note.endsWith('确认完还要确认 2028 年度。'), now.test.note);
+  assert.equal(await after('test', 2027), '准备清单这一项还要等 2028 年度确认。');
+
+  // 另一种顺序：先确认 2028 测试那组，清单第 3 项打开 2027
+  await ok('/calendar/confirm', '测试经理甲', 'POST', { year: 2028, group: 'test' });
+  now = await view();
+  assert.deepEqual([now.test.title, now.test.year], ['确认 2027 年度的测试和修问题的人天', 2027]);
+  assert.ok(!now.test.note.includes('确认完还要确认'), now.test.note);
+  assert.equal(confirmDrawerText(await ok('/calendar'), 2027, 'test').button, '确认 2027 年度测试和修问题的人天');
+  assert.equal(await after('test', 2027), '准备清单这一项打勾，管理员那里也打勾。');
+});
+
+test('F-56 / C-18 / Codex-6 确认抽屉列分摊，冲突时标出变了的分摊', async (t) => {
+  const { ok, call, store } = await start(t);
+  const pools = (await ok('/pools')).pools;
+  const poolName = (id: string) => pools.find((pool: any) => pool.id === id)?.name ?? id;
+  const cells = (calendar: any, id: string) => ['fullTestPersonDays', 'devFixPersonDays'].map((field) => shareCell(calendar, train(calendar, id), field, poolName));
+  // 没指定的写“分摊：自动”
+  const opened = await store.currentVersion();
+  const before = await ok('/calendar');
+  assert.deepEqual(cells(before, '27.04').map(({ lines }) => lines), [['分摊：自动'], ['分摊：自动']]);
+  // 打开以后，测试组长甲只改池间分摊，总人天不变
+  const total = train(before, '27.04').params.fullTestPersonDays;
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestShares: { 'P-002': 7, 'P-008': 5 }, reason: '验收 Codex-6' });
+  const conflict = await call('/calendar/confirm', '测试经理甲', 'POST', confirm('test', { baseVersion: opened }));
+  assert.equal(conflict.status, 409);
+  const conflicts = conflict.body.error.details.conflicts;
+  // 冲突刷新后：变了的分摊格子标出来，写新的分摊和谁哪天指定的
+  const latest = await ok('/calendar');
+  assert.equal(train(latest, '27.04').params.fullTestPersonDays, total, '总人天没变');
+  const changed = conflicts.map((row: any) => `${row.train}:${row.field}`);
+  const [full, dev] = cells(latest, '27.04');
+  assert.deepEqual([full.key, full.lines, full.set, changed.includes(`27.04:${full.key}`)],
+    ['fullTestShares', [`分摊：${poolName('P-002')} 7、测试二组 5`, '测试组长甲 3 月 4 日指定'], true, true]);
+  assert.deepEqual([dev.key, dev.lines, dev.set, changed.includes(`27.04:${dev.key}`)], ['devFixShares', ['分摊：自动'], false, false]);
+  assert.match(confirmConflictText(conflicts, poolName), new RegExp(`把 27\\.04 的全量测试分摊改成了 ${poolName('P-002')} 7、测试二组 5`));
+  // 提交前再打开：抽屉里就是新的分摊；确认记下的也是它
+  const preview = await ok('/calendar/confirm?preview=true', '测试经理甲', 'POST', confirm('test'));
+  assert.deepEqual(preview.values['27.04'].fullTestShares.value, { 'P-002': 700, 'P-008': 500 });
 });

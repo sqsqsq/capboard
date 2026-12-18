@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
-  adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, day, daysText, defaultYearLine,
+  adjustHint, adjustLead, adjustReceipt, cellValue, confirmAfterLines, confirmCard, confirmConflictText, confirmDrawerText, confirmReceipt, confirmWaiting, day, daysText, defaultYearLine,
   deriveLine, endingBlock, explainLine, fieldLabel, fullDay, groupHead, groupSummary, lookbackLine, noticeBlock, offTrainLine, prepareLine,
-  adjustCapacity, previewConfirm, previewDates, previewItems, saveConflictText, sourceLines, sourceSet, sourceText, threshold, trainValues,
+  adjustCapacity, previewConfirm, previewDates, previewItems, saveConflictText, shareCell, sourceLines, sourceSet, sourceText, threshold, trainValues,
   trainYear, weekDay, whoCan, workDay, type Group,
 } from './calendar-view.ts';
 import { heads, type Permissions } from './roster-view.ts';
@@ -167,6 +167,8 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
   const [error, setError] = useState('');
   const [changed, setChanged] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const pools = useResource(group === 'test' ? '/pools' : undefined, env, true);
+  const poolName = (id: string): string => pools.value?.pools.find((pool: Data) => pool.id === id)?.name ?? id;
   const text = confirmDrawerText(calendar, year, group);
   const today = env.today ?? '';
   const trains = calendar.trains.filter((train: Data) => trainYear(train.train) === year);
@@ -183,7 +185,7 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
       if ((failure as Data).status === 409 && details?.conflicts) {
         setCalendar(await request('/calendar'));
         setChanged(details.conflicts.map((row: Data) => `${row.train}:${row.field}`));
-        setError(confirmConflictText(details.conflicts));
+        setError(confirmConflictText(details.conflicts, poolName));
       } else setError(errorString(failure));
     } finally { setBusy(false); }
   };
@@ -198,12 +200,16 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
         return <tr key={train.train} class={old ? 'past' : undefined}><td>{train.train}{old && <div class="src">已过</div>}</td>
           {fields.map((field) => {
             const cell = cellOf(calendar, train, field);
-            return <td key={field} class={changed.includes(`${train.train}:${field}`) ? 'on' : undefined}><div class="v">{cell.value}</div><Src text={cell.source} set={cell.set}/></td>;
+            // 测试那组的两种人天下面各加一行分摊；409 时变了的分摊也标出来（5.28 节）
+            const share = /PersonDays$/.test(field) ? shareCell(calendar, train, field, poolName) : undefined;
+            const on = changed.includes(`${train.train}:${field}`) || !!share && changed.includes(`${train.train}:${share.key}`);
+            return <td key={field} class={on ? 'on' : undefined}><div class="v">{cell.value}</div><Src text={cell.source} set={cell.set}/>
+              {share?.lines.map((line) => <div key={line} class={share.set ? 'src set' : 'src'}>{line}</div>)}</td>;
           })}</tr>;
       })}</tbody></table>
     <div class="pv"><div class="pv-h">确认以后</div>
       <ul>{confirmAfterLines(group, env.actor?.name ?? '你', today, gone, year,
-        trains.find((train: Data) => train.depart && !gone.includes(train.train))?.train).map((line) => <li key={line}>{line}</li>)}</ul></div>
+        trains.find((train: Data) => train.depart && !gone.includes(train.train))?.train, confirmWaiting(calendar, group, today, year)).map((line) => <li key={line}>{line}</li>)}</ul></div>
     <div class="toolbar drawer-footer"><button type="button" onClick={() => env.drawer(null)}>取消</button>
       <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => void confirm()}>{text.button}</button></div>
   </div>;

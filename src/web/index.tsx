@@ -3804,7 +3804,8 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
   const onReady = (action: ReadyAction) => {
     if (action.open === 'plan' || action.open === 'test') {
       const group = action.open;
-      const year = readiness.value?.years?.[0]?.year;
+      // 打开标题那一年：涉及的年度里第一个还没确认这一组的（5.24 节）
+      const year = action.year ?? readiness.value?.years?.[0]?.year;
       const need = readiness.value?.items?.find((item: Data) => item.key === group)?.minimum ?? 3;
       if (calendarInfo.value && year) env.runLevel(need, (active) => active.drawer(<ConfirmDrawer env={active} calendar={calendarInfo.value!} year={year} group={group}/>));
       else location.hash = '#settings/calendar';

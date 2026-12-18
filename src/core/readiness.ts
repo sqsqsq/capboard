@@ -135,6 +135,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
       return entry ? { year, status: '已确认' as const, by: entry.by, byName: entry.byName, at: entry.at,
         trains: Object.keys((entry.payload.values ?? {}) as object).length } : { year, status: '未确认' as const };
     });
+    // 标题和确认按钮取涉及的年度里第一个还没确认这一组的；rest 是其余没确认的（5.24 节，2026-12-17 Codex 验收后架构师定）
+    const [year, ...rest] = confirmations.filter((row) => row.status === '未确认').map((row) => row.year);
     const trains = (options.calendarRows ?? []).filter(({ train }) => years.some(({ year }) => trainYear(train) === year));
     // 覆盖了默认值的格子（网页改的、导入的）；都是默认值的，小字照 5.24 节写
     const overrides = trains.flatMap((row) => groupFields[group].flatMap((field) => {
@@ -148,7 +150,7 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     const done = confirmations.flatMap((row) => row.status === '已确认'
       ? [`${years.length > 1 ? `${row.year} 年度：` : ''}${row.byName} ${dayText(row.at.slice(0, 10))}确认，${row.trains} 班的值都记下了。`] : []);
     return {
-      status, title: `确认 ${yearText} 年度的${group === 'plan' ? '发布计划' : '测试和修问题的人天'}`,
+      status, title: `确认 ${year ?? yearText} 年度的${group === 'plan' ? '发布计划' : '测试和修问题的人天'}`, year, rest,
       text: status === 'done' ? `${done.join('')}以后再改不撤销确认，改的那一格写明是谁改的。`
         : status === 'na' ? '日历里没有要确认的班次。'
           : group === 'plan' ? '发布日、众测天数、云侧提前天数、是否发车。确认只是标记，不改数。' : '全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。',

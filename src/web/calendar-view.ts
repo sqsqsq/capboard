@@ -269,10 +269,17 @@ export function confirmDrawerText(calendar: Data, year: number, group: Group) {
 /** 分摊的实际算法（7.16 节），确认抽屉、调整抽屉共用。 */
 export const shareRule = '没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。';
 
-/** 确认以后（确认抽屉的说明块），条目和写法照原型 cfm、cft。from 是第一个没过去的班（测试那组“27.03 起各班”用）。 */
-export function confirmAfterLines(group: Group, who: string, today: string, pastTrains: string[], year: number, from?: string): string[] {
+/** 准备清单涉及的年度（至少有一班的发布日不早于今天）里，除了 year 还没确认这一组的（5.24、5.28 节）。 */
+export function confirmWaiting(calendar: Data, group: Group, today: string, year: number): number[] {
+  const involved = new Set<number>((calendar.trains ?? []).filter((train: Data) => train.release && train.release >= today).map((train: Data) => trainYear(train.train)).filter(Boolean));
+  return [...involved].filter((one) => one !== year && findConfirmation(calendar, one, group)?.status !== '已确认').sort();
+}
+
+/** 确认以后（确认抽屉的说明块），条目和写法照原型 cfm、cft。from 是第一个没过去的班（测试那组“27.03 起各班”用）。
+ *  waiting 是 confirmWaiting 给的别的还没确认这一组的年度：有的话准备清单这一项还打不了勾（2026-12-17 Codex 验收后架构师定）。 */
+export function confirmAfterLines(group: Group, who: string, today: string, pastTrains: string[], year: number, from?: string, waiting: number[] = []): string[] {
   const past = pastTrains.length ? [`${pastTrains.join('、')} 已经过去：确认记在今天，回看那几天照旧是未确认。`] : [];
-  const ready = '准备清单这一项打勾，管理员那里也打勾。';
+  const ready = waiting.length ? `准备清单这一项还要等 ${waiting.join('、')} 年度确认。` : '准备清单这一项打勾，管理员那里也打勾。';
   const head = `${year} 年度的${groupTitle[group]}标成已确认：${who}，${day(today)}。`;
   if (group === 'plan') return [head, '班次的日子、还剩、超载都不变。', ...past,
     `以后有人再改，不撤销确认；那一格写“${who} ${day(today)}确认后，某人某日改为 …”，这次改动进改动记录。`, ready];
@@ -318,23 +325,44 @@ export function offTrainLine(calendar: Data, train: Data): string {
   return `不发车，没有全量测试${source?.kind === 'import' && amount != null ? `（导入的 ${amount} 人天不扣）` : ''}`;
 }
 
+/** 分摊写成“测试 20、测试二组 10”；value 是接口存的百分之一人天，没指定（null、{}）的写“自动”。 */
+export const shareValue = (value: unknown, poolName: (id: string) => string = (id) => id) => {
+  const parts = Object.entries((value ?? {}) as Record<string, number>).map(([id, n]) => `${poolName(id)} ${Math.round(n) / 100}`);
+  return parts.length ? parts.join('、') : '自动';
+};
+
+/** 确认抽屉测试那组人天格下面的分摊（5.28 节，2026-12-17 Codex 验收后架构师定）：手工指定的写“分摊：测试 20、测试二组 10”，
+ *  下一行“{人} {日}指定”；没指定的写“分摊：自动”。key 是分摊的字段，409 时按“{班次}:{key}”标出来。 */
+export function shareCell(calendar: Data, train: Data, field: string, poolName?: (id: string) => string) {
+  const key = field === 'fullTestPersonDays' ? 'fullTestShares' : 'devFixShares';
+  const value = calendar.shares?.[train.train]?.[key];
+  const source = train.source?.[key];
+  const text = shareValue(value, poolName);
+  if (text === '自动') return { key, lines: ['分摊：自动'], set: false };
+  const by = source?.kind === 'import' ? `第 ${source.importId} 批导入` : source?.byName ? `${source.byName} ${day(source.at)}指定` : '';
+  return { key, lines: [`分摊：${text}`, ...by ? [by] : []], set: true };
+}
+
 export const confirmReceipt = (year: number, group: Group, trains: string[]) =>
   `已确认 ${year} 年度的${groupTitle[group]}${trains.length ? `（${trains[0]}～${trains.at(-1)}）` : ''}。确认时的值都记下了，班次的日子和还剩没变。`;
 
 // —— 409（5.23、5.28 节）——
 
-const changeLine = (row: Data, train: string, from: boolean, seen: Data = {}) => {
+const changeLine = (row: Data, train: string, from: boolean, seen: Data = {}, poolName?: (id: string) => string) => {
   const field = row.field as string;
   const label = fieldLabel[field] ?? row.label ?? field;
   const head = `${row.byName} ${clock(row.at)} 把 ${row.train ?? train} 的${label}`;
+  // 分摊是一组池的值，不能按一格的值写
+  if (/Shares$/.test(field)) return `${head}改成了 ${shareValue(row.after, poolName)}`;
   if (row.after == null || row.after === '') return `${head}清空了，用默认值`;
   const before = row.before ?? seen[field];
   return `${head}${from && before != null ? `从 ${cellValue(field, before)}` : ''}改成了 ${cellValue(field, row.after)}`;
 };
 
-/** 确认抽屉的 409：“没确认上：你打开以后，开发组长甲 10:42 把 27.06 的发布日改成了 6 月 24 日。确认要记下你看过的值，下面已换成新值，看一遍再确认。” */
-export function confirmConflictText(conflicts: readonly Data[]): string {
-  const lines = [...new Set(conflicts.map((row) => changeLine(row, '', false)))];
+/** 确认抽屉的 409：“没确认上：你打开以后，开发组长甲 10:42 把 27.06 的发布日改成了 6 月 24 日。确认要记下你看过的值，下面已换成新值，看一遍再确认。”
+ *  poolName 给分摊写池名。 */
+export function confirmConflictText(conflicts: readonly Data[], poolName?: (id: string) => string): string {
+  const lines = [...new Set(conflicts.map((row) => changeLine(row, '', false, {}, poolName)))];
   return `没确认上：你打开以后，${lines.join('；')}。确认要记下你看过的值，下面已换成新值，看一遍再确认。`;
 }
 
