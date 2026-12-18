@@ -371,6 +371,17 @@ test('F-54 / H-37 / Codex-3 本人看自己的待纳入整句用“你”，别�
   assert.match(await text('V102'), /^新同事一等着纳入开发甲组（他自己选的）。/);
 });
 
+test('F-54 / H-37 / Codex-3 选了“不知道”的本人看自己的待纳入写“你自己加入了”', async (t) => {
+  const { call, version } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
+  const joined = await call('/join', ['V621', '新同事二'], 'POST', { baseVersion: await version(), roles: ['开发组长'] });
+  await call('/session', ['V900', '管理员甲']);
+  await call(`/join/${joined.body.id}/approve`, 'V900', 'POST', { baseVersion: await version() });
+  const line = async (me: string) => (await call('/readiness', me)).body.items.find((one: any) => one.key === 'intake').text as string;
+  assert.match(await line('V621'), /^你自己加入了，等着纳入。/);
+  // 别人看照旧写名字
+  assert.match(await line('V900'), /^新同事二自己加入了，等着纳入。/);
+});
+
 test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {
   // 检视 R-13 改：办理人要有工号，D1 的组长、经理配上工号
   const { call, version } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });

@@ -182,7 +182,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     text: !intakes.length ? '没有等着纳入的人。' : [
       // 看的人是申请人本人的，整句用“你”（7.21 节，2026-12-17 Codex 验收后架构师定）
       ...chose.map(({ person, pool }) => person.id === options.me ? `你等着纳入${pool!.name}（你自己选的）。` : `${person.name}等着纳入${pool!.name}（他自己选的）。`),
-      ...(unsure.length ? [`${names(unsure.map(({ person }) => person))}自己加入了，等着纳入。`] : []),
+      // 选了“不知道”的本人看时写“你”（5.24 节，2026-12-17 架构师定）
+    ...(unsure.length ? [`${names(unsure.map(({ person }) => person.id === options.me ? { ...person, name: '你' } : person))}自己加入了，等着纳入。`] : []),
       ...(pools.length ? [] : ['还没有池，先建池再纳入。']),
     ].join(''),
     note: intakes.length ? '办理时也可以选“保持不占池”，这一条就结束。' : null,

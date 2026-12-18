@@ -346,8 +346,12 @@ export function shareCell(calendar: Data, train: Data, field: string, poolName?:
   const category = field === 'fullTestPersonDays' ? '测试' : '开发';
   const shared = (calendar.shared ?? []).find((row: Data) => row.train === train.train && row.category === category);
   const over = shared && shared.charged > shared.budget ? shared.charged - shared.budget : 0;
-  return { key, lines: [`分摊：${text}${over ? `，比填的总数多 ${Math.round(over) / 100} 人天` : ''}`, ...by ? [by] : []], set: true,
-    ...over ? { total: Math.round(shared.charged) / 100 } : {} };
+  // 各池都手工指定、合计不够的标“少”，人天格写实际扣的数（7.16 节，D-136）
+  const allManual = !!shared && !!value && Object.keys(shared.totals ?? {}).every((id) => Object.hasOwn(value, id));
+  const under = allManual && shared.charged < shared.budget ? shared.budget - shared.charged : 0;
+  const mark = over ? `，比填的总数多 ${Math.round(over) / 100} 人天` : under ? `，比填的总数少 ${Math.round(under) / 100} 人天` : '';
+  return { key, lines: [`分摊：${text}${mark}`, ...by ? [by] : []], set: true,
+    ...over || under ? { total: Math.round(shared.charged) / 100 } : {} };
 }
 
 export const confirmReceipt = (year: number, group: Group, trains: string[]) =>

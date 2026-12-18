@@ -722,3 +722,15 @@ test('F-56 / C-18 / Codex-6 确认抽屉：没指定的人天不出分摊行，�
   const even = cell(await ok('/calendar'), 'fullTestPersonDays');
   assert.deepEqual([even.total, even.lines[0]], [undefined, `分摊：${poolName('P-002')} 5、测试二组 4`]);
 });
+
+test('F-56 / C-18 / Codex-6 确认抽屉：各池都手工指定、合计比总数少的，人天格写实际扣的数并标“少”', async (t) => {
+  const { ok } = await start(t);
+  const pools = (await ok('/pools')).pools;
+  const poolName = (id: string) => pools.find((pool: any) => pool.id === id)?.name ?? id;
+  await ok('/calendar/trains/27.04', '测试经理甲', 'PUT', { fullTestPersonDays: 9, reason: '验收 Codex-6' });
+  // 测试 7、测试二组 2，总数 9 → 合计 9 不少，不标；测试 5、测试二组 2 → 实际扣 7，比填的总数少 2（7.16 节表里的例子）
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestShares: { 'P-002': 5, 'P-008': 2 }, reason: '验收 Codex-6' });
+  const calendar = await ok('/calendar');
+  const full = shareCell(calendar, train(calendar, '27.04'), 'fullTestPersonDays', poolName);
+  assert.deepEqual([full.total, full.lines[0]], [7, `分摊：${poolName('P-002')} 5、测试二组 2，比填的总数少 2 人天`]);
+});
