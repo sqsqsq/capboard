@@ -6,7 +6,11 @@ import type { CapacityWindow } from '../src/core/capacity.ts';
 import type { Person, Role } from '../src/core/model.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
-import { createApplication } from '../src/server/http.ts';
+import { createApplication, writeRoutes } from '../src/server/http.ts';
+import ExcelJS from 'exceljs';
+import { readAsset } from '../src/assets.ts';
+import { readWorkbook } from '../src/io/read-xlsx.ts';
+import { startAccounts } from './support/accounts.ts';
 import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
@@ -821,3 +825,63 @@ test('D-99 独立试算名称持久化，未命名返回空，叠加用正式名
   assert.equal(revoked.body.name, '新接口演练');
 });
 
+/** F-58 那份工作簿：27.03、27.04 的全量测试天数改成 4。 */
+async function fullTestWorkbook(): Promise<Uint8Array<ArrayBuffer>> {
+  const demo = await readWorkbook(readAsset('demo'));
+  const workbook = new ExcelJS.Workbook();
+  const copy = workbook.addWorksheet('班次参数');
+  demo.getWorksheet('班次参数')!.eachRow((row, line) => {
+    const values = (row.values as unknown[]).slice(1);
+    if (line > 1 && ['27.03', '27.04'].includes(String(values[0]))) values[3] = 4;
+    copy.addRow(values);
+  });
+  return new Uint8Array(await workbook.xlsx.writeBuffer());
+}
+
+test('F-58 / H-52 / Codex-2 导入收到 preview=true 返回 400，不写库', async (t) => {
+  // Codex 验收报告第 2 项：带原因的原来 200 且写库，不带原因的原来 500
+  const { api, headers, store, sent, version } = await startAccounts(t, { empNos: { 开发经理乙: 'V201' } });
+  const bytes = await fullTestWorkbook();
+  for (const reason of ['27.03、27.04 全量测试多测一天', undefined]) {
+    const [before, batches, notices] = [await version(), (await store.listImports()).length, sent.length];
+    const form = new FormData();
+    form.set('file', new File([bytes], '班次参数.xlsx'));
+    form.set('baseVersion', String(before));
+    if (reason) form.set('reason', reason);
+    const response = await fetch(`${api}/imports?preview=true`, { method: 'POST', body: form, headers: headers('V201') });
+    const body = await response.json() as any;
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.match(body.error.message, /^这个接口不支持预览/);
+    assert.match(body.error.message, /dryRun=true/);
+    assert.equal(await version(), before, '库版本不变');
+    assert.equal((await store.listImports()).length, batches, '没有新批次');
+    assert.equal(sent.length, notices, '没有通知');
+  }
+});
+
+test('F-58 / H-52 / Codex-2 写接口逐个带 preview=true', async (t) => {
+  // 从登记表取，不手写清单：支持预览的不被挡、不写库；不支持的 400，库版本不变、没有新批次、没有通知
+  const { call, store, sent, version } = await startAccounts(t, { empNos: { 开发经理乙: 'V201' } });
+  const before = await version();
+  const [batches, inbox] = [(await store.listImports()).length, (await store.listNotifications('姓名:开发经理乙')).length];
+  let unsupported = 0;
+  // 每段几选一的都展开，“*”填一个编号
+  const paths = (pattern: string) => pattern.split('/').reduce<string[]>((heads, part) =>
+    heads.flatMap((head) => (part === '*' ? ['X-1'] : part.split('|')).map((one) => head ? `${head}/${one}` : one)), ['']);
+  for (const route of writeRoutes) for (const method of route.method.split('|')) for (const path of paths(route.path)) {
+    const label = `${method} /${path}`;
+    const result = await call(`/${path}?preview=true`, 'V201', method, { baseVersion: before });
+    const rejected = result.status === 400 && /^这个接口不支持预览/.test(result.body.error?.message ?? '');
+    assert.equal(rejected, !route.preview, `${label} ${result.status} ${JSON.stringify(result.body.error)}`);
+    if (!route.preview) unsupported++;
+    assert.equal(await version(), before, `${label} 库版本不变`);
+    assert.equal((await store.listImports()).length, batches, `${label} 没有新批次`);
+    assert.equal(sent.length, 0, `${label} 没有通知`);
+    assert.equal((await store.listNotifications('姓名:开发经理乙')).length, inbox, `${label} 没有站内通知`);
+  }
+  assert.ok(unsupported >= 2, '至少有导入、标已读两个不支持');
+  // 支持预览的照旧 200：挑一个带全请求体的
+  const preview = await call('/calendar/trains/27.04?preview=true', 'V201', 'PUT', { baseVersion: before, fullTestDays: 4 });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(await version(), before);
+});

@@ -5,7 +5,7 @@ import { dateValue, textValue, type RequestContext } from '../http.ts';
 import { recordVisibility } from '../permissions.ts';
 import { isJoinEntry } from './join.ts';
 
-/** 算过的留内存，不存库（7.22 节）：每个库按“数据版本号、今天、看不看得到请假说明”留最近几份。 */
+/** 算过的留内存，不存库（7.22 节）：每个库按“数据版本号、最新批次、今天、看不看得到请假说明”留最近几份。 */
 type Audit = ReturnType<typeof buildAudit>;
 const cache = new WeakMap<StoreProvider, Map<string, Audit>>();
 
@@ -24,14 +24,16 @@ export async function auditRoute(ctx: RequestContext): Promise<Record<string, un
   const { leaveNotes: notes, joins } = recordVisibility(ctx.who, ctx.accounts);
   const hideJoins = !joins;
   const { view, store } = ctx;
-  const key = `${view.state.version}:${view.today}:${notes}`;
+  const until = `${view.today}T23:59:59+08:00`;
+  // 重复导入只加批次、不加 seq：键里带最新的批次编号（Codex 验收第 4 项）
+  const imports = await store.listImports({ untilTime: until });
+  const key = `${view.state.version}:${imports.at(-1)?.id ?? 0}:${view.today}:${notes}`;
   const byStore = cache.get(store) ?? new Map<string, Audit>();
   cache.set(store, byStore);
   let audit = byStore.get(key);
   if (!audit) {
-    const until = `${view.today}T23:59:59+08:00`;
     const entries = await store.listEntries({ untilTime: until });
-    audit = buildAudit(entries, await store.listImports({ untilTime: until }), { leaveNotes: notes });
+    audit = buildAudit(entries, imports, { leaveNotes: notes });
     if (byStore.size >= 4) byStore.delete(byStore.keys().next().value!);
     byStore.set(key, audit);
   }

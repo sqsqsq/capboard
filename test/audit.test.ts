@@ -196,6 +196,27 @@ test('F-58 / E-31 导入两次同一份班次参数表', async (t) => {
   assert.deepEqual(second.entries, []);
 });
 
+test('F-58 / E-31 / Codex-4 查过改动记录再重复导入，新批次马上出现', async (t) => {
+  // Codex 验收报告第 4 项：重复导入只加批次、不加 seq，原来的缓存键（数据版本号、今天、脱敏）不变，新批次查不到
+  const { call, upload } = await d1(t);
+  const demo = await readWorkbook(readAsset('demo'));
+  const workbook = new ExcelJS.Workbook();
+  const copy = workbook.addWorksheet('班次参数');
+  demo.getWorksheet('班次参数')!.eachRow((row, line) => {
+    const values = (row.values as unknown[]).slice(1);
+    if (line > 1 && ['27.03', '27.04'].includes(String(values[0]))) values[3] = 4;
+    copy.addRow(values);
+  });
+  const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+  await upload(bytes, '开发经理乙');
+  const imported = async () => (await call('/audit?type=import', 'GET', undefined, '开发经理乙')).rows;
+  assert.deepEqual((await imported()).map((row: any) => row.importId), [2, 1]);
+  await upload(bytes, '开发经理乙');
+  const rows = await imported();
+  assert.deepEqual(rows.map((row: any) => row.importId), [3, 2, 1]);
+  assert.equal(rows[0].noChange, true, '标“没有改动”');
+});
+
 test('F-59 / E-31 导入改两班', async (t) => {
   const { call, upload, store } = await d1(t);
   const demo = await readWorkbook(readAsset('demo'));

@@ -97,7 +97,9 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
   const reason = entries.find((entry) => entry.reason)?.reason ?? batch?.reason;
   const day = `${Number(after.today.slice(5, 7))} 月 ${Number(after.today.slice(8, 10))} 日`;
   const operation = entries.some((entry) => entry.kind === 'remaining.update' || entry.kind === 'assign.remaining') ? '更新剩余天数' : '更新了数据';
-  const context = reason ? `（${actor.name} ${day}${operation}，原因：${reason}）` : '';
+  // 请假、借调的写入：原因、请假说明都不进通知，对所有收件人一样（5.29 节，2026-12-17 Codex 验收后架构师定）
+  const leave = entries.some((entry) => entry.target.type === 'leave');
+  const context = !reason ? '' : leave ? `（${actor.name} ${day}登记了请假或借调）` : `（${actor.name} ${day}${operation}，原因：${reason}）`;
   for (const entry of entries) {
     const old = before.state.items.get(entry.target.id)?.value;
     const item = after.state.items.get(entry.target.id)?.value;

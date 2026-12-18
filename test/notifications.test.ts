@@ -131,6 +131,34 @@ test('F-61 / H-49 ② 批了以后 join-request 算已读', async (t) => {
   assert.deepEqual((await requests()).map(({ readAt }) => !!readAt), [true, true]);
 });
 
+test('F-58 / H-52 / Codex-1 请假原因不进通知', async (t) => {
+  // Codex 验收报告第 1 项：测试组长降到 2 级、仍是测试池的组长，管理员登记请假带出的超载通知原来把原因拼进标题
+  const { call, version, sent, waitFor } = await startAccounts(t, { empNos: { 测试组长甲: 'V706' } });
+  await call('/session', ['V900', '管理员甲']);
+  const lowered = await call('/role-levels', 'V900', 'PUT', { baseVersion: await version(), roleLevels: { 测试组长: 2 }, reason: 'Codex-1' });
+  assert.equal(lowered.status, 200, JSON.stringify(lowered.body));
+  const note = '说明标识-Q7NOTE';
+  const reason = '原因标识-Q7REASON';
+  const body = { person: '测试 1', from: '2027-03-08', to: '2027-04-15', note, reason };
+  const leaked = (value: unknown) => /Q7NOTE|Q7REASON/.test(JSON.stringify(value));
+  const preview = await call('/pool/leaves?preview=true', 'V900', 'POST', { baseVersion: await version(), ...body });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const saved = await call('/pool/leaves', 'V900', 'POST', { baseVersion: await version(), ...body });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const lead = saved.body.notices.find(({ to }: any) => to.name === '测试组长甲');
+  assert.ok(lead?.kinds.includes('overload'), JSON.stringify(saved.body.notices));
+  assert.ok(lead.body.includes('（管理员甲 3 月 4 日登记了请假或借调）'), lead.body);
+  assert.ok(!leaked(preview.body.notices), '预览的 notices 不带原因和说明');
+  assert.ok(!leaked(saved.body.notices), '保存返回的 notices 不带原因和说明');
+  const inbox = await call('/notifications', 'V706');
+  assert.ok(inbox.body.notifications.length && !leaked(inbox.body), '站内标题、合并正文不带');
+  await waitFor(() => sent.some(({ title }) => title === lead.title));
+  assert.ok(!leaked(sent), '插件收到的消息不带');
+  // 改动记录照旧：3 级以上看得到原文，2 级的组长看不到
+  assert.ok(JSON.stringify((await call('/audit', 'V900')).body).includes(reason));
+  assert.ok(!leaked((await call('/audit', 'V706')).body));
+});
+
 test('F-59 / H-48 插件遇到新种类', async (t) => {
   // 契约第 2 版的测试插件：只认 1.0.0 已有的 kind，没见过的按普通消息记下；标题带“新同事丁”的同步抛错，“新同事戊”的返回被拒的 Promise
   const notify = `(_options, ctx) => {

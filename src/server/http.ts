@@ -196,6 +196,48 @@ function expectedBoarding(item: Item): boolean {
     && !item.boardedTrain && item.committedTrain !== '双月版本';
 }
 
+/**
+ * 写接口登记表：支不支持 `?preview=true`（8.1 节）。没登记的、登记为不支持的，收到 preview=true 一律 400，
+ * 不写库、不发通知（2026-12-17 Codex 验收后架构师定）。新加写接口要在这里登记，不登记的看不了预览。
+ * 路径按段比：`*` 是任意一段，`a|b` 是几选一；方法也可以写 `a|b`。第一版、第二版的写接口都在里面。
+ */
+export const writeRoutes: readonly { method: string; path: string; preview: boolean; hint?: string }[] = [
+  { method: 'POST', path: 'items', preview: true },
+  { method: 'PATCH', path: 'items/*', preview: true },
+  { method: 'POST', path: 'items/*/accept|assignments|reject|track|cancel|close|resubmit|recommit|remaining|status|acceptance', preview: true },
+  { method: 'POST', path: 'items/*/assignments/force', preview: true },
+  { method: 'POST', path: 'assignments/*/start|finish|remaining|actual', preview: true },
+  { method: 'POST|PUT', path: 'queue/order', preview: true },
+  { method: 'POST', path: 'queue/yield', preview: true },
+  { method: 'POST', path: 'buffer/use', preview: true },
+  { method: 'POST|DELETE', path: 'trials/saved', preview: true },
+  { method: 'POST|DELETE', path: 'trials/saved/*', preview: true },
+  { method: 'POST', path: 'trains/*/boarding', preview: true },
+  { method: 'PUT', path: 'trains/*/report', preview: true },
+  { method: 'PUT', path: 'role-levels', preview: true },
+  { method: 'POST', path: 'pools', preview: true },
+  { method: 'PATCH', path: 'pools/*', preview: true },
+  { method: 'POST|PATCH|DELETE', path: 'pool/people|leaves|parallel', preview: true },
+  { method: 'POST|PATCH|DELETE', path: 'pool/people|leaves|parallel/*', preview: true },
+  { method: 'PUT', path: 'calendar/trains/*', preview: true },
+  { method: 'POST', path: 'calendar/confirm', preview: true },
+  { method: 'POST', path: 'corrections', preview: true },
+  { method: 'POST', path: 'intake/*/keep', preview: true },
+  { method: 'POST', path: 'join', preview: true },
+  { method: 'POST', path: 'join/*/approve|reject|withdraw', preview: true },
+  { method: 'POST', path: 'imports', preview: false, hint: '导入的只校验请改用 dryRun=true。' },
+  { method: 'POST', path: 'notifications/*/read', preview: false },
+];
+
+/** 带 preview=true 的写请求，这个接口不支持预览的 400（查询接口不管）。 */
+function refuseUnsupportedPreview(method: string | undefined, path: readonly string[], preview: boolean): void {
+  if (!preview || !method || method === 'GET') return;
+  const fits = (pattern: string, value: string) => pattern === '*' ? !!value : pattern.split('|').includes(value);
+  const route = writeRoutes.find((one) => fits(one.method, method) && one.path.split('/').length === path.length
+    && one.path.split('/').every((part, index) => fits(part, path[index])));
+  if (!route?.preview) badRequest(`这个接口不支持预览，没有写入。${route?.hint ?? ''}`);
+}
+
 async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body | Download> {
   const { request, response, url, path, view, store } = ctx;
   const method = request.method;
@@ -540,6 +582,8 @@ export function createApplication(options: AppOptions) {
       if (asOf && asOf > clock.today()) return invalid('查看日期不能晚于今天');
       if (asOf && asOf < clock.today() && request.method !== 'GET'
         && !(path.length === 1 && ['trials', 'estimate'].includes(path[0]))) return invalid('回看时只能查询');
+      const preview = url.searchParams.get('preview') === 'true';
+      refuseUnsupportedPreview(request.method, path, preview);
       if (request.method === 'GET' && path.length === 2 && path[0] === 'auth' && path[1] === 'callback') {
         if (!options.identity?.callback) return missing('接口不存在');
         try { await options.identity.callback(request, response); }
@@ -583,7 +627,6 @@ export function createApplication(options: AppOptions) {
         await store.markRead(key, id);
         payload = { read: true };
       } else {
-        const preview = url.searchParams.get('preview') === 'true';
         payload = await previewing.run(preview, () => dispatch({
           request, response, url, path, view, who, account, accounts: rules, store, writer, preview,
           client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
