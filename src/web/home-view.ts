@@ -101,7 +101,8 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
   const todo = (item: Data) => item.status === 'todo';
   const suggested = items.filter((item) => !item.required && todo(item));
   if (!data!.requiredTodo && !suggested.length) return undefined;
-  const total = trainCount(data!.years ?? []);
+  // 第 2、3 项小字只数标题那一年的班（5.24 节，2026-12-17 Codex 验收后架构师定）
+  const total = (year?: number) => trainCount((data!.years ?? []).filter((row: Data) => row.year === year));
   const pending: Data[] = items.find((item) => item.key === 'intake')?.intakes ?? [];
   // 申请人自己那一条不给他办：只有这一条的不出按钮，写找谁（7.21 节，2026-12-17 Codex 验收后架构师定）
   const own = pending.find((row) => row.person?.id === me);
@@ -122,7 +123,7 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     const unconfirmed = item.key === 'test' && todo(item) && items.find((row) => row.key === 'plan')?.status === 'done' ? testUnconfirmed : '';
     // 还有别的年度没确认这一组的，小字末尾加一句（5.24 节，2026-12-17 Codex 验收后架构师定）
     const rest = confirm && todo(item) && item.rest?.length ? `确认完还要确认 ${item.rest.join('、')} 年度。` : '';
-    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed, rest].filter(Boolean).join('') || null : item.note;
+    const note = confirm ? [sourceNote(item, total(item.year), builtin), unconfirmed, rest].filter(Boolean).join('') || null : item.note;
     return { key: item.key, status: item.status, title: confirm && done ? `${String(item.title).replace(/^确认 /, '')}已确认` : item.title,
       cf: confirm && item.status !== 'na' ? done ? '已确认' : '未确认' : undefined, text: item.text + extra,
       note, who: item.who, actions, ...item.key === 'handover' && todo(item) && handoverLine(item, roster, me) ? { lead: handoverLine(item, roster, me) } : {} };

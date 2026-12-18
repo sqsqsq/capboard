@@ -321,7 +321,8 @@ test('F-54 / H-37 / Codex-3 申请人不能办自己的待纳入', async (t) => 
   const ready = readinessView((await call('/readiness', 'V620')).body, { primary: true, pools: pools.body.pools, roster: people.body.people, me: 'V620' })!;
   const item = ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!;
   assert.deepEqual(item.actions, [], '不出“纳入”');
-  assert.equal(item.text, '新同事一等着纳入开发甲组（他自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
+  // 本人看自己那一条整句用“你”（f25eaa1 架构师定；原来断言前半句写“新同事一……（他自己选的）”）
+  assert.equal(item.text, '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
 
   // 服务端：保持不占池、纳入（预览也算）、人员编辑里给自己改所在池，都是 403，带能办理的人
   const refused = async (path: string, method: string, body: Record<string, unknown>) => {
@@ -350,6 +351,24 @@ test('F-54 / H-37 / Codex-3 申请人不能办自己的待纳入', async (t) => 
   const done = await call('/pool/people/V620', 'V102', 'PATCH', { baseVersion: await version(), poolId: 'P-001', pct: 100 });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.deepEqual(await pending(), []);
+});
+
+test('F-54 / H-37 / Codex-3 本人看自己的待纳入整句用“你”，别人看照旧', async (t) => {
+  const { call, version } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
+  const joined = await call('/join', ['V620', '新同事一'], 'POST', { baseVersion: await version(), roles: ['开发组长'], pool: 'P-001' });
+  await call('/session', ['V900', '管理员甲']);
+  await call(`/join/${joined.body.id}/approve`, 'V900', 'POST', { baseVersion: await version() });
+  const text = async (me: string, strip = false) => {
+    const [pools, people, data] = await Promise.all([call('/pools', me), call('/people', me), call('/readiness', me)]);
+    // 一个能办理的人都没有的情形：把这一条的办理人清掉（接口给的现状一句不看办理人）
+    if (strip) for (const row of data.body.items.find((one: any) => one.key === 'intake').intakes) row.handlers = [];
+    const ready = readinessView(data.body, { primary: true, pools: pools.body.pools, roster: people.body.people, me })!;
+    return ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!.text;
+  };
+  assert.equal(await text('V620'), '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
+  assert.equal(await text('V620', true), '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理；还没有能办理的人，管理员登录以后会看到。');
+  // 别人看：照旧写名字和“他自己选的”
+  assert.match(await text('V102'), /^新同事一等着纳入开发甲组（他自己选的）。/);
 });
 
 test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {

@@ -198,7 +198,7 @@ function expectedBoarding(item: Item): boolean {
 
 /**
  * 写接口登记表：支不支持 `?preview=true`（8.1 节）。没登记的、登记为不支持的，收到 preview=true 一律 400，
- * 不写库、不发通知（2026-12-17 Codex 验收后架构师定）。新加写接口要在这里登记，不登记的看不了预览。
+ * 不写库、不发通知（2026-12-17 Codex 验收后架构师定）。新加写接口必须在这里登记；不登记的收到 preview=true 一律 400。
  * 路径按段比：`*` 是任意一段，`a|b` 是几选一；方法也可以写 `a|b`。第一版、第二版的写接口都在里面。
  */
 export const writeRoutes: readonly { method: string; path: string; preview: boolean; hint?: string }[] = [

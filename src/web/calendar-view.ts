@@ -332,15 +332,22 @@ export const shareValue = (value: unknown, poolName: (id: string) => string = (i
 };
 
 /** 确认抽屉测试那组人天格下面的分摊（5.28 节，2026-12-17 Codex 验收后架构师定）：手工指定的写“分摊：测试 20、测试二组 10”，
- *  下一行“{人} {日}指定”；没指定的写“分摊：自动”。key 是分摊的字段，409 时按“{班次}:{key}”标出来。 */
+ *  下一行“{人} {日}指定”；没指定的写“分摊：自动”；总人天没指定、不扣的不出分摊行（lines 为空）。
+ *  手工分摊合计比总数多的（7.16 节，D-136）：total 是要写进人天格的合计，分摊行后面标“比填的总数多 {X} 人天”；合计取 GET /calendar 的 shared（实际扣的）。
+ *  key 是分摊的字段，409 时按“{班次}:{key}”标出来。 */
 export function shareCell(calendar: Data, train: Data, field: string, poolName?: (id: string) => string) {
   const key = field === 'fullTestPersonDays' ? 'fullTestShares' : 'devFixShares';
+  if (!trainValues(train)[field]) return { key, lines: [] as string[], set: false };
   const value = calendar.shares?.[train.train]?.[key];
   const source = train.source?.[key];
   const text = shareValue(value, poolName);
   if (text === '自动') return { key, lines: ['分摊：自动'], set: false };
   const by = source?.kind === 'import' ? `第 ${source.importId} 批导入` : source?.byName ? `${source.byName} ${day(source.at)}指定` : '';
-  return { key, lines: [`分摊：${text}`, ...by ? [by] : []], set: true };
+  const category = field === 'fullTestPersonDays' ? '测试' : '开发';
+  const shared = (calendar.shared ?? []).find((row: Data) => row.train === train.train && row.category === category);
+  const over = shared && shared.charged > shared.budget ? shared.charged - shared.budget : 0;
+  return { key, lines: [`分摊：${text}${over ? `，比填的总数多 ${Math.round(over) / 100} 人天` : ''}`, ...by ? [by] : []], set: true,
+    ...over ? { total: Math.round(shared.charged) / 100 } : {} };
 }
 
 export const confirmReceipt = (year: number, group: Group, trains: string[]) =>

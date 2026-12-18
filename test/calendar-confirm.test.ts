@@ -651,10 +651,10 @@ test('F-56 / C-18 / Codex-6 确认抽屉列分摊，冲突时标出变了的分�
   const pools = (await ok('/pools')).pools;
   const poolName = (id: string) => pools.find((pool: any) => pool.id === id)?.name ?? id;
   const cells = (calendar: any, id: string) => ['fullTestPersonDays', 'devFixPersonDays'].map((field) => shareCell(calendar, train(calendar, id), field, poolName));
-  // 没指定的写“分摊：自动”
+  // 没指定的写“分摊：自动”；开发修问题人天没指定、不扣，不出分摊行（f25eaa1 架构师定，原来断言也写“分摊：自动”）
   const opened = await store.currentVersion();
   const before = await ok('/calendar');
-  assert.deepEqual(cells(before, '27.04').map(({ lines }) => lines), [['分摊：自动'], ['分摊：自动']]);
+  assert.deepEqual(cells(before, '27.04').map(({ lines }) => lines), [['分摊：自动'], []]);
   // 打开以后，测试组长甲只改池间分摊，总人天不变
   const total = train(before, '27.04').params.fullTestPersonDays;
   await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestShares: { 'P-002': 7, 'P-008': 5 }, reason: '验收 Codex-6' });
@@ -666,11 +666,59 @@ test('F-56 / C-18 / Codex-6 确认抽屉列分摊，冲突时标出变了的分�
   assert.equal(train(latest, '27.04').params.fullTestPersonDays, total, '总人天没变');
   const changed = conflicts.map((row: any) => `${row.train}:${row.field}`);
   const [full, dev] = cells(latest, '27.04');
+  // 7 + 5 比总数多：分摊行后面标出来（f25eaa1 架构师定，7.16 节；原来断言只写分摊）；开发修问题没指定，不出分摊行（原来断言写“分摊：自动”）
   assert.deepEqual([full.key, full.lines, full.set, changed.includes(`27.04:${full.key}`)],
-    ['fullTestShares', [`分摊：${poolName('P-002')} 7、测试二组 5`, '测试组长甲 3 月 4 日指定'], true, true]);
-  assert.deepEqual([dev.key, dev.lines, dev.set, changed.includes(`27.04:${dev.key}`)], ['devFixShares', ['分摊：自动'], false, false]);
+    ['fullTestShares', [`分摊：${poolName('P-002')} 7、测试二组 5，比填的总数多 ${12 - total} 人天`, '测试组长甲 3 月 4 日指定'], true, true]);
+  assert.deepEqual([dev.key, dev.lines, dev.set, changed.includes(`27.04:${dev.key}`)], ['devFixShares', [], false, false]);
   assert.match(confirmConflictText(conflicts, poolName), new RegExp(`把 27\\.04 的全量测试分摊改成了 ${poolName('P-002')} 7、测试二组 5`));
   // 提交前再打开：抽屉里就是新的分摊；确认记下的也是它
   const preview = await ok('/calendar/confirm?preview=true', '测试经理甲', 'POST', confirm('test'));
   assert.deepEqual(preview.values['27.04'].fullTestShares.value, { 'P-002': 700, 'P-008': 500 });
+});
+
+// ---- f25eaa1 架构师定（说明书 5.24、5.28、7.16 节）----
+
+test('F-56 / C-19 / Codex-5 跨年度时小字只数标题那一年的班', async (t) => {
+  const { ok } = await start(t, { calendar: twoYears });
+  const pools = (await ok('/pools')).pools;
+  const notes = async () => {
+    const items = readinessView(await ok('/readiness', '开发经理乙'), { primary: false, pools })!.groups[0].items;
+    return Object.fromEntries(['plan', 'test'].map((key) => [key, items.find((one) => one.key === key)!.note ?? '']));
+  };
+  // 两年都没确认：标题是 2027，只数 2027 的 12 班
+  assert.equal((await notes()).plan, '现在 12 班都是内置默认。确认完还要确认 2028 年度。');
+  // Codex 的复现：先确认 2027 发布计划，第 2 项标题写 2028，小字只数 2028 的 12 班（原来写“现在 24 班……”）
+  await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
+  assert.equal((await notes()).plan, '现在 12 班都是内置默认。');
+  // 2028 改了一班：其余 11 班是默认（原来按两年算成 23 班）；2027 改过的不算进来
+  await ok('/calendar/trains/27.05', '开发经理乙', 'PUT', { releaseDate: '2027-05-20', reason: '验收 Codex-5' });
+  await ok('/calendar/trains/28.04', '开发经理乙', 'PUT', { releaseDate: '2028-04-20', reason: '验收 Codex-5' });
+  assert.equal((await notes()).plan, '现在 11 班是内置默认；28.04 的发布日，开发经理乙 3 月 4 日改成了 4 月 20 日。');
+  // 第 3 项同理：先确认 2027 测试那组，2028 都是默认，不带 2027 导入的 9 人天
+  await ok('/calendar/confirm', '测试经理甲', 'POST', { year: 2027, group: 'test' });
+  assert.match((await notes()).test, /^现在每班全量测试 \d+ 人天，是内置默认。/);
+});
+
+test('F-56 / C-18 / Codex-6 确认抽屉：没指定的人天不出分摊行，分摊合计比总数多的写合计并标出来', async (t) => {
+  const { ok } = await start(t);
+  const pools = (await ok('/pools')).pools;
+  const poolName = (id: string) => pools.find((pool: any) => pool.id === id)?.name ?? id;
+  const cell = (calendar: any, field: string) => shareCell(calendar, train(calendar, '27.04'), field, poolName);
+  await ok('/calendar/trains/27.04', '测试经理甲', 'PUT', { fullTestPersonDays: 9, reason: '验收 Codex-6' });
+  // 开发修问题人天没指定、不扣：不出分摊行
+  let calendar = await ok('/calendar');
+  assert.deepEqual(cell(calendar, 'devFixPersonDays').lines, []);
+  // 指定了开发修问题人天：有分摊行，没手工分的写“自动”
+  await ok('/calendar/trains/27.04', '测试经理甲', 'PUT', { devFixPersonDays: 4, reason: '验收 Codex-6' });
+  calendar = await ok('/calendar');
+  assert.deepEqual(cell(calendar, 'devFixPersonDays').lines, ['分摊：自动']);
+  // 测试 7、测试二组 5，总数 9：人天格写 12，分摊行后面标“比填的总数多 3 人天”
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestShares: { 'P-002': 7, 'P-008': 5 }, reason: '验收 Codex-6' });
+  calendar = await ok('/calendar');
+  const full = cell(calendar, 'fullTestPersonDays');
+  assert.deepEqual([full.total, full.lines], [12, [`分摊：${poolName('P-002')} 7、测试二组 5，比填的总数多 3 人天`, '测试组长甲 3 月 4 日指定']]);
+  // 不多的不标，人天格照填的总数
+  await ok('/calendar/trains/27.04', '测试组长甲', 'PUT', { fullTestShares: { 'P-002': 5, 'P-008': 4 }, reason: '验收 Codex-6' });
+  const even = cell(await ok('/calendar'), 'fullTestPersonDays');
+  assert.deepEqual([even.total, even.lines[0]], [undefined, `分摊：${poolName('P-002')} 5、测试二组 4`]);
 });

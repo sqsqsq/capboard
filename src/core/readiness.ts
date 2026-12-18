@@ -137,7 +137,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     });
     // 标题和确认按钮取涉及的年度里第一个还没确认这一组的；rest 是其余没确认的（5.24 节，2026-12-17 Codex 验收后架构师定）
     const [year, ...rest] = confirmations.filter((row) => row.status === '未确认').map((row) => row.year);
-    const trains = (options.calendarRows ?? []).filter(({ train }) => years.some(({ year }) => trainYear(train) === year));
+    // 小字的“现在 N 班……”只数标题那一年的班（5.24 节，2026-12-17 Codex 验收后架构师定）；都确认了的不写小字
+    const trains = (options.calendarRows ?? []).filter(({ train }) => trainYear(train) === year);
     // 覆盖了默认值的格子（网页改的、导入的）；都是默认值的，小字照 5.24 节写
     const overrides = trains.flatMap((row) => groupFields[group].flatMap((field) => {
       const source = row.source[field];
@@ -179,7 +180,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
   const intake = {
     status: intakes.length ? 'todo' as const : 'done' as const, title: '等着纳入的人都处理完了',
     text: !intakes.length ? '没有等着纳入的人。' : [
-      ...chose.map(({ person, pool }) => `${person.name}等着纳入${pool!.name}（他自己选的）。`),
+      // 看的人是申请人本人的，整句用“你”（7.21 节，2026-12-17 Codex 验收后架构师定）
+      ...chose.map(({ person, pool }) => person.id === options.me ? `你等着纳入${pool!.name}（你自己选的）。` : `${person.name}等着纳入${pool!.name}（他自己选的）。`),
       ...(unsure.length ? [`${names(unsure.map(({ person }) => person))}自己加入了，等着纳入。`] : []),
       ...(pools.length ? [] : ['还没有池，先建池再纳入。']),
     ].join(''),

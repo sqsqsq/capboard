@@ -203,7 +203,7 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
             // 测试那组的两种人天下面各加一行分摊；409 时变了的分摊也标出来（5.28 节）
             const share = /PersonDays$/.test(field) ? shareCell(calendar, train, field, poolName) : undefined;
             const on = changed.includes(`${train.train}:${field}`) || !!share && changed.includes(`${train.train}:${share.key}`);
-            return <td key={field} class={on ? 'on' : undefined}><div class="v">{cell.value}</div><Src text={cell.source} set={cell.set}/>
+            return <td key={field} class={on ? 'on' : undefined}><div class="v">{share?.total != null ? cellValue(field, share.total) : cell.value}</div><Src text={cell.source} set={cell.set}/>
               {share?.lines.map((line) => <div key={line} class={share.set ? 'src set' : 'src'}>{line}</div>)}</td>;
           })}</tr>;
       })}</tbody></table></div>
