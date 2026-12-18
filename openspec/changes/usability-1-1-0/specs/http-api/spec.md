@@ -23,6 +23,7 @@
 | `PUT /calendar/trains/{train}` 的预览 | `dates`、`unchanged`、`items`、`confirmation` |
 | `GET /capacity`、`GET /overview`、`GET /capacity/load` | `unconfirmedFullTest: true`（见 train-calendar 的“未确认的全量测试人天的标记”）：带在每个池每一天的数上（`GET /capacity` 的 `days[].pools.{池}`），以及由这些天得出的池、类、班次的还剩和超载上（`GET /capacity` 的 `windows[].pools.{池}`、`windows[].categories.测试`、`categories.测试`、`poolTotals.{池}`、`overloads[]`；`GET /overview` 的 `trains[].capacity`（和 `hypothetical`）里的 `test`、`pools[]`；`GET /capacity/load` 的 `pools[]`、`overloads[]`）；没有就不带，不写 `false` |
 | 所有支持 `preview=true` 的写接口 | `notices`（按人一条 `{ to: { id, name }, kinds, title, body, link }`）；保存时返回同一个字段 |
+| 不支持 `preview=true` 的写接口 | 收到 `preview=true` 返回 400，不写库、不发通知；`POST /imports` 的只校验用 `dryRun=true`（2026-12-17 Codex 验收后架构师定） |
 | `PATCH /pool/people/{id}` 的预览 | `roleDiff`、`move`、`configAdmin`（`becomes`、`stays`、`stops`、`no`） |
 | `PUT /role-levels` 的预览 | `levelChanges`、`consequences` |
 | `POST /pool/leaves`、`PATCH /pool/leaves/{id}` 的预览 | `deductFrom`、`assignments` |

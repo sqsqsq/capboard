@@ -274,7 +274,10 @@ document.getElementById('test').innerHTML = DAYS.map((d, i) => {
   const t = '27.' + String(i + 1).padStart(2, '0');
   if (!i) return `<tr class="off"><td>${t}</td><td colspan="3">不发车，没有全量测试</td></tr>`;
   const days = t === '27.04' ? cell('4 天', '测试经理甲 12 月 16 日改', true) : cell('3 天', '日历文件默认');
-  return `<tr><td>${t}</td>${days}${cell('30 人天', '日历文件默认')}${cell('没指定', '没有默认值，不扣')}</tr>`;
+  // 人天格下面一行写分摊：手工指定的写各池和谁哪天指定，没指定的写“自动”（2026-12-17 Codex 验收后架构师定）
+  const share = t === '27.04' ? '<div class="src set">分摊：测试 20、测试二组 10</div><div class="src set">测试经理甲 12 月 16 日指定</div>' : '<div class="src">分摊：自动</div>';
+  const full = `<td><div class="v">30 人天</div><div class="src">日历文件默认</div>${share}</td>`;
+  return `<tr><td>${t}</td>${days}${full}${cell('没指定', '没有默认值，不扣')}</tr>`;
 }).join('');
 </script>
 </body>
