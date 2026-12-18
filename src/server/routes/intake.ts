@@ -1,4 +1,5 @@
-import { intakeStarts, pendingIntakes, withNoPoolsThen } from '../../core/intake.ts';
+import { intakeStarts, pendingIntakes, withNoPoolsThen, type Intake } from '../../core/intake.ts';
+import { ownIntakeText } from '../../core/wording.ts';
 import { requireIdentity } from '../auth.ts';
 import { ApiError, invalid, missing } from '../errors.ts';
 import { readJson, type RequestContext } from '../http.ts';
@@ -6,6 +7,12 @@ import { requirePermission } from '../permissions.ts';
 import { conflictRows, reasonText, writeBase, type Body } from '../write.ts';
 
 const until = (ctx: RequestContext) => ({ untilTime: `${ctx.view.today}T23:59:59+08:00` });
+
+/** 申请人办自己的待纳入（保持不占池、纳入、人员编辑里改自己的所在池）：403，带能办理的人（7.21 节，2026-12-17 Codex 验收后架构师定）。
+ *  不带 required、不走 withHolders：那里列的是所有 3 级以上的人，会把他自己也列进去。 */
+export function refuseOwnIntake(open: Intake): never {
+  throw new ApiError(403, 'FORBIDDEN', ownIntakeText(open.handlers), { holders: open.handlers });
+}
 
 /** `GET /session` 的 `intake`：本人等着纳入时，选的池、从哪天起、找到的那一档办理人（5.25 节新人首页）。 */
 export async function ownIntake(ctx: RequestContext) {
@@ -46,6 +53,7 @@ export async function intakeRoute(ctx: RequestContext): Promise<Body | undefined
           conflicts: conflictRows(entries, entries.filter((entry) => entry.seq > start.seq && entry.target.type === 'person' && entry.target.id === id), [target], who, ctx.accounts),
         });
       }
+      if (id === who.id) refuseOwnIntake(open);
       return { drafts: [{ kind: 'intake.keep', target, payload: { pool: open.pool?.id ?? null }, reason }], result: { id } };
     },
   });

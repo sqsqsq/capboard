@@ -3810,7 +3810,8 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
       else location.hash = '#settings/calendar';
       return;
     }
-    const pending: Data[] = readiness.value?.items?.find((item: Data) => item.key === 'intake')?.intakes ?? [];
+    // 申请人自己那一条跳过：不给他办自己的待纳入（7.21 节）
+    const pending: Data[] = (readiness.value?.items?.find((item: Data) => item.key === 'intake')?.intakes ?? []).filter((row: Data) => row.person?.id !== env.actor?.id);
     const first = pending.find((row) => row.mine) ?? pending[0];
     if (pending.length !== 1 || !first) { location.hash = '#people/roster'; return; }
     env.runLevel(3, (active) => openIntake(active, first.person.id));

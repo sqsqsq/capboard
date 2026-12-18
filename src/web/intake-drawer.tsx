@@ -1,6 +1,7 @@
 // 纳入抽屉（5.25 节，D-176，原型 v11-join.html 的 pv、err、nopool）：首页和名单的“纳入”“保持不占池”打开这同一个。
 // 改了池、比例、入池日就自己算一次“纳入以后”；别人已办（409）的，提示放顶上，按钮换成“关闭”“去名单”。字在 home-view.ts。
 import { useEffect, useState } from 'preact/hooks';
+import { ownIntakeText } from '../core/wording.ts';
 import { intakeConflict, intakeHints, intakeLead, intakePoolHint, intakePreview, intakeReceipt, keepLines, keepReceipt } from './home-view.ts';
 import { errorString, send, type Env } from './index.tsx';
 import { changedRoles, heads, roleBoxes, type Permissions } from './roster-view.ts';
@@ -22,6 +23,8 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
   const [error, setError] = useState('');
   const [taken, setTaken] = useState('');
   const [busy, setBusy] = useState(false);
+  // 申请人打开自己那一条：纳入、保持不占池都不给办，写找谁（7.21 节，2026-12-17 Codex 验收后架构师定）
+  const own = row.id === env.actor?.id;
   const pool = real.find((entry) => entry.id === poolId);
   const roles = editRoles ? changedRoles(initial, checked) : undefined;
   const body = { poolId: poolId || null, pct, joinDate: joinDate > today ? joinDate : null, ...roles ? { roles } : {} };
@@ -33,7 +36,7 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
   // 改了就算一次“纳入以后”（原型没有“预览影响”按钮）
   useEffect(() => {
     setPreview(undefined);
-    if (!pool || taken || !(pct >= 10 && pct <= 100)) return;
+    if (own || !pool || taken || !(pct >= 10 && pct <= 100)) return;
     let active = true;
     send(`/pool/people/${encodeURIComponent(row.id)}?preview=true`, { ...body, baseVersion: env.version }, 'PATCH')
       .then((value) => { if (active) setPreview(value); }, (failure) => { if (active) fail(failure); });
@@ -83,6 +86,7 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
     {error && <p class="alert error" role="alert">{error}</p>}
     <div class="toolbar drawer-footer">{taken ? <><button type="button" onClick={() => env.drawer(null)}>关闭</button>
       <a class="button primary" href="#people/roster" onClick={() => env.drawer(null)}>去名单</a></>
+      : own ? <><span class="why">{ownIntakeText(intake.handlers ?? [])}</span><button type="button" onClick={() => env.drawer(null)}>关闭</button></>
       : <><button type="button" onClick={() => env.drawer(null)}>取消</button>
         <button type="button" aria-busy={busy} disabled={busy} onClick={() => void keep()}>保持不占池</button>
         <button type="button" class="primary" aria-busy={busy} disabled={busy || !pool} onClick={() => void join()}>{pool ? `纳入${pool.name}` : '纳入'}</button></>}</div>

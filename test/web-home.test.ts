@@ -502,4 +502,3 @@ test('F-52 / H-31 R-11 来源小字同一来源的并成一句，不逐班列（
   const rows = Array.from({ length: 12 }, (_, i) => ({ train: `27.${String(i + 1).padStart(2, '0')}`, field: 'fullTestPersonDays', name: '全量测试人天', kind: 'import', importId: 2, value: i + 1 }));
   assert.equal(sourceNote({ key: 'test', status: 'todo', overrides: rows }, 12), '现在每班的全量测试人天是第 2 批导入的；开发修问题人天没指定。');
 });
-

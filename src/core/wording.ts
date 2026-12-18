@@ -10,6 +10,14 @@ export function poolPhase(pool: string, phase: string): string {
   return pool === phase ? pool : spaced(pool, phase);
 }
 
+/** 申请人看自己的待纳入（7.21 节，2026-12-17 Codex 验收后架构师定）：网页那一句和服务端 403 共用。
+ *  办理人按 5.27 节列人规则：不超过 5 人全列，多于 5 人列前 2 人加“等 {总数} 人”。 */
+export function ownIntakeText(handlers: readonly { name: string }[]): string {
+  const list = handlers.length > 5 ? `${handlers.slice(0, 2).map(({ name }) => name).join('、')} 等 ${handlers.length} 人` : handlers.map(({ name }) => name).join('、');
+  // 一个能办理的人都没有的，照新人首页那句（home-view.ts 的 newcomerBlock）
+  return list ? `你的待纳入要别人办理，可以找 ${list}。` : '你的待纳入要别人办理；还没有能办理的人，管理员登录以后会看到。';
+}
+
 // ---- 人力的变化（W-31：按池写还剩几人、超载几人，单位是人；预览、回执、改动记录的“带来的”共用）----
 
 const amount = (value: number) => String(Math.round(value * 100) / 100);

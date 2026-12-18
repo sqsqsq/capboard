@@ -9,6 +9,8 @@ import { dateValue, numeric, percentValue, personDaysValue, readJson, textValue,
 import { ensureRequiredLevels, isConfigAdmin, leaveNote, requirePermission } from '../permissions.ts';
 import { fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import { overloads } from '../../core/pool-impact.ts';
+import { pendingIntakes } from '../../core/intake.ts';
+import { refuseOwnIntake } from './intake.ts';
 import type { View } from '../views.ts';
 
 export function roleList(value: unknown, legacy = false): Role[] {
@@ -153,12 +155,17 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
   const change = await ctx.writer({
     actor, baseVersion: writeBase(body), client: ctx.client, preview: ctx.preview,
     targets: id ? [{ type, id }] : undefined,
-    prepare(view) {
+    async prepare(view) {
       let withheld: { role: string; level: number }[] = [];
       let configAdmin: ConfigAdminChange | undefined;
       draft = undefined;
       if (group === 'people') {
         const made = personDraft(view, actor, body, id, ctx.accounts);
+        // 本人给自己改所在池就是办自己的待纳入：还等着纳入的，403（7.21 节）；别的资料照旧能改
+        if (made && id === actor.id && ['poolId', 'pool'].some((field) => Object.hasOwn(made.payload, field))) {
+          const open = pendingIntakes(view, await ctx.store.listEntries(), ctx.accounts).find((row) => row.person.id === id);
+          if (open) refuseOwnIntake(open);
+        }
         if (made) ({ withheld, configAdmin, ...draft } = made);
       } else draft = group === 'leaves' ? leaveDraft(view, actor, body, id, method) : parallelDraft(view, actor, body, id, method);
       // withheld：统一账号模式下没给的默认角色，网页回执加一句（5.12 节）；configAdmin：改工号时（5.26 节）

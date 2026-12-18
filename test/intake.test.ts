@@ -13,7 +13,7 @@ import { dailyTasks } from '../src/server/daily-tasks.ts';
 import { buildView, createViewReader } from '../src/server/views.ts';
 import { leaderEmpNos, startAccounts } from './support/accounts.ts';
 import { approveAfter, approveLead, chosenPool, poolPickHint, poolPicks } from '../src/web/accounts.ts';
-import { intakeConflict } from '../src/web/home-view.ts';
+import { intakeConflict, readinessView } from '../src/web/home-view.ts';
 import { config } from './support/d1.ts';
 
 // 第 4 组断言接口和推算；H-35～H-38 里 intake、intake-done、role-added 的通知表和已读是第 7 组（tasks 7.3）补的
@@ -303,6 +303,53 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.equal(twice.body.error.details.conflicts[0].kind, 'intake.keep');
   assert.equal((await call('/intake/姓名:开发 1/keep', 'V101', 'POST', { baseVersion: await version() })).status, 422, '不是自己加入的人');
   assert.equal((await call('/intake/V612/keep', 'V612', 'POST', { baseVersion: await version() })).status, 403, '要 3 级');
+});
+
+test('F-54 / H-37 / Codex-3 申请人不能办自己的待纳入', async (t) => {
+  const { call, version } = await startAccounts(t, { empNos: { ...leaderEmpNos, 开发组长甲: 'V101', 开发经理乙: 'V102' } });
+  // Codex 报告第 3 项的复现：V620 申请开发组长（4 级，要批）并选开发甲组，管理员批准，只有这一条待纳入
+  const joined = await call('/join', ['V620', '新同事一'], 'POST', { baseVersion: await version(), roles: ['开发组长'], pool: 'P-001' });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  await call('/session', ['V900', '管理员甲']);
+  const approved = await call(`/join/${joined.body.id}/approve`, 'V900', 'POST', { baseVersion: await version() });
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  const pending = async () => ((await call('/intake', 'V900')).body.intakes as any[]).map(({ person }) => person.id);
+  assert.deepEqual(await pending(), ['V620']);
+
+  // 准备清单：他自己那一条不出“纳入”，写找谁
+  const [pools, people] = await Promise.all([call('/pools', 'V620'), call('/people', 'V620')]);
+  const ready = readinessView((await call('/readiness', 'V620')).body, { primary: true, pools: pools.body.pools, roster: people.body.people, me: 'V620' })!;
+  const item = ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!;
+  assert.deepEqual(item.actions, [], '不出“纳入”');
+  assert.equal(item.text, '新同事一等着纳入开发甲组（他自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
+
+  // 服务端：保持不占池、纳入（预览也算）、人员编辑里给自己改所在池，都是 403，带能办理的人
+  const refused = async (path: string, method: string, body: Record<string, unknown>) => {
+    const result = await call(path, 'V620', method, { baseVersion: await version(), ...body });
+    assert.equal(result.status, 403, `${path} ${JSON.stringify(result.body)}`);
+    assert.equal(result.body.error.message, '你的待纳入要别人办理，可以找 开发组长甲。');
+    assert.deepEqual(names(result.body.error.details.holders), ['开发组长甲']);
+  };
+  await refused('/intake/V620/keep', 'POST', {});
+  await refused('/intake/V620/keep?preview=true', 'POST', {});
+  await refused('/pool/people/V620', 'PATCH', { poolId: 'P-001', pct: 100, joinDate: '2027-03-04' });
+  await refused('/pool/people/V620?preview=true', 'PATCH', { poolId: 'P-001', pct: 100 });
+  await refused('/pool/people/V620', 'PATCH', { poolId: 'P-002' });
+  assert.deepEqual(await pending(), ['V620'], '待纳入还在');
+
+  // 只限制办自己的待纳入：本人改比例照旧，待纳入也不因此结束
+  const pct = await call('/pool/people/V620', 'V620', 'PATCH', { baseVersion: await version(), pct: 80 });
+  assert.equal(pct.status, 200, JSON.stringify(pct.body));
+  assert.deepEqual(await pending(), ['V620']);
+
+  // 别人哪怕不是首档办理人（开发经理乙在第 2 档）也照样能办
+  const other = await call('/intake', 'V102');
+  assert.deepEqual(other.body.intakes.map(({ mine }: any) => mine), [false]);
+  const preview = await call('/intake/V620/keep?preview=true', 'V102', 'POST', { baseVersion: await version() });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const done = await call('/pool/people/V620', 'V102', 'PATCH', { baseVersion: await version(), poolId: 'P-001', pct: 100 });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(await pending(), []);
 });
 
 test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {

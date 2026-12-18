@@ -2,6 +2,7 @@
 // 只放纯函数，测试直接引。
 
 import { bySource, cellValue, findConfirmation, sourceText, trainYear } from './calendar-view.ts';
+import { ownIntakeText } from '../core/wording.ts';
 import { day, people, sealDay } from './v2-view.ts';
 
 type Data = Record<string, any>;
@@ -100,7 +101,9 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
   const suggested = items.filter((item) => !item.required && todo(item));
   if (!data!.requiredTodo && !suggested.length) return undefined;
   const total = trainCount(data!.years ?? []);
-  const pending = items.find((item) => item.key === 'intake')?.intakes ?? [];
+  const pending: Data[] = items.find((item) => item.key === 'intake')?.intakes ?? [];
+  // 申请人自己那一条不给他办：只有这一条的不出按钮，写找谁（7.21 节，2026-12-17 Codex 验收后架构师定）
+  const own = pending.find((row) => row.person?.id === me);
   const view = (item: Data): ReadyItem => {
     const confirm = item.key === 'plan' || item.key === 'test';
     const done = item.status === 'done';
@@ -110,9 +113,10 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
       else actions.push({ label: '建池', href: '#settings/pools' }, ...data!.level >= 4 ? [{ label: '导入人员表', href: '#settings/transfer' }] : []);
     } else if (confirm) actions.push(done ? { label: '看日历参数 →', href: '#settings/calendar', link: true } : { label: '确认', open: item.key });
     else if (item.key === 'leaders' && todo(item)) actions.push({ label: '指定组长', href: '#settings/pools' });
-    else if (item.key === 'intake' && todo(item)) actions.push(pools.some((pool) => !pool.pending) ? { label: '纳入', open: 'intake' } : { label: '去名单', href: '#people/roster' });
-    else if (item.key === 'handover') actions.push(done ? { label: '看名单 →', href: '#people/roster', link: true } : { label: '给角色', href: '#people/roster' });
-    const extra = item.key === 'intake' && pending.length === 1 ? intakeLine(pending[0], me, pools, roster) : '';
+    else if (item.key === 'intake' && todo(item)) {
+      if (!own || pending.length > 1) actions.push(pools.some((pool) => !pool.pending) ? { label: '纳入', open: 'intake' } : { label: '去名单', href: '#people/roster' });
+    } else if (item.key === 'handover') actions.push(done ? { label: '看名单 →', href: '#people/roster', link: true } : { label: '给角色', href: '#people/roster' });
+    const extra = item.key !== 'intake' ? '' : own ? ownIntakeText(own.handlers ?? []) : pending.length === 1 ? intakeLine(pending[0], me, pools, roster) : '';
     // 发布计划确认了、测试人天还没确认：小字再接一句没确认时怎么算（原型 v11-init.html 的“确认以后”，句子用 5.28 节确认卡上的）
     const unconfirmed = item.key === 'test' && todo(item) && items.find((row) => row.key === 'plan')?.status === 'done' ? testUnconfirmed : '';
     const note = confirm ? [sourceNote(item, total, builtin), unconfirmed].filter(Boolean).join(' ') || null : item.note;
