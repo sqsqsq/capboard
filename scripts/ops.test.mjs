@@ -39,9 +39,13 @@ test('F-16 / O-01 ①② CLI 和服务端版本号第一段不同退出 3，第�
   } finally { endpoint.close(); endpoint.closeAllConnections(); }
 });
 
-test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两种冒烟、重置和回退；三处的版本号一样', { timeout: 90000 }, async (t) => {
+// 这条跑两次 verify，每次都要把内嵌的自动化测试全跑一遍（单独跑 40 秒左右），和别的测试文件并行时更慢：
+// 原来 90 秒的上限会超时（2026-12-18 查 verify 偶发卡住）。超时以后 t.after 先收了进程，测试体却还在往下走，
+// 又起的实例没人停，整个测试文件的进程就退不出。所以放宽到 5 分钟，收尾以后再要起实例的直接报错。
+test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两种冒烟、重置和回退；三处的版本号一样', { timeout: 300000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'capboard-release-'));
   const processes = new Set();
+  let ended = false;
   const server = join(dir, 'capboard-server.cjs');
   const cli = join(dir, 'capboard.cjs');
   const formalConfig = join(dir, 'local-prod.json');
@@ -55,6 +59,7 @@ test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两�
     processes.delete(child);
   }
   t.after(async () => {
+    ended = true;
     for (const child of processes) await stop(child);
     await rm(dir, { recursive: true, force: true });
   });
@@ -75,6 +80,7 @@ test('O-02 / O-03 / O-04 / O-06 ② / O-07 干净目录运行发布验证、两�
   assert.match(verify.stdout, /正式库还没有，第一次启动时建/);
   await assert.rejects(readdir(join(dir, 'data/prod')), { code: 'ENOENT' });
   async function start(config) {
+    if (ended) throw new Error('测试已经收尾（多半是超时了），不再起实例');
     const child = spawn(node, [server, 'serve', '--config', config], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
     processes.add(child);
     const lines = createInterface({ input: child.stdout });

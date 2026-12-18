@@ -17,7 +17,8 @@ import { cardFoot } from '../src/web/home-view.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const exec = promisify(execFile);
 const node = process.execPath;
-const run = (args, cwd = root) => exec(node, args, { cwd, encoding: 'utf8', timeout: 90_000 });
+// verify 要把内嵌的自动化测试全跑一遍，和别的测试并行时一两分钟，留足余量（2026-12-18 查 verify 偶发卡住）
+const run = (args, cwd = root) => exec(node, args, { cwd, encoding: 'utf8', timeout: 240_000 });
 const today = '2027-03-04';
 const manager = '开发经理乙';
 
@@ -232,7 +233,7 @@ test('F-62 / C-16 升级前后数一样', { timeout: 60_000 }, async () => {
   await stop(v110.child);
 });
 
-test('F-62 / O-15 照 10.8 节演练升级和回退', { timeout: 150_000 }, async () => {
+test('F-62 / O-15 照 10.8 节演练升级和回退', { timeout: 400_000 }, async () => {
   // 1 演练目录：1.0.0 的库，独立端口，不配插件
   const data = join(workspace, 'o15');
   await mkdir(data);

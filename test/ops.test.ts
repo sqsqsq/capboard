@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { readAsset } from '../src/assets.ts';
 import { SQLiteStore } from '../src/data/sqlite-store.ts';
@@ -231,6 +233,45 @@ test('O-05 自动化测试失败后，发布验证停在第一步', async (t) =>
   const child = join(dir, 'failing-test.cjs');
   await writeFile(child, 'if (process.argv[2] === "test") process.exit(1);');
   await assert.rejects(verify(child, join(dir, 'missing-config.json')), /自动化测试未通过/);
+});
+
+test('O-05 自动化测试超过上限没结束，发布验证报错停止（2026-12-18 查 verify 偶发卡住）', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'capboard-stop-on-hang-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const child = join(dir, 'hanging-test.cjs');
+  await writeFile(child, 'if (process.argv[2] === "test") setInterval(() => {}, 1000);');
+  const started = Date.now();
+  await assert.rejects(verify(child, join(dir, 'missing-config.json'), undefined, undefined, 1500),
+    /^Error: 自动化测试超过 [\d.]+ 分钟没结束，发布验证停止$/);
+  assert.ok(Date.now() - started < 15_000);
+});
+
+// 源码里才有 commands.ts；发布包里跑的就是被测的这一套，跳过
+const source = { skip: !existsSync(resolve('src/server/ops/commands.ts')) && '没有源码' };
+
+test('O-05 test 子命令跑完测试后主动退出：有测试漏关句柄也不会让 verify 一直等，退出码照结果', { ...source, timeout: 60_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'capboard-test-exit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const commands = pathToFileURL(resolve('src/server/ops/commands.ts')).href;
+  const driver = join(dir, 'driver.mjs');
+  // 一条测试漏一个定时器；FAIL 时另一条失败
+  const script = `const { test } = require('node:test');
+test('漏一个定时器', () => { setInterval(() => {}, 1000); });
+test('第二条', () => { if (process.env.FAIL) throw new Error('故意失败'); });`;
+  await writeFile(driver, `import { runEmbeddedTests } from ${JSON.stringify(commands)};\nrunEmbeddedTests(${JSON.stringify(script)}, 300);\n`);
+  for (const [fail, code, result] of [['', 0, '全部通过'], ['1', 1, '1 条没通过']] as const) {
+    const started = Date.now();
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', driver],
+      { cwd: process.cwd(), env: { ...process.env, FAIL: fail }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const kill = setTimeout(() => child.kill(), 30_000);
+    const [exit] = await once(child, 'exit');
+    clearTimeout(kill);
+    assert.equal(exit, code, stderr);
+    assert.match(stderr, new RegExp(`自动化测试跑完了，${result}；进程里还有没关的句柄（.*Timeout.*），主动退出`));
+    assert.ok(Date.now() - started < 25_000);
+  }
 });
 
 test('16.17 插件身份错误的日志保留原文和调用栈', async (t) => {

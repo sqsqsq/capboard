@@ -13,11 +13,14 @@ import JSZip from 'jszip';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const exec = promisify(execFile);
 const node = process.execPath;
-const run = (args, cwd = root) => exec(node, args, { cwd, encoding: 'utf8', timeout: 45_000 });
+// verify 要把内嵌的自动化测试全跑一遍（单独跑 40 秒左右，和别的测试并行时更慢），原来 45 秒的上限会超时（2026-12-18 查 verify 偶发卡住）
+const run = (args, cwd = root) => exec(node, args, { cwd, encoding: 'utf8', timeout: 240_000 });
 
-test('H-14 / L6 从在用的第一版 D1 备份，迁移、验证、只读冒烟、历史回看和回退', { timeout: 100_000 }, async (t) => {
+test('H-14 / L6 从在用的第一版 D1 备份，迁移、验证、只读冒烟、历史回看和回退', { timeout: 400_000 }, async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'capboard-h14-'));
   const processes = new Set();
+  // 超时以后 t.after 先收了进程，测试体还会往下走；收尾以后再要起实例的直接报错，免得起了没人停
+  let ended = false;
   const oldProject = join(workspace, 'v1-source');
   const old = join(workspace, 'v1-package');
   const next = join(workspace, 'v2-package');
@@ -33,6 +36,7 @@ test('H-14 / L6 从在用的第一版 D1 备份，迁移、验证、只读冒烟
     processes.delete(child);
   };
   t.after(async () => {
+    ended = true;
     for (const child of processes) await stop(child);
     assert.equal(dirname(resolve(workspace)), resolve(tmpdir()));
     await rm(workspace, { recursive: true, force: true });
@@ -60,6 +64,7 @@ test('H-14 / L6 从在用的第一版 D1 备份，迁移、验证、只读冒烟
   };
   const command = (packageDir, operation, config, ...extra) => run([server(packageDir), operation, '--config', config, ...extra], workspace);
   const serve = async (packageDir, config) => {
+    if (ended) throw new Error('测试已经收尾（多半是超时了），不再起实例');
     const child = spawn(node, [server(packageDir), 'serve', '--config', config], { cwd: workspace, stdio: ['ignore', 'pipe', 'inherit'] });
     processes.add(child);
     const lines = createInterface({ input: child.stdout });

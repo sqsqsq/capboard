@@ -221,8 +221,24 @@ export async function serve(config: Config, nodeWarning?: string) {
   }
 }
 
-export function runEmbeddedTests() {
-  const script = readAsset('tests').toString('utf8');
+/** 测试都跑完以后，最多再等这么久；进程还没自己退出（有测试漏关了句柄），就按结果主动退出。 */
+const testExitGraceMs = 10_000;
+
+export function runEmbeddedTests(script = readAsset('tests').toString('utf8'), graceMs = testExitGraceMs) {
+  // 测试打成一个包在同一个进程里跑：只要一条测试漏关了服务、连接、定时器或子进程，进程就不会自己退出，
+  // node:test 的汇总和退出码也出不来（它等 beforeExit）。所以自己数失败，跑完以后到点按结果退出。
+  // 只在 test 子命令里才载入 node:test，serve 等别的子命令不碰它
+  const { after, afterEach } = process.getBuiltinModule('node:test');
+  let failed = 0;
+  // TestContext.passed 是 Node 20.12 起有的，@types/node 22 还没写进类型
+  afterEach((t) => { if ((t as { passed?: boolean }).passed === false) failed++; });
+  after(() => {
+    setTimeout(() => {
+      const left = process.getActiveResourcesInfo().filter((kind) => kind !== 'TTYWrap');
+      console.error(`自动化测试跑完了，${failed ? `${failed} 条没通过` : '全部通过'}；进程里还有没关的句柄（${left.join('、') || '无'}），主动退出`);
+      process.exit(failed ? 1 : 0);
+    }, graceMs).unref();
+  });
   const requires = createRequire(resolve(process.argv[1]));
   const files = {
     template: readAsset('template').toString('base64'), calendar: readAsset('calendar').toString('base64'),
@@ -233,12 +249,18 @@ export function runEmbeddedTests() {
   Function('require', 'CAPBOARD_EMBEDDED_ASSETS', script)(requires, files);
 }
 
-export async function verify(entry: string, explicit?: string, trialFile?: string, nodeWarning?: string) {
+/** verify 第 1 步自动化测试的上限：平时单独跑 40 秒左右，机器忙时一两分钟，留足余量。 */
+const testTimeoutMs = 10 * 60_000;
+
+export async function verify(entry: string, explicit?: string, trialFile?: string, nodeWarning?: string, timeoutMs = testTimeoutMs) {
   const configFile = resolve(explicit ?? join(entry, '..', 'capboard.config.json'));
   const preflight = existsSync(configFile) ? readConfig(entry, configFile) : undefined;
   if (preflight) SQLiteStore.rejectLegacy(preflight.db);
   console.log('1/4 运行自动化测试');
-  const tested = spawnSync(process.execPath, [entry, 'test'], { stdio: 'inherit' });
+  const tested = spawnSync(process.execPath, [entry, 'test'], { stdio: 'inherit', timeout: timeoutMs });
+  if ((tested.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+    throw new Error(`自动化测试超过 ${Math.round(timeoutMs / 60_000 * 10) / 10} 分钟没结束，发布验证停止`);
+  }
   if (tested.status !== 0) throw new Error('自动化测试未通过，发布验证停止');
   const config = preflight ?? readConfig(entry, explicit);
   console.log('2/4 正式配置自检');
