@@ -621,6 +621,8 @@ test('F-56 / C-19 / Codex-5 跨年度确认取还没确认这一组的第一个�
     ['确认 2027 年度的发布计划', 2027, '确认 2027 年度的测试和修问题的人天', 2027]);
   assert.ok(now.plan.note.endsWith('确认完还要确认 2028 年度。'), now.plan.note);
   assert.ok(now.test.note.endsWith('确认完还要确认 2028 年度。'), now.test.note);
+  // 中文句子之间不空格（截图时看到“没指定。 确认完……”）
+  for (const note of [now.plan.note, now.test.note]) assert.doesNotMatch(note, /。 /, note);
   assert.equal(await after('plan', 2027), '准备清单这一项还要等 2028 年度确认。');
 
   // 一种顺序：先确认 2027 发布计划，清单第 2 项打开 2028，不再提别的年度

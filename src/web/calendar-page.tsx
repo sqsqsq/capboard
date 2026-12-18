@@ -193,7 +193,7 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
     <h2>{text.title}</h2>
     <p class="lead">{text.lead}</p>
     {error && <div class="err-box num" role="alert">{error}</div>}
-    <table class="tbl sm tc num"><thead><tr><th>班次</th>{fields.map((field) => <th key={field}>{fieldLabel[field]}</th>)}</tr></thead>
+    <div class="table-wrap"><table class="tbl sm tc num"><thead><tr><th>班次</th>{fields.map((field) => <th key={field}>{fieldLabel[field]}</th>)}</tr></thead>
       <tbody>{trains.map((train: Data) => {
         const old = gone.includes(train.train);
         if (group === 'test' && !train.depart) return <tr key={train.train} class="off"><td>{train.train}</td><td colSpan={3}>{offTrainLine(calendar, train)}</td></tr>;
@@ -206,7 +206,7 @@ export function ConfirmDrawer({ env, calendar: initial, year, group }: { env: En
             return <td key={field} class={on ? 'on' : undefined}><div class="v">{cell.value}</div><Src text={cell.source} set={cell.set}/>
               {share?.lines.map((line) => <div key={line} class={share.set ? 'src set' : 'src'}>{line}</div>)}</td>;
           })}</tr>;
-      })}</tbody></table>
+      })}</tbody></table></div>
     <div class="pv"><div class="pv-h">确认以后</div>
       <ul>{confirmAfterLines(group, env.actor?.name ?? '你', today, gone, year,
         trains.find((train: Data) => train.depart && !gone.includes(train.train))?.train, confirmWaiting(calendar, group, today, year)).map((line) => <li key={line}>{line}</li>)}</ul></div>

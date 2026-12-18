@@ -122,7 +122,7 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     const unconfirmed = item.key === 'test' && todo(item) && items.find((row) => row.key === 'plan')?.status === 'done' ? testUnconfirmed : '';
     // 还有别的年度没确认这一组的，小字末尾加一句（5.24 节，2026-12-17 Codex 验收后架构师定）
     const rest = confirm && todo(item) && item.rest?.length ? `确认完还要确认 ${item.rest.join('、')} 年度。` : '';
-    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed, rest].filter(Boolean).join(' ') || null : item.note;
+    const note = confirm ? [sourceNote(item, total, builtin), unconfirmed, rest].filter(Boolean).join('') || null : item.note;
     return { key: item.key, status: item.status, title: confirm && done ? `${String(item.title).replace(/^确认 /, '')}已确认` : item.title,
       cf: confirm && item.status !== 'na' ? done ? '已确认' : '未确认' : undefined, text: item.text + extra,
       note, who: item.who, actions, ...item.key === 'handover' && todo(item) && handoverLine(item, roster, me) ? { lead: handoverLine(item, roster, me) } : {} };

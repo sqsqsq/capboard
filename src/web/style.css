@@ -1041,6 +1041,8 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
 .cal-drawer .pv .nt { font-size: 13px; color: var(--ink-2); margin: 4px 0 0; }
 .cal-drawer .pv .say { margin: 8px 0 0; padding: 8px 10px; border-radius: 6px; background: #fff; border: 1px solid var(--line); font-size: 13px; line-height: 1.6; }
 .cal-drawer .tc tr.off td, .cal-drawer .tc tr.past td { color: var(--ink-3); }
+/* 确认抽屉窄屏：表格在容器里横向滚，班次号不折行 */
+.cal-drawer .tc tbody td:first-child, .cal-drawer .tc thead th:first-child { white-space: nowrap; }
 .cal-drawer .drawer-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .cal-drawer .drawer-footer > a.link { margin-right: auto; }
 .hist { margin-top: 14px; }
