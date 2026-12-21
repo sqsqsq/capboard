@@ -94,12 +94,18 @@ export function personChanges(capacity: Data, person: Data, preview: Data, today
   return spans;
 }
 
-export function swapPreviewLines(capacity: Data, before: Data, next: Data, row: Data, preview: Data, today: string, workdays: readonly string[]) {
+export function swapPreviewLines(capacity: Data, before: Data, next: Data, item: Data, row: Data, preview: Data, today: string, workdays: readonly string[]) {
   const line = (person: Data) => `${person.name}：${personChanges(capacity, person, preview, today, workdays).map((span) => `${daySpan(span.from, span.to)}${span.from !== span.to ? '每天' : ''} ${span.before}% → ${span.after}%${span.after > span.cap ? `，超出 ${span.after - span.cap}%` : span.before > span.cap ? '，不再超出' : ''}`).join('；')}。`;
   const task = previewPlacements(preview).find((placement) => placement.row.id === row.id);
   const from = row.forecast?.to;
   const to = task?.dates.at(-1);
-  const detail = `这条任务：${from === to ? `预计 ${day(to)}做完，日子不变` : `预计完成日 ${day(from)} → ${day(to)}`}。`;
+  const finish = from === to ? `还是 ${day(to)}做完` : `${day(from)} → ${day(to)}做完`;
+  const change = preview.impact?.itemTrains?.find((entry: Data) => entry.item === item.id);
+  const train = item.withTrain === false ? '不随火车'
+    : change ? `预计 ${change.from ?? '未定'} → ${change.to ?? '未定'}` : `预计 ${item.train ?? '未定'}，不变`;
+  const previous = workdays.findLast((date) => date < today);
+  const history = row.actualStart && previous && row.actualStart <= previous ? `到 ${day(previous)}为止的还算${before.name}。` : '';
+  const detail = `这条任务：${finish}，${train}。${history}`;
   const notices = (preview.notices ?? []).map((note: Data) => note.to.name);
   return { lines: [line(before), line(next), detail, `会通知${notices.length ? notices.join('、') : '0 人'}。`],
     overloads: overloadSpans((preview.impact?.newOverloads ?? []).filter((issue: Data) => issue.person !== before.id && issue.person !== next.id), workdays) };
@@ -109,7 +115,8 @@ export function swapReceipt(item: Data, row: Data, before: Data, next: Data, pre
   const spans = personChanges(capacity, before, preview, today, workdays);
   const changed = spans[0];
   const nextSpan = personChanges(capacity, next, preview, today, workdays).find((one) => one.after > one.cap);
-  const text = `已把${spaced(item.name, '的')}${row.phase}从${spaced(before.name, '换成')}${next.name}，${day(today)}起。${changed ? `${before.name} 这几天 ${changed.before}% → ${changed.after}%。` : ''}`
+  const start = row.actualStart ? today : previewPlacements(preview).find((placement) => placement.row.id === row.id)?.dates[0] ?? row.forecast?.from;
+  const text = `已把${spaced(item.name, '的')}${row.phase}从${spaced(before.name, '换成')}${next.name}，${day(start)}起。${changed ? `${before.name} 这几天 ${changed.before}% → ${changed.after}%。` : ''}`
     + (force && nextSpan ? `超额安排，${next.name} 在 ${daySpan(nextSpan.from, nextSpan.to)}已排 ${nextSpan.after}%。` : '');
   return { text, notice: `通知了 ${preview.notices?.length ?? 0} 人` };
 }

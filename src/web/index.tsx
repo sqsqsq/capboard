@@ -3925,6 +3925,7 @@ function V2Home({ env, people }: { env: Env; people?: Data[] }) {
       {accounts && !env.actor && env.session?.account ? <HomeJoin env={env} people={people}/>
         : !env.actor ? <article class="card home-card"><span>{accounts ? '登录以后，这里显示要你做的事' : '选身份以后，这里显示要你做的事'}</span><button class="primary" onClick={env.choose}>{accounts ? '登录' : '选身份'}</button></article>
         : cards.today.length ? <div class="home-cards">{cards.today.map((card) => renderCard(card, true))}</div> : <p class="home-quiet">{cards.empty}</p>}
+      <ReceiptSlot anchor="todo"/>
     </section>
     {!!cards.watch.length && <section class="sec"><h2 class="sec-h">需要关注</h2><div class="home-cards">{cards.watch.map((card) => renderCard(card, false))}</div></section>}
     {!!cards.links.length && <section class="sec"><h2 class="sec-h">常用入口</h2><div class="home-shortcuts">{cards.links.map((action) => actionButton(action))}</div></section>}

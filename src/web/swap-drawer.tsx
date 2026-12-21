@@ -78,7 +78,7 @@ export function SwapDrawer({ env, item: initial, row: initialRow, person }: { en
   }, [key, valid]);
   if (!pools.value || !roster.value || !calendar.value || !capacity.value || !wd) return <Loading error={pools.error || roster.error || calendar.error || capacity.error}/>;
   if (!canSwap(row, pool) || !old) return <p class="alert">这个任务现在不能换人，请返回查看最新安排。</p>;
-  const result = fresh?.value && next && swapPreviewLines(capacity.value, old, next, row, fresh.value, today, wd.days);
+  const result = fresh?.value && next && swapPreviewLines(capacity.value, old, next, item, row, fresh.value, today, wd.days);
   const reasonNeeded = swapNeedsReason(fresh, item.id);
   const initialRemaining = prefill.value?.prefill == null ? '' : String(prefill.value.prefill);
   const shownRemaining = remaining ?? initialRemaining;

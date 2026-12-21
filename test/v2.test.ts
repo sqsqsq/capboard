@@ -128,6 +128,7 @@ test('F-67 / V-23 / V-24 换人以后的数和冻结的昨天', async (t) => {
 test('F-67 / V-25 没开始的任务只换人，日子不变', async (t) => {
   const api = await swapData(await instance(t), false);
   const before = await api.row(api.k);
+  const cap = await api.get(capacityForSwap);
   const body = { assignments: [replacePerson(api.k, '开发 7')] };
   const preview = await api.post('/items/SW-0013/assignments?preview=true', body);
   const saved = await api.post('/items/SW-0013/assignments', body);
@@ -135,6 +136,8 @@ test('F-67 / V-25 没开始的任务只换人，日子不变', async (t) => {
   assert.deepEqual([after.planned, after.manualStart, after.forecast.days], [before.planned, before.manualStart, before.forecast.days]);
   assert.deepEqual(trialDates(preview, api.k), after.forecast.days);
   assert.deepEqual(trialDates(saved, api.k), after.forecast.days);
+  const receipt = swapReceipt(saved.item, before, { id: personId('开发 6'), name: '开发 6' }, { id: personId('开发 7'), name: '开发 7' }, saved, cap, '2027-03-04', calculateCalendar(config, new Map()).workdays.days);
+  assert.equal(receipt.text, '已把需求 K 的开发从开发 6 换成开发 7，3 月 8 日起。开发 6 这几天 120% → 100%。');
 });
 
 test('F-67 / V-27 仍然安排要原因，换下的人不收超额安排通知', async (t) => {
@@ -417,6 +420,11 @@ test('F-67 / V-33 没开始的换人，三种情形', async (t) => {
     const after = await api.row(`${id}-1`);
     assert.deepEqual(after.planned, beforeRow.planned);
     assert.equal(after.manualStart, manual ? '2027-03-09' : undefined);
+    const oldName = future ? '开发 5' : '开发 6';
+    const newName = future ? '开发 1' : scenario === 'late-free' ? '开发 8' : '开发 7';
+    const receipt = swapReceipt(saved.item, beforeRow, { id: personId(oldName), name: oldName }, { id: personId(newName), name: newName }, saved,
+      before, future ? '2027-03-04' : '2027-03-09', calculateCalendar(config, new Map()).workdays.days, forced);
+    assert.ok(receipt.text.startsWith(`已把未开始的任务 ${scenario} 的开发从${oldName} 换成${newName}，${future ? '3 月 11 日' : '3 月 9 日'}起。`), receipt.text);
     await checkSwapPreview(api, before, preview, saved, future ? '2027-03-04' : '2027-03-09');
   }
 });
@@ -638,19 +646,48 @@ test('F-67 / H-76 / V-26 候选人顺序、预览四行、剩余天数和回执'
   const body = swapPayload(row, old.id, next.id);
   assert.ok(!Object.hasOwn(body.assignments[0], 'remaining'));
   const preview = await api.post('/items/SW-0013/assignments?preview=true', body);
-  const text = swapPreviewLines(cap, old, next, row, preview, '2027-03-09', days);
+  const text = swapPreviewLines(cap, old, next, item, row, preview, '2027-03-09', days);
   assert.deepEqual(text.lines, ['开发 6：3 月 9～12 日每天 120% → 100%，不再超出。', '开发 7：3 月 9～12 日每天 0% → 20%。',
-    '这条任务：预计 3 月 12 日做完，日子不变。', '会通知开发 7、开发 6。']);
+    '这条任务：还是 3 月 12 日做完，预计 27.03，不变。到 3 月 8 日为止的还算开发 6。', '会通知开发 7、开发 6。']);
   assert.deepEqual(swapReceipt(item, row, old, next, preview, cap, '2027-03-09', days), {
     text: '已把需求 K 的开发从开发 6 换成开发 7，3 月 9 日起。开发 6 这几天 120% → 100%。', notice: '通知了 2 人',
   });
   const plusOne = await api.post('/items/SW-0013/assignments?preview=true', swapPayload(row, old.id, next.id, [], 4));
-  assert.match(swapPreviewLines(cap, old, next, row, plusOne, '2027-03-09', days).lines[1], /开发 7：3 月 9～15 日每天 0% → 20%/);
+  const plusOneLines = swapPreviewLines(cap, old, next, item, row, plusOne, '2027-03-09', days).lines;
+  assert.match(plusOneLines[1], /开发 7：3 月 9～15 日每天 0% → 20%/);
+  assert.equal(plusOneLines[2], '这条任务：3 月 12 日 → 3 月 15 日做完，预计 27.03，不变。到 3 月 8 日为止的还算开发 6。');
   const extended = await api.post('/items/SW-0013/assignments?preview=true', swapPayload(row, old.id, next.id, [], 5));
   assert.ok(extended.impact.itemTrains.some((change: any) => change.item === item.id));
+  assert.equal(swapPreviewLines(cap, old, next, item, row, extended, '2027-03-09', days).lines[2], '这条任务：3 月 12 日 → 3 月 16 日做完，预计 27.03 → 27.04。到 3 月 8 日为止的还算开发 6。');
+  assert.equal(extended.item.committedTrain, '27.04');
   assert.equal(swapNeedsReason({ value: extended }, item.id), true);
-  assert.equal(swapNeedsReason({ value: preview }, item.id), false);
+  const restored = await api.post('/items/SW-0013/assignments?preview=true', body);
+  assert.deepEqual(swapPreviewLines(cap, old, next, item, row, restored, '2027-03-09', days).lines, text.lines);
+  assert.equal(restored.item.committedTrain, '27.04');
+  assert.equal(swapNeedsReason({ value: restored }, item.id), false);
   assert.equal(canSwap(await api.row('SW-0008-1'), pools.find((one: any) => one.id === 'P-007')), false);
+});
+
+test('F-67 / H-76 今天刚开始与不随火车的换人预览', async (t) => {
+  for (const withTrain of [true, false]) {
+    const env = await instance(t);
+    const api = swapApi(env);
+    const { item: created } = await api.post('/items', { name: '今天开始的任务', totalPersonDays: 1 }, '产品甲');
+    await api.post(`/items/${created.id}/accept`, { withTrain, ...(withTrain ? { committedTrain: '27.03' } : {}),
+      assignments: [task('开发 6', 20, 1, { manualStart: '2027-03-04' })], reason: '换人用例' }, '开发经理乙');
+    await api.post(`/assignments/${created.id}-1/start`, {}, '开发 6');
+    const item = (await api.get(`/items/${created.id}`)).item;
+    const row = await api.row(`${created.id}-1`);
+    assert.equal(row.actualStart, '2027-03-04');
+    const cap = await api.get(capacityForSwap);
+    const old = { id: personId('开发 6'), name: '开发 6' };
+    const next = { id: personId('开发 7'), name: '开发 7' };
+    const days = calculateCalendar(config, new Map()).workdays.days;
+    const preview = await api.post(`/items/${created.id}/assignments?preview=true`, swapPayload(row, old.id, next.id));
+    const detail = swapPreviewLines(cap, old, next, item, row, preview, '2027-03-04', days).lines[2];
+    assert.equal(detail, withTrain ? '这条任务：还是 3 月 10 日做完，预计 27.03，不变。' : '这条任务：还是 3 月 10 日做完，不随火车。');
+    assert.equal(swapNeedsReason({ value: preview }, item.id), false);
+  }
 });
 
 test('F-67 / V-27 / H-76 先预览普通换人，再判断能否仍然安排', async () => {

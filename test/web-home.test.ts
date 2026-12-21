@@ -157,6 +157,13 @@ test('F-52 / H-31 首页源码不再只提示“先导入人员表”（W-12）'
   assert.match(drawer, /env\.refresh\(message, impact, true\); setDetail\(null\); setStamp/);
 });
 
+test('F-67 / H-76 首页换人后回执留在今天要做块下', { skip: !existsSync(web) && '没有源码' }, () => {
+  const source = readFileSync(join(web, 'index.tsx'), 'utf8');
+  const home = source.split('function V2Home(')[1].split('\nfunction ')[0];
+  const todo = home.split('data-receipt="todo"')[1].split('</section>')[0];
+  assert.match(todo, /cards\.today\.length[\s\S]*<ReceiptSlot anchor="todo"\/>\s*$/, '回执在卡片和空状态的条件之外');
+});
+
 test('F-52 / C-14 年底上线的空库', async (t) => {
   const { call } = await startAccounts(t, { data: 'empty', today });
   await call('/session', ['V900', '管理员甲']);
