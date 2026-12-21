@@ -36,7 +36,7 @@ test('F-54 / H-35 加入时选组', async (t) => {
   assert.deepEqual(request.payload.pool, [null, 'P-001'], 'join.request 记下选的池 id');
   for (const pool of ['P-003', 'P-999']) {
     const wrong = await call('/join', ['V602', '新同事甲'], 'POST', { baseVersion: await version(), roles: ['开发'], pool });
-    assert.deepEqual([wrong.status, wrong.body.error.message], [422, '选的组不是现有的池，请重新选'], `${pool}：待确认池、没有的池都不行`);
+    assert.deepEqual([wrong.status, wrong.body.error.message], [422, '选的组不存在，请重新选'], `${pool}：待确认池、没有的池都不行`);
   }
   const listed = await call('/join', 'V105', 'POST', { baseVersion: await version(), roles: ['测试'], pool: 'P-002' });
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
@@ -65,12 +65,12 @@ test('F-54 / H-35 三档办理人', async (t) => {
   assert.deepEqual(await got('新同事戊'), [...secondTier, '测试组长甲'].sort(), 'V612：第 2 档（那时测试组长还是 3 级），不含配置管理员');
   assert.deepEqual(await got('新同事丁'), [...secondTier].sort(), 'V611：测试组长 2 级办理不了，第 2 档');
   const [chosen] = await received(store, people, 'intake', '新同事丙');
-  assert.deepEqual([chosen.title, chosen.link], ['新同事丙等着纳入开发甲组', '/#people/roster']);
-  assert.match(chosen.body, /^他 \d\d:\d\d 自己加入，选了开发甲组。确认之前他不占池，不算产能。$/);
+  assert.deepEqual([chosen.title, chosen.link], ['新同事丙新加入，等分到组（开发甲组）', '/#people/roster']);
+  assert.match(chosen.body, /^他 \d\d:\d\d 自己加入，选了开发甲组。确认之前他不算进组里人手。$/);
   const [unknown] = await received(store, people, 'intake', '新同事戊');
-  assert.deepEqual([unknown.title, unknown.body.includes('自己加入，没选组。')], ['新同事戊等着纳入人力池', true]);
+  assert.deepEqual([unknown.title, unknown.body.includes('自己加入，没选组。')], ['新同事戊新加入，等分到组', true]);
   const [tested] = await received(store, people, 'intake', '新同事丁');
-  assert.match(tested.body, /测试的组长现在不能办理入池，这一条给能办理的 7 个人。$/);
+  assert.match(tested.body, /测试的组长现在不能办理分组，这一条给能办理的 7 个人。$/);
 
   const lead = (await call('/intake', 'V101')).body.intakes;
   assert.deepEqual(lead.map(({ person, pool, tier, eligible, mine }: any) => [person.id, pool?.name ?? null, tier, eligible, mine]), [
@@ -151,7 +151,7 @@ test('F-54 / H-36 什么时候产生待纳入', async (t) => {
   await join('V302', ['测试']);
   const added = await received(store, people, 'role-added', 'SE 2');
   assert.deepEqual(added.map(({ name, title, body, link }) => [name, title, body, link]), [['SE 组长甲', 'SE 2 自己加上了测试角色',
-    '测试是 2 级，提交就生效。他还在 SE 组，所在池、比例都没变，不用你办理。要调池，去名单编辑他。', '/#people/roster']]);
+    '测试是 2 级，提交就生效。他还在 SE 组，所在组、比例都没变，不用你办理。要调组，去名单编辑他。', '/#people/roster']]);
   // ④ 用名单里没工号的“开发 6”的名字申请，认成开发 6：不产生
   const fourth = await join(['V622', '开发 6'], ['开发']);
   await decide(fourth, 'approve', { resolution: { personId: '姓名:开发 6' } });
@@ -197,7 +197,7 @@ test('F-54 / H-38 还没有能办理的人', async (t) => {
   assert.deepEqual(await own('V602'), [null, 3, ['管理员甲'], 1]);
   // ③ 重算办理人不补发：新同事甲收不到新同事丙的；管理员甲只收到新同事甲加入时那一条
   assert.deepEqual(await inbox('V602'), []);
-  assert.deepEqual(await inbox('V900'), [['intake', '新同事甲等着纳入人力池']]);
+  assert.deepEqual(await inbox('V900'), [['intake', '新同事甲新加入，等分到组']]);
 });
 
 test('F-54 / H-38 待纳入到期不在册，定时任务把 intake 标已读', async (t) => {
@@ -272,7 +272,7 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.equal((await call('/session', 'V601')).body.intake, null);
   // 7.3（第 7 组补）：V601 收到 intake-done；所有收件人那条 intake 算已读，V612 的还没读
   assert.deepEqual((await store.listNotifications('V601')).map(({ kind, title, body, link }) => [kind, title, body, link]),
-    [['intake-done', '你已纳入开发甲组', '3 月 4 日起，可投入比例 100%。', '/#']]);
+    [['intake-done', '你已分到开发甲组', '3 月 4 日起，可投入比例 100%。', '/#']]);
   const people = (await call('/people', 'V101')).body.people as { id: string; name: string }[];
   assert.deepEqual((await received(store, people, 'intake', '新同事丙')).map(({ name, readAt }) => [name, !!readAt]), [['开发组长甲', true]]);
   const waiting = await received(store, people, 'intake', '新同事戊');
@@ -283,7 +283,7 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   assert.deepEqual(again.body.error.details.conflicts.find(({ field }: { field: string }) => field === 'poolId')?.byName, '开发经理乙');
   // 改前改后取改动记录的重放（tasks 6.2）：所在池 空 → 开发甲组，每条带 kind
   const done = again.body.error.details.conflicts.find(({ field }: { field: string }) => field === 'poolId');
-  assert.deepEqual([done.seq, done.kind, done.before, done.after, done.label], [opened + 1, 'person.upsert', null, 'P-001', '池']);
+  assert.deepEqual([done.seq, done.kind, done.before, done.after, done.label], [opened + 1, 'person.upsert', null, 'P-001', '组']);
   assert.match(done.text, /开发甲组/);
   // ② 对 V612 保持不占池：写一条 intake.keep，待办结束，他照旧不占池
   const base = await version();
@@ -322,13 +322,13 @@ test('F-54 / H-37 / Codex-3 申请人不能办自己的待纳入', async (t) => 
   const item = ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!;
   assert.deepEqual(item.actions, [], '不出“纳入”');
   // 本人看自己那一条整句用“你”（f25eaa1 架构师定；原来断言前半句写“新同事一……（他自己选的）”）
-  assert.equal(item.text, '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
+  assert.equal(item.text, '你等着分到开发甲组（你自己选的）。你还没分到组，要别人办理，可以找 开发组长甲。');
 
   // 服务端：保持不占池、纳入（预览也算）、人员编辑里给自己改所在池，都是 403，带能办理的人
   const refused = async (path: string, method: string, body: Record<string, unknown>) => {
     const result = await call(path, 'V620', method, { baseVersion: await version(), ...body });
     assert.equal(result.status, 403, `${path} ${JSON.stringify(result.body)}`);
-    assert.equal(result.body.error.message, '你的待纳入要别人办理，可以找 开发组长甲。');
+    assert.equal(result.body.error.message, '你还没分到组，要别人办理，可以找 开发组长甲。');
     assert.deepEqual(names(result.body.error.details.holders), ['开发组长甲']);
   };
   await refused('/intake/V620/keep', 'POST', {});
@@ -365,10 +365,10 @@ test('F-54 / H-37 / Codex-3 本人看自己的待纳入整句用“你”，别�
     const ready = readinessView(data.body, { primary: true, pools: pools.body.pools, roster: people.body.people, me })!;
     return ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!.text;
   };
-  assert.equal(await text('V620'), '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理，可以找 开发组长甲。');
-  assert.equal(await text('V620', true), '你等着纳入开发甲组（你自己选的）。你的待纳入要别人办理；还没有能办理的人，管理员登录以后会看到。');
+  assert.equal(await text('V620'), '你等着分到开发甲组（你自己选的）。你还没分到组，要别人办理，可以找 开发组长甲。');
+  assert.equal(await text('V620', true), '你等着分到开发甲组（你自己选的）。你还没分到组，要别人办理；还没有能办理的人，管理员登录以后会看到。');
   // 别人看：照旧写名字和“他自己选的”
-  assert.match(await text('V102'), /^新同事一等着纳入开发甲组（他自己选的）。/);
+  assert.match(await text('V102'), /^新同事一等着分到开发甲组（他自己选的）。/);
 });
 
 test('F-54 / H-37 / Codex-3 选了“不知道”的本人看自己的待纳入写“你自己加入了”', async (t) => {
@@ -377,9 +377,9 @@ test('F-54 / H-37 / Codex-3 选了“不知道”的本人看自己的待纳入�
   await call('/session', ['V900', '管理员甲']);
   await call(`/join/${joined.body.id}/approve`, 'V900', 'POST', { baseVersion: await version() });
   const line = async (me: string) => (await call('/readiness', me)).body.items.find((one: any) => one.key === 'intake').text as string;
-  assert.match(await line('V621'), /^你自己加入了，等着纳入。/);
+  assert.match(await line('V621'), /^你自己加入了，等着分组。/);
   // 别人看照旧写名字
-  assert.match(await line('V900'), /^新同事二自己加入了，等着纳入。/);
+  assert.match(await line('V900'), /^新同事二自己加入了，等着分组。/);
 });
 
 test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组”“批了以后”（5.25 节）', async (t) => {

@@ -137,7 +137,7 @@ test('F-56 / C-17 确认发布计划', async (t) => {
   // ② 3 级确认发布计划
   const denied = await call('/calendar/confirm', '测试经理甲', 'POST', confirm('plan'));
   assert.equal(denied.status, 403);
-  assert.match(denied.body.error.message, /确认发布计划需要 4 级/);
+  assert.match(denied.body.error.message, /确认发布计划要 4 级/);
 });
 
 test('F-56 / C-18 打开以后被改过', async (t) => {
@@ -298,7 +298,7 @@ test('F-55 / A-17 3 级改测试字段，发布计划和备注 403', async (t) =
   for (const body of [{ releaseDate: '2027-04-22' }, { note: '备注' }]) {
     const denied = await call('/calendar/trains/27.04', '测试经理甲', 'PUT', { ...body, reason: '验收 A-17' });
     assert.equal(denied.status, 403, JSON.stringify(body));
-    assert.match(denied.body.error.message, /需要 4 级.*你现在是 3 级/);
+    assert.match(denied.body.error.message, /要 4 级.*你现在 3 级/);
   }
 });
 
@@ -484,12 +484,12 @@ test('F-59 / H-47 身兼几职只收一条', async (t) => {
   // 标题取新的预计延期（D-179 补定 ⑤），正文逐行列全部（新的预计延期、超载、日子变了、预计换班）
   // 2026-12-17 架构师定（5.10 节的例“大需求 A 预计改上 27.05”）：新的预计延期换了预计班次的，标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”；
   // 和预计换班那一行同一句，并成一行，种类记 delay（原来断言标题“大需求 A 预计延期”、种类另有 train-changed）
-  assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计改上 27.05'), notice.link], ['delay', true, '/#items/SW-0001']);
+  assert.deepEqual([notice.kinds[0], notice.title.startsWith('大需求 A 预计赶不上：承诺 27.04，预计 27.05'), notice.link], ['delay', true, '/#items/SW-0001']);
   assert.deepEqual([...notice.kinds].sort(), ['delay', 'overload', 'train-dates'].sort());
   assert.ok(lines.includes(notice.title), '标题那一种也在正文里');
   assert.equal(lines.filter((line: string) => line.startsWith('大需求 A 预计')).length, 1, '预计改上只列一行');
   // 检视 R-17 改：超载那一行原来断言“测试超载 ”开头（后面接 ISO 日子），现在日子写全：“测试 4 月 13 日超载：……”
-  for (const pattern of [/^测试 \d+ 月 \d+ 日超载：/, /^27\.04 的日子变了：/, /^大需求 A 预计改上 /]) {
+  for (const pattern of [/^测试 \d+ 月 \d+ 日超出 [\d.]+ 人的工作量：/, /^27\.04 的日子变了：/, /^大需求 A 预计赶不上：/]) {
     assert.equal(lines.filter((line: string) => pattern.test(line)).length > 0, true, `${pattern} ${notice.body}`);
   }
   const dates = lines.filter((line: string) => line.startsWith('27.04 的日子变了'));

@@ -28,14 +28,14 @@ export async function intakeRoute(ctx: RequestContext): Promise<Body | undefined
   const method = ctx.request.method;
   if (method === 'GET' && !id) {
     const who = requireIdentity(ctx);
-    requirePermission(who, 'person', '看待纳入');
+    requirePermission(who, 'person', '看新加入的人');
     const entries = await ctx.store.listEntries(until(ctx));
     const intakes = withNoPoolsThen(entries, pendingIntakes(ctx.view, entries, ctx.accounts));
     return { intakes: intakes.map((row) => ({ ...row, mine: row.handlers.some((handler) => handler.id === who.id) })) };
   }
   if (method !== 'POST' || !id || action !== 'keep') return undefined;
   const who = requireIdentity(ctx);
-  requirePermission(who, 'person', '保持不占池');
+  requirePermission(who, 'person', '不分组');
   const body = await readJson(ctx.request);
   const reason = reasonText(body);
   const target = { type: 'person', id };
@@ -47,9 +47,9 @@ export async function intakeRoute(ctx: RequestContext): Promise<Body | undefined
       const open = pendingIntakes(view, entries, ctx.accounts).find((row) => row.person.id === id);
       if (!open) {
         const start = intakeStarts(entries).find((row) => row.personId === id);
-        if (!start) invalid(`${person.name}不是等着纳入的人`);
+        if (!start) invalid(`${person.name}没有等分组的申请`);
         // 已经有人办了（或他不在册了）：谁、几点、怎么办的
-        throw new ApiError(409, 'VERSION_CONFLICT', `${person.name}已经不是等着纳入的人了，请刷新后再看`, {
+        throw new ApiError(409, 'VERSION_CONFLICT', `${person.name}的分组已经办理，请刷新后再看`, {
           conflicts: conflictRows(entries, entries.filter((entry) => entry.seq > start.seq && entry.target.type === 'person' && entry.target.id === id), [target], who, ctx.accounts),
         });
       }

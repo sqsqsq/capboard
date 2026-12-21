@@ -49,13 +49,13 @@ test('F-57 / H-45 三段都是意向', async (t) => {
   const get = await d1(t);
   const [{ pools }, { people }, capacity] = await Promise.all([get('/pools'), get('/people'), get('/capacity?level=pool')]);
   // 接纳框：提示块、变化块“不变：意向不占人”（W-66）
-  assert.equal(intentHint(intents, pools, '接纳', people), '3 段都是意向。意向不算数，确认以后才占人力：现在接纳，开发甲组、测试的还剩不变，预计还没排定。'
-    + '要现在就占人，把那一段切到“确认”；不切也行，开发组长甲、测试组长甲以后在首页确认。');
+  assert.equal(intentHint(intents, pools, '确认排期', people), '3 个任务都等分配。还没分配，不占人：现在确认排期，开发甲组、测试的可安排人手不变，预计还没排完。'
+    + '要现在就占人，把那一段切到“分配”；不切也行，开发组长甲、测试组长甲以后在首页分配。');
   const cells = intentCells(intents, pools, capacity, { verb: '接纳以后' });
-  assert.deepEqual(cells.map(({ label, before, after, note }) => `${label}｜${before} → ${after}｜${note}`), ['接纳以后 27.03 开发甲组还剩｜3 → 3｜不变：意向不占人', '测试还剩｜2 → 2｜不变']);
+  assert.deepEqual(cells.map(({ label, before, after, note }) => `${label}｜${before} → ${after}｜${note}`), ['接纳以后 27.03 开发甲组还可安排｜3 → 3｜不变：还没分配，不占人', '测试还可安排｜2 → 2｜不变']);
   // 接纳回执（W-72）
-  assert.equal(intentReceipt(intents, pools, capacity, people), '3 段承接已记为意向，不占人力：开发甲组、测试的还剩不变（3 人、2 人），预计还没排定。'
-    + '开发组长甲、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+  assert.equal(intentReceipt(intents, pools, capacity, people), '3 个任务等分配，不占人：开发甲组、测试的可安排人手不变（3 人、2 人），预计还没排完。'
+    + '开发组长甲、测试组长甲分配以后才占人，他们首页“今天要做”里有这几条。');
   await get('/items/SW-0006/accept', '开发经理乙', { withTrain: true, committedTrain: '27.04', reason: '排序会接纳', assignments: intents });
   // 两位组长首页各有“……意向，等你确认”，按钮“确认”；块下一句
   const home = async (name: string) => {
@@ -64,36 +64,36 @@ test('F-57 / H-45 三段都是意向', async (t) => {
     return todoRows({ roles: actor.roles, actor, pools, items: board.items })!.rows.filter((row) => row.confirm);
   };
   assert.deepEqual((await home('开发组长甲')).map((row) => `${row.title}｜${row.sub}｜${row.label}`), [
-    '15 人天的新事务的开发：意向，等你确认｜开发甲组 · 3 人 · 15 人天。意向不算数，确认以后才占人力。｜确认',
-    '15 人天的新事务的配合测试：意向，等你确认｜开发甲组 · 3 人 · 跟测试的日子走。意向不算数，确认以后才占人力。｜确认',
-    '需求 C 的开发：意向，等你确认｜开发甲组 · 2 人 · 10 人天。意向不算数，确认以后才占人力。｜确认']);
+    '15 人天的新事务的开发：意向，等你确认｜开发甲组 · 3 人 · 15 人天。还没分配，不占人。｜确认',
+    '15 人天的新事务的配合测试：意向，等你确认｜开发甲组 · 3 人 · 跟测试的日子走。还没分配，不占人。｜确认',
+    '需求 C 的开发：意向，等你确认｜开发甲组 · 2 人 · 10 人天。还没分配，不占人。｜确认']);
   assert.deepEqual((await home('测试组长甲')).map((row) => row.title), ['15 人天的新事务的测试：意向，等你确认']);
   assert.equal(intentNote(people.find((person: { id: string }) => person.id === '姓名:开发组长甲'), pools), '只列你名下的：负责人是你，或者一个人都没指定、池是你当组长的开发甲组。');
   // 2 级的人看这条需求：承接行写“等{组长}确认”，块头写确认要 3 级
   const [{ item, history }, overview, permissions] = await Promise.all([get('/items/SW-0006', '开发 5'), get('/overview'), get('/permissions')]);
   const view = itemDetail(item, history, itemDates(item, overview.trains, '2027-03-04'), { me: '姓名:开发 5' });
-  assert.deepEqual(view.lines.map((line) => line.status), ['等开发组长甲确认', '等测试组长甲确认', '等开发组长甲确认']);
-  assert.equal(itemDetail(item, history, [], { me: '姓名:开发组长甲' }).lines[0].status, '等你确认');
+  assert.deepEqual(view.lines.map((line) => line.status), ['等开发组长甲分配', '等测试组长甲分配', '等开发组长甲分配']);
+  assert.equal(itemDetail(item, history, [], { me: '姓名:开发组长甲' }).lines[0].status, '等你分配');
   assert.match(intentHead(gateLine(permissions as Permissions, [{ what: '确认承接', level: 3 }], 2, false), item.assignments),
-    /^确认承接要 3 级：.+（名单里有 .+）。下面 3 段意向一个人都没指定，算池的组长的。你现在 2 级。$/);
+    /^确认承接要 3 级：.+（名单里有 .+）。下面 3 个任务还没定人，由各组组长分配。你现在 2 级。$/);
   // 确认配合测试那一段：抽屉不出“指定的人”“负责人”；提示、预览、回执
   assert.deepEqual([rowFields('配合测试', true), rowFields('配合测试', false), rowFields('开发', true)],
-    [{ named: false, owner: false }, { named: false, owner: true }, { named: true, owner: true }]);
-  assert.equal(focusHint(item, '开发甲组'), '这一段现在是意向。意向不算数，确认以后才占人力：现在它不占开发甲组的人，也不算进 15 人天的新事务的预计。');
+    [{ named: false, owner: false, side: false, manualStart: false }, { named: false, owner: true, side: false, manualStart: false }, { named: true, owner: true, side: true, manualStart: true }]);
+  assert.equal(focusHint(item, '开发甲组'), '还没分配，不占人：现在它不占开发甲组的人，也不算进 15 人天的新事务的预计。');
   // 配合测试跟着测试走，测试先确认（服务端照旧要求有已排定的测试）
   await get('/items/SW-0006/assignments', '测试组长甲', { assignments: [{ ...intents[1], confirmed: true }] });
   const fresh = (await get('/items/SW-0006', '开发组长甲')).item;
   const co = fresh.assignments.find((row: { phase: string }) => row.phase === '配合测试');
   const names = (id: string) => people.find((person: { id: string }) => person.id === id)?.name ?? id;
   const confirmed = { ...co, pool: co.poolId, confirmed: true };
-  assert.equal(focusTitle(fresh, co), '确认承接 · 15 人天的新事务的配合测试');
-  assert.deepEqual(focusPreview({ item: fresh, row: confirmed, cells: [], names, leader: '开发组长甲' }), ['开发组长甲的“我的承接”多一条。', '15 人天的新事务还有 1 段意向。']);
+  assert.equal(focusTitle(fresh, co), '分配 · 15 人天的新事务的配合测试');
+  assert.deepEqual(focusPreview({ item: fresh, row: confirmed, cells: [], names, leader: '开发组长甲' }), ['开发组长甲的“我的任务”多一条。', '15 人天的新事务还有 1 个任务等分配。']);
   assert.equal(focusPreview({ item: fresh, row: confirmed, cells: [{ label: '确认以后 27.03 开发甲组还剩', before: 3, after: 1 }], names })[0], '27.03 开发甲组还剩 3 → 1 人。');
   await get('/items/SW-0006/assignments', '开发组长甲', { assignments: [{ ...intents[2], confirmed: true }] });
   const after = (await get('/items/SW-0006', '开发组长甲')).item;
   assert.equal(after.assignments.find((row: { phase: string }) => row.phase === '配合测试').confirmed, true);
   assert.equal(focusReceipt({ item: fresh, row: confirmed, pool: '开发甲组', cells: [], names, leader: '开发组长甲' }),
-    '已确认 15 人天的新事务在开发甲组的配合测试：3 人 × 100%，开始占人。开发组长甲的“我的承接”多一条。15 人天的新事务还有 1 段意向。');
+    '已分配 15 人天的新事务在开发甲组的配合测试：3 人 × 100%，开始占人。开发组长甲的“我的任务”多一条。15 人天的新事务还有 1 个任务等分配。');
   // 页面对照（12.5）：确认承接抽屉只针对这一段，字照原型——预览先写“这一段算数了”，指定的人少于人数的写待定席位；
   // “指定的人”“负责人”“最早开始”下面的小字；名字后面带数字的“等开发 7 确认”要空格
   const dev = { id: 'X-1', phase: '开发', people: 2, pct: 100, personDays: 10, named: ['姓名:开发 6', '姓名:开发 7'], confirmed: true };
@@ -102,9 +102,9 @@ test('F-57 / H-45 三段都是意向', async (t) => {
   assert.equal(focusPreview({ item: fresh, row: { ...dev, people: 3 }, cells: [], names, pool: '开发甲组', placed })[0],
     '这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和 1 个待定席位，开发 6 负责），10 人天。');
   assert.equal(seatHint(2), '只列这几天空着的。不选也行：先占 2 个待定席位，以后再派人。');
-  assert.equal(ownerHint, '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，算池的组长。');
+  assert.equal(ownerHint, '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，由组长负责。');
   assert.equal(startHint(dev, [{ id: 'D-1', phase: '设计', confirmed: true, forecast: { to: '2027-03-08' } }], ['D-1'], '2027-03-09'), '设计 3 月 8 日做完，开发从 3 月 9 日起。');
-  assert.equal(intentStatus({ poolId: 'P-001', poolName: '开发甲组', owner: '姓名:开发 7', ownerName: '开发 7' }), '等开发 7 确认');
+  assert.equal(intentStatus({ poolId: 'P-001', poolName: '开发甲组', owner: '姓名:开发 7', ownerName: '开发 7' }), '等开发 7 分配');
 });
 
 test('F-57 / H-45 确认开发承接不再带第二段配合测试', async (t) => {
@@ -143,13 +143,13 @@ test('R-14 / R-20 接纳的意向提示和回执：组长不到 3 级换成能�
   // 只有一个第 2 档的人（开发经理乙）；开发组长甲不在 3 级里：开发甲组的意向写开发经理乙，测试组长甲够级照写
   const permissions = { levels: [{ level: 3, holders: { people: [{ id: '姓名:开发经理乙', name: '开发经理乙' }, { id: '姓名:测试组长甲', name: '测试组长甲' }] } }] };
   const finder = assignFinder(permissions, people);
-  assert.equal(intentHint(intents, pools, '接纳', people, finder), '3 段都是意向。意向不算数，确认以后才占人力：现在接纳，开发甲组、测试的还剩不变，预计还没排定。'
-    + '要现在就占人，把那一段切到“确认”；不切也行，开发经理乙、测试组长甲以后在首页确认。');
+  assert.equal(intentHint(intents, pools, '确认排期', people, finder), '3 个任务都等分配。还没分配，不占人：现在确认排期，开发甲组、测试的可安排人手不变，预计还没排完。'
+    + '要现在就占人，把那一段切到“分配”；不切也行，开发经理乙、测试组长甲以后在首页分配。');
   // R-20：承诺 27.04，括号里写 27.04 的还剩（原来写 27.03 的 3 人、2 人）
   const left = (train: string, id: string) => capacity.windows.find((window: any) => window.train === train).pools[id].people;
   const receipt = intentReceipt(intents, pools, capacity, people, { train: '27.04', finder });
-  assert.equal(receipt, `3 段承接已记为意向，不占人力：开发甲组、测试的还剩不变（${left('27.04', 'P-001')} 人、${left('27.04', 'P-002')} 人），预计还没排定。`
-    + '开发经理乙、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+  assert.equal(receipt, `3 个任务等分配，不占人：开发甲组、测试的可安排人手不变（${left('27.04', 'P-001')} 人、${left('27.04', 'P-002')} 人），预计还没排完。`
+    + '开发经理乙、测试组长甲分配以后才占人，他们首页“今天要做”里有这几条。');
   assert.notEqual(left('27.04', 'P-001'), left('27.03', 'P-001'), 'D1 里两班的数不一样，才看得出取的是哪一班');
 });
 
@@ -159,16 +159,16 @@ test('F-57 / H-45 开发组长甲自己接纳：要确认的人里有他自己�
   const me = people.find((person: any) => person.name === '开发组长甲').id;
   const tail = (text: string) => text.slice(text.indexOf('。') + 1);
   // 有别人：你和测试组长甲
-  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me })), '你和测试组长甲确认以后才占人，你们首页“要你处理的”里有这几条。');
+  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me })), '你和测试组长甲分配以后才占人，你们首页“今天要做”里有这几条。');
   // 只有他自己：只留开发甲组的两段
   const own = intents.filter((row) => row.pool === 'P-001');
-  assert.equal(tail(intentReceipt(own, pools, capacity, people, { train: '27.04', me })), '你确认以后才占人，你首页“要你处理的”里有这几条。');
+  assert.equal(tail(intentReceipt(own, pools, capacity, people, { train: '27.04', me })), '你分配以后才占人，你首页“今天要做”里有这几条。');
   // 组长不到 3 级换成能确认的人，同样处理：开发组长甲是第 2 档里的人
   const permissions = { levels: [{ level: 3, holders: { people: [{ id: me, name: '开发组长甲' }, { id: '姓名:开发经理乙', name: '开发经理乙' }] } }] };
   const finder = assignFinder(permissions, people);
-  assert.match(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', finder, me })), /^你和.+确认以后才占人，你们首页/);
+  assert.match(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', finder, me })), /^你和.+分配以后才占人，你们首页/);
   // 看的人不在要确认的人里，照旧第三人称
-  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me: '姓名:开发经理乙' })), '开发组长甲、测试组长甲确认以后才占人，他们首页“要你处理的”里有这几条。');
+  assert.equal(tail(intentReceipt(intents, pools, capacity, people, { train: '27.04', me: '姓名:开发经理乙' })), '开发组长甲、测试组长甲分配以后才占人，他们首页“今天要做”里有这几条。');
 });
 
 test('F-57 / H-45 接纳框的意向提示块：组长里有看的人自己，写“你”排第一，同接纳回执（5.31 节补定）', async (t) => {
@@ -176,9 +176,9 @@ test('F-57 / H-45 接纳框的意向提示块：组长里有看的人自己，�
   const [{ pools }, { people }] = await Promise.all([get('/pools'), get('/people')]);
   const me = people.find((person: any) => person.name === '开发组长甲').id;
   const tail = (text: string) => text.slice(text.indexOf('不切也行，'));
-  assert.equal(tail(intentHint(intents, pools, '接纳', people, undefined, me)), '不切也行，你和测试组长甲以后在首页确认。');
-  assert.equal(tail(intentHint(intents.filter((row) => row.pool === 'P-001'), pools, '接纳', people, undefined, me)), '不切也行，你以后在首页确认。');
-  assert.equal(tail(intentHint(intents, pools, '接纳', people)), '不切也行，开发组长甲、测试组长甲以后在首页确认。');
+  assert.equal(tail(intentHint(intents, pools, '确认排期', people, undefined, me)), '不切也行，你和测试组长甲以后在首页分配。');
+  assert.equal(tail(intentHint(intents.filter((row) => row.pool === 'P-001'), pools, '确认排期', people, undefined, me)), '不切也行，你以后在首页分配。');
+  assert.equal(tail(intentHint(intents, pools, '确认排期', people)), '不切也行，开发组长甲、测试组长甲以后在首页分配。');
 });
 
 test('F-57 / H-45 没身份时接纳、在选身份框里选了组长：回执按选完的身份写“你”（N-03）', source, () => {
@@ -200,23 +200,23 @@ test('F-57 / H-45 补截图：确认承接抽屉负责人选中“不填”、�
   const names = (id: string) => people.find((person: { id: string }) => person.id === id)?.name ?? id;
   const row = { ...dev, pool: dev.poolId, owner: ownerIn(dev), confirmed: true };
   const mine = focusPreview({ item, row, cells: [], names, leader: '开发组长甲', viewer: '姓名:开发组长甲', waitingOn: '姓名:开发组长甲' });
-  assert.ok(mine.includes('你的“我的承接”多一条。') && !mine.includes('开发组长甲的“我的承接”多一条。'), JSON.stringify(mine));
-  assert.ok(focusPreview({ item, row, cells: [], names, leader: '开发组长甲', viewer: '姓名:开发经理乙', waitingOn: '姓名:开发组长甲' }).includes('开发组长甲的“我的承接”多一条。'));
+  assert.ok(mine.includes('你的“我的任务”多一条。') && !mine.includes('开发组长甲的“我的任务”多一条。'), JSON.stringify(mine));
+  assert.ok(focusPreview({ item, row, cells: [], names, leader: '开发组长甲', viewer: '姓名:开发经理乙', waitingOn: '姓名:开发组长甲' }).includes('开发组长甲的“我的任务”多一条。'));
   // 接纳框三段都是意向（原型 v11-intent.html 的 only）：顶上琥珀“还没排定　还没有已确认的上车承接”，不挂“依据不完整：还有 2 条承接没分配”
   const rows = intents.map((one) => ({ ...one, key: one.id }));
   const trial = await get('/trials', '开发经理乙', { itemId: 'SW-0006', withTrain: true, variants: true, assignments: rows });
   const block = trialBlock(trial, rows, undefined, { verb: '接纳以后', committed: '27.04', pools })!;
-  assert.deepEqual([trialHead(block, false).text, trialHead(block, false).tone, block.incomplete], ['试算　还没排定　还没有已确认的上车承接', 'warn', '']);
+  assert.deepEqual([trialHead(block, false).text, trialHead(block, false).tone, block.incomplete], ['算出来　还没排完　还没有已分配的任务', 'warn', '']);
   // 开发确认了、测试还是意向的照旧挂（7.6 节“能算出下限”）
   const part = rows.map((one) => one.phase === '开发' ? { ...one, confirmed: true } : one);
   const partBlock = trialBlock(await get('/trials', '开发经理乙', { itemId: 'SW-0006', withTrain: true, variants: true, assignments: part }), part, undefined,
     { verb: '接纳以后', committed: '27.04', pools })!;
-  assert.equal(partBlock.incomplete, '依据不完整：还有 1 条承接没分配');
+  assert.equal(partBlock.incomplete, '还有 1 个任务没分配');
   // 意向的池的还剩取承诺的那一班（同回执，R-20）：选了 27.04 写 27.04 的数
   const capacity = await get('/capacity?level=pool');
   const cells = intentCells(intents, pools, capacity, { verb: '接纳以后', train: '27.04' });
   const left = capacity.windows.find((window: any) => window.train === '27.04').pools['P-001'].people;
-  assert.deepEqual([cells[0].label, cells[0].before], ['接纳以后 27.04 开发甲组还剩', left]);
+  assert.deepEqual([cells[0].label, cells[0].before], ['接纳以后 27.04 开发甲组还可安排', left]);
 });
 
 test('R-06 / R-28 确认承接的预览：下一班不变、类别合计、首页那条没了、通知', async (t) => {
@@ -241,10 +241,10 @@ test('R-06 / R-28 确认承接的预览：下一班不变、类别合计、首�
   assert.equal(lines[0], `${moved.train} 开发甲组还剩 ${fmt(pool.people[0])} → ${fmt(pool.people[1])} 人`
     + `${nextChanged ? '' : `；${next} 不变（${fmt(capacity.windows.find((window: any) => window.train === next).pools['P-001'].people)} 人）`}`
     + `。开发合计 ${fmt(moved.dev.people[0])} → ${fmt(moved.dev.people[1])} 人。`);
-  assert.ok(lines.includes('你首页“要你处理的”里这一条没了。'));
+  assert.ok(lines.includes('你首页“今天要做”里这一条没了。'));
   // 看的人不是等着确认的人：写那个人的名字
   assert.ok(focusPreview({ item, row, cells, names, impact: preview.impact, capacity, viewer: '姓名:开发经理乙', waitingOn: '姓名:开发组长甲' })
-    .includes('开发组长甲首页“要你处理的”里这一条没了。'));
+    .includes('开发组长甲首页“今天要做”里这一条没了。'));
   // 回执不写这一句（没给看的人）
   assert.ok(!focusReceipt({ item, row, pool: '开发甲组', cells, names, leader: '开发组长甲' }).includes('要你处理的'));
   // 通知块：有人收的写“通知 · N 人，每人一条”，没人收的写“不发通知”

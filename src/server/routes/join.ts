@@ -110,9 +110,9 @@ export async function joinRoute(ctx: RequestContext): Promise<Body | undefined> 
         // 加入时选的组（5.25 节）：现有的池，待确认池不算；已在名单里的人（申请角色）传了也不用
         const pool = person ? undefined : chosen;
         const group = pool ? view.state.pools.get(pool)?.value : undefined;
-        if (pool && (!group || group.pending)) invalid('选的组不是现有的池，请重新选');
+        if (pool && (!group || group.pending)) invalid('选的组不存在，请重新选');
         const open = [...view.state.joins.values()].find((row) => row.empNo === account.empNo && row.status === '待批');
-        if (open) invalid(`你已有一条待批的申请（${list(open.pending)}），批完或撤回以后再申请`);
+        if (open) invalid(`你已有一条等批的申请（${list(open.pending)}），批完或撤回以后再申请`);
         const owned = new Set(person ? effectiveRoles(person, rules) : []);
         const roles = wanted.filter((role) => !owned.has(role));
         if (!roles.length) invalid('这些角色你已经有了');

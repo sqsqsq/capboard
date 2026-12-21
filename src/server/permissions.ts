@@ -33,40 +33,39 @@ export function requirePermission(person: Actor, action: Action, label: string, 
   if (have >= required) return;
   const allowed = toolRoles.filter((role) => levels[role] >= required);
   const roles = [...new Set(person.roles.map(toolRole))];
-  const suffix = action === 'accept' ? '。可以在接纳框里试算、保存试算，请 3 级以上的人在排序会上接纳。'
-    : action === 'import' ? '。可以只校验，把文件交给 4 级的人导入' : '';
-  throw new ApiError(403, 'FORBIDDEN', `${label}需要 ${required} 级（${allowed.join('、')}），你现在是 ${have} 级（${roles.join('、') || '无工具角色'}）${suffix}`,
+  const suffix = action === 'import' ? '可以只校验，把文件交给 4 级的人导入。' : '';
+  throw new ApiError(403, 'FORBIDDEN', `${label}要 ${required} 级：${allowed.join('、')}。你现在 ${have} 级。${suffix}`,
     { required, have, roles });
 }
 
 /** 每个操作的中文名，只写这一份（GET /permissions，D-171）。 */
 const actionNames: Record<Action, string> = {
-  create: '提需求', saveTrial: '保存试算',
-  accept: '接纳、退回、仅跟踪、取消，承诺班次，分配和硬派', manageItem: '改事务状态', person: '建池、改池，维护人员',
-  leave: '录请假和借调', parallel: '维护并行任务', trainTesting: '改全量测试天数和人天', trainDevelopment: '改开发修问题人天和分摊',
+  create: '提需求', saveTrial: '保存这次结果',
+  accept: '确认排期、退回产品补充、只跟踪、取消，承诺班次，分配、换人和超额安排', manageItem: '改需求状态', person: '维护各组和名单',
+  leave: '录请假和借调', parallel: '维护需求外的工作', trainTesting: '改全量测试天数和人天', trainDevelopment: '改开发修问题人天和分摊',
   devEstimate: '填开发估算', testEstimate: '填测试估算', devNames: '改开发人员', testNames: '改测试人员',
-  legacy: '录老工作', queue: '排队、插队、让路', buffer: '动用缓冲', boarding: '封版检查、补填发车报告',
-  train: '改发布计划（发布日、众测天数、云侧提前天数、是否发车）和备注', bufferLine: '设缓冲', import: '正式导入',
+  legacy: '录老工作', queue: '排队、插队、让路', buffer: '动用预留人手', boarding: '封版检查、补填发布报告',
+  train: '改发布计划（发布日、众测天数、云侧提前天数、是否发车）和备注', bufferLine: '设预留人手', import: '正式导入',
   roles: '改工具角色、改角色和等级的对应表', correction: '更正已发生的数据', join: '批、驳回加入申请', empNo: '改已有人员的工号',
-  request: '改需求、重新提交', revokeTrial: '撤销试算', execute: '操作承接（开始、完成、确认实际人天）、改这条承接的剩余天数',
+  request: '改需求、重新提交', revokeTrial: '撤销保存的结果', execute: '操作任务（开始、完成、确认实际人天）、更新剩余天数',
   remainingDevelopment: '老需求改剩余开发天数', remainingTesting: '老需求改剩余测试天数', acceptance: '登记验收',
 };
 
 const ownMeans: Record<keyof typeof ownMinimum, string> = {
-  request: '提出人', revokeTrial: '保存这次试算的人', execute: '指定的负责人；没指定的是池的组长',
+  request: '提出人', revokeTrial: '保存这次结果的人', execute: '指定的负责人；没指定的是组长',
   remainingDevelopment: '不分本人', remainingTesting: '不分本人', acceptance: '在这条需求的测试名单里的人',
 };
 
 /** 说明书 5.27 节“每级能做什么”的原文；`legacy`（网页画第一版）时 2、3 级多一句旧接口的事，库结构 3 的程序不会用到。 */
-const levelNames = ['只看', '提需求', '执行', '接纳分配', '统筹', '管理'] as const;
+const levelNames = ['只看', '提需求', '执行', '排期分配', '统筹', '管理'] as const;
 function levelCan(level: Level, legacy: boolean): string {
   return [
-    '没登录、还不在名单里；在名单里但一个生效的角色都没有。看各页，试算不保存，校验 Excel、下载模板、导出。登录了的人能加入看板、申请角色',
-    '自己的：提需求，改自己提的需求、重新提交；保存、撤销自己的试算',
-    `自己的：自己负责的承接，开始、完成、改剩余天数、确认实际人天${legacy ? '。没建池时另有：在测试名单里的需求，登记验收' : ''}`,
-    `别人的：接纳、退回、仅跟踪、取消；承诺班次、改承诺；分配和改任何承接、硬派；代点开始完成、改剩余天数${legacy ? '（没建池时另有登记验收、老需求改剩余天数）' : ''}。建池、改池、填人数档、指定组长；加人、入池离池、比例；请假借调、并行任务；纳入自己加入的人。全量测试天数和人天、开发修问题人天和分摊`,
-    '别人的：排队、插队、让路，设缓冲、动用缓冲；改任何人的需求、撤销任何人的试算。发布日、众测天数、云侧提前天数、是否发车。录老工作，封版检查、发车报告补填，正式导入',
-    '别人的：改人员的工具角色、改这张对应表；批、驳回加入申请；改已有人员的工号；更正已开始、已完成的承接的实际开始日、完成日',
+    '没登录、还不在名单里；在名单里但一个生效的角色都没有。看各页，先算一下，校验 Excel、下载模板、导出。登录了的人能加入看板、申请角色',
+    '自己的：提需求，改自己提的需求、重新提交；保存、撤销自己的结果',
+    `自己的：自己负责的任务，开始、完成、更新剩余天数、确认实际人天${legacy ? '。还没建组时另有：在测试名单里的需求，登记验收' : ''}`,
+    `别人的：确认排期、退回产品补充、只跟踪、取消；承诺班次、改承诺；分配、换人、改任何任务、超额安排；代点开始完成、更新剩余天数${legacy ? '（还没建组时另有登记验收、老需求更新剩余天数）' : ''}。维护各组和名单、填人数档、指定组长；加人、进组离组、比例；请假借调、需求外的工作；给自己加入的人分组。全量测试天数和人天、开发修问题人天和分摊`,
+    '别人的：排队、插队、让路，设预留人手、动用预留人手；改任何人的需求、撤销任何人保存的结果。发布日、众测天数、云侧提前天数、是否发车。录老工作，封版检查、发布报告补填，正式导入',
+    '别人的：改人员的工具角色、改这张对应表；批、驳回加入申请；改已有人员的工号；更正已开始、已完成的任务的实际开始日、完成日',
   ][level];
 }
 
@@ -107,7 +106,7 @@ export function holders(view: Pick<View, 'state' | 'today'>, level: Level, rules
 export function withHolders(error: unknown, view: Pick<View, 'state' | 'today'>, rules?: AccountRules): unknown {
   if (!(error instanceof ApiError) || error.status !== 403 || typeof error.details.required !== 'number') return error;
   const { people, text } = holders(view, error.details.required as Level, rules);
-  return new ApiError(403, error.code, `${error.message}${error.message.endsWith('。') ? '' : '。'}${text}。`, { ...error.details, holders: people });
+  return new ApiError(403, error.code, error.message.replace('。你现在', `（${text}）。你现在`), { ...error.details, holders: people });
 }
 
 /** GET /permissions：权限表原样下发，网页不另写一份（2.3、5.27、8.2 节，D-171）。 */

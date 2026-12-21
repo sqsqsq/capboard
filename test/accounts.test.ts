@@ -262,7 +262,7 @@ test('F-01 / H-22 一高一低：低的马上生效，高的一条待批；再�
     const [row] = (await call('/join', 'V900')).body.requests;
     assert.equal(row.listed, false, '提交时不在名单里：开发已生效以后仍写“申请加入”，和通知一个口径');
     const again = await call('/join', 'V204', 'POST', { baseVersion: 77, roles: ['测试'] });
-    assert.deepEqual([again.status, again.body.error.message], [422, '你已有一条待批的申请（开发组长），批完或撤回以后再申请']);
+    assert.deepEqual([again.status, again.body.error.message], [422, '你已有一条等批的申请（开发组长），批完或撤回以后再申请']);
     const decided = await call(`/join/J-0001/${decision}`, 'V900', 'POST', { baseVersion: 77, ...(decision === 'reject' ? { reason: '组长按名单预置' } : {}) });
     assert.equal(decided.status, 200, JSON.stringify(decided.body));
     const session = (await call('/session', 'V204')).body;
@@ -534,7 +534,7 @@ test('F-07 / F-04 / H-25 统一账号模式下改工号要 5 级，人员 id 不
   // ① 3 级改工号 403；加带工号的人照旧可以
   const denied = await call(path('姓名:开发 5'), 'V310', 'PATCH', { baseVersion: version, empNo: 'V105' });
   // 1.1.0 起 403 末尾加“名单里有 ……”（D-171、D-183）
-  assert.deepEqual([denied.status, denied.body.error.message], [403, '改已有人员的工号需要 5 级（管理员），你现在是 3 级（测试组长）。名单里有 管理员甲。']);
+  assert.deepEqual([denied.status, denied.body.error.message], [403, '改已有人员的工号要 5 级：管理员（名单里有 管理员甲）。你现在 3 级。']);
   const { poolId } = await find('开发 5');
   assert.equal((await write('/pool/people', 'V310', 'POST', { name: '开发 10', empNo: 'V110', poolId })).id, 'V110');
   const ten = (await call('/session', 'V110')).body;
@@ -685,7 +685,7 @@ test('F-02 / F-07 / H-26 ④ ⑤ 统一账号模式下改工具角色两边不�
   const order = await call('/queue/order', 'V330', 'POST', { baseVersion: 78, ids: ['SW-0006'] });
   // 1.1.0 起 403 末尾加“名单里有 ……”，不列配置管理员（D-171、D-183）
   assert.deepEqual([order.status, order.body.error.message],
-    [403, '调排队顺序需要 4 级（开发经理、开发组长、管理员），你现在是 0 级（无工具角色）。名单里有 开发经理甲、开发经理乙、组长乙、接入组长甲。']);
+    [403, '调排队顺序要 4 级：开发经理、开发组长、管理员（名单里有 开发经理甲、开发经理乙、组长乙、接入组长甲）。你现在 0 级。']);
   // 管理员甲给自己加、再清空业务角色，仍是 5 级
   assert.deepEqual(await patch('V900', { roles: ['开发经理'] }, 79), ['person.upsert', { roles: [[], ['开发经理']] }]);
   assert.deepEqual(await patch('V900', { roles: [] }, 80), ['person.upsert', { roles: [['开发经理'], []] }]);

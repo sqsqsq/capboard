@@ -104,10 +104,10 @@ export async function boardingRoute(ctx: RequestContext): Promise<Body | undefin
   if (action === 'report' && ctx.request.method === 'GET') return report(ctx, train);
   if (ctx.request.method !== (action === 'report' ? 'PUT' : 'POST')) return undefined;
   const actor = requireIdentity(ctx);
-  requirePermission(actor, 'boarding', action === 'report' ? '补填发车报告' : '封版检查');
+  requirePermission(actor, 'boarding', action === 'report' ? '补填发布报告' : '封版检查');
   const body = await readJson(ctx.request);
   const itemId = action === 'boarding' ? textValue(body.itemId, '事务编号') : undefined;
-  if (action === 'boarding' && !itemId) return badRequest('请填写事务编号');
+  if (action === 'boarding' && !itemId) return badRequest('请填写需求编号');
   const target = itemId ? { type: 'item', id: itemId } : { type: 'report', id };
   const result = await ctx.writer<Body>({
     actor, client: ctx.client, baseVersion: writeBase(body), targets: [target], preview: ctx.preview,
@@ -138,7 +138,7 @@ export async function boardingRoute(ctx: RequestContext): Promise<Body | undefin
       let reason: string | null;
       if (body.boarded === true) {
         if (view.pooled) {
-          if (!item || view.pooled.items.get(item.id)?.status !== '待上车') return invalid('需求还不是待上车，不能记上车');
+          if (!item || view.pooled.items.get(item.id)?.status !== '待上车') return invalid('需求还没到等封版，不能记上车');
         } else if (!item?.acceptance) return invalid('还没登记验收通过，不能记上车');
         if (body.merged !== true) return invalid('没有勾选已按各侧截止合入主干');
         payload.boardedTrain = id;

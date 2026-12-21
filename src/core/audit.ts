@@ -1,7 +1,8 @@
 import { changes, replay, type Snapshot } from '../data/replay.ts';
 import type { Entry, ImportRecord, Target, TrainConfirmPayload } from '../data/store.ts';
 import type { Assignment, Level } from './model.ts';
-import { overloadSpans, poolLeftLines, spaced } from './wording.ts';
+import { onDays, overloadSpans, poolLeftLines, shown, spaced } from './wording.ts';
+import { memberCap } from './pools.ts';
 
 /** 改动记录（5.29、7.22 节，D-178）：从写入记录按 seq 重放算改前改后，不存库。 */
 
@@ -82,20 +83,20 @@ type Collection = 'items' | 'people' | 'pools' | 'leaves' | 'parallel' | 'trainP
 const refType: Record<Collection, string> = { items: 'item', people: 'person', pools: 'pool', leaves: 'leave', parallel: 'parallel', trainParams: 'train' };
 
 const labels: Record<string, string> = {
-  name: '名称', empNo: '工号', pool: '所在池', group: '所在组', joinDate: '入池日期', leaveDate: '离池日期', roles: '工具角色',
-  poolId: '池', pct: '比例', category: '类别', side: '侧', leader: '组长', source: '产能来源', tiers: '人数档', pending: '待确认池',
+  name: '名称', empNo: '工号', pool: '所在组', group: '所在组', joinDate: '进组日期', leaveDate: '离组日期', roles: '工具角色',
+  poolId: '组', pct: '比例', category: '类别', side: '赶哪个封版', leader: '组长', source: '人手来源', tiers: '人数档', pending: '还没定组',
   person: '人', from: '开始', to: '结束', note: '说明', type: '类型', personId: '人', personDays: '人天',
   releaseDate: '发布日', crowdDays: '众测天数', fullTestDays: '全量测试天数', cloudAheadDays: '云侧提前天数',
-  fullTestPersonDays: '全量测试人天', devFixPersonDays: '开发修问题人天', depart: '是否发车', fullTestShares: '全量测试人天的分摊',
+  fullTestPersonDays: '全量测试人天', devFixPersonDays: '开发修问题人天', depart: '是否发车', fullTestShares: '各测试组分担的全量测试',
   devFixShares: '开发修问题人天的分摊', proposer: '提出人', proposedOn: '提出日', urgency: '紧急程度', expectedRelease: '期望上线日期',
   urgencyReason: '紧急原因', cloud: '涉及云侧', dependency: '外部依赖', dependencyReady: '依赖就绪日', devPeople: '开发人数',
   devDaysEach: '每人开发天数', earliestStart: '最早可开工', devNames: '开发人员', testPeople: '测试人数', testDaysEach: '每人测试天数',
   testNames: '测试人员', remainingAsOf: '剩余天数更新日期', status: '状态', queueOrder: '排队', startDate: '开工日期',
   committedTrain: '承诺班次', plannedTestStart: '计划测试开始日', preconditions: '前提条件', cloudDoneDate: '云侧完成日',
-  acceptance: '验收', boardedTrain: '上车班次', decision: '接纳结论', withTrain: '随火车发布', totalPersonDays: '总工作量',
+  acceptance: '验收', boardedTrain: '上车班次', decision: '排期结论', withTrain: '随火车发布', totalPersonDays: '总工作量',
   closed: '关闭跟踪', cancelledOn: '取消日期', phase: '阶段', people: '人数', named: '指定的人', owner: '负责人',
-  confirmed: '确认承接', predecessors: '前一段', follows: '跟着', supportFor: '配合', span: '配合多久', manualStart: '指定开始日',
-  planned: '计划', forced: '硬派', forceReason: '硬派原因', forcedBy: '硬派的人', actualStart: '实际开始日', finished: '做完',
+  confirmed: '分配', predecessors: '要先做完的', follows: '跟着', supportFor: '配合', span: '配合多久', manualStart: '指定开始日',
+  planned: '计划', forced: '超额安排', forceReason: '超额安排原因', forcedBy: '安排的人', actualStart: '实际开始日', finished: '做完',
   actualFinish: '实际完成日', actualPersonDays: '实际人天', reportNo: '报告编号', remaining: '剩余天数',
 };
 const days = new Set(['crowdDays', 'fullTestDays', 'cloudAheadDays', 'remaining', 'devDaysEach', 'testDaysEach']);
@@ -135,6 +136,10 @@ class Namer {
   person(id: string): string {
     return this.state.people.get(id)?.value.name ?? id.replace(/^姓名:/, '');
   }
+  personCapacity(id: string, pool: string, date: string): number | undefined {
+    const person = this.state.people.get(id)?.value;
+    return person ? person.poolId === pool ? memberCap(person, date, [...this.state.leaves.values()].map(({ value }) => value)) : 0 : undefined;
+  }
   pool(id: string): string {
     return this.state.pools.get(id)?.value.name ?? id;
   }
@@ -158,6 +163,7 @@ class Namer {
       // 所在池（pool）原是类别；存了池编号的也写池名，不露编号（P2 对照）
       if (field === 'poolId' || field === 'pool' && this.state.pools.has(value)) return this.pool(value);
       if (personRefs.has(field)) return this.person(value);
+      if (['status', 'decision', 'source', 'side'].includes(field)) return shown(value);
       return /^\d{4}-\d{2}-\d{2}$/.test(value) ? dayText(value) : value;
     }
     if (Array.isArray(value)) {
@@ -253,11 +259,11 @@ function assignmentChanges(namer: Namer, itemId: string, before: Assignment[] = 
     const next = after.find((row) => row.id === id);
     const row = (next ?? old)!;
     // 不重字（W-75）：池名就是阶段名的写一次（“测试”）；池名已经带括号的（“开发（待确认）”）不再套一层括号
-    const pool = row.poolId ? namer.pool(row.poolId) : '池没定';
+    const pool = row.poolId ? namer.pool(row.poolId) : '还没定组';
     const head = pool === row.phase || pool.startsWith(`${row.phase}（`) ? pool : pool.includes('（') ? `${row.phase} · ${pool}` : `${row.phase}（${pool}）`;
     if (!old || !next) {
       const what = [row.people && `${row.people} 人`, `${row.pct}%`, row.personDays != null && namer.show('personDays', row.personDays),
-        !row.confirmed && '意向'].filter(Boolean).join(' · ');
+        !row.confirmed && '等分配'].filter(Boolean).join(' · ');
       return [{ field: 'assignment', label: head, before: old ? id : null, after: next ? id : null, item: itemId, assignment: id,
         text: `${head}：${next ? `新加 ${what}` : '删除'}` }];
     }
@@ -271,7 +277,8 @@ function summarizeEffect(effect: Record<string, unknown> | null | undefined, nam
   const items = ((effect.itemTrains ?? []) as { item: string; from: string | null; to: string | null }[])
     .map(({ item, from, to }) => ({ id: item, name: namer.item(item), from: from ?? null, to: to ?? null }));
   const delays = ((effect.newDelays ?? effect.newRisks ?? []) as string[]).map((id) => ({ id, name: namer.item(id) }));
-  const overloads = ((effect.newOverloads ?? []) as Record<string, unknown>[]).map((row) => ({
+  const rawOverloads = (effect.newOverloads ?? []) as Record<string, unknown>[];
+  const overloads = rawOverloads.map((row) => ({
     name: String(row.person ? row.personName ?? namer.person(String(row.person)) : row.poolName ?? namer.pool(String(row.pool ?? ''))),
     date: String(row.date ?? row.from ?? ''), shortage: Number(row.shortage ?? 0),
     items: [...new Set(((row.assignments ?? []) as string[]).map(itemOf).concat(((row.sources ?? []) as { sourceId?: string }[])
@@ -300,21 +307,27 @@ function summarizeEffect(effect: Record<string, unknown> | null | undefined, nam
   const pools = dateLines.length ? [] : poolLeftLines(((effect.trains ?? []) as { train: string; pools?: { pool: string; name?: string; people: [number | null, number | null] }[] }[])
     .map((row) => ({ train: String(row.train), pools: (row.pools ?? []).map((pool) => ({ ...pool, name: pool.name ?? namer.pool(pool.pool) })) })));
   if (!items.length && !delays.length && !overloads.length && !pools.length && !dateLines.length) return null;
-  const lines = overloadLines(overloads);
+  const lines = overloadSpans(overloads.flatMap<Parameters<typeof overloadSpans>[0][number]>(({ name, date, shortage }, index) => {
+    if (!date) return [];
+    const source = rawOverloads[index];
+    if (!source.person) return [{ pool: name, poolName: name, date, shortage }];
+    const cap = namer.personCapacity(String(source.person), String(source.pool), date);
+    return [{ person: String(source.person), personName: name, date, shortage, occupied: cap == null ? undefined : cap + shortage * 100 }];
+  }));
   const parts = [
     ...dateLines.slice(0, 2), ...(dateLines.length > 2 ? [`另有 ${dateLines.length - 2} 班的日子变了`] : []),
     ...items.map(({ name, from, to }) => `${name} 预计 ${from ?? '未定'} → ${to ?? '未定'}`),
-    ...delays.map(({ name }) => `${name} 预计延期`),
-    ...lines.slice(0, 3), ...(lines.length > 3 ? [`另有 ${lines.length - 3} 处超载`] : []),
-    ...pools.slice(0, 2), ...(pools.length > 2 ? [`另有 ${pools.length - 2} 班的还剩变了`] : []),
+    ...delays.map(({ name }) => spaced(name, '预计赶不上')),
+    ...lines.slice(0, 3), ...(lines.length > 3 ? [`另有 ${lines.length - 3} 处超出`] : []),
+    ...pools.slice(0, 2), ...(pools.length > 2 ? [`另有 ${pools.length - 2} 班可安排的人手变了`] : []),
   ];
   return { items, delays, overloads, trains, text: parts.join('；') };
 }
 
-/** 同一个池（人）、同样缺多少、连着的日子并成一句：“测试 4 月 7～9 日每天超载 1 人”（同预览，overloadSpans）。 */
 function overloadLines(overloads: AuditEffect['overloads']): string[] {
   return overloadSpans(overloads.filter(({ date }) => date).map(({ name, date, shortage }) => ({ pool: name, poolName: name, date, shortage })));
 }
+
 
 /** 影响里列了哪些需求（需求的“别处的改动”按它找）。 */
 export function effectItems(effect: AuditEffect | null): string[] {
@@ -445,17 +458,17 @@ function describe(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<number
     return result?.train ?? '未定';
   };
   switch (entry.kind) {
-    case 'trial.save': return `保存试算：预计 ${trainOf(entry)}`;
+    case 'trial.save': return `保存这次结果：预计 ${trainOf(entry)}`;
     case 'entry.revoke': {
       const saved = bySeq.get(Number(payload.seq));
-      return saved ? `撤销试算：${saved.byName} ${clock(saved.at)} 保存的那次（当时预计 ${trainOf(saved)}）` : '撤销试算';
+      return saved ? `撤销保存的结果：${saved.byName} ${clock(saved.at)} 保存的那次（当时预计 ${trainOf(saved)}）` : '撤销保存的结果';
     }
     case 'train.confirm': {
       const group = (payload as unknown as TrainConfirmPayload).group;
       const count = Object.keys((payload as unknown as TrainConfirmPayload).values ?? {}).length;
       return `确认 ${spaced(entry.target.id, `年度的${groupNames[group] ?? group}`)}。记下 ${count} 班当时的值`;
     }
-    case 'intake.keep': return `保持不占池：${spaced(namer.person(entry.target.id), '的待纳入结束')}`;
+    case 'intake.keep': return `不分组：${spaced(namer.person(entry.target.id), '的申请已办理')}`;
     case 'join.request':
     case 'join.approve': {
       const roles = changes(payload).roles;

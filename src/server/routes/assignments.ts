@@ -12,6 +12,7 @@ import type { View } from '../views.ts';
 import { assignmentChanges, fieldChanges, reasonText, writeBase, type Body, type Draft } from '../write.ts';
 import { lastItemId } from './items.ts';
 import { queueSummary } from './queue-summary.ts';
+import { spaced } from '../../core/wording.ts';
 
 const phases: AssignmentPhase[] = ['设计', '开发', '测试', '配合测试'];
 const itemAt = (view: View, id: string) => view.state.items.get(id)?.value ?? missing(`没有需求 ${id}`);
@@ -46,35 +47,35 @@ function hasPoolCapacity(view: View, poolId: string): boolean {
 }
 
 function parseRows(view: View, item: Item, body: Body, asTrial = false) {
-  if (!Array.isArray(body.assignments)) return badRequest('assignments 必须是承接列表');
+  if (!Array.isArray(body.assignments)) return badRequest('assignments 必须是任务列表');
   const original = new Map(item.assignments?.map((row) => [row.id, row]));
   let next = item.assignmentSeq ?? 0;
   const keys = new Map<string, string>();
   const waitingPool: { key: string; poolId: string; name: string }[] = [];
   const parsed = body.assignments.map((raw) => {
-    const source = object(raw, '承接');
-    const requested = textValue(source.id, '承接编号');
+    const source = object(raw, '任务');
+    const requested = textValue(source.id, '任务编号');
     const key = textValue(source.key, 'key');
     const old = requested ? original.get(requested) : undefined;
-    if (requested && !old) return invalid(`没有承接 ${requested}`);
+    if (requested && !old) return invalid(`没有任务 ${requested}`);
     const id = requested ?? `${item.id}-${++next}`;
-    if (keys.has(key ?? id) || [...keys.values()].includes(id)) return invalid('承接编号或 key 重复');
+    if (keys.has(key ?? id) || [...keys.values()].includes(id)) return invalid('任务编号或 key 重复');
     keys.set(key ?? id, id);
-    if (old?.actualFinish || old?.finished || old?.cancelledOn) return invalid(`${id} 已结束，不能改分配`);
+    if (old?.actualFinish || old?.finished || old?.cancelledOn || old && view.pooled?.forecasts.get(item.id)?.get(old.id)?.finished) return invalid(`${spaced(item.name, '的')}${old.phase}已结束，不能改分配`);
     const phase = (source.phase ?? old?.phase) as AssignmentPhase;
-    if (!phases.includes(phase)) return invalid('承接阶段请填设计、开发、测试或配合测试');
+    if (!phases.includes(phase)) return invalid('任务阶段请填设计、开发、测试或配合测试');
     const poolId = Object.hasOwn(source, 'pool') || Object.hasOwn(source, 'poolId')
-      ? textValue(source.pool ?? source.poolId, '所在池') : old?.poolId;
+      ? textValue(source.pool ?? source.poolId, '所在组') : old?.poolId;
     const pool = poolId ? view.state.pools.get(poolId)?.value : undefined;
-    if (poolId && !pool) return invalid(`没有人力池 ${poolId}`);
+    if (poolId && !pool) return invalid(`没有组 ${poolId}`);
     const category = phase === '设计' ? 'SE' : phase === '测试' ? '测试' : '开发';
-    if (pool && pool.category !== category) return invalid(`${phase}承接请选${category}类的池`);
+    if (pool && pool.category !== category) return invalid(`${phase}任务请选择${category}类的组`);
     const namedInput = Object.hasOwn(source, 'named') ? list(source.named, '指定的人') : old?.named;
     const named = namedInput?.length ? namedInput : undefined;
     const owner = Object.hasOwn(source, 'owner') ? textValue(source.owner, '负责人') : old?.owner;
     if (owner && !view.state.people.has(owner)) return invalid('负责人须从人员表选择');
     const side = source.side ?? (old?.poolId === poolId ? old?.side : undefined) ?? pool?.side ?? '端侧';
-    if (side !== '端侧' && side !== '云侧' && side !== '不限') return invalid('截止侧须为端侧、云侧或不限');
+    if (side !== '端侧' && side !== '云侧' && side !== '不限') return invalid('赶哪个封版须为端侧、云侧或不赶封版');
     const people = Object.hasOwn(source, 'people') ? positiveInteger(source.people, '人数') : old?.people;
     const personDays = Object.hasOwn(source, 'personDays') ? source.personDays == null ? undefined : personDaysValue(source.personDays) : old?.personDays;
     if (personDays != null && personDays <= 0) return invalid('人天必须大于 0');
@@ -83,19 +84,29 @@ function parseRows(view: View, item: Item, body: Body, asTrial = false) {
     const zeroCapacity = pool && !hasPoolCapacity(view, pool.id);
     if (asTrial && zeroCapacity) waitingPool.push({ key: key ?? id, poolId: pool.id, name: pool.name });
     const wantsConfirmation = (source.confirmed as boolean | undefined) ?? (asTrial || old?.confirmed || false);
-    if (wantsConfirmation && zeroCapacity && !asTrial) return invalid(`待选池：${pool.name}`);
+    if (wantsConfirmation && zeroCapacity && !asTrial) return invalid(`${pool.name}还没有人手，请选组`);
     const confirmed = wantsConfirmation && !(asTrial && zeroCapacity);
     if (confirmed && (!pool || !people || (!personDays && phase !== '配合测试'))) {
-      return invalid(`${id} 要确认，请填池、人数${phase === '配合测试' ? '' : '和人天'}`);
+      return invalid(`${spaced(item.name, '的')}${phase}要分配，请填组、人数${phase === '配合测试' ? '' : '和人天'}`);
     }
-    if (named?.length && (pool?.source === '按人数' || named.length > (people ?? 0)
-      || named.some((id) => view.state.people.get(id)?.value.poolId !== poolId))) return invalid(`${id} 指定的人须在按成员的池里，人数不能超过承接人数`);
-    if (named?.length && owner && !named.includes(owner)) return invalid(`${id} 的负责人须在指定的人里`);
-    const before = Object.hasOwn(source, 'predecessors') ? list(source.predecessors, '前置承接') : old?.predecessors;
+    if (named?.length) {
+      if (pool?.source === '按人数') return invalid(`${pool.name}按人数算，不能指定人`);
+      for (const personId of named) {
+        const person = view.state.people.get(personId)?.value;
+        if (!person?.poolId || person.poolId !== poolId) {
+          const group = person?.poolId && view.state.pools.get(person.poolId)?.value.name;
+          const name = person?.name ?? personId;
+          return invalid(`${group ? `${spaced(name, '在')}${group}` : spaced(name, '还没分到组')}，不能直接接${pool?.name ?? '还没定组'}的任务`);
+        }
+      }
+      if (named.length > (people ?? 0)) return invalid(`指定了 ${named.length} 个人，这个任务只要 ${people ?? 0} 人`);
+      if (owner && !named.includes(owner)) return invalid(`${spaced(item.name, '的')}${phase}的负责人要在指定的人里`);
+    }
+    const before = Object.hasOwn(source, 'predecessors') ? list(source.predecessors, '要先做完的任务') : old?.predecessors;
     const follows = Object.hasOwn(source, 'follows') ? list(source.follows, '跟的测试') : old?.follows;
     const span = source.span ?? old?.span ?? '全程';
     if (phase === '配合测试' && span !== '全程') positiveInteger(span, '配合工作日数');
-    if (phase === '配合测试' && confirmed && !follows?.length) return invalid('配合测试须指定跟哪条测试承接');
+    if (phase === '配合测试' && confirmed && !follows?.length) return invalid('配合测试须指定跟哪条测试任务');
     const manualStart = Object.hasOwn(source, 'manualStart') ? dateValue(source.manualStart, '手工计划开始日') : old?.manualStart;
     if (manualStart && view.calendar.workdays.idx(manualStart) < 0) return invalid('手工计划开始日须为日历内的工作日');
     const remaining = source.remaining == null ? old?.remaining : numeric(source.remaining, '剩余天数');
@@ -106,37 +117,37 @@ function parseRows(view: View, item: Item, body: Body, asTrial = false) {
       remaining, remainingAsOf: source.remaining == null ? old?.remainingAsOf : view.today,
       ...(phase === '配合测试' ? { follows, span: span as Assignment['span'], supportFor: old?.supportFor } : {}),
     };
-    if (old?.actualStart && (!confirmed || ['phase', 'poolId', 'side', 'personDays', 'manualStart', 'predecessors', 'follows', 'span', 'named']
+    if (old?.actualStart && (!confirmed || ['phase', 'poolId', 'side', 'personDays', 'manualStart', 'predecessors', 'follows', 'span']
       .some((key) => JSON.stringify(row[key as keyof Assignment] ?? null) !== JSON.stringify(old[key as keyof Assignment] ?? null)))) {
-      invalid(`${id} 已开始，只能改人数、比例、剩余天数和负责人`);
+      invalid(`${spaced(item.name, '的')}${phase}已开始，只能换人，改人数、比例、剩余天数和负责人`);
     }
     return row;
   });
-  const removal = list(body.remove, '删除的承接') ?? [];
+  const removal = list(body.remove, '删除的任务') ?? [];
   for (const id of removal) {
     const old = original.get(id);
-    if (!old) return missing(`没有承接 ${id}`);
-    if (old.actualStart || old.actualFinish || old.finished) return invalid(`${id} 已开始或结束，不能删除`);
-    if (parsed.some((row) => row.id === id)) return invalid(`${id} 不能同时修改和删除`);
+    if (!old) return missing(`没有任务 ${id}`);
+    if (old.actualStart || old.actualFinish || old.finished) return invalid(`${item.name}的${old.phase}已开始或结束，不能删除`);
+    if (parsed.some((row) => row.id === id)) return invalid(`${item.name}的${old.phase}不能同时修改和删除`);
   }
   const pinned = [...original.values()].filter((row) => !removal.includes(row.id) && !parsed.some((next) => next.id === row.id));
   const existing = new Map([...pinned, ...parsed].map((row) => [row.id, row]));
   const translate = (references?: string[]) => references?.map((id) => {
     const reference = keys.get(id) ?? id;
-    if (!existing.has(reference)) return invalid(`没有承接 ${id}`);
+    if (!existing.has(reference)) return invalid(`没有任务 ${id}`);
     return reference;
   });
   for (const row of parsed) {
     row.predecessors = translate(row.predecessors);
     row.follows = translate(row.follows);
-    if (row.predecessors?.some((id) => existing.get(id)?.phase === '配合测试')) invalid('前置不能选配合测试');
-    if (row.follows?.some((id) => existing.get(id)?.phase !== '测试')) invalid('配合测试只能跟测试承接');
+    if (row.predecessors?.some((id) => existing.get(id)?.phase === '配合测试')) invalid('要先做完的任务不能选配合测试');
+    if (row.follows?.some((id) => existing.get(id)?.phase !== '测试')) invalid('配合测试只能跟测试任务');
   }
   if (asTrial && waitingPool.length) for (const row of parsed) {
     if (row.phase === '配合测试' && row.confirmed && row.follows?.every((id) => !existing.get(id)?.confirmed)) row.confirmed = false;
   }
   for (const row of pinned) if (row.predecessors?.some((id) => removal.includes(id)) || row.follows?.some((id) => removal.includes(id))) {
-    invalid(`${row.id} 仍引用要删除的承接，请先修改它的关联`);
+    invalid(`${item.name}的${row.phase}仍引用要删除的任务，请先修改它的关联`);
   }
   return { parsed, pinned, removal, keys, waitingPool };
 }
@@ -172,7 +183,7 @@ function commitment(view: View, item: Item, body: Body, legacy = false) {
     if (committedTrain) invalid('不随火车的需求不填承诺班次');
     return undefined;
   }
-  if (!boardingRows(item).length) return invalid('随火车发布至少需要一条上车承接');
+  if (!boardingRows(item).length) return invalid('随火车发布至少需要一条赶封版的任务');
   if (!committedTrain || (committedTrain === '双月版本' ? !legacy
     : !departingTrains(view.calendar).some((train) => train.train === committedTrain))) return invalid('请选择可承诺的发车班次');
   return committedTrain;
@@ -181,46 +192,68 @@ function commitment(view: View, item: Item, body: Body, legacy = false) {
 function evaluate(view: View, item: Item, rows: ReturnType<typeof parseRows>, body: Body, forced = false) {
   const { parsed, pinned, removal } = rows;
   const old = item.assignments ?? [];
-  const bound = pinned.filter((row) => row.phase === '配合测试' && row.confirmed && row.follows?.some((id) => parsed.some((change) => change.id === id)));
-  const included = [...parsed, ...bound];
-  const exclude = new Set([...included.map(({ id }) => id), ...removal]);
+  // 分配时以实际提交的行判断主动安排。直接跟着提交的测试走的配合测试也是被动跟随行。
+  const exclude = new Set([...parsed.map(({ id }) => id), ...removal]);
+  const all = [...parsed, ...pinned];
+  const carried: Assignment[] = [];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const row of pinned) {
+      if (exclude.has(row.id) || !row.confirmed || row.cancelledOn || row.actualStart || row.manualStart || row.finished || row.actualFinish
+        || view.pooled?.forecasts.get(item.id)?.get(row.id)?.finished) continue;
+      const dependencies = row.phase === '配合测试' ? row.follows ?? [] : [...predecessors(row, old), ...predecessors(row, all)];
+      if (!dependencies.some((id) => exclude.has(id))) continue;
+      exclude.add(row.id);
+      carried.push(row);
+      grew = true;
+    }
+  }
   const base = poolCapacity(view.state, view.calendar, view.today, view.calendar.workdays.range.to, exclude);
   const effectivePinned = pinned.filter(({ id }) => !exclude.has(id));
   const scheduleFields: (keyof Assignment)[] = ['phase', 'poolId', 'people', 'pct', 'personDays', 'manualStart', 'side', 'predecessors', 'follows', 'span'];
   const findOld = (id: string) => old.find((row) => row.id === id);
-  const trialRows = included.map((row) => {
+  const workdays = view.calendar.workdays;
+  const floor = (date?: string) => maxDate([date, view.today, view.calendar.scheduleFrom, item.earliestStart, item.dependencyReady])!;
+  const fixed = new Set<string>();
+  const trialRows = parsed.map((row) => {
     const prior = findOld(row.id);
     const priorForecast = view.pooled?.forecasts.get(item.id)?.get(row.id);
     if (!prior?.confirmed || !priorForecast) return row;
     if (prior.actualStart && row.phase !== '配合测试') {
-      const duration = row.remainingAsOf === view.today && row.remaining != null ? row.remaining + 1
+      const duration = row.remainingAsOf === view.today && row.remaining != null ? row.remaining + (workdays.idx(view.today) >= 0 ? 1 : 0)
         : view.calendar.workdays.between(view.today, priorForecast.to ?? view.today).length;
       return { ...row, manualStart: view.calendar.workdays.atOrAfter(view.today),
         personDays: Math.max(1, duration) * (row.people ?? 1) * row.pct, predecessors: [] };
     }
-    if (!forced && body.replan !== true && priorForecast.from && priorForecast.from >= view.today && scheduleFields.every((field) =>
-      JSON.stringify(row[field] ?? null) === JSON.stringify(prior[field] ?? null))) return { ...row, manualStart: priorForecast.from };
+    if (body.replan !== true && row.phase !== '配合测试' && priorForecast.from && scheduleFields.every((field) =>
+      JSON.stringify(row[field] ?? null) === JSON.stringify(prior[field] ?? null))) {
+      if (row.manualStart) return { ...row, manualStart: workdays.atOrAfter(floor(row.manualStart)) };
+      fixed.add(row.id);
+      return { ...row, trialStart: row.trialStart ?? priorForecast.from };
+    }
     return row;
   });
-  const input = { item, rows: trialRows, pinned: effectivePinned, base, state: view.state, calendar: view.calendar, today: view.today,
-    force: forced, useBuffer: body.useBuffer === true };
+  const input = { item, rows: [...trialRows, ...carried], pinned: effectivePinned, base, state: view.state, calendar: view.calendar, today: view.today,
+    force: forced, useBuffer: body.useBuffer === true, fixed, carried: new Set(carried.map(({ id }) => id)) };
   const result = trialAssignments(input);
   if (result.cycle) {
     const byId = new Map([...rows.keys].map(([key, id]) => [id, key]));
     const cycle = result.cycle.map((id) => byId.get(id) ?? id);
-    return invalid(`前置互相等待：${cycle.join('、')}`, { assignments: cycle });
+    return invalid(`任务互相等待：${cycle.join('、')}`, { assignments: cycle });
   }
   const scheduled = new Map(result.assignments.map((row) => [row.id, row]));
-  const adjustments = included.map((row): Assignment => {
+  const adjustments = parsed.map((row): Assignment => {
     const planned = scheduled.get(row.id);
     if (!planned) return row;
     const previous = old.find(({ id }) => id === row.id);
-    if (previous?.actualStart) return { ...row, remainingAsOf: view.today, remaining: Math.max(0, planned.dates.length - 1),
+    if (previous?.actualStart) return { ...row, remainingAsOf: view.today, remaining: planned.dates.filter((date) => date > view.today).length,
       forced: forced || row.forced, forceReason: forced ? reasonText(body, true)! : row.forceReason };
-    return { ...row, trialStart: planned.from, planned: previous?.planned ?? { from: planned.from, to: planned.to },
+    return { ...row, manualStart: row.manualStart && row.manualStart < planned.from ? planned.from : row.manualStart,
+      trialStart: fixed.has(row.id) ? floor(row.trialStart ?? view.pooled?.forecasts.get(item.id)?.get(row.id)?.from) : planned.from,
+      planned: previous?.planned ?? { from: planned.from, to: planned.to },
       forced: forced || undefined, forceReason: forced ? reasonText(body, true)! : undefined };
   });
-  const allRows = [...effectivePinned, ...adjustments];
+  const allRows = [...pinned, ...adjustments];
   const automatic = autoSupport(allRows, old, item).filter((row) => !old.some((previous) => removal.includes(previous.id)
     && previous.phase === '配合测试' && previous.supportFor === row.supportFor && previous.supportFor));
   const assignments = [...allRows.filter((row) => !automatic.some((other) => other.id === row.id)), ...automatic];
@@ -397,7 +430,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         requirePermission(actor, 'queue', '调排队顺序');
         const ids = list(body.ids, '待接纳需求') ?? [];
         const queue = readyQueue(view);
-        if (ids.length !== queue.length || queue.some((item) => !ids.includes(item.id))) invalid('排队顺序必须包含当前所有待接纳的需求');
+        if (ids.length !== queue.length || queue.some((item) => !ids.includes(item.id))) invalid('排队顺序必须包含当前所有等确认排期的需求');
         return { result: { ids }, drafts: [{ kind: 'queue.reorder', target: { type: 'queue', id: 'order' }, payload: { ids }, reason: reasonText(body) }] };
       }
       if (id === 'yield') {
@@ -405,12 +438,12 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         if (!insert || !yielding || insert === yielding) return badRequest('须选择不同的插队和让路需求');
         const first = itemAt(view, insert);
         const second = itemAt(view, yielding);
-        if (first.decision !== '待接纳' || second.decision !== '已接纳' || second.closed || second.boardedTrain) invalid('插队需求须待接纳，让路需求须已接纳且未上车');
+        if (first.decision !== '待接纳' || second.decision !== '已接纳' || second.closed || second.boardedTrain) invalid('插队需求须等确认排期，让路需求须已确认排期且未上车');
         const moving = yieldable(second);
-        if (!moving.length) invalid('承接都已开始，不能让路');
+        if (!moving.length) invalid('任务都已开始，不能让路');
         const omitted = new Set(moving.map(({ id }) => id));
         const firstRows = schedulable(first, (row) => !!row.poolId && hasPoolCapacity(view, row.poolId) && !!row.people && (!!row.personDays || row.phase === '配合测试'));
-        if (!firstRows.length) invalid('插队的需求还没填承接');
+        if (!firstRows.length) invalid('插队的需求还没填任务');
         const before = simulation(view, { ...second, assignments: second.assignments?.filter((row) => !omitted.has(row.id)) });
         const a = planQueued(before, first, firstRows);
         if (!a.result.feasible || first.withTrain && (!a.result.train || a.result.train === OUTSIDE_CALENDAR)) invalid('插队需求排不进可用班次', { trial: a.result });
@@ -424,13 +457,13 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
         return { result: { trials: [a.result, b.result] }, drafts: [draft(first, a), draft(second, b, first.id)] };
       }
       if (bufferUse) {
-        requirePermission(actor, 'buffer', '动用缓冲');
+        requirePermission(actor, 'buffer', '动用预留人手');
         const poolId = textValue(body.poolId ?? body.pool, '人力池');
         const from = dateValue(body.from, '开始日');
         const to = dateValue(body.to, '结束日');
         const people = personDaysValue(body.people, '动用人数') / 100;
         if (!poolId || !view.state.pools.has(poolId) || !from || !to || from < view.today || !view.calendar.workdays.between(from, to).length || people <= 0) {
-          return invalid('请填写人力池、今天及以后的工作日范围和动用人数');
+          return invalid('请填写组、今天及以后的工作日范围和动用人数');
         }
         const value = { poolId, from, to, people };
         return { result: value, drafts: [{ kind: 'buffer.use', target: { type: 'buffer', id: `BU-${view.state.version + 1}` },
@@ -438,13 +471,13 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
       }
       if (method === 'DELETE' || revoke) {
         const previous = revoke ? view.state.savedTrials.get(revoke) : undefined;
-        if (!previous) return missing('保存的试算不存在');
+        if (!previous) return missing('保存的结果不存在');
         const own = previous.by === actor.id;
-        requirePermission(actor, 'revokeTrial', own ? '撤销自己的试算' : '撤销别人的试算', { own });
+        requirePermission(actor, 'revokeTrial', own ? '撤销自己保存的结果' : '撤销别人保存的结果', { own });
         return { result: { trialId: revoke }, drafts: [{ kind: 'entry.revoke', target: { type: 'trial', id: revoke! },
           payload: { seq: previous.seq }, reason: reasonText(body, true) }] };
       }
-      requirePermission(actor, 'saveTrial', '保存试算');
+      requirePermission(actor, 'saveTrial', '保存这次结果');
       const result = previewTrial(view, body).result;
       const itemId = textValue(body.itemId, '需求编号');
       const trialId = `TR-${String(view.state.version + 1).padStart(4, '0')}`;
@@ -489,13 +522,13 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
         if (legacy) {
           if (item.type !== '需求' || body.committedTrain !== '双月版本') invalid('录老工作的类型须为需求，承诺班次须为双月版本');
           const status = body.status ?? '已接纳';
-          if (!['已接纳', '进行中', '已完成', '已取消'].includes(String(status))) invalid('双月版本只给已接纳、进行中、已完成、已取消的需求用');
+          if (!['已接纳', '进行中', '已完成', '已取消'].includes(String(status))) invalid('双月版本只给已确认排期、进行中、已完成、已取消的需求用');
           const start = dateValue(body.startDate, '开工日期');
           if (!start) return invalid('录老工作须填开工日期');
           if (status === '进行中' && start > view.today) invalid('实际开始日不能晚于今天');
           const { parsed } = parseRows(view, item, body);
           if (!parsed.length || parsed.some((row) => !row.poolId || !row.people
-            || (row.phase === '配合测试' ? !row.follows?.length : !row.personDays))) invalid('录老工作须填完整的承接');
+            || (row.phase === '配合测试' ? !row.follows?.length : !row.personDays))) invalid('录老工作须填完整的任务');
           const rows = parsed.map((row) => ({ ...row, confirmed: status !== '已取消', trialStart: start,
             actualStart: status === '进行中' && ['设计', '开发'].includes(row.phase) ? start : undefined,
             finished: status === '已完成' || undefined }));
@@ -526,21 +559,26 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
       }
       if (operation === 'accept' || operation === 'assignments') {
         const accept = operation === 'accept';
-        requirePermission(actor, 'accept', accept ? '接纳' : force ? '硬派' : '分配承接');
-        if (item.closed || item.decision === '已取消' || item.decision === '退回' || item.decision === '跟踪中') invalid('当前状态不能接纳或分配');
-        if (force && item.decision !== '已接纳') invalid('先接纳需求，再硬派承接');
-        if (!accept && item.decision === '待接纳' && Array.isArray(body.assignments) && body.assignments.some((raw) => object(raw, '承接').confirmed === true)) {
-          invalid('待接纳的需求只能填写意向');
+        const swap = !accept && Array.isArray(body.assignments) && body.assignments.length > 0 && !(Array.isArray(body.remove) && body.remove.length) && body.assignments.every((raw) => {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+          const row = raw as Body;
+          return !!row.id && (Object.hasOwn(row, 'named') || Object.hasOwn(row, 'owner')) && Object.keys(row).every((key) => ['id', 'named', 'owner'].includes(key));
+        });
+        requirePermission(actor, 'accept', accept ? '确认排期' : swap ? '换人' : '分配');
+        if (item.closed || item.decision === '已取消' || item.decision === '退回' || item.decision === '跟踪中') invalid('当前状态不能确认排期或分配');
+        if (force && item.decision !== '已接纳') invalid('先确认排期，再超额安排任务');
+        if (!accept && item.decision === '待接纳' && Array.isArray(body.assignments) && body.assignments.some((raw) => object(raw, '任务').confirmed === true)) {
+          invalid('等确认排期的需求只能填写还没分配的任务');
         }
         const next = { ...item, decision: accept ? '已接纳' as const : item.decision,
           withTrain: accept ? bodyWithTrain(body.withTrain, item.withTrain ?? item.type === '需求') : item.withTrain };
-        if (body.useBuffer === true) requirePermission(actor, 'buffer', '动用缓冲');
+        if (body.useBuffer === true) requirePermission(actor, 'buffer', '动用预留人手');
         const computed = evaluate(view, next, parseRows(view, next, body), { ...body, replan: accept }, !!force);
-        if (!computed.result.feasible) return invalid(computed.result.problems[0]?.message ?? '承接排不下', { trial: computed.result });
+        if (!computed.result.feasible) return invalid(computed.result.problems[0]?.message ?? '任务排不下', { trial: computed.result });
         next.assignments = computed.assignments;
-        if (accept && !next.assignments.length) invalid('接纳至少要有一条承接，一条都不要请选择仅跟踪');
+        if (accept && !next.assignments.length) invalid('确认排期至少要有一条任务，一条都不要请选择只跟踪');
         if (accept) next.committedTrain = commitment(view, next, body);
-        if (next.withTrain && next.decision === '已接纳' && !boardingRows(next).length) invalid('随火车发布至少需要一条上车承接');
+        if (next.withTrain && next.decision === '已接纳' && !boardingRows(next).length) invalid('随火车发布至少需要一条赶封版的任务');
         const changed = itemSummary(next, forecastsFor(next, view.calendar, view.today), undefined, missedCandidate(view.calendar, view.state.boarding.get(id)));
         const oldTrain = view.pooled?.items.get(id)?.train;
         // 预览不校验原因，保存时才要（同改剩余天数，2026-12-17 架构师补定）：确认承接抽屉要先看通知
@@ -548,7 +586,7 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
         const kind = accept ? 'item.accept' : force ? 'assign.force' : 'assign.save';
         const payload = { ...fieldChanges({ ...item }, { withTrain: next.withTrain, committedTrain: next.committedTrain,
           preconditions: body.preconditions === undefined ? item.preconditions : textValue(body.preconditions, '前提条件') }),
-          assignments: assignmentChanges(item.assignments ?? [], computed.updates), remove: list(body.remove, '删除的承接') ?? [] };
+          assignments: assignmentChanges(item.assignments ?? [], computed.updates), remove: list(body.remove, '删除的任务') ?? [] };
         if (!accept && !payload.assignments.length && !payload.remove.length) return itemChange(next, []);
         const drafts: Draft[] = [{ kind, target, payload, reason: note }];
         if (force) {
@@ -561,14 +599,14 @@ export async function assignmentsRoute(ctx: RequestContext): Promise<Body | unde
       }
       if (operation === 'recommit') {
         requirePermission(actor, 'accept', '改承诺');
-        if (item.decision !== '已接纳' || item.closed || item.boardedTrain) invalid('只有已接纳且未上车的需求能改承诺');
+        if (item.decision !== '已接纳' || item.closed || item.boardedTrain) invalid('只有已确认排期且未上车的需求能改承诺');
         const next = { ...item, withTrain: bodyWithTrain(body.withTrain, item.withTrain ?? true) };
         next.committedTrain = commitment(view, next, body);
         const payload = fieldChanges({ ...item }, { withTrain: next.withTrain, committedTrain: next.committedTrain });
         return itemChange(next, Object.keys(payload).length ? [{ kind: 'item.recommit', target, payload,
           reason: reason(next.withTrain !== item.withTrain || !!item.committedTrain && !!next.committedTrain && next.committedTrain > item.committedTrain) }] : []);
       }
-      const labels: Record<string, string> = { reject: '退回', resubmit: '重新提', track: '仅跟踪', close: '关闭跟踪事务', cancel: '取消' };
+      const labels: Record<string, string> = { reject: '退回产品补充', resubmit: '重新提', track: '只跟踪', close: '不再跟踪', cancel: '取消' };
       requirePermission(actor, operation === 'resubmit' ? 'request' : 'accept', labels[operation], { own: isProposer(actor, item) });
       if (operation === 'resubmit' && item.decision !== '退回' || ['reject', 'track'].includes(operation) && item.decision !== '待接纳'
         || operation === 'close' && item.decision !== '跟踪中' || item.closed || item.decision === '已取消' || item.boardedTrain) invalid('当前状态不能做这项操作');
@@ -592,10 +630,10 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
     prepare(view) {
       const item = itemAt(view, id.slice(0, id.lastIndexOf('-')));
       const row = item.assignments?.find((entry) => entry.id === id);
-      if (!row) return missing(`没有承接 ${id}`);
+      if (!row) return missing(`没有任务 ${id}`);
       const own = ownerOf(view, row) === actor.id;
-      requirePermission(actor, 'execute', own ? '操作自己负责的承接' : '点别人负责的承接', { own });
-      if (!row.confirmed || row.cancelledOn || item.cancelledOn) invalid('只能操作已确认且未取消的承接');
+      requirePermission(actor, 'execute', own ? '操作自己负责的任务' : '点别人负责的任务', { own });
+      if (!row.confirmed || row.cancelledOn || item.cancelledOn) invalid('只能操作已分配且未取消的任务');
       const forecast = view.pooled?.forecasts.get(item.id)?.get(id);
       const fields: Partial<Assignment> = {};
       if (operation === 'start') {
@@ -617,11 +655,11 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
         if (fields.actualPersonDays < 0) invalid('实际人天不能小于 0');
         if (row.phase === '测试') {
           fields.reportNo = textValue(body.reportNo, '验收报告编号');
-          if (!fields.reportNo) invalid('测试承接须填验收报告编号');
+          if (!fields.reportNo) invalid('测试任务须填验收报告编号');
         }
       } else if (operation === 'remaining') {
         if (!row.actualStart) invalid(notStarted);
-        if (forecast?.finished) invalid('只能给已开始且未完成的承接改剩余天数');
+        if (forecast?.finished) invalid('只能给已开始且未完成的任务更新剩余天数');
         const remaining = numeric(body.remaining ?? body.remainingDays, '剩余天数');
         if (!Number.isSafeInteger(remaining) || remaining < 0) return badRequest('剩余天数须为非负整数');
         const date = draftDate(body, 'remainingAsOf', view.today, '剩余天数更新日期');
@@ -629,7 +667,7 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
         fields.remaining = remaining;
         fields.remainingAsOf = date;
       } else {
-        if (row.phase !== '配合测试' || !forecast?.finished || row.actualPersonDays != null) invalid('只有待确认实际人天的配合测试可以补确认');
+        if (row.phase !== '配合测试' || !forecast?.finished || row.actualPersonDays != null) invalid('只有等确认实际人天的配合测试可以补确认');
         fields.actualPersonDays = personDaysValue(body.actualPersonDays, '实际人天');
         if (fields.actualPersonDays < 0) invalid('实际人天不能小于 0');
       }
@@ -651,16 +689,16 @@ async function execute(ctx: RequestContext, id: string, operation: string) {
   return { assignment: externalAssignment(saved.result.assignment), ...extra, impact: saved.impact, dataVersion: saved.version, notices: saved.notices };
 }
 
-const notStarted = '还没开工：开工以后才改剩余天数';
+const notStarted = '还没开工：开工以后才更新剩余天数';
 
 /** `GET /assignments/{id}/prefill?date=`（7.19、8.2 节，W-52）：0 级；没开工的 422。 */
 function prefill(ctx: RequestContext, id: string): Body {
   const view = ctx.view;
   const item = itemAt(view, id.slice(0, id.lastIndexOf('-')));
-  const row = item.assignments?.find((entry) => entry.id === id) ?? missing(`没有承接 ${id}`);
+  const row = item.assignments?.find((entry) => entry.id === id) ?? missing(`没有任务 ${id}`);
   if (!row.actualStart) return invalid(notStarted);
   const forecast = view.pooled?.forecasts.get(item.id)?.get(id);
-  if (!forecast?.planEnd || forecast.finished) return invalid('只能给已开始且未完成的承接改剩余天数');
+  if (!forecast?.planEnd || forecast.finished) return invalid('只能给已开始且未完成的任务更新剩余天数');
   const date = dateValue(ctx.url.searchParams.get('date') ?? undefined, '更新日期') ?? view.today;
   if (date > view.today) invalid(`更新日期不能晚于今天（${view.today}）`);
   if (date < row.actualStart) invalid('更新日期不能早于实际开始日');

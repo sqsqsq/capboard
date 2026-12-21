@@ -8,6 +8,18 @@ import { poolPhase, spaced } from '../src/core/wording.ts';
 import { startAccounts } from './support/accounts.ts';
 import { config } from './support/d1.ts';
 
+test('F-67 第一次分配，指定的人都收到，同阶段用组名', async (t) => {
+  const { call, version } = await startAccounts(t, { empNos: { 开发经理乙: 'V201' } });
+  const response = await call('/items/SW-0007/assignments?preview=true', 'V201', 'POST', {
+    baseVersion: await version(), assignments: [{ id: 'SW-0007-2', confirmed: true, named: ['姓名:开发 6', '姓名:开发 7'] }],
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const notices = response.body.notices.filter((note: any) => note.kinds.includes('assign-changed'));
+  assert.deepEqual(notices.map((note: any) => [note.to.name, note.title]), [
+    ['开发 6', '需求 C 的开发（开发甲组）安排给你了'], ['开发 7', '需求 C 的开发（开发甲组）安排给你了'],
+  ]);
+});
+
 // 1.1.0 的通知（说明书 5.10 节“1.1.0 的通知”、11.4 节；D-179、D-181）。H-46、H-47 在 calendar-confirm.test.ts，E-31 在 audit.test.ts，
 // 待纳入的三种（H-35～H-38）在 intake.test.ts。
 
@@ -48,7 +60,7 @@ test('F-61 / H-54 ② 拼接不重字', async (t) => {
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const product = saved.body.notices.find(({ to }: any) => to.name === '产品甲');
   // 2026-12-17 架构师定（5.10 节）：换了预计班次的延期，标题写“预计改上 {班}”（原来断言“大需求 A 预计延期（”）
-  assert.match(product.title, /^大需求 A 预计改上 27\.05（/);
+  assert.match(product.title, /^大需求 A 预计赶不上：承诺 27\.04，预计 27\.05（/);
   assert.ok(!/[A-Za-z0-9][一-鿿]/.test(product.body), product.body);
 });
 
@@ -61,10 +73,10 @@ test('F-61 / H-49 ① 超载通知写池名、链到那一天', async (t) => {
   const [notice] = await store.listNotifications('姓名:开发组长甲');
   assert.equal(notice.kind, 'overload');
   // 检视 R-17 改：原来断言“开发甲组超载 2027-03-08 …”，把 ISO 写法当成了对的；日子写全（5.23 节）
-  assert.match(notice.title, /^开发甲组 3 月 8 日超载：/, '标题写池名');
+  assert.match(notice.title, /^开发甲组 3 月 8 日超出 7 人的工作量：/, '标题写组名');
   assert.ok(!/P-00\d/.test(notice.body), `不写池编号：${notice.body}`);
   assert.ok(!notice.body.includes('已有安排'), `“已有安排”写明是什么：${notice.body}`);
-  assert.match(notice.title, /并行任务/);
+  assert.match(notice.title, /需求外的工作/);
   assert.equal(notice.link, '/#people?train=27.03&day=2027-03-08', '链接带班次和日子');
 });
 
@@ -74,7 +86,7 @@ test('F-61 / H-54 R-17 通知标题和预览里的日子写全，不写 ISO', as
   const preview = await call('/pool/parallel?preview=true', 'V101', 'POST', { baseVersion: await version(), ...body });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
   const titles = preview.body.notices.map(({ title }: any) => title);
-  assert.deepEqual(titles, ['开发甲组 3 月 8 日超载：已分配的承接、并行任务']);
+  assert.deepEqual(titles, ['开发甲组 3 月 8 日超出 7 人的工作量：已分配的任务、需求外的工作']);
   for (const { title, body: text } of preview.body.notices) assert.doesNotMatch(`${title}\n${text}`, /\d{4}-\d\d-\d\d/, '不写 ISO 日子');
 });
 
@@ -90,7 +102,7 @@ test('F-59 / H-47 知会类不发给改的人自己，改的人照旧收超载',
   const arranged = (notices: any[]) => notices.filter(({ to }) => to.name === '开发组长甲').map(({ kinds, title }) => [kinds, title]);
   // 对照：别人（开发经理乙）替他确认，他收“需求 C 的开发承接已安排”
   const other = await post('/items/SW-0007/assignments?preview=true', 'V201', { assignments: [confirm] });
-  assert.ok(arranged(other.notices).some(([kinds, title]) => kinds.includes('assign-changed') && title.startsWith('需求 C 的开发承接已安排')), JSON.stringify(other.notices));
+  assert.ok(arranged(other.notices).some(([kinds, title]) => kinds.includes('assign-changed') && title.startsWith('需求 C 的开发（开发甲组）安排给你了')), JSON.stringify(other.notices));
   // 2026-12-17 架构师定（5.10 节）：开发组长甲自己确认、负责人是他自己，不收这一条；预览、保存的返回、通知表三处一致。预览不填原因（5.23 节）
   const preview = await post('/items/SW-0007/assignments?preview=true', 'V101', { assignments: [confirm] });
   const saved = await post('/items/SW-0007/assignments', 'V101', { assignments: [confirm], reason: '验收 H-47' });
@@ -106,8 +118,8 @@ test('F-59 / H-47 知会类不发给改的人自己，改的人照旧收超载',
   const mine = forced.notices.filter(({ to }: any) => to.name === '开发组长甲');
   assert.equal(mine.length, 1, JSON.stringify(forced.notices));
   assert.ok(mine[0].kinds.includes('overload') && !mine[0].kinds.includes('forced'), JSON.stringify(mine[0]));
-  assert.match(mine[0].title, /^开发甲组 \d+ 月 \d+ 日超载：/);
-  assert.ok(!mine[0].body.includes('已硬派'), mine[0].body);
+  assert.match(mine[0].title, /^开发甲组 \d+ 月 \d+ 日超出 [\d.]+ 人的工作量：/);
+  assert.ok(!mine[0].body.includes('安排给你了（超额安排）'), mine[0].body);
   const stored = await store.listNotifications('姓名:开发组长甲');
   assert.deepEqual([stored[0].kind, stored[0].title], ['overload', mine[0].title]);
 });

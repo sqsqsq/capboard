@@ -42,6 +42,52 @@ const versions = (path: string) => {
   finally { db.close(); }
 };
 
+test('F-67 / O-18 换到 1.2.0 不动库', { timeout: 60_000 }, async (t) => {
+  const dir = await workspace(t);
+  const data = join(dir, 'data');
+  const path = join(data, 'capboard.db');
+  const clock = createClock('2027-03-04');
+  const store = await SQLiteStore.open(path, clock);
+  const { entries, batch, supplement } = await demoData(config);
+  await store.resetDemo(entries, batch, supplement);
+  store.close();
+  // 1.1.0 与 1.2.0 的库结构都为 3；模拟已在用的 1.1.0 库的版本记录。
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE schema_version SET app_version = '1.1.0'");
+  db.close();
+  const statistics = () => {
+    const read = new DatabaseSync(path, { readOnly: true });
+    try { return read.prepare('SELECT COUNT(*) AS count, MAX(seq) AS seq FROM entries').get(); }
+    finally { read.close(); }
+  };
+  const before = statistics();
+  const file = await configFile(dir, 'same-schema', { instance: '体验', data: { dir: data }, clock: { fixedToday: '2027-03-04' } });
+  const first = await serve(t, file);
+  assert.ok(!first.lines.some((line) => line.startsWith('已升级')));
+  assert.deepEqual(statistics(), before);
+  assert.deepEqual(versions(path), [3]);
+  const version = await (await fetch(`${first.origin}/api/v1/version`)).json();
+  assert.deepEqual([version.version, version.schemaVersion], ['1.2.0', 3]);
+  const response = await fetch(`${first.origin}/api/v1/items/SW-0001/assignments`, { method: 'POST', headers: {
+    'Content-Type': 'application/json', 'X-Capboard-User': encodeURIComponent('开发组长甲'),
+  }, body: JSON.stringify({ baseVersion: before?.seq, assignments: [{ id: 'SW-0001-1', named: ['姓名:开发 1', '姓名:开发 3', '姓名:开发 7'] }] }) });
+  assert.equal(response.status, 200, await response.text());
+  const readItem = async (origin: string) => (await (await fetch(`${origin}/api/v1/items/SW-0001`)).json()).item;
+  const changed = await readItem(first.origin);
+  const after = statistics();
+  assert.equal(after?.seq, Number(before?.seq) + 1);
+  await first.stop();
+  const second = await serve(t, file);
+  assert.ok(!second.lines.some((line) => line.startsWith('已升级')));
+  assert.deepEqual(await readItem(second.origin), changed);
+  await second.stop();
+  assert.deepEqual(statistics(), after);
+  assert.deepEqual(versions(path), [3]);
+  const backups = join(data, 'backups');
+  assert.ok(!existsSync(backups) || !(await readdir(backups)).length);
+  assert.match(await captured(t, () => selfcheck(readConfig(file, file))), /自检通过.*库结构版本 3/);
+});
+
 /** 起 serve，读到“已启动”那一行为止；返回之前打的每一行和地址。 */
 async function serve(t: TestContext, file: string) {
   const child = spawn(process.execPath, [...entry, 'serve', '--config', file], { stdio: ['ignore', 'pipe', 'pipe'] });

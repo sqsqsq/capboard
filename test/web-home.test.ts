@@ -66,10 +66,10 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   assert.equal(view2.count, '必要 3 项都还没做');
   assert.deepEqual(view2.sub, ['要准备 2027 年度（27.01～27.12）。每一项按现在的数据算，做完自动打勾。']);
   assert.deepEqual(lines(view2), [
-    '必要｜todo｜开发、测试各有一个有产能的池｜建池、导入人员表*', '必要｜todo｜确认 2027 年度的发布计划｜确认', '必要｜todo｜确认 2027 年度的测试和修问题的人天｜确认',
-    '建议｜na｜有产能的池都指定了组长｜', '建议｜done｜等着纳入的人都处理完了｜', '建议｜todo｜除了配置管理员，有人接手日常维护｜给角色']);
+    '必要｜todo｜开发、测试各有一个有人手的组｜建池、导入人员表*', '必要｜todo｜确认 2027 年度的发布计划｜确认', '必要｜todo｜确认 2027 年度的测试和修问题的人天｜确认',
+    '建议｜na｜有人手的组都指定了组长｜', '建议｜done｜新加入、还没分组的人都处理完了｜', '建议｜todo｜除了配置管理员，有人接手日常维护｜给角色']);
   assert.deepEqual(view2.groups[0].items.slice(1).map((item) => [item.cf, item.note]),
-    [['未确认', '现在 12 班都是内置默认。'], ['未确认', '现在每班全量测试 120 人天，是内置默认。测试的人少时，全量测试那几天会超载，要按实际定。']]);
+    [['未确认', '现在 12 班都是内置默认。'], ['未确认', '现在每班全量测试 120 人天，是内置默认。测试的人少时，全量测试那几天会超出，要按实际定。']]);
   assert.equal(view2.roleLine, '角色和等级用的是默认的对应表。');
   // 页面对照 P1 第 4 条：第 6 项现状前面写“名单里只有你（配置给的管理员）。”（原型 v11-init.html 的 S2）
   const roster = async () => (await call('/pool', 'V900')).body.people;
@@ -89,10 +89,10 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   const s3 = await home('V900');
   const view3 = readinessView(s3.readiness, { primary: true, pools: s3.pools })!;
   assert.ok(!view3.collapsed);
-  assert.equal(view3.groups[0].items[0].text, '还没有池。名单里有 2 人自己加入了，都不占池。');
+  assert.equal(view3.groups[0].items[0].text, '还没有组。名单里有 2 人自己加入了，都还没分到组。');
   assert.deepEqual(view3.groups[1].items[1].actions.map((action) => action.label), ['去名单']);
   // 2026-12-17 架构师补定：第 5 项只有一个按钮，“保持不占池”只是小字提示，在纳入抽屉里选（原型 v11-init.html 第 156～157 行）
-  assert.equal(view3.groups[1].items[1].note, '办理时也可以选“保持不占池”，这一条就结束。');
+  assert.equal(view3.groups[1].items[1].note, '办理时也可以选“不分组”，这一条就结束。');
   // 页面对照 P1 第 1 条：自己加入的、在等审批的写在第 6 项现状里（原型 v11-init.html 的 S3）
   assert.equal((await call('/join', ['V613', '新同事丁'], 'POST', { baseVersion: await version(), roles: ['开发组长'] })).status, 200);
   assert.equal(await lead((await home('V900')).readiness), '名单里另有 2 人自己加入，都是开发（2 级）；新同事丁申请了开发组长（4 级），在等你审批。');
@@ -109,11 +109,11 @@ test('F-52 / H-31 空库的四个阶段（页面）', async (t) => {
   const view4 = readinessView(s4.readiness, { primary: false, pools: s4.pools })!;
   assert.ok(!view4.collapsed);
   assert.equal(view4.count, '必要 3 项还差 1 项');
-  assert.deepEqual(lines(view4).slice(0, 3), ['必要｜done｜开发、测试各有一个有产能的池｜看池管理 →', '必要｜done｜2027 年度的发布计划已确认｜看日历参数 →',
+  assert.deepEqual(lines(view4).slice(0, 3), ['必要｜done｜开发、测试各有一个有人手的组｜看池管理 →', '必要｜done｜2027 年度的发布计划已确认｜看日历参数 →',
     '必要｜todo｜确认 2027 年度的测试和修问题的人天｜确认']);
   assert.equal(view4.groups[0].items[1].cf, '已确认');
   assert.deepEqual(view4.groups[1].items[1].actions.map((action) => action.label), ['纳入'], '有池了，第五项能纳入，没有“保持不占池”按钮');
-  assert.equal(view4.groups[1].items[1].note, '办理时也可以选“保持不占池”，这一条就结束。');
+  assert.equal(view4.groups[1].items[1].note, '办理时也可以选“不分组”，这一条就结束。');
   assert.equal(emptyCard(s4.capacity.windows[0], s4.calendar, s4.capacity.pools, true, today, null), undefined, '有池以后卡照常');
   // 3 级、4 级：只看到自己能做的项；看不全的计数、块头；交给你维护的
   await write('/pool/people', 'V900', 'POST', { name: '测试经理甲', empNo: 'V301', roles: ['测试经理'] });
@@ -217,7 +217,7 @@ test('F-53 / H-34 ⑤ 满额 0 写“—”', async (t) => {
   assert.equal(third.view.summary, '开发照常算；测试先空着。建测试池或导入人员表以后才算。');
   const card3 = trainCard(third.window, third.capacity.pools, third.capacity.overloads);
   assert.deepEqual(card3.columns.map((column) => [column.label, column.text ?? column.value, column.note]),
-    [['SE 还剩', '没有 SE 池', ''], ['开发还剩', 3, '到封版前每天都有'], ['测试还剩', '还没有测试池', '测试的还剩、超载都没法算']]);
+    [['SE 还可安排', '没有 SE 组', ''], ['开发还可安排', 3, '到封版前每天都有'], ['测试还可安排', '还没有测试组', '测试的人手情况还算不出']]);
   // ④ 测试池按人数、⑤ 再加开发丙组（没人、没人数档）：不写“人手够”，那一行写没有产能，满额 0、已占 0 的格子写“—”
   await write('/pools', 'POST', { name: '测试一组', category: '测试', side: '端侧', source: '按人数', tiers: [{ people: 2, pct: 50 }] });
   const made = await write('/pools', 'POST', { name: '开发丙组', category: '开发', side: '端侧', source: '按成员' });
@@ -237,10 +237,10 @@ test('F-53 / H-34 ⑤ 满额 0 写“—”', async (t) => {
   assert.equal(cellText({ state: 'ok', n: 2.5 }), '2.5');
   // 首页卡：开发那一类照算别的池，小字写开发丙组没有产能
   const card5 = trainCard(fifth.window, fifth.capacity.pools, fifth.capacity.overloads);
-  assert.equal(card5.columns[1].note, '到封版前每天都有；开发丙组没有产能，不算在内');
+  assert.equal(card5.columns[1].note, '到封版前每天都有；开发丙组还没有人手，不算在内');
   // 概况卡那一格的小字同样带上（开发、SE、测试、产品的首页）
   const home = (await call('/capacity', 'V900')).body;
-  assert.match(peopleCells(home, home.windows[0])[1].sub!, /；开发丙组没有产能，不算在内$/);
+  assert.match(peopleCells(home, home.windows[0])[1].sub!, /；开发丙组还没有人手，不算在内$/);
   // 池管理：建池的预览四条、回执
   const preview = await call('/pools?preview=true', 'V900', 'POST', { baseVersion: await version(), name: '开发丁组', category: '开发', side: '端侧', source: '按成员' });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
@@ -276,22 +276,22 @@ test('F-53 / H-34 ⑧ 没有池、只有一个没产能的开发池（页面）'
   // ① 一个池都没有：每班写“还没有池”，不写“人手够”
   const none = await get();
   assert.ok(none.bar.length > 1);
-  assert.deepEqual([...new Set(none.bar)], ['还没有池']);
+  assert.deepEqual([...new Set(none.bar)], ['还没有组']);
   // ② 只有一个没人、没人数档的开发池：缺测试排在前面；班次卡开发那格写“没有产能”，不写“0 人，有的日子一个都不剩”
   const made = await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '开发丙组', category: '开发', side: '端侧', source: '按成员' });
   assert.equal(made.status, 200);
   const idle = await get();
-  assert.deepEqual([...new Set(idle.bar)], ['还没有测试池'], '不写“有排满的日子”');
+  assert.deepEqual([...new Set(idle.bar)], ['还没有测试组'], '不写“有排满的日子”');
   const card = trainCard(idle.capacity.windows[0], idle.capacity.pools, idle.capacity.overloads);
   assert.deepEqual(card.columns.map((column) => [column.text ?? column.value, column.note]),
-    [['没有 SE 池', ''], ['没有产能', '开发丙组还没有人，也没有填人数档'], ['还没有测试池', '测试的还剩、超载都没法算']]);
-  assert.deepEqual(peopleCells(idle.capacity, idle.capacity.windows[0]).map((cell) => cell.value), ['没有 SE 池', '没有产能', '还没有测试池']);
+    [['没有 SE 组', ''], ['还没有人手', '开发丙组还没有人，也没有填人数档'], ['还没有测试组', '测试的人手情况还算不出']]);
+  assert.deepEqual(peopleCells(idle.capacity, idle.capacity.windows[0]).map((cell) => cell.value), ['没有 SE 组', '还没有人手', '还没有测试组']);
   // ③ 再建一个有人数档的测试池：结论“没有产能”排在人手够前面，班次条不写“有排满的日子”，也不写“人手够”
   await call('/pools', 'V900', 'POST', { baseVersion: await version(), name: '测试一组', category: '测试', side: '端侧', source: '按人数', tiers: [{ people: 2, pct: 50 }] });
   // （测试一组只有 1 人，后面有的班全量测试那几天超载，照写超载）
   const both = await get();
-  assert.equal(both.bar[0], '有池没有产能', '当前班 27.02');
-  assert.ok(both.bar.every((text) => text === '有池没有产能' || /^超载 \d+ 天$/.test(text)), JSON.stringify(both.bar));
+  assert.equal(both.bar[0], '有组还没有人手', '当前班 27.02');
+  assert.ok(both.bar.every((text) => text === '有组还没有人手' || /^超出 \d+ 天$/.test(text)), JSON.stringify(both.bar));
 });
 
 test('F-57 / H-39 组长待办按池给', async (t) => {
@@ -321,12 +321,12 @@ test('F-57 / H-39 组长待办按池给', async (t) => {
   const manager = person('测试经理甲');
   const open = todoRows({ roles: manager.roles, actor: manager, pools: capacity.pools, items: board.items, finder })!.rows.filter((row) => row.confirm);
   assert.deepEqual(open.map((row) => [row.title, row.label]), [['需求 C 的测试：意向，还没定池，等你确认', '确认']]);
-  assert.match(open[0].sub!, /^(\d+ 人 · )?[\d.]+ 人天。意向不算数，确认以后才占人力。$|^意向不算数，确认以后才占人力。$/);
+  assert.match(open[0].sub!, /^(\d+ 人 · )?[\d.]+ 人天。还没分配，不占人。$|^还没分配，不占人。$/);
   assert.deepEqual(rows(manager).filter((row) => row.title.includes('还没定池')), [], '挪到测试池以后就是测试组长甲的了');
-  if (existsSync(join(process.cwd(), 'src', 'web'))) {
-    assert.match(readFileSync(join(process.cwd(), 'src', 'web', 'index.tsx'), 'utf8'), /row\.gate && !canLevel\(env, 3\) \? <><button type="button" disabled>\{row\.label\}<\/button><span class="why">\{row\.gate\}<\/span><\/>/,
-      '不到 3 级：“确认”灰掉（不是不显示），旁边写找谁');
-  }
+  const { homeCards } = await import('../src/web/cards.ts');
+  const home = homeCards({ actor: { ...leader, level: 2 }, roles: leader.roles, level: 2, people, pools: capacity.pools, items, mine: [], today: '2027-03-04', permissions });
+  assert.ok(!home.today.some((card) => card.primary?.kind === 'assign'));
+  assert.ok(home.watch.some((card) => card.body?.includes('分配要 3 级，可以找 测试经理甲')));
   // 开发池的组长找开发经理
   assert.match(finder('开发'), /开发经理/);
   // 开发 3 加上开发组长角色（他不是任何池的组长）：没有组长待办
@@ -358,12 +358,12 @@ test('F-43 / H-35 首页：待纳入（新人那一块、办理人那一行、�
     me: people.body.people.find((row: any) => row.name === '开发组长甲').id })!;
   assert.ok(!ready.collapsed);
   const item = ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!;
-  assert.equal(item.text, '新同事丙等着纳入开发甲组（他自己选的）。你是开发甲组的组长，由你办理；名单里能办理的人也都看得到，谁先办都行。');
+  assert.equal(item.text, '新同事丙等着分到开发甲组（他自己选的）。你是开发甲组的组长，由你办理；名单里能办理的人也都看得到，谁先办都行。');
   // 测试经理甲（3 级，不是开发甲组的组长）看：组长能办理，他首页有这一条；你也能办理
   const other = readinessView((await call('/readiness', 'V301')).body, { primary: false, pools: pools.body.pools, roster: people.body.people, me: 'V301' })!;
   assert.ok(!other.collapsed);
   assert.equal(other.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!.text,
-    '新同事丙等着纳入开发甲组（他自己选的）。开发甲组的组长开发组长甲能办理，他首页有这一条；你也能办理。');
+    '新同事丙等着分到开发甲组（他自己选的）。开发甲组的组长开发组长甲能办理，他首页有这一条；你也能办理。');
   // 纳入抽屉：头一句、预览“纳入以后”、回执
   const newcomer = people.body.people.find((row: any) => row.name === '新同事丙');
   const entry = intakes[0];
@@ -416,7 +416,7 @@ test('F-43 / H-38 首页：还没有能办理的人', async (t) => {
   const ready = readinessView((await call('/readiness', 'V900')).body, { primary: true, pools: [] })!;
   assert.ok(!ready.collapsed);
   const item = ready.groups.flatMap((group) => group.items).find((row) => row.key === 'intake')!;
-  assert.deepEqual([item.status, item.text, item.actions.map((action) => action.label)], ['todo', '新同事丙自己加入了，等着纳入。还没有池，先建池再纳入。', ['去名单']]);
+  assert.deepEqual([item.status, item.text, item.actions.map((action) => action.label)], ['todo', '新同事丙自己加入了，等着分组。还没有组，先建组再分组。', ['去名单']]);
   const after = (await call('/session', 'V601')).body;
   assert.equal(newcomerBlock(after.intake, after)!.title, '你在等着纳入人力池，管理员甲可以办理。');
   // ① 他加入那时一个池都没有：纳入抽屉写全句（5.25 节，GET /intake 的 noPoolsThen）
@@ -438,7 +438,7 @@ test('F-56 / C-23 全量测试那几天才标（页面）', async (t) => {
   assert.ok(flagged.length > 0, 'D1 测试那组未确认，全量测试那几天带字段');
   assert.deepEqual(marked, flagged.filter((date: string) => days.includes(date)), '只标全量测试那几天');
   assert.ok(view.chart.filter((row) => row.name === '开发' || row.name === 'SE').every((row) => row.cells.every((cell) => !cell?.mark)), '开发、SE 不标');
-  assert.match(view.unconfirmed, /测试的还剩、超载按未确认的全量测试人天算。$/);
+  assert.match(view.unconfirmed, /测试的可安排人手、超出情况按未确认的全量测试人天算。$/);
   // 池表、首页卡
   const marks = view.table.flatMap((group) => group.pools).filter((row) => row.mark).map((row) => row.mark);
   assert.ok(marks.length > 0 && marks.every((mark) => mark === UNCONFIRMED));

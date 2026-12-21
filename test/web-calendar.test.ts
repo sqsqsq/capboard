@@ -203,17 +203,17 @@ test('R-04 人力按池、按天写，单位是人', async (t) => {
     ...['2027-04-12', '2027-04-13', '2027-04-14'].map((date) => ({ date, pool: 'P-002', poolName: '测试', shortage: 1 }))] };
   const { ok } = await d1(t);
   const workdays = new Workdays((await ok('/calendar')).config).days;
-  assert.deepEqual(previewCapacity({ impact }, { workdays }), ['27.04 测试还剩 2 人 → 超载 0.25 人', '测试 4 月 9 日超载 0.25 人', '测试 4 月 12～14 日每天超载 1 人']);
+  assert.deepEqual(previewCapacity({ impact }, { workdays }), ['27.04 测试还可安排 2 人 → 超出 0.25 人', '测试 4 月 9 日超出 0.25 人的工作量', '测试 4 月 12～14 日每天超出 1 人的工作量']);
   // 4 月 9 日（周五）和 12 日（周一）中间只隔周末：超几人一样的并成一段
   assert.deepEqual(previewCapacity({ impact: { trains: [], newOverloads: ['2027-04-09', '2027-04-12'].map((date) => ({ date, pool: 'P-002', poolName: '测试', shortage: 1 })) } }, { workdays }),
-    ['测试 4 月 9～12 日每天超载 1 人']);
+    ['测试 4 月 9～12 日每天超出 1 人的工作量']);
   // 原来就超载、这次更多的写“超载 1 → 2 人”；个人超载写人名
   assert.deepEqual(previewCapacity({ impact: { trains: [], newOverloads: [{ date: '2027-04-14', pool: 'P-002', poolName: '测试', shortage: 2, was: 1 },
-    { date: '2027-04-14', pool: 'P-002', person: 'T1', personName: '测试 1', shortage: 1 }] } }), ['测试 4 月 14 日超载 1 → 2 人', '测试 1 4 月 14 日超载 1 人']);
+    { date: '2027-04-14', pool: 'P-002', person: 'T1', personName: '测试 1', shortage: 1 }] } }), ['测试 4 月 14 日超出 1 → 2 人的工作量', '测试 1 在 4 月 14 日超出 100%']);
   // 接口真返回的：没有“人天”
   const real = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestDays: 4, fullTestPersonDays: 150, reason: 'R-04' });
   const lines = previewCapacity(real, { workdays });
-  assert.ok(lines.length > 0 && lines.every((line) => !line.includes('人天') && / 人$/.test(line) || line.startsWith('另有')), JSON.stringify(lines));
+  assert.ok(lines.length > 0 && lines.every((line) => !line.includes('人天') && / 人(?:的工作量)?$/.test(line) || line.startsWith('另有')), JSON.stringify(lines));
 });
 
 test('F-57 / C-24 / W-31 调整班次预览（补截图）：人力块没超载也写、依据不完整的离封版算不出、做完小字、改动记录一句', async (t) => {
@@ -236,7 +236,7 @@ test('F-57 / C-24 / W-31 调整班次预览（补截图）：人力块没超载�
   assert.deepEqual(adjustCapacity(moved), ['全量测试挪到 4 月 12～14 日，测试每天 3 人，没有超载。']);
   // 加人天、有超载的不写“没有超载”；什么都没变的也写一句
   const more = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestPersonDays: 12, reason: '补截图' });
-  assert.deepEqual(adjustCapacity(more), ['全量测试 9 → 12 人天摊到 3 天：测试每天 3 → 4 人。', '测试 4 月 14～16 日每天超载 1 人。']);
+  assert.deepEqual(adjustCapacity(more), ['全量测试 9 → 12 人天摊到 3 天：测试每天 3 → 4 人。', '测试 4 月 14～16 日每天超出 1 人的工作量。']);
   assert.deepEqual(adjustCapacity({}), ['各池还剩不变，没有超载。']);
 });
 
@@ -255,7 +255,7 @@ test('F-56 / C-26 回看的页顶（页面）', () => {
 
 test('F-58 / H-52 各级看到的页签和块头', () => {
   const names = (level: number, unified: boolean) => auditTabs(level, unified).map(([, name]) => name);
-  assert.deepEqual(names(2, true), ['全部', '班次', '需求', '人员和请假', '池', '试算', '导入']);
+  assert.deepEqual(names(2, true), ['全部', '班次', '需求', '人员和请假', '组', '保存的结果', '导入']);
   assert.deepEqual(names(3, true), names(2, true));
   assert.deepEqual(names(5, true), [...names(2, true), '加入申请'], '5 级多一个“加入申请”');
   assert.deepEqual(names(5, false), names(2, true), '选人模式没有加入申请');
@@ -282,7 +282,7 @@ test('F-58 / H-50 / R-10 改动记录一行的写法（页面）', async (t) => 
   const web = { client: 'web', importId: null, target: { name: '开发 3' } };
   assert.equal(clientText({ ...web, kind: 'person.upsert' }), '名单 › 开发 3 › 编辑', '原型 one 的写法');
   assert.equal(clientText({ ...web, kind: 'person.upsert', reason: '批了加入申请 V601' }), '网页', '批加入申请写的人员记录推不出页面');
-  assert.equal(clientText({ ...web, kind: 'pool.upsert', created: true }), '池管理 › 建池');
+  assert.equal(clientText({ ...web, kind: 'pool.upsert', created: true }), '各组设置 › 建组');
   assert.equal(clientText({ ...web, kind: 'assign.remaining' }), '网页');
   assert.equal(clientText({ ...web, kind: 'person.upsert', client: 'cli' }), 'CLI');
   assert.equal(clientText({ ...web, kind: 'person.upsert', importId: 2 }), '导入');
@@ -295,7 +295,7 @@ test('F-58 / H-50 / R-10 改动记录一行的写法（页面）', async (t) => 
   const [line] = whatLines(big);
   assert.match(line, /^新建：承诺 27\.04；总工作量 48 人天；开发（开发甲组）：3 人 · 100% · 33 人天；测试：1 人 · 100% · 15 人天；配合测试（开发甲组）：3 人 · 100%$/);
   const intent = whatLines(batch.entries.find((row: any) => row.target.name === '15 人天的新事务'))[0];
-  assert.match(intent, /^新建：待接纳；总工作量 18 人天；开发（待确认）：3 人 · 100% · 15 人天 · 意向；/);
+  assert.match(intent, /^新建：等确认排期；总工作量 18 人天；开发（待确认）：3 人 · 100% · 15 人天 · 等分配；/);
   assert.ok(!JSON.stringify(batch).includes('（开发（'), '不写“开发（开发（待确认））”');
   // 班次的历史：导入那一批逐条列；确认那条只写这一班
   await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });

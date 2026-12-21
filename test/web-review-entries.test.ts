@@ -123,7 +123,7 @@ test('F-58 / R-21 改动记录：确认那条不重字，箭头两边空格，�
   const leave = audit.elsewhere.find((row: any) => row.kind === 'leave.upsert');
   assert.ok(leave, JSON.stringify(audit.elsewhere));
   // 超载的写法以 R-04 / R-10 为准：同池同数连着的日子并成一段，写“每天超载”
-  assert.equal(leave.for, '给大需求 A 带来的：测试 1 3 月 22～26 日每天超载 1 人');
+  assert.equal(leave.for, '给大需求 A 带来的：测试 1 在 3 月 22～26 日每天超出 1 人的工作量');
 });
 
 test('F-35 / R-22 需求详情的配合测试：没到日子写“未开始”，不写“{日子}开始”', async (t) => {
@@ -144,8 +144,8 @@ test('F-55 / R-23 改对应表：预览写不再够级的组长不能做什么�
   const before = (await call('/role-levels', 'V900')).body.roleLevels;
   const preview = await call('/role-levels?preview=true', 'V900', 'PUT', { baseVersion: 74, roleLevels: { 测试组长: 2, 开发组长: 3 } });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
-  assert.ok(preview.body.consequences.includes('测试组长甲不能再接纳、分配、建池、改测试人天；测试、测试二组的组长照旧是他。'
-    + '他首页还看得到组长待办，但办不了；待办上会写“确认承接要 3 级，可以找 测试经理甲”。'), JSON.stringify(preview.body.consequences));
+  assert.ok(preview.body.consequences.includes('测试组长甲不能再确认排期、分配、换人、维护各组和名单、改测试人天；测试、测试二组的组长照旧是他。'
+    + '他首页还看得到需要关注的任务；卡上会写“分配要 3 级，可以找 测试经理甲”。'), JSON.stringify(preview.body.consequences));
   // 抽屉里的顺序是对应表（GET /role-levels）的顺序：测试组长在开发组长前面；接口返回的顺序不算
   const reordered = { 开发组长: 3, ...Object.fromEntries(Object.entries(before).filter(([role]) => role !== '开发组长')), 测试组长: 2 };
   assert.equal(roleLevelReceipt(before, reordered, []), '已改对应表：测试组长 3 级 → 2 级，开发组长 4 级 → 3 级。没有人的等级变。');

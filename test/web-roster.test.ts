@@ -208,7 +208,7 @@ test('F-55 / A-21 等级降了，不刷新就被拒', async (t) => {
   // 不刷新就改发布日：403；GET /session 已是 3 级（刷新以后按 3 级画）
   const denied = await call('/calendar/trains/27.04', 'V104', 'PUT', { baseVersion: await version(), releaseDate: '2027-04-23' });
   assert.equal(denied.status, 403);
-  assert.match(denied.body.error.message, /你现在是 3 级/);
+  assert.match(denied.body.error.message, /你现在 3 级/);
   assert.equal(levelChange(fresh, fresh), undefined, '刷新以后不再提示');
   // 另两次：管理员改开发 5 的工具角色；批了一条加入申请
   const five = (await call('/session', 'V105')).body.person;

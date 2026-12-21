@@ -63,12 +63,12 @@ export function estimated(item: Item): boolean {
 }
 
 export function validateItem(item: Item, view: View, priorId?: string): void {
-  if (!item.name) invalid('事务名称必填');
+  if (!item.name) invalid('需求名称必填');
   if (item.type !== '需求' && item.type !== '专项' && item.type !== '穿刺') invalid('类型请填需求、专项或穿刺');
   if (!item.proposer) invalid('提出人必填');
-  if (!statuses.includes(item.status)) invalid('事务状态无效');
+  if (!statuses.includes(item.status)) invalid('需求状态无效');
   if ([...view.state.items.values()].some(({ value }) => value.name === item.name && value.id !== priorId)) {
-    invalid('事务名称不能重名');
+    invalid('需求名称不能重名');
   }
   if (item.type === '需求') {
     if (!item.proposedOn) invalid('需求的提出日期必填');
@@ -79,16 +79,16 @@ export function validateItem(item: Item, view: View, priorId?: string): void {
   if ((item.urgency === '紧急' || item.urgency === '固定日期') && !item.urgencyReason) invalid('请填写紧急或固定日期的理由');
   if (item.committedTrain === '双月版本') {
     if (item.type !== '需求' || !['已接纳', '进行中', '已完成', '已取消'].includes(item.status)) {
-      invalid('承诺班次“双月版本”只给已接纳、进行中、已完成、已取消的需求用');
+      invalid('承诺班次“双月版本”只给已确认排期、进行中、已完成、已取消的需求用');
     }
   } else if (item.committedTrain) {
     const train = view.calendar.trains.find((entry) => entry.train === item.committedTrain);
     if (!train || !train.depart || 'problem' in train) invalid(`${item.committedTrain} 不是可承诺的发车班次`);
   }
   if (item.status === '已接纳' || item.status === '进行中') {
-    if (!estimated(item)) invalid('已接纳或进行中的事务必须完整填写开发、测试估算');
-    if (!item.startDate) invalid('已接纳或进行中的事务必须填写开工日期');
-    if (item.type === '需求' && !item.committedTrain) invalid('已接纳或进行中的需求必须填写承诺班次');
+    if (!estimated(item)) invalid('已确认排期或进行中的需求必须完整填写开发、测试估算');
+    if (!item.startDate) invalid('已确认排期或进行中的需求必须填写开工日期');
+    if (item.type === '需求' && !item.committedTrain) invalid('已确认排期或进行中的需求必须填写承诺班次');
   }
   if ((item.testDaysEach ?? 0) > 0 && (item.testPeople ?? 0) < 1) invalid('每人测试天数大于 0 时，测试人数至少为 1');
   for (const [pool, names, count] of [
@@ -98,7 +98,7 @@ export function validateItem(item: Item, view: View, priorId?: string): void {
     if (new Set(names).size !== names.length) invalid(`${pool}人员不能重复`);
     for (const name of names) {
       if (!view.capacity.people.some((person) => person.name === name && person.pool === pool)) {
-        invalid(`${pool}池没有人员“${name}”，多个人请用“、”隔开`);
+        invalid(`${pool}组没有人员“${name}”，多个人请用“、”隔开`);
       }
     }
   }
@@ -124,7 +124,7 @@ function startLocked(item: Item, changed: Body): void {
 
 function checkTestStart(old: Item, updated: Item, view: View): void {
   if (updated.plannedTestStart === old.plannedTestStart) return;
-  if (old.status !== '已接纳' && old.status !== '进行中') invalid('仅可调整已接纳或进行中事务的计划测试开始日');
+  if (old.status !== '已接纳' && old.status !== '进行中') invalid('仅可调整已确认排期或进行中需求的计划测试开始日');
   const end = planItem(updated, view.calendar.workdays).dev.at(-1);
   const earliest = end ? view.calendar.workdays.next(end) : undefined;
   if (earliest && updated.plannedTestStart && updated.plannedTestStart < earliest) {
@@ -151,7 +151,7 @@ export async function itemMutation(ctx: RequestContext): Promise<Body | undefine
     prepare(view): Prepared {
       if (create) return createItem(view, actor, body);
       const existing = view.state.items.get(target.id)?.value;
-      if (!existing) return missing(`事务 ${target.id} 不存在`);
+      if (!existing) return missing(`需求 ${target.id} 不存在`);
       if (patch) return patchItem(view, actor, existing, body);
       if (action === 'remaining') return updateRemaining(view, actor, existing, body);
       if (action === 'status') return setStatus(view, actor, existing, body);
@@ -163,7 +163,7 @@ export async function itemMutation(ctx: RequestContext): Promise<Body | undefine
 
 function createItem(view: View, actor: Person, body: Body): Prepared {
   const legacy = body.committedTrain === '双月版本';
-  requirePermission(actor, legacy ? 'legacy' : 'create', legacy ? '录老工作' : '提事务');
+  requirePermission(actor, legacy ? 'legacy' : 'create', legacy ? '录老工作' : '提需求');
   const permitted = legacy
     ? [...requestFields, ...devFields, ...testFields, ...teamFields, ...nameFields, 'status', 'remainingAsOf']
     : requestFields;
@@ -208,12 +208,12 @@ function patchItem(view: View, actor: Person, old: Item, body: Body): Prepared {
 }
 
 function updateRemaining(view: View, actor: Person, old: Item, body: Body): Prepared {
-  if (old.status !== '进行中' && old.status !== '已接纳') invalid('只能修改已接纳或进行中事务的剩余天数');
+  if (old.status !== '进行中' && old.status !== '已接纳') invalid('只能修改已确认排期或进行中需求的剩余天数');
   const { workdays } = view.calendar;
   const previous = itemTiming(old, workdays, view.today);
   const remainingDev = previous.occupiedDev.length;
   const action = remainingDev > 0 ? 'remainingDevelopment' : 'remainingTesting';
-  requirePermission(actor, action, '改剩余天数');
+  requirePermission(actor, action, '更新剩余天数');
   const { remainingAsOf, devDaysEach, testDaysEach } = itemFields(body, ['remainingAsOf', 'devDaysEach', 'testDaysEach']);
   if (typeof remainingAsOf !== 'string' || typeof devDaysEach !== 'number' || typeof testDaysEach !== 'number') {
     return invalid('剩余天数更新日期、剩余开发天数和剩余测试天数必须一起填写');
@@ -238,7 +238,7 @@ function updateRemaining(view: View, actor: Person, old: Item, body: Body): Prep
 function setStatus(view: View, actor: Person, old: Item, body: Body): Prepared {
   requirePermission(actor, 'manageItem', '改状态');
   const status = textValue(body.status, '状态') as Item['status'];
-  if (!statuses.includes(status) || status === '已接纳') return invalid('请填写状态，接纳请走接纳操作');
+  if (!statuses.includes(status) || status === '已接纳') return invalid('请填写状态，确认排期请走确认排期操作');
   const requestedStart = dateValue(body.startDate, '实际开工日');
   startLocked(old, requestedStart ? { startDate: requestedStart } : {});
   const item = { ...old, status };

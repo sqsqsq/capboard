@@ -6,7 +6,7 @@ import { spaced } from '../core/wording.ts';
 import { noticeBlock, previewCapacity } from './calendar-view.ts';
 import { errorString, Loading, request, send, useResource, type Env } from './index.tsx';
 import { day } from './v2-view.ts';
-import { downstreamShifts, finishLine, movedSpans, prefillHint, reasonLabel, remainingBy, remainingCapacity, remainingConflict, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
+import { downstreamShifts, finishLine, movedSpans, prefillHint, reasonLabel, remainingBy, remainingCapacity, remainingConflict, remainingEffort, remainingNow, remainingReceipt, remainingTable } from './remaining-view.ts';
 
 type Data = Record<string, any>;
 
@@ -74,7 +74,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
   const capacity = fresh ? remainingCapacity(fresh, workdays.days) : [];
   const later = fresh ? downstreamShifts(fresh, sibling, workdays) : [];
   return <div class="cal-drawer">
-    <h2>改剩余天数 · {item.name} · {row.phase}</h2>
+    <h2>更新剩余天数 · {item.name} · {row.phase}</h2>
     <p class="lead num">{[row.poolName, row.names?.length ? row.names.join('、') : row.people && `${row.people} 人`, row.actualStart && `${day(row.actualStart)}开始`].filter(Boolean).join(' · ')}。剩余天数是工作日，不算周末、节假日；做完那天算在里面。</p>
     {error && <div class="err-box num" role="alert">{error}</div>}
     <div class="now num"><div class="m">{prefill.last ? '现在记的' : '现在'}</div><div>{remainingNow(row, prefill, remainingBy(detail.value?.history, row.id))}</div></div>
@@ -85,6 +85,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
       <div class="field"><label for="rem-n">剩余天数</label>
         <input id="rem-n" type="number" min="0" step="1" class={value !== String(prefill.prefill) ? 'on' : undefined} value={value}
           onInput={(event) => { setValue(event.currentTarget.value); setTouched(true); }}/>
+        {Number.isFinite(n) && <div class="hint num">{remainingEffort(n, row.people, row.pct)}</div>}
         <div class="hint num">{prefillHint(prefill, workdays, value)}</div>
         <div class="hint num">{finishLine(n, date, workdays)}</div></div>
     </div>

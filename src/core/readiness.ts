@@ -112,17 +112,17 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
   const count = (category: string) => staffed.filter((pool) => pool.category === category).length;
   const parts = (['开发', '测试'] as const).map((category) => {
     const all = pools.filter((pool) => pool.category === category).length;
-    return !all ? `还没有${category}池` : count(category) ? `${category} ${count(category)} 个池有产能` : `${category} ${all} 个池没有产能`;
+    return !all ? `还没有${category}组` : count(category) ? `${category} ${count(category)} 个组有人手` : `${category} ${all} 个组还没有人手`;
   });
   const capacity = {
-    status: required.capacity, title: '开发、测试各有一个有产能的池',
-    text: required.capacity === 'done' ? `开发 ${count('开发')} 个池、测试 ${count('测试')} 个池有产能；SE 组另算。`
-      : `${pools.length ? `${parts.join('；')}。` : '还没有池。'}${selfJoined.length ? `名单里有 ${selfJoined.length} 人自己加入了，都不占池。` : ''}`,
+    status: required.capacity, title: '开发、测试各有一个有人手的组',
+    text: required.capacity === 'done' ? `开发 ${count('开发')} 个组、测试 ${count('测试')} 个组有人手；SE 组另算。`
+      : `${pools.length ? `${parts.join('；')}。` : '还没有组。'}${selfJoined.length ? `名单里有 ${selfJoined.length} 人自己加入了，都还没分到组。` : ''}`,
     note: required.capacity === 'done' ? null : (() => {
       const [y, m, d] = scope.calendar.workdays.range.to.split('-').map(Number);
-      return `从今天到日历最后一天（${y} 年 ${m} 月 ${d} 日）都算。按人数的池看人数档，按成员的池看入池离池日和比例；请假不算，待确认池不算。`;
+      return `从今天到日历最后一天（${y} 年 ${m} 月 ${d} 日）都算。按人数算的组看人数档，按名单算的组看进组离组日和比例；请假不算，还没定组的任务不算。`;
     })(),
-    who: level >= 4 ? '建池 3 级 · 导入 4 级' : '建池 3 级',
+    who: level >= 4 ? '建组 3 级 · 导入 4 级' : '建组 3 级',
     pools: { 开发: count('开发'), 测试: count('测试') },
     selfJoined: selfJoined.map(({ id, name }) => ({ id, name })),
   };
@@ -147,7 +147,7 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
     }));
     const allDefault = !!options.calendarRows && !overrides.length;
     const note = !allDefault || !trains.length ? null : group === 'plan' ? `现在 ${trains.length} 班都是${defaultName}。`
-      : `现在每班全量测试 ${options.defaults?.fullTestPersonDays ?? ''} 人天，是${defaultName}。测试的人少时，全量测试那几天会超载，要按实际定。`;
+      : `现在每班全量测试 ${options.defaults?.fullTestPersonDays ?? ''} 人天，是${defaultName}。测试的人少时，全量测试那几天会超出，要按实际定。`;
     const done = confirmations.flatMap((row) => row.status === '已确认'
       ? [`${years.length > 1 ? `${row.year} 年度：` : ''}${row.byName} ${dayText(row.at.slice(0, 10))}确认，${row.trains} 班的值都记下了。`] : []);
     return {
@@ -163,12 +163,12 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
   const leaderless = staffed.filter((pool) => !roster.some((person) => person.id === pool.leader));
   const leaders = {
     status: !staffed.length ? 'na' as const : leaderless.length ? 'todo' as const : 'done' as const,
-    title: '有产能的池都指定了组长',
-    text: !staffed.length ? '还没有有产能的池，建池以后再看。'
+    title: '有人手的组都指定了组长',
+    text: !staffed.length ? '还没有有人手的组，建组以后再看。'
       // 一个有组长的都没有的，不写“N 个池里 0 个有组长”（R-30）
-      : leaderless.length === staffed.length ? `${names(leaderless)}${staffed.length > 1 ? '都' : ''}还没有组长。组长本人不占池也可以。`
-      : leaderless.length ? `${staffed.length} 个池里 ${staffed.length - leaderless.length} 个有组长；${names(leaderless)}还没有。组长本人不占池也可以。`
-        : `${staffed.length} 个有产能的池都有组长。`,
+      : leaderless.length === staffed.length ? `${names(leaderless)}${staffed.length > 1 ? '都' : ''}还没有组长。组长本人不算进组里人手也可以。`
+      : leaderless.length ? `${staffed.length} 个组里 ${staffed.length - leaderless.length} 个有组长；${names(leaderless)}还没有。组长本人不算进组里人手也可以。`
+        : `${staffed.length} 个有人手的组都有组长。`,
     note: null, who: '3 级', missing: leaderless.map(({ id, name }: WorkPool) => ({ id, name })),
   };
 
@@ -178,16 +178,16 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
   const chose = intakes.filter(({ pool }) => pool);
   const unsure = intakes.filter(({ pool }) => !pool);
   const intake = {
-    status: intakes.length ? 'todo' as const : 'done' as const, title: '等着纳入的人都处理完了',
-    text: !intakes.length ? '没有等着纳入的人。' : [
+    status: intakes.length ? 'todo' as const : 'done' as const, title: '新加入、还没分组的人都处理完了',
+    text: !intakes.length ? '没有等分组的人。' : [
       // 看的人是申请人本人的，整句用“你”（7.21 节，2026-12-17 Codex 验收后架构师定）
-      ...chose.map(({ person, pool }) => person.id === options.me ? `你等着纳入${pool!.name}（你自己选的）。` : `${person.name}等着纳入${pool!.name}（他自己选的）。`),
+      ...chose.map(({ person, pool }) => person.id === options.me ? `你等着分到${pool!.name}（你自己选的）。` : `${person.name}等着分到${pool!.name}（他自己选的）。`),
       // 选了“不知道”的本人看时写“你”（5.24 节，2026-12-17 架构师定）
-    ...(unsure.length ? [`${names(unsure.map(({ person }) => person.id === options.me ? { ...person, name: '你' } : person))}自己加入了，等着纳入。`] : []),
-      ...(pools.length ? [] : ['还没有池，先建池再纳入。']),
+    ...(unsure.length ? [`${names(unsure.map(({ person }) => person.id === options.me ? { ...person, name: '你' } : person))}自己加入了，等着分组。`] : []),
+      ...(pools.length ? [] : ['还没有组，先建组再分组。']),
     ].join(''),
-    note: intakes.length ? '办理时也可以选“保持不占池”，这一条就结束。' : null,
-    who: '能办理入池的人（3 级）', intakes,
+    note: intakes.length ? '办理时也可以选“不分组”，这一条就结束。' : null,
+    who: '能办理分组的人（3 级）', intakes,
   };
 
   // 第 6 项：除了配置管理员，有人接手日常维护（D-175 补定 ③）
@@ -198,8 +198,8 @@ export function readiness(scope: Scope, entries: readonly Entry[], options: Read
   const levels = effectiveRoleLevels(state.roleLevels, rules);
   const handover = {
     status: four.length ? 'done' as const : 'todo' as const, title: '除了配置管理员，有人接手日常维护',
-    text: four.length ? `发布计划（4 级）：${names(four)}。${three.length ? `测试人天、池和人员（3 级）：另有 ${names(three)}。` : ''}`
-      : `发布计划要 4 级：还没有人。${three.length ? `测试人天、池和人员（3 级）：${names(three)}。` : '测试人天、池和人员要 3 级：还没有人。'}`,
+    text: four.length ? `发布计划（4 级）：${names(four)}。${three.length ? `测试人天、各组和名单（3 级）：另有 ${names(three)}。` : ''}`
+      : `发布计划要 4 级：还没有人。${three.length ? `测试人天、各组和名单（3 级）：${names(three)}。` : '测试人天、各组和名单要 3 级：还没有人。'}`,
     note: rules ? '按能登录的人算：要有工号，配置管理员不算。' : null,
     who: '5 级', four, three,
     // 自己加入的人、在等审批的申请（网页写在现状里，5.24 节）

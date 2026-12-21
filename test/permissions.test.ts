@@ -13,6 +13,17 @@ import { config, d1Entries } from './support/d1.ts';
 import { peopleWorkbook, startAccounts } from './support/accounts.ts';
 import { levelCanRows, ownOtherRows } from '../src/web/roster-view.ts';
 
+test('F-63 / H-58 403 的句子和权限表使用新叫法', async (t) => {
+  const { call } = await pickD1(t);
+  const denied = await call('/items/SW-0006/accept', '产品甲', 'POST', {});
+  assert.equal(denied.status, 403);
+  assert.match(denied.body.error.message, /^确认排期要 3 级：.+（名单里有 .+）。你现在 1 级。$/);
+  assert.equal(denied.body.error.details.required, 3);
+  const table = (await call('/permissions')).body;
+  assert.equal(table.levels[3].name, '排期分配');
+  for (const row of table.actions) assert.doesNotMatch(row.name, /接纳|承接|池|试算|硬派|缓冲|事务|并行任务/);
+});
+
 const path = (id: string) => `/pool/people/${encodeURIComponent(id)}`;
 const legacyOnly = ['acceptance', 'remainingDevelopment', 'remainingTesting'];
 
@@ -64,7 +75,7 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   }
   for (const row of first.actions) assert.equal(row.reachable, !legacyOnly.includes(row.action), `${row.action} 空库`);
   assert.equal((byAction.get('remainingDevelopment') as any).ownMeans, '不分本人');
-  assert.deepEqual(first.levels.map(({ level, name }: any) => `${level} ${name}`), ['0 只看', '1 提需求', '2 执行', '3 接纳分配', '4 统筹', '5 管理']);
+  assert.deepEqual(first.levels.map(({ level, name }: any) => `${level} ${name}`), ['0 只看', '1 提需求', '2 执行', '3 排期分配', '4 统筹', '5 管理']);
   assert.ok(first.levels.every(({ can }: any) => !can.includes('登记验收') && !can.includes('老需求改剩余天数')));
   assert.ok(first.levels.every(({ people }: any) => !people.length));
   // 管理员加一个开发组长，再把开发组长改成 3 级：对应表和每一级的人变，门槛不变
@@ -140,7 +151,7 @@ test('F-55 / A-15 同级的本人和别人', async (t) => {
   assert.equal(own.status, 200, JSON.stringify(own.body));
   const denied = await call('/assignments/SW-0002-1/remaining', '开发 5', 'POST', { remaining: 4, reason: '联调' });
   assert.equal(denied.status, 403);
-  assert.match(denied.body.error.message, /需要 3 级.*你现在是 2 级/);
+  assert.match(denied.body.error.message, /要 3 级.*你现在 2 级/);
   // ⑤ 两条已确认、没指定负责人的测试池承接；测试组长改成 2 级
   const item = (await call('/items', '产品甲', 'POST', { name: '没指定负责人', totalPersonDays: 2 })).body.item.id;
   const row = { phase: '测试', pool: 'P-008', people: 1, pct: 100, personDays: 1, manualStart: '2027-03-05', confirmed: true };
@@ -153,7 +164,7 @@ test('F-55 / A-15 同级的本人和别人', async (t) => {
   assert.equal(lead.status, 200, JSON.stringify(lead.body));
   const tester = await call(`/assignments/${item}-2/start`, '测试 3', 'POST', {});
   assert.equal(tester.status, 403);
-  assert.match(tester.body.error.message, /需要 3 级.*你现在是 2 级/);
+  assert.match(tester.body.error.message, /要 3 级.*你现在 2 级/);
 });
 
 test('F-55 / A-23 2 级改发布日', async (t) => {
@@ -162,7 +173,7 @@ test('F-55 / A-23 2 级改发布日', async (t) => {
   const denied = await call('/calendar/trains/27.04', 'V105', 'PUT', { baseVersion: 74, releaseDate: '2027-04-23' });
   assert.equal(denied.status, 403);
   const { message, details } = denied.body.error;
-  assert.match(message, /需要 4 级（开发经理、开发组长、管理员），你现在是 2 级（开发）。名单里有 .+。$/);
+  assert.match(message, /要 4 级：开发经理、开发组长、管理员（名单里有 .+）。你现在 2 级。$/);
   assert.deepEqual([details.required, details.have, details.roles], [4, 2, ['开发']]);
   assert.ok(details.holders.length);
   assert.ok(details.holders.every((person: { id: string; level: number }) => person.level >= 4 && person.id !== 'V900'));
@@ -197,8 +208,8 @@ test('F-55 / A-16 改对应表的预览和之后的 403', async (t) => {
   // 组长降到 3 级以下：待办上写“确认承接要 3 级，可以找 {人}”，开发池先找开发经理（5.26 节，页面对照 P4 第 17 条）
   const tester = await call('/role-levels?preview=true', 'V900', 'PUT', { ...body, roleLevels: { 测试组长: 2 } });
   // R-23 改：原断言“测试组长甲还是……的组长；……（确认承接要 3 级，可以找 测试经理甲）。”缺原型 v11-levels.html 那句“不能再接纳、分配、建池、改测试人天”
-  assert.ok(tester.body.consequences.includes('测试组长甲不能再接纳、分配、建池、改测试人天；测试、测试二组的组长照旧是他。'
-    + '他首页还看得到组长待办，但办不了；待办上会写“确认承接要 3 级，可以找 测试经理甲”。'), JSON.stringify(tester.body.consequences));
+  assert.ok(tester.body.consequences.includes('测试组长甲不能再确认排期、分配、换人、维护各组和名单、改测试人天；测试、测试二组的组长照旧是他。'
+    + '他首页还看得到需要关注的任务；卡上会写“分配要 3 级，可以找 测试经理甲”。'), JSON.stringify(tester.body.consequences));
   // 2026-12-17 架构师补定：原因必填（D-110），看预览不要求先填，保存时才要
   const { reason: _, ...bare } = body;
   assert.equal((await call('/role-levels?preview=true', 'V900', 'PUT', bare)).status, 200, '预览不要原因');
@@ -206,7 +217,7 @@ test('F-55 / A-16 改对应表的预览和之后的 403', async (t) => {
   assert.equal((await call('/role-levels', 'V900', 'PUT', body)).status, 200);
   const denied = await call('/calendar/trains/27.04', 'V104', 'PUT', { baseVersion: 75, releaseDate: '2027-04-23' });
   assert.equal(denied.status, 403);
-  assert.match(denied.body.error.message, /需要 4 级.*你现在是 3 级.*名单里有/);
+  assert.match(denied.body.error.message, /要 4 级.*名单里有.*你现在 3 级/);
 });
 
 test('F-55 / A-18 改工号的五种情形', async (t) => {
@@ -215,7 +226,7 @@ test('F-55 / A-18 改工号的五种情形', async (t) => {
   // ① 4 级改开发 3 的工号
   const denied = await call(path('姓名:开发 3'), 'V102', 'PATCH', { baseVersion: 74, empNo: 'V303' });
   assert.equal(denied.status, 403);
-  assert.match(denied.body.error.message, /^改已有人员的工号需要 5 级（管理员），你现在是 4 级（开发经理）。名单里有 管理员甲。$/);
+  assert.match(denied.body.error.message, /^改已有人员的工号要 5 级：管理员（名单里有 管理员甲）。你现在 4 级。$/);
   // ② 改成 V901：会变成配置管理员；③ 再改成 V333：不再是
   const becomes = await call(`${path('姓名:开发 3')}?preview=true`, 'V900', 'PATCH', { baseVersion: 74, empNo: 'V901' });
   assert.equal(becomes.body.configAdmin, 'becomes', JSON.stringify(becomes.body));

@@ -7,7 +7,7 @@ import { ensureRequiredLevels, holders, isConfigAdmin, onRoster, requirePermissi
 import type { View } from '../views.ts';
 import { fieldChanges, reasonText, writeBase } from '../write.ts';
 
-const levelExamples = ['', '提需求', '操作自己负责的承接', '接纳、分配、建池、改测试人天', '排队、改发布日、正式导入', '改工具角色和对应表'];
+const levelExamples = ['', '提需求', '操作自己负责的任务', '确认排期、分配、换人、维护各组和名单、改测试人天', '排队、改发布日、正式导入', '改工具角色和对应表'];
 
 /** 改对应表的预览：等级会变的人和“还会怎样”（5.27 节，W-05）。 */
 function levelPreview(view: View, next: RoleLevels, rules?: AccountRules) {
@@ -35,7 +35,7 @@ function levelPreview(view: View, next: RoleLevels, rules?: AccountRules) {
     const who = listed((managers.length ? managers : others).map(({ name }) => name)) || listed(admins) || '配置管理员';
     // 照原型 v11-levels.html：先写他不能再做哪些 3 级的事，再写组长照旧、待办办不了（R-23）
     consequences.push(`${change.name}不能再${levelExamples[3]}；${pools.map((pool) => pool.name).join('、')}的组长照旧是他。`
-      + `他首页还看得到组长待办，但办不了；待办上会写“确认承接要 3 级，可以找 ${who}”。`);
+      + `他首页还看得到需要关注的任务；卡上会写“分配要 3 级，可以找 ${who}”。`);
   }
   if (rules) {
     const before = effectiveRoleLevels(view.state.roleLevels, rules);

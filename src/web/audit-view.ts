@@ -1,12 +1,13 @@
 // 设置 · 改动记录和各对象的“历史”页签（5.29 节，D-178）：拼句子、分组，纯函数。数据取 GET /audit，脱敏在服务端做完了。
 
 import { clock, yearDay } from './calendar-view.ts';
+import { shown } from '../core/wording.ts';
 
 type Data = Record<string, any>;
 
 /** 页签：全部、班次、需求、人员和请假、池、试算、导入；统一账号模式下 5 级多一个“加入申请”（选人模式没有加入申请）。 */
 export function auditTabs(level: number, unified: boolean): [string, string][] {
-  const tabs: [string, string][] = [['', '全部'], ['train', '班次'], ['item', '需求'], ['person', '人员和请假'], ['pool', '池'], ['trial', '试算'], ['import', '导入']];
+  const tabs: [string, string][] = [['', '全部'], ['train', '班次'], ['item', '需求'], ['person', '人员和请假'], ['pool', '组'], ['trial', '保存的结果'], ['import', '导入']];
   return unified && level >= 5 ? [...tabs, ['join', '加入申请']] : tabs;
 }
 
@@ -21,11 +22,11 @@ export function auditHeader(level: number, unified: boolean): string | undefined
 export const footLine = '改动记录只记下来，不能在这里改或撤销；要改回，去改那个对象。“带来的”是这次写入当时算出的影响，跟着这一条记下，受影响的需求在自己的历史里也能看到。';
 
 const typeNames: Record<string, string> = {
-  train: '班次', 'calendar-year': '班次', item: '需求', assignment: '需求', queue: '需求', person: '人员', leave: '请假', parallel: '并行任务',
-  pool: '池', trial: '试算', join: '加入申请', 'role-levels': '角色和等级', import: '导入',
+  train: '班次', 'calendar-year': '班次', item: '需求', assignment: '需求', queue: '需求', person: '人员', leave: '请假', parallel: '需求外的工作',
+  pool: '组', trial: '保存的结果', join: '加入申请', 'role-levels': '角色和等级', import: '导入',
 };
 /** 对象的类型（表里“对象”下面一行小字）。 */
-export const kindName = (row: Data) => row.kind === 'trial.save' || row.kind === 'entry.revoke' ? '试算'
+export const kindName = (row: Data) => row.kind === 'trial.save' || row.kind === 'entry.revoke' ? '保存的结果'
   : row.kind?.startsWith('join.') ? '加入申请' : row.kind === 'rolelevel.set' ? '角色和等级' : typeNames[row.target?.type] ?? row.target?.type ?? '';
 
 /** 谁（带等级）：“测试组长甲（3 级）”；系统写的不带。 */
@@ -38,7 +39,7 @@ export function clientText(row: Data): string {
   const name = row.target?.name ?? '';
   // 批加入申请、申请角色马上生效的也是 person.upsert，原因是固定的“……加入申请……”（join.ts），推不出页面
   if (row.kind === 'person.upsert' && !row.created && !/加入申请/.test(row.reason ?? '')) return `名单 › ${name} › 编辑`;
-  if (row.kind === 'pool.upsert') return row.created ? '池管理 › 建池' : `池管理 › ${name} › 编辑`;
+  if (row.kind === 'pool.upsert') return row.created ? '各组设置 › 建组' : `各组设置 › ${name} › 编辑`;
   if (row.kind === 'train.param') return `日历参数 › ${name} › 调整`;
   return '网页';
 }
@@ -71,7 +72,7 @@ export function whatLines(row: Data, target?: string): string[] {
   const texts: string[] = (row.changes ?? []).map((change: Data) => change.text);
   // 新建的一个对象只列了字段值（“名称：大需求 A”），前面写“新建：”；带“改前 → 改后”的照常逐条写
   if (row.created && texts.length && !texts.some((text) => text.includes('→'))) return [`新建：${texts.join('；')}`];
-  return texts.length ? texts : ['没有字段变化'];
+  return row.kind === 'assign.force' ? [`超额安排，原因：${row.reason ?? '空'}`, ...texts] : texts.length ? texts : ['没有字段变化'];
 }
 
 /**
@@ -84,7 +85,7 @@ function createdItem(row: Data): string | undefined {
   const after = (field: string) => changes.find((change) => change.field === field && !change.assignment)?.after;
   const decision = after('decision');
   const total = after('totalPersonDays');
-  const lead = [decision === '待接纳' ? '待接纳' : after('committedTrain') ? `承诺 ${after('committedTrain')}` : decision,
+  const lead = [after('committedTrain') ? `承诺 ${after('committedTrain')}` : decision && shown(decision),
     after('withTrain') === false && '不随火车', total != null && `总工作量 ${total} 人天`].filter(Boolean);
   const parts = changes.filter((change) => change.assignment).map((change) => String(change.text).replace('：新加 ', '：'));
   return `新建：${[...lead, ...parts].join('；') || row.target?.name}`;
@@ -102,7 +103,7 @@ export function batchSummary(batch: Data): string {
   if (batch.noChange) return '没有改动：表里的人和现在的名单一样。没有改动也记下这一批，免得以为没导进来。';
   const entries: Data[] = batch.entries ?? [];
   const groups: [string, string, (row: Data) => boolean][] = [
-    ['需求', '条', (row) => row.category === 'item'], ['人员', '个', (row) => row.target?.type === 'person'], ['池', '个', (row) => row.category === 'pool'],
+    ['需求', '条', (row) => row.category === 'item'], ['人员', '个', (row) => row.target?.type === 'person'], ['组', '个', (row) => row.category === 'pool'],
     ['请假和并行任务', '条', (row) => ['leave', 'parallel'].includes(row.target?.type)], ['班次参数', '班', (row) => row.category === 'train'],
   ];
   const touched: string[] = [];
@@ -156,7 +157,7 @@ export function destination(row: Data): { href: string; label: string } | undefi
   if (type === 'item') return { href: `#items/${encodeURIComponent(id)}`, label: `去看${name}` };
   if (type === 'assignment') return { href: `#items/${encodeURIComponent(String(id).slice(0, String(id).lastIndexOf('-')))}`, label: `去看${name}` };
   if (type === 'person' || type === 'leave' || type === 'parallel') return { href: '#people/roster', label: '去名单' };
-  if (type === 'pool') return { href: '#settings/pools', label: '去池管理' };
+  if (type === 'pool') return { href: '#settings/pools', label: '去各组设置' };
   if (type === 'calendar-year') return { href: '#settings/calendar', label: '去日历参数' };
   return undefined;
 }

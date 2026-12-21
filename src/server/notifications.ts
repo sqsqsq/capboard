@@ -7,7 +7,7 @@ import { dayText } from '../core/audit.ts';
 import type { Train } from '../core/calendar.ts';
 import { intakeHandlers, intakeStarts, pendingIntakes } from '../core/intake.ts';
 import type { Identity, Item, Person, Role } from '../core/model.ts';
-import { spaced } from '../core/wording.ts';
+import { onDays, spaced } from '../core/wording.ts';
 import { requestFields } from '../core/request-fields.ts';
 import type { Entry, NewImport } from '../data/store.ts';
 import { isProposer } from './permissions.ts';
@@ -99,7 +99,7 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
   const operation = entries.some((entry) => entry.kind === 'remaining.update' || entry.kind === 'assign.remaining') ? '更新剩余天数' : '更新了数据';
   // 请假、借调的写入：原因、请假说明都不进通知，对所有收件人一样（5.29 节，2026-12-17 Codex 验收后架构师定）
   const leave = entries.some((entry) => entry.target.type === 'leave');
-  const context = !reason ? '' : leave ? `（${actor.name} ${day}登记了请假或借调）` : `（${actor.name} ${day}${operation}，原因：${reason}）`;
+  const context = !reason ? '' : leave ? `（${onDays(actor.name, day)}登记了请假或借调）` : `（${onDays(actor.name, day)}${operation}，原因：${reason}）`;
   for (const entry of entries) {
     const old = before.state.items.get(entry.target.id)?.value;
     const item = after.state.items.get(entry.target.id)?.value;
@@ -107,22 +107,58 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
     if (entry.kind === 'entry.revoke' && roleLevel(actor.roles, (actor as Partial<Identity>).roleLevels ?? after.state.roleLevels) >= 4) {
       const saved = before.state.savedTrials.get(entry.target.id);
       if (saved && saved.by !== actor.id) add(to.people.filter((person) => person.id === saved.by), 'trial-revoked',
-        `${spaced(actor.name, '撤销了你保存的试算')}${context}`, '/#items/trial');
+        `${spaced(actor.name, '撤销了你保存的结果')}${context}`, '/#items/trial');
     }
     if (!item || entry.importId !== null) continue;
     const proposer = to.proposer(item);
     if (entry.kind === 'item.create' && (item.decision ?? item.status) !== '已接纳') add(to.versions, 'item-new', `${spaced(actor.name, '提出了')}${item.name}`, link);
     if (entry.kind === 'item.reject' || entry.kind === 'item.status' && item.status === '退回' && old?.status !== '退回') {
-      add(proposer, 'returned', `${spaced(item.name, '已退回')}${context}`, link);
+      add(proposer, 'returned', `${spaced(item.name, '已退回产品补充')}${context}`, link);
     }
-    if (entry.kind === 'item.accept') add(proposer, 'item-accepted', `${spaced(item.name, '已接纳')}，承诺 ${item.committedTrain ?? '空'}`, link);
-    if (entry.kind === 'item.track') add(proposer, 'item-accepted', spaced(item.name, '仅跟踪'), link);
+    if (entry.kind === 'item.accept') add(proposer, 'item-accepted', `${spaced(item.name, '已确认排期')}，承诺 ${item.committedTrain ?? '空'}`, link);
+    if (entry.kind === 'item.track') add(proposer, 'item-accepted', spaced(item.name, '只跟踪，不排期'), link);
     if (entry.kind === 'item.accept' || entry.kind === 'assign.save' || entry.kind === 'assign.force') {
       const changed = new Set(Array.isArray(entry.payload.assignments) ? entry.payload.assignments.map((row) => row.id) : []);
-      for (const row of item.assignments ?? []) if (row.confirmed && changed.has(row.id)) {
-        const owners = to.people.filter(({ id }) => id === ownerOf(after, row));
-        const forced = entry.kind === 'assign.force';
-        add(owners, forced ? 'forced' : 'assign-changed', `${spaced(item.name, `的${row.phase}承接`)}${forced ? '已硬派' : '已安排'}${context}`, link);
+      const clauses = new Map<string, { person: Person; kind: NoticeKind; suffix: string; phases: Set<string> }>();
+      const kind = entry.kind === 'assign.force' ? 'forced' : 'assign-changed';
+      const personName = (id: string | undefined) => id ? after.state.people.get(id)?.value.name ?? id : '组长';
+      for (const row of item.assignments ?? []) if (row.confirmed && changed.has(row.id) && !row.cancelledOn) {
+        const prior = old?.assignments?.find((one) => one.id === row.id && one.confirmed && !one.cancelledOn);
+        const previousOwner = prior && ownerOf(before, prior);
+        const nextOwner = ownerOf(after, row);
+        const previous = new Set([...(prior?.named ?? []), previousOwner].filter((id): id is string => !!id));
+        const current = new Set([...(row.named ?? []), nextOwner].filter((id): id is string => !!id));
+        const added = [...current].filter((id) => !previous.has(id));
+        const nextNames = added.map(personName).join('、');
+        const ownerName = personName(nextOwner);
+        const group = row.poolId && after.state.pools.get(row.poolId)?.value.name;
+        const phase = (item.assignments ?? []).filter((other) => other.phase === row.phase && !other.cancelledOn).length > 1
+          ? `${row.phase}（${group ?? '还没定组'}）` : row.phase;
+        // 顺序为未换的负责人、换上的人、换下的人，供预览和回执共同使用。
+        const recipients = new Set([nextOwner === previousOwner ? nextOwner : undefined, ...current, ...previous]);
+        for (const id of recipients) {
+          const person = to.people.find((one) => one.id === id);
+          if (!person || !id) continue;
+          let suffix: string;
+          let noticeKind: NoticeKind = kind;
+          if (current.has(id) && !previous.has(id)) suffix = `安排给你了${kind === 'forced' ? '（超额安排）' : ''}`;
+          else if (id === nextOwner && id !== previousOwner) suffix = '改由你负责，开始、完成由你点';
+          else if (id === previousOwner && id !== nextOwner && current.has(id)) {
+            suffix = `改由${spaced(ownerName, '负责')}，你接着做，开始、完成由${spaced(ownerName, '点')}`;
+            noticeKind = 'assign-changed';
+          } else if (!current.has(id)) {
+            suffix = nextNames ? `换给${spaced(nextNames, '了')}，你不用再做` : '不用你做了';
+            noticeKind = 'assign-changed';
+          } else if (id === nextOwner) suffix = '改了安排';
+          else continue;
+          const key = JSON.stringify([id, noticeKind, suffix]);
+          const clause = clauses.get(key) ?? { person, kind: noticeKind, suffix, phases: new Set<string>() };
+          clause.phases.add(phase);
+          clauses.set(key, clause);
+        }
+      }
+      for (const { person, kind: noticeKind, suffix, phases } of clauses.values()) {
+        add([person], noticeKind, `${spaced(item.name, '的')}${[...phases].join('、')}${suffix}${context}`, link);
       }
     }
     if ((entry.kind === 'item.update' || entry.kind === 'item.recommit') && old) {
@@ -132,7 +168,7 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
         `${spaced(item.name, '承诺班次改为')} ${item.committedTrain ?? '空'}${context}`, link, { commit: true });
       if (old.status === '退回' && actor.roles.includes('产品') && isProposer(actor, old)
         && requestFields.some((key) => Object.hasOwn(entry.payload, key))) add(to.versions, 'card-changed',
-        `${spaced(actor.name, '改了退回的')}${item.name}，请决定是否改回排队`, link);
+        `${spaced(actor.name, '改了退回产品补充的')}${item.name}，请决定是否改回排队`, link);
     }
     if (entry.kind === 'train.boarding') {
       const listeners = after.pooled ? [...proposer, ...to.versions] : proposer;
@@ -141,14 +177,16 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
     }
   }
   const moved = (item: Item) => impact.itemTrains.find((change) => change.item === item.id && change.from !== change.to);
-  const movedTitle = (item: Item, to: string | null) => `${spaced(item.name, '预计改上')} ${to ?? '超出日历范围'}${context}`;
+  const movedTitle = (item: Item, to: string | null) => item.committedTrain && (to == null || to > item.committedTrain)
+    ? `${spaced(item.name, '预计赶不上')}：承诺 ${item.committedTrain}，预计 ${to ?? '超出日历范围'}${context}`
+    : `${spaced(item.name, '预计改到')} ${to ?? '超出日历范围'}${context}`;
   // 新的预计延期先加：它在合成时排第一（D-179 ⑤）；换了预计班次的，标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”（5.10 节的例），
   // 下面同一句的预计换班按标题去重，不再重复一行
   for (const id of 'newRisks' in impact ? impact.newRisks : impact.newDelays) {
     const item = after.state.items.get(id)?.value;
     const change = item && 'newDelays' in impact ? moved(item) : undefined;
     if (item) add([...to.proposer(item), ...to.versions], 'newDelays' in impact ? 'delay' : 'miss-risk',
-      change ? movedTitle(item, change.to) : `${spaced(item.name, 'newDelays' in impact ? '预计延期' : '新增误车风险')}${context}`, itemLink(id));
+      change ? movedTitle(item, change.to) : `${spaced(item.name, 'newDelays' in impact ? '预计赶不上' : '新增误车风险')}${context}`, itemLink(id));
   }
   for (const change of impact.itemTrains) {
     const item = after.state.items.get(change.item)?.value;
@@ -163,10 +201,14 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
     const recipients = pool ? owner && to.people.some(({ id }) => id === owner.id) ? [owner] : to.versions
       : [...to.versions, ...to.withRole(issue.pool === '开发' ? '开发经理' : '测试经理')];
     // 写池名不写池编号；“已有安排”写明是什么（W-18）；链到那一班那一天（W-19）
-    const who = 'date' in issue ? issue.person ? issue.personName ?? issue.person : pool?.name ?? issue.pool : issue.person ?? `${issue.pool}池`;
+    const who = 'date' in issue ? issue.person ? issue.personName ?? issue.person : pool?.name ?? issue.pool : issue.person ?? `${issue.pool}组`;
     // 第二版日子写全（5.23 节，R-17）：“测试 4 月 13 日超载：前一段延期推进来的”；第一版的缺口照旧
-    const title = 'date' in issue ? `${who} ${dayText(issue.date)}超载：${overloadCause(after, issue)}`
-      : `${spaced(who, '超载')} ${issue.from}～${issue.to} ${issue.type}`;
+    const personDay = 'date' in issue && issue.person ? after.pooled?.daily.get(issue.date)?.persons[issue.person] : undefined;
+    const occupied = personDay?.occ.reduce((sum, one) => sum + one.pct, 0);
+    const title = 'date' in issue ? issue.person && issue.cause === '请假和已有安排冲突'
+      ? `${onDays(who, dayText(issue.date))}请假，还排着任务`
+      : `${onDays(who, dayText(issue.date))}${issue.person ? `已排 ${occupied ?? issue.shortage * 100}%，超出 ${issue.shortage * 100}%` : `超出 ${issue.shortage} 人的工作量`}：${overloadCause(after, issue)}`
+      : `${spaced(who, '超出')} ${issue.from}～${issue.to} ${issue.type}`;
     add(recipients, 'overload', `${title}${context}${marked}`, overloadLink(after, 'date' in issue ? issue.date : issue.from));
   }
   // 班次的日子变了（D-179）：比写入前后各班的日子，不看记录种类（网页、CLI、导入都发）；改的人不收这一种
@@ -205,12 +247,12 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
   }
   if (after.pooled) for (const { value: item } of after.state.items.values()) {
     if (after.pooled.items.get(item.id)?.status === '待上车' && before.pooled?.items.get(item.id)?.status !== '待上车') {
-      add([...to.proposer(item), ...to.versions], 'to-board', spaced(item.name, '待上车'), itemLink(item.id));
+      add([...to.proposer(item), ...to.versions], 'to-board', spaced(item.name, '等封版'), itemLink(item.id));
     }
     for (const row of item.assignments ?? []) {
       if (row.phase !== '配合测试' || !row.confirmed || row.actualPersonDays != null || row.finished) continue;
       if (after.pooled.forecasts.get(item.id)?.get(row.id)?.finished && !before.pooled?.forecasts.get(item.id)?.get(row.id)?.finished) {
-        add(to.people.filter(({ id }) => id === ownerOf(after, row)), 'cotest-actual', spaced(item.name, '的配合测试已结束，实际人天待确认'), itemLink(item.id));
+        add(to.people.filter(({ id }) => id === ownerOf(after, row)), 'cotest-actual', spaced(item.name, '的配合测试已结束，实际人天等确认'), itemLink(item.id));
       }
     }
   }
@@ -227,7 +269,7 @@ export function planNotices(before: View, after: View, entries: Entry[], impact:
     || ('message' in issue && typeof issue.message === 'string' && /不采用|要 5 级|待认领/.test(issue.message))
   ))) {
     add([...(after.pooled ? [] : to.versions), ...to.people.filter((person) => person.id === actor.id)], 'import-errors',
-      Number(batch?.summary.unclaimedCount ?? 0) > 0 ? '导入有待认领的承接，请查看转换结果' : '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
+      Number(batch?.summary.unclaimedCount ?? 0) > 0 ? '导入有等认领的任务，请查看转换结果' : '导入有不采用的行或字段，请查看问题清单', '/#settings/transfer');
   }
   const seq = entries[0]?.seq ?? null;
   const merged = [...notes.values()].map(({ person, notes: list }): Notice => {
@@ -246,11 +288,12 @@ const informational = new Set<NoticeKind>(['assign-changed', 'forced', 'item-acc
 
 /** 超载的原因：“已有安排”写明是什么（W-18）——已分配的承接、并行任务，或分摊来的全量测试、开发修问题。 */
 function overloadCause(view: View, issue: PoolImpact['newOverloads'][number]): string {
+  if (issue.cause === '硬派') return '超额安排';
   if (issue.cause !== '已有安排' && issue.cause !== '请假和已有安排冲突') return issue.cause;
   const assignments = new Set([...view.state.items.values()].flatMap(({ value }) => (value.assignments ?? []).map(({ id }) => id)));
   const sources = issue.person ? issue.assignments.map((id) => ({ id, name: id }))
     : view.pooled?.daily.get(issue.date)?.sources?.[issue.pool] ?? [];
-  const what = [...new Set(sources.map(({ id, name }) => assignments.has(id) ? '已分配的承接' : view.state.parallel.has(id) ? '并行任务' : name))].join('、');
+  const what = [...new Set(sources.map(({ id, name }) => assignments.has(id) ? '已分配的任务' : view.state.parallel.has(id) ? '需求外的工作' : name))].join('、');
   if (!what) return issue.cause;
   return issue.cause === '已有安排' ? what : `请假和${what}冲突`;
 }
@@ -287,9 +330,9 @@ function intakeNotices(before: View, after: View, prior: readonly Entry[], entri
     const pool = intake.pool?.name;
     const leader = intake.pool && after.state.pools.get(intake.pool.id)?.value.leader;
     notices.push({ to: people(intake.handlers), kind: 'intake', seq: intake.seq, link: '/#people/roster',
-      title: `${spaced(intake.person.name, '等着纳入')}${pool ?? '人力池'}`,
-      body: `他 ${intake.since.slice(11, 16)} 自己加入，${pool ? `选了${pool}` : '没选组'}。确认之前他不占池，不算产能。`
-        + (leader && intake.tier !== 1 ? `${pool}的组长现在不能办理入池，这一条给能办理的 ${intake.handlers.length} 个人。` : '') });
+      title: `${spaced(intake.person.name, '新加入，等分到组')}${pool ? `（${pool}）` : ''}`,
+      body: `他 ${intake.since.slice(11, 16)} 自己加入，${pool ? `选了${pool}` : '没选组'}。确认之前他不算进组里人手。`
+        + (leader && intake.tier !== 1 ? `${pool}的组长现在不能办理分组，这一条给能办理的 ${intake.handlers.length} 个人。` : '') });
   }
   const still = new Set(now.map(({ person }) => person.id));
   for (const { person: { id } } of pendingIntakes(before, prior, rules)) {
@@ -297,7 +340,7 @@ function intakeNotices(before: View, after: View, prior: readonly Entry[], entri
     const pool = person?.poolId ? after.state.pools.get(person.poolId)?.value : undefined;
     // 纳入 = 这次写入改了他的所在池（保持不占池、不在册了都不发）
     if (still.has(id) || !person || !pool || !entries.some(({ kind, target }) => kind === 'person.upsert' && target.id === id)) continue;
-    notices.push({ to: [person], kind: 'intake-done', title: `你已纳入${pool.name}`, link: '/#',
+    notices.push({ to: [person], kind: 'intake-done', title: `你已分到${pool.name}`, link: '/#',
       body: `${dayText(person.joinDate ?? after.today)}起，可投入比例 ${person.pct ?? 100}%。` });
   }
   const levels = effectiveRoleLevels(after.state.roleLevels, rules);
@@ -310,7 +353,7 @@ function intakeNotices(before: View, after: View, prior: readonly Entry[], entri
     notices.push({ to: people(intakeHandlers(after, pool?.id, person.id, rules).handlers), kind: 'role-added', link: '/#people/roster',
       title: `${spaced(person.name, '自己加上了')}${request.granted.join('、')}角色`,
       body: `${request.granted.map((role) => spaced(role, `是 ${levels[role]} 级`)).join('，')}，提交就生效。`
-        + `${pool ? `他还在${/^[A-Za-z0-9]/.test(pool.name) ? ' ' : ''}${pool.name}，所在池、比例都没变` : '他还不占池'}，不用你办理。要调池，去名单编辑他。` });
+        + `${pool ? `他还在${/^[A-Za-z0-9]/.test(pool.name) ? ' ' : ''}${pool.name}，所在组、比例都没变` : '他还没分到组'}，不用你办理。要调组，去名单编辑他。` });
   }
   return notices.filter(({ to }) => to.length);
 }

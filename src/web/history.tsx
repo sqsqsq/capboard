@@ -153,6 +153,7 @@ export function AuditPage({ env, search }: { env: Env; search: string }) {
   };
   const header = auditHeader(level, accounts);
   return <section class="audit-page">
+    {data.value && <p class="verdict">{filters.size ? `筛出 ${data.value.total} 条。` : `共 ${data.value.total} 条改动${rows.length ? `，最近一次 ${rows[0].at?.slice(0, 16).replace('T', ' ')}，${rows[0].byName}${rows[0].summary ?? rows[0].changes?.[0]?.label ?? '更新了数据'}` : ''}。`}</p>}
     <div class="audit-filters">
       <div class="seg" role="group" aria-label="对象类型">{auditTabs(level, accounts).map(([key, name]) =>
         <button key={key} type="button" class={type === key ? 'on' : undefined} aria-pressed={type === key} onClick={() => setType(key)}>{name}</button>)}</div>

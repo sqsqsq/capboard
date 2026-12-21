@@ -5,6 +5,10 @@ import { day, daySpan } from './v2-view.ts';
 
 type Data = Record<string, any>;
 
+export function remainingEffort(remaining: number, people: number, pct: number): string {
+  return `还要 ${remaining} 个工作日（每天 ${pct}%，约 ${Math.round(remaining * people * pct / 10) / 10} 人天）`;
+}
+
 /** 抽屉“现在记的”一行（原型）：“还剩 11 天（3 月 3 日，开发 1 记）· 计划 3 月 18 日做完”；who 是记那一笔的人，查不到就不写。
  *  没记过的写“{阶段}：计划 {从哪天到哪天}”。 */
 export function remainingNow(row: Data, prefill: Data, who?: string): string {
@@ -112,7 +116,7 @@ export function remainingCapacity(preview: Data, workdays?: readonly string[]): 
   const left = (impact.trains ?? []).flatMap(({ train, pools = [] }: Data) => {
     const changed = pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b);
     if (!changed.length) return [];
-    const parts = changed.map(({ pool, name, people: [a, b] }: Data) => spaced(name ?? pool, leftChange(a, b).replace(/^还剩 (?=[\d.]+ →)/, '每天至少还剩 ')));
+    const parts = changed.map(({ pool, name, people: [a, b] }: Data) => spaced(name ?? pool, leftChange(a, b).replace(/^还可安排 (?=[\d.]+ →)/, '每天至少还可安排 ')));
     return [`${train} ${parts.join('；')}${changed.every(({ people: [, b] }: Data) => b >= 0) ? '，没有超载。' : ''}`];
   });
   return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans((impact.newOverloads ?? []).filter((row: Data) => row.date), workdays)];

@@ -28,7 +28,8 @@ const browser = await build({
   bundle: true, platform: 'browser', format: 'iife', target: 'es2022', write: false,
   minify: true,
 });
-const tests = (await readdir(join(root, 'test'))).filter((file) => file.endsWith('.test.ts')).sort();
+// 源码用语检查需要整个源码树及 TypeScript 编译器，只在开发目录运行。
+const tests = (await readdir(join(root, 'test'))).filter((file) => file.endsWith('.test.ts') && file !== 'plain-words.test.ts').sort();
 const testBundle = await build({
   ...options, stdin: {
     resolveDir: root,

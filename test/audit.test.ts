@@ -82,9 +82,9 @@ test('F-58 / H-50 / R-10 改前改后、重排、删除', async (t) => {
   assert.equal(pct.reason, '兼做别的事');
   assert.equal(pct.level, 4, 'D1 的开发组长是 4 级');
   // W-54：改承接的池、改剩余天数，payload 里没有原值也写出改前改后
-  assert.ok(texts(moved).includes('开发（云组）：池：开发甲组 → 云组'), JSON.stringify(texts(moved)));
+  assert.ok(texts(moved).includes('开发（云组）：组：开发甲组 → 云组'), JSON.stringify(texts(moved)));
   assert.deepEqual(moved.changes.find(({ field }: { field: string }) => field === 'poolId'),
-    { field: 'poolId', label: '开发（云组）：池', before: 'P-001', after: 'P-006', item: 'SW-0007', assignment: 'SW-0007-2', text: '开发（云组）：池：开发甲组 → 云组' });
+    { field: 'poolId', label: '开发（云组）：组', before: 'P-001', after: 'P-006', item: 'SW-0007', assignment: 'SW-0007-2', text: '开发（云组）：组：开发甲组 → 云组' });
   assert.equal(moved.target.name, '需求 C');
   assert.ok(texts(remaining).some((text: string) => /^开发（开发甲组）：剩余天数：\d+ 天 → 13 天$/.test(text)), JSON.stringify(texts(remaining)));
   assert.ok(remaining.refs.includes('item:SW-0001'), '承接的写入关联回需求');
@@ -95,7 +95,7 @@ test('F-58 / H-50 / R-10 改前改后、重排、删除', async (t) => {
   assert.equal(effectLine(remaining), `带来的：${remaining.effect.text}`);
   // 没挪需求的写入（开发 5 的比例），带来的也写各班的还剩（7.8 节）。
   // R-10：原来的断言把“开发还剩 x → y 人天（每天至少 a → b 人）”当对的；检视定按池写人、按天写超载（W-31，原型 v11-changes.html）
-  assert.equal(pct.effect?.text, '开发 5 3 月 4～10 日每天超载 0.2 人；27.03 开发甲组还剩 3 → 2.8 人；27.04 开发甲组还剩 4 → 3.8 人；另有 8 班的还剩变了', JSON.stringify(pct.effect));
+  assert.equal(pct.effect?.text, '开发 5 在 3 月 4～10 日每天已排 100%，超出 20%；27.03 开发甲组还可安排 3 → 2.8 人；27.04 开发甲组还可安排 4 → 3.8 人；另有 8 班可安排的人手变了', JSON.stringify(pct.effect));
   assert.ok(pct.effect.trains.every(({ remaining: [from, to], people: [was, now] }: any) => from !== to || was !== now));
   // 排队重排每条位置变了的需求一行
   assert.deepEqual(reorder.changes.map(({ item }: { item: string }) => item).sort(), [...waiting].sort(), JSON.stringify(texts(reorder)));
@@ -138,8 +138,8 @@ test('F-58 / H-51 导入、撤销试算、新老日历记录', async (t) => {
   const trials = (await call('/audit?type=trial')).rows;
   assert.deepEqual(trials.map((row: any) => row.kind), ['entry.revoke', 'trial.save']);
   const train = saved.trial.train ?? '未定';
-  assert.equal(trials[1].summary, `保存试算：预计 ${train}`);
-  assert.match(trials[0].summary, new RegExp(`^撤销试算：产品甲 \\d\\d:\\d\\d 保存的那次（当时预计 ${train.replace('.', '\\.')}）$`));
+  assert.equal(trials[1].summary, `保存这次结果：预计 ${train}`);
+  assert.match(trials[0].summary, new RegExp(`^撤销保存的结果：产品甲 \\d\\d:\\d\\d 保存的那次（当时预计 ${train.replace('.', '\\.')}）$`));
   assert.equal(trials[0].target.name, '15 人天的新事务');
   // ③ 1.0.0 的老记录写“没指定 → 9 人天”；1.1.0 写入时记了默认值的写“没指定（按默认 3 天）→ 4 天”
   await call('/calendar/trains/27.04', 'PUT', { fullTestDays: 4, reason: '新机型多' }, '测试组长甲');
@@ -328,7 +328,7 @@ test('F-58 conflictsSince：打开以后改过这个对象的写入，带改前�
     { ...base, seq: 3, at: '2027-03-04T13:20:00+08:00', baseVersion: 2, kind: 'person.upsert', target: { type: 'person', id: 'P2' }, payload: { name: [null, '开发 4'] } },
   ];
   assert.deepEqual(conflictsSince(entries, [{ type: 'person', id: 'P1' }], 1), [
-    { seq: 2, at: '2027-03-04T13:12:00+08:00', by: '姓名:开发组长甲', byName: '开发组长甲', field: 'poolId', label: '池', before: 'P-001', after: 'P-006', text: '池：P-001 → P-006' },
+    { seq: 2, at: '2027-03-04T13:12:00+08:00', by: '姓名:开发组长甲', byName: '开发组长甲', field: 'poolId', label: '组', before: 'P-001', after: 'P-006', text: '组：P-001 → P-006' },
   ]);
   assert.deepEqual(conflictsSince(entries, [{ type: 'person', id: 'P1' }], 2), []);
 });
@@ -368,7 +368,7 @@ test('F-58 / H-50 所在池存了池编号的也写池名', () => {
     { ...base, seq: 3, at: '2027-03-04T09:20:00+08:00', baseVersion: 2, kind: 'person.upsert', target: { type: 'person', id: 'V601' }, payload: { pool: [null, 'P-001'], poolId: [null, 'P-001'] } },
   ];
   const [row] = auditPage(buildAudit(entries), { target: 'person:V601' }).rows as any[];
-  assert.deepEqual(texts(row), ['所在池：空 → 开发甲组', '池：空 → 开发甲组']);
+  assert.deepEqual(texts(row), ['所在组：空 → 开发甲组', '组：空 → 开发甲组']);
   assert.ok(!JSON.stringify(texts(row)).includes('P-001'));
 });
 

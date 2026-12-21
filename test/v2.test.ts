@@ -25,6 +25,16 @@ import { createNotifier } from '../src/server/providers.ts';
 import { createViewReader } from '../src/server/views.ts';
 import { readWorkbook } from '../src/io/read-xlsx.ts';
 import { config, d1Entries, extraEntry } from './support/d1.ts';
+import { advanceD1ToMarch9 } from './support/d1-dates.ts';
+import baseline0304 from './fixtures/v110-0304.json' with { type: 'json' };
+import baseline0309 from './fixtures/v110-0309.json' with { type: 'json' };
+import { swapApi, swapData, task, personId, leader } from './support/swap.ts';
+import { homeCards } from '../src/web/cards.ts';
+import { canSwap, candidates, swapPayload, swapPreviewLines, swapReceipt, swapSupports } from '../src/web/swap-view.ts';
+import { myGroups, navigationFor } from '../src/web/navigation.ts';
+import { boardConclusion, queueConclusion, myGroupConclusion, rosterConclusion, poolsConclusion, calendarConclusion } from '../src/web/page-conclusions.ts';
+import { rowFields } from '../src/web/intent-view.ts';
+import { oldWordMatches, withoutUserText } from './support/plain-language.ts';
 
 async function instance(t: TestContext, demo = true, initialDate = '2027-03-04') {
   let today = initialDate;
@@ -54,6 +64,616 @@ async function instance(t: TestContext, demo = true, initialDate = '2027-03-04')
   }
   return { call, upload, store, clock, onDate: (date: string) => { today = date; } };
 }
+
+async function v110Comparison(d1: Awaited<ReturnType<typeof instance>>) {
+  const paths = ['/overview', '/capacity?level=pool', '/capacity?level=person', '/board', '/pools'];
+  const entries = await Promise.all(paths.map(async (path) => {
+    const response = await d1.call(path);
+    assert.equal(response.status, 200, path);
+    const body = await response.json();
+    // 版本号与最近一次写入、导入的时间戳属于响应元数据。今天仍参与比较。
+    delete body.dataVersion;
+    delete body.asOf?.lastWriteAt;
+    delete body.asOf?.lastImportAt;
+    return [path, body];
+  }));
+  return Object.fromEntries(entries);
+}
+
+test('F-63 / V-32 1.1.0 和 1.2.0 的数逐字段相同', async (t) => {
+  for (const date of ['0304', '0309']) {
+    const d1 = await instance(t);
+    if (date === '0309') await advanceD1ToMarch9(d1);
+    const actual = await v110Comparison(d1);
+    const expected = date === '0304' ? baseline0304 : baseline0309;
+    assert.deepEqual(actual, expected);
+    actual['/overview'].trains[0].riskCount += 1;
+    assert.throws(() => assert.deepEqual(actual, expected));
+  }
+});
+
+const replacePerson = (id: string, name: string) => ({ id, named: [personId(name)], owner: personId(name) });
+const trialDates = (result: any, id: string) => result.trial.assignments.find((row: any) => row.id === id)?.dates;
+const dailyPct = (day: any, name: string) => day.persons[personId(name)].occ.reduce((sum: number, occ: any) => sum + occ.pct, 0);
+
+test('F-67 / V-23 / V-24 换人以后的数和冻结的昨天', async (t) => {
+  const env = await instance(t);
+  const api = await swapData(env);
+  const path = '/items/SW-0013/assignments';
+  const body = { assignments: [replacePerson(api.k, '开发 7')] };
+  const getDay = () => api.get('/capacity?from=2027-03-08&to=2027-03-08&level=person');
+  const before = await getDay();
+  const others = await Promise.all(api.ids.slice(0, 3).map(api.row));
+  const version = await env.store.currentVersion();
+  const preview = await api.post(`${path}?preview=true`, body);
+  assert.equal(await env.store.currentVersion(), version);
+  const saved = await api.post(path, body);
+  assert.deepEqual(saved.trial, preview.trial);
+  assert.equal(await env.store.currentVersion(), version + 1);
+  assert.equal((await env.store.listEntries({})).at(-1)?.kind, 'assign.save');
+  const current = await api.row(api.k);
+  assert.deepEqual([current.owner, !!current.forced, current.actualStart, current.remaining, current.remainingAsOf, current.forecast.to, current.forecast.train],
+    [personId('开发 7'), false, '2027-03-08', 3, '2027-03-09', '2027-03-12', '27.03']);
+  assert.deepEqual(await Promise.all(api.ids.slice(0, 3).map(api.row)), others);
+  assert.deepEqual((await getDay()).days, before.days);
+  const after = await api.get('/capacity?from=2027-03-09&to=2027-03-12&level=person');
+  assert.deepEqual(after.days.map((day: any) => [dailyPct(day, '开发 6'), dailyPct(day, '开发 7'), day.pools['P-001'].remaining]),
+    [[100, 20, 1.8], [100, 20, 1.8], [100, 20, 2.8], [100, 20, 2.8]]);
+  assert.deepEqual(saved.notices.map((note: any) => [note.to.name, note.kinds, note.title]), [
+    ['开发 7', ['assign-changed'], '需求 K 的开发安排给你了'], ['开发 6', ['assign-changed'], '需求 K 的开发换给开发 7 了，你不用再做'],
+  ]);
+});
+
+test('F-67 / V-25 没开始的任务只换人，日子不变', async (t) => {
+  const api = await swapData(await instance(t), false);
+  const before = await api.row(api.k);
+  const body = { assignments: [replacePerson(api.k, '开发 7')] };
+  const preview = await api.post('/items/SW-0013/assignments?preview=true', body);
+  const saved = await api.post('/items/SW-0013/assignments', body);
+  const after = await api.row(api.k);
+  assert.deepEqual([after.planned, after.manualStart, after.forecast.days], [before.planned, before.manualStart, before.forecast.days]);
+  assert.deepEqual(trialDates(preview, api.k), after.forecast.days);
+  assert.deepEqual(trialDates(saved, api.k), after.forecast.days);
+});
+
+test('F-67 / V-27 仍然安排要原因，换下的人不收超额安排通知', async (t) => {
+  const env = await instance(t);
+  const api = await swapData(env);
+  const body = { assignments: [replacePerson(api.k, '开发 1')] };
+  const version = await env.store.currentVersion();
+  const refused = await api.post('/items/SW-0013/assignments', body, leader, 422);
+  assert.equal(refused.error.message, '人手不够：3 月 9 日开发 1 还有 0%，要 20%');
+  await api.post('/items/SW-0013/assignments/force', body, leader, 422);
+  assert.equal(await env.store.currentVersion(), version);
+  const saved = await api.post('/items/SW-0013/assignments/force', { ...body, reason: '只有他熟' });
+  assert.equal((await env.store.listEntries({})).at(-1)?.kind, 'assign.force');
+  const notes = new Map(saved.notices.map((note: any) => [note.to.name, note]));
+  const old = notes.get('开发 6') as any;
+  const next = notes.get('开发 1') as any;
+  assert.deepEqual(old.kinds, ['assign-changed']);
+  assert.match(old.title, /^需求 K 的开发换给开发 1 了，你不用再做/);
+  assert.ok(next.kinds.includes('forced'));
+  assert.match(next.body, /需求 K 的开发安排给你了（超额安排）/);
+  const cap = await api.get('/capacity?from=2027-03-09&to=2027-03-12&level=person');
+  assert.deepEqual(cap.days.map((day: any) => [dailyPct(day, '开发 6'), dailyPct(day, '开发 1')]), Array(4).fill([100, 120]));
+});
+
+test('F-67 / V-28 已分配的配合测试仅在明确提交时换人', async (t) => {
+  for (const include of [true, false]) {
+    const api = swapApi(await instance(t));
+    const names = ['开发 1', '开发 3', '开发 7'].map(personId);
+    const assignments = [{ id: 'SW-0001-1', named: names }, ...(include ? [{ id: 'SW-0001-3', named: names }] : [])];
+    const saved = await api.post('/items/SW-0001/assignments', { assignments });
+    const dev = await api.row('SW-0001-1');
+    const support = await api.row('SW-0001-3');
+    assert.deepEqual([dev.named, dev.forecast.to, support.named, support.forecast.from, support.forecast.to],
+      [names, '2027-03-18', include ? names : ['开发 1', '开发 2', '开发 3'].map(personId), '2027-03-19', '2027-04-09']);
+    const phase = include ? '开发、配合测试' : '开发';
+    assert.deepEqual(saved.notices.map((note: any) => [note.to.name, note.title]), [
+      ['开发 1', `大需求 A 的${phase}改了安排`], ['开发 7', `大需求 A 的${phase}安排给你了`], ['开发 2', `大需求 A 的${phase}换给开发 7 了，你不用再做`],
+    ]);
+    if (!include) {
+      await api.post('/items/SW-0001/assignments', { assignments: [{ id: dev.id, named: ['开发 1', '开发 3', '开发 8'].map(personId) }] });
+      assert.deepEqual((await api.row(support.id)).named, support.named);
+    }
+  }
+  const api = swapApi(await instance(t));
+  const id = await api.add('需求 L', [task('开发 6', 100, 3), task('测试 3', 100, 2, { phase: '测试', pool: 'P-002' })]);
+  await api.post(`/items/${id}/assignments`, { assignments: [replacePerson(`${id}-1`, '开发 7')] });
+  const support = (await api.get(`/items/${id}`)).item.assignments.find((one: any) => one.phase === '配合测试');
+  assert.deepEqual([support.named, support.owner, support.confirmed], [[personId('开发 7')], personId('开发 7'), false]);
+});
+
+test('F-67 / H-79 只换负责人，工期不动且通知交接双方', async (t) => {
+  const api = swapApi(await instance(t));
+  const result = await api.post('/items/SW-0001/assignments', { assignments: [{ id: 'SW-0001-1', owner: personId('开发 2') }] });
+  assert.equal((await api.row('SW-0001-1')).forecast.to, '2027-03-18');
+  assert.deepEqual(result.notices.map((note: any) => [note.to.name, note.kinds, note.title]), [
+    ['开发 1', ['assign-changed'], '大需求 A 的开发改由开发 2 负责，你接着做，开始、完成由开发 2 点'],
+    ['开发 2', ['assign-changed'], '大需求 A 的开发改由你负责，开始、完成由你点'],
+  ]);
+});
+
+test('F-67 / V-29 / V-30 / V-31 不能跨组、不能给按人数算的组指定人，已开始的任务仍受原有限制', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  const version = await env.store.currentVersion();
+  const fields = { assignments: [{ id: 'SW-0008-1', named: [personId('接入组长甲')] }] };
+  assert.equal((await api.post('/items/SW-0008/assignments', fields, leader, 422)).error.message, '接入组按人数算，不能指定人');
+  const cross = await api.post('/items/SW-0001/assignments', { assignments: [replacePerson('SW-0001-1', '小王')] }, leader, 422);
+  assert.equal(cross.error.message, '小王在云组，不能直接接开发甲组的任务');
+  const path = '/items/SW-0001/assignments';
+  for (const field of [{ phase: '测试' }, { pool: 'P-006' }, { side: '云侧' }, { personDays: 42 }, { manualStart: '2027-03-08' }, { predecessors: [] }, { confirmed: false }]) {
+    await api.post(path, { assignments: [{ id: 'SW-0001-1', ...field }] }, leader, 422);
+    assert.equal(await env.store.currentVersion(), version);
+  }
+  await api.post(path, { assignments: [], remove: ['SW-0001-1'] }, leader, 422);
+  assert.equal(await env.store.currentVersion(), version);
+});
+
+test('F-67 / A-24 换人要 3 级', async (t) => {
+  const api = await swapData(await instance(t));
+  const body = { assignments: [replacePerson(api.k, '开发 7')] };
+  for (const [person, level] of [['开发 6', 2], ['产品甲', 1]] as const) {
+    const denied = await api.post('/items/SW-0013/assignments', body, person, 403);
+    assert.match(denied.error.message, new RegExp(`^换人要 3 级：.+（名单里有 .+）。你现在 ${level} 级。$`));
+  }
+  await api.post('/items/SW-0013/assignments', body, '测试经理甲');
+});
+
+async function checkSwapPreview(api: ReturnType<typeof swapApi>, before: any, preview: any, saved: any, today: string) {
+  const after = await api.get('/capacity?from=2027-03-04&to=2027-04-30&level=person');
+  const rows = new Map<string, any>(preview.item.assignments.map((row: any) => [row.id, row]));
+  const changes = new Map<string, any>(preview.trial.assignments.map((placement: any) => [placement.id, placement]));
+  const actualRows = (await api.get(`/items/${saved.item.id}`)).item.assignments;
+  for (const [id, placement] of changes) {
+    const forecast = actualRows.find((row: any) => row.id === id).forecast;
+    assert.deepEqual(placement.dates.filter((date: string) => date >= today), forecast.days, id);
+  }
+  for (const day of before.days) {
+    if (day.date < today) continue;
+    const actual = after.days.find((one: any) => one.date === day.date);
+    for (const [person, load] of Object.entries<any>(day.persons)) {
+      const retained = load.occ.filter((occ: any) => !changes.has(occ.src));
+      const added = [...changes.values()].flatMap((placement) => {
+        const row = rows.get(placement.id);
+        return row?.named?.includes(person) && placement.dates.includes(day.date) ? [{ src: row.id, pct: row.pct, poolId: row.poolId }] : [];
+      });
+      const order = (a: any, b: any) => a.src.localeCompare(b.src);
+      assert.deepEqual([...retained, ...added].sort(order), actual.persons[person].occ.toSorted(order), `${day.date} ${person}`);
+    }
+  }
+}
+
+const capacityForSwap = '/capacity?from=2027-03-04&to=2027-04-30&level=person';
+
+test('F-67 / V-26 ①～④ 换人同时改变剩余天数，预计变化才要原因', async (t) => {
+  for (const [remaining, end, train] of [[undefined, '2027-03-12', '27.03'], [4, '2027-03-15', '27.03'], [5, '2027-03-16', '27.04']] as const) {
+    const env = await instance(t);
+    const api = await swapData(env);
+    const before = await api.get(capacityForSwap);
+    const version = await env.store.currentVersion();
+    const row = { ...replacePerson(api.k, '开发 7'), ...(remaining == null ? {} : { remaining }) };
+    const body = { assignments: [row] };
+    const preview = await api.post('/items/SW-0013/assignments?preview=true', body);
+    assert.equal(trialDates(preview, api.k)?.at(-1), end);
+    if (remaining === 5) {
+      await api.post('/items/SW-0013/assignments', body, leader, 422);
+      assert.equal(await env.store.currentVersion(), version);
+    }
+    const saved = await api.post('/items/SW-0013/assignments', { ...body, ...(remaining === 5 ? { reason: '开发 7 要先看代码' } : {}) });
+    assert.deepEqual([(await api.row(api.k)).forecast.to, (await api.row(api.k)).forecast.train], [end, train]);
+    await checkSwapPreview(api, before, preview, saved, '2027-03-09');
+  }
+});
+
+test('F-67 / V-26 ⑤⑦ 前段改长，实际提交的后段检查真冲突', async (t) => {
+  for (const submittedTest of [false, true]) {
+    const env = await instance(t);
+    const api = swapApi(env);
+    const before = await api.get(capacityForSwap);
+    const version = await env.store.currentVersion();
+    const path = '/items/SW-0001/assignments';
+    const assignments = [{ id: 'SW-0001-1', remaining: 13, named: ['开发 1', '开发 3', '开发 7'].map(personId) },
+      ...(submittedTest ? [replacePerson('SW-0001-2', '测试 3')] : [])];
+    const body = { assignments, reason: '前段改长' };
+    if (submittedTest) {
+      for (const url of [`${path}?preview=true`, path]) {
+        const denied = await api.post(url, body, leader, 422);
+        assert.equal(denied.error.message, '人手不够：4 月 14 日测试还可安排 0 人，要 1 人');
+      }
+      assert.equal(await env.store.currentVersion(), version);
+    }
+    const savePath = submittedTest ? `${path}/force` : path;
+    const preview = await api.post(`${savePath}?preview=true`, body);
+    assert.deepEqual(['SW-0001-1', 'SW-0001-2', 'SW-0001-3'].map((id) => [trialDates(preview, id)?.[0], trialDates(preview, id)?.at(-1)]),
+      [['2027-03-04', '2027-03-23'], ['2027-03-24', '2027-04-14'], ['2027-03-24', '2027-04-14']]);
+    assert.ok(preview.impact.newOverloads.some((overload: any) => overload.pool === 'P-002' && overload.date === '2027-04-14' && overload.shortage === 1));
+    const saved = await api.post(savePath, body);
+    await checkSwapPreview(api, before, preview, saved, '2027-03-04');
+    assert.equal((await api.row('SW-0001-3')).forced, undefined);
+  }
+});
+
+test('F-67 / V-26 ⑥ 测试换给测试 2，跟前段移动后按实际日子查冲突', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  const id = await api.add('前段变化的需求', [task('开发 6', 100, 1), task('测试 3', 100, 1, { phase: '测试', pool: 'P-002' })]);
+  await api.post(`/assignments/${id}-1/start`, {}, '开发 6');
+  const before = await api.get(capacityForSwap);
+  const version = await env.store.currentVersion();
+  const path = `/items/${id}/assignments`;
+  const body = { assignments: [{ id: `${id}-1`, remaining: 2 }, replacePerson(`${id}-2`, '测试 2')], reason: '前段改长' };
+  for (const url of [`${path}?preview=true`, path]) {
+    const denied = await api.post(url, body, leader, 422);
+    assert.equal(denied.error.message, '人手不够：3 月 9 日测试 2 还有 0%，要 100%');
+  }
+  assert.equal(await env.store.currentVersion(), version);
+  const preview = await api.post(`${path}/force?preview=true`, body);
+  assert.equal(trialDates(preview, `${id}-1`)?.at(-1), '2027-03-08');
+  assert.deepEqual(trialDates(preview, `${id}-2`), ['2027-03-09']);
+  const saved = await api.post(`${path}/force`, body);
+  await checkSwapPreview(api, before, preview, saved, '2027-03-04');
+  assert.equal(dailyPct((await api.get(capacityForSwap)).days.find((day: any) => day.date === '2027-03-09'), '测试 2'), 200);
+});
+
+test('F-67 / V-26 ⑧ 周日只换负责人，剩余天数不少一天', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  env.onDate('2027-03-05');
+  await api.post('/assignments/SW-0003-1/finish', {}, '开发 5');
+  env.onDate('2027-03-07');
+  const path = '/items/SW-0001/assignments';
+  const body = { assignments: [{ id: 'SW-0001-1', owner: personId('开发 2') }] };
+  const preview = await api.post(`${path}?preview=true`, body);
+  const saved = await api.post(path, body);
+  assert.equal(trialDates(preview, 'SW-0001-1')?.at(-1), '2027-03-18');
+  assert.equal(trialDates(saved, 'SW-0001-1')?.at(-1), '2027-03-18');
+  const after = await api.row('SW-0001-1');
+  assert.deepEqual([after.forecast.to, after.remaining], ['2027-03-18', 9]);
+});
+
+test('F-67 / V-26 需求 B 的跟测行是被动跟随，明确提交以后才拦冲突', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  await api.add('开发 5 的另一条任务', [task('开发 5', 100, 1, { manualStart: '2027-03-11' })]);
+  const before = await api.get(capacityForSwap);
+  const version = await env.store.currentVersion();
+  const path = '/items/SW-0003/assignments';
+  const dev = { id: 'SW-0003-1', remaining: 2 };
+  const testing = replacePerson('SW-0003-2', '测试 3');
+  const one = await api.post(`${path}?preview=true`, { assignments: [dev] });
+  const two = await api.post(`${path}?preview=true`, { assignments: [dev, testing] });
+  for (const preview of [one, two]) {
+    assert.deepEqual(trialDates(preview, 'SW-0003-3'), ['2027-03-09', '2027-03-10', '2027-03-11']);
+    assert.ok(preview.impact.newOverloads.some((row: any) => row.person === personId('开发 5') && row.date === '2027-03-11'));
+  }
+  await api.post(`${path}?preview=true`, { assignments: [dev, testing, { id: 'SW-0003-3', named: [personId('开发 5')] }] }, leader, 422);
+  assert.equal(await env.store.currentVersion(), version);
+  const saved = await api.post(path, { assignments: [dev, testing] });
+  await checkSwapPreview(api, before, two, saved, '2027-03-04');
+  assert.equal((await api.row('SW-0003-3')).forced, undefined);
+});
+
+test('F-67 / V-33 没开始的换人，三种情形', async (t) => {
+  for (const scenario of ['future', 'manual', 'late', 'late-free'] as const) {
+    const env = await instance(t);
+    const api = swapApi(env);
+    const future = scenario === 'future';
+    const manual = scenario === 'manual';
+    const id = await api.add(`未开始的任务 ${scenario}`, [task(future ? '开发 5' : '开发 6', future ? 100 : 20, future ? 2 : 1,
+      manual ? { manualStart: '2027-03-08' } : {})]);
+    if (scenario === 'late' || scenario === 'late-free') await api.add('开发 7 的另一条任务', [task('开发 7', 100, 5, { manualStart: '2027-03-09' })]);
+    if (!future) await advanceD1ToMarch9(env);
+    const beforeRow = await api.row(`${id}-1`);
+    const before = await api.get(capacityForSwap);
+    const path = `/items/${id}/assignments`;
+    const body = { assignments: [replacePerson(`${id}-1`, future ? '开发 1' : scenario === 'late-free' ? '开发 8' : '开发 7')], reason: '换人算例' };
+    const forced = future || scenario === 'late';
+    const normal = await api.post(`${path}?preview=true`, body, leader, forced ? 422 : 200);
+    const preview = await api.post(`${path}/force?preview=true`, body);
+    const dates = trialDates(preview, `${id}-1`);
+    assert.deepEqual([dates[0], dates.at(-1)], future ? ['2027-03-11', '2027-03-12'] : ['2027-03-09', '2027-03-15']);
+    if (!forced) assert.deepEqual(trialDates(normal, `${id}-1`), dates);
+    const saved = await api.post(forced ? `${path}/force` : path, body);
+    const after = await api.row(`${id}-1`);
+    assert.deepEqual(after.planned, beforeRow.planned);
+    assert.equal(after.manualStart, manual ? '2027-03-09' : undefined);
+    await checkSwapPreview(api, before, preview, saved, future ? '2027-03-04' : '2027-03-09');
+  }
+});
+
+test('F-67 随机一次改几行，预览就是保存以后的样子', async (t) => {
+  let successful = 0;
+  for (const seed of [7, 29, 71, 131]) {
+    let state = seed;
+    const rand = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 2 ** 32; };
+    const pick = <T,>(values: readonly T[]): T => values[Math.floor(rand() * values.length)];
+    const env = await instance(t);
+    const api = swapApi(env);
+    const people = new Map<string, string[]>();
+    for (const one of (await api.get('/people')).people) if (one.poolId) people.set(one.poolId, [...people.get(one.poolId) ?? [], one.id]);
+    const randomTask = (phase: string, pool: string) => {
+      const members = people.get(pool)!;
+      const id = pick(members);
+      return { phase, pool, people: 1, pct: pick([50, 100]), personDays: pick([1, 2, 3]), named: [id], owner: id, confirmed: true, side: '端侧' };
+    };
+    const items = ['SW-0001'];
+    for (let i = 0; i < 3; i++) {
+      const created = await api.post('/items', { name: `随机 ${seed}-${i}`, totalPersonDays: 10 }, '产品甲');
+      const id = created.item.id;
+      const rows = [...(rand() < 0.5 ? [randomTask('设计', 'P-005')] : []), randomTask('开发', 'P-001'),
+        ...(rand() < 0.5 ? [randomTask('开发', 'P-006')] : []), randomTask('测试', 'P-002')];
+      const response = await env.call(`/items/${id}/accept`, 'POST', { baseVersion: await env.store.currentVersion(), committedTrain: '27.05',
+        assignments: rows, reason: '随机算例' }, leader);
+      if (response.status !== 200) continue;
+      const result = await response.json();
+      items.push(id);
+      const support = result.item.assignments.find((one: any) => one.phase === '配合测试');
+      if (support && rand() < 0.65) await api.post(`/items/${id}/assignments/force`, { assignments: [{ id: support.id, confirmed: true }], reason: '随机算例' });
+    }
+    for (const today of ['2027-03-04', '2027-03-05', '2027-03-07', '2027-03-08', '2027-03-09', '2027-03-10', '2027-03-11']) {
+      env.onDate(today);
+      const id = pick(items);
+      const item = (await api.get(`/items/${id}`)).item;
+      const live = item.assignments.filter((row: any) => row.confirmed && !row.forecast?.finished && !row.cancelledOn && row.named?.length);
+      if (!live.length) continue;
+      const chosen = live.filter(() => rand() < 0.5);
+      if (!chosen.length) chosen.push(pick(live));
+      const edits = chosen.map((row: any) => {
+        const peopleInGroup = people.get(row.poolId)!;
+        const next = peopleInGroup.filter((id) => !row.named.includes(id));
+        const replacement = next.length ? pick(next) : row.named[0];
+        const named = row.named.map((id: string, i: number) => i === 0 ? replacement : id);
+        return { id: row.id, named, owner: named.includes(row.owner) ? row.owner : replacement,
+          ...(row.actualStart && rand() < 0.5 ? { remaining: Math.floor(rand() * 7) } : {}),
+          ...(!row.actualStart && row.phase !== '配合测试' && rand() < 0.4 ? { personDays: pick([1, 2, 3, 4]) * row.people } : {}) };
+      });
+      const path = `/items/${id}/assignments`;
+      const payload = { baseVersion: await env.store.currentVersion(), assignments: edits, reason: '随机算例' };
+      const ordinary = await env.call(`${path}?preview=true`, 'POST', payload, leader);
+      const normal = ordinary.status === 200;
+      const response = normal ? ordinary : await env.call(`${path}/force?preview=true`, 'POST', payload, leader);
+      if (response.status !== 200) continue;
+      const preview = await response.json();
+      if (!preview.trial) continue;
+      const before = await api.get(capacityForSwap);
+      const saved = await api.post(normal ? path : `${path}/force`, { assignments: edits, reason: '随机算例' });
+      await checkSwapPreview(api, before, preview, saved, today);
+      const after = (await api.get(`/items/${id}`)).item;
+      const edited = new Set(edits.map((row: any) => row.id));
+      const cap = await api.get(capacityForSwap);
+      // 只有实际提交的行受普通安排冲突门槛约束。未提交的配合测试可以被动跟随；
+      // 如果和提交行在同组或同人同日叠加，提交行查到的余量已经包含它。
+      const overlaps = after.assignments.filter((row: any) => edited.has(row.id)).flatMap((row: any) => cap.days.flatMap((day: any) => {
+        if (day.date < today || !row.forecast?.days.includes(day.date)) return [];
+        return [...(day.pools[row.poolId].remaining < 0 ? [`${day.date} ${row.poolId}`] : []),
+          ...row.named.filter((id: string) => day.persons[id].occupied > day.persons[id].cap).map((id: string) => `${day.date} ${id}`)];
+      }));
+      if (normal) assert.deepEqual(overlaps, [], `${seed} ${today} ${id}`);
+      else assert.ok(overlaps.length > 0, `${seed} ${today} ${id} 普通排期被拦，强制保存却没有超出`);
+      successful++;
+    }
+  }
+  assert.ok(successful >= 10, `实际验证 ${successful} 次保存`);
+});
+
+async function homeOf(env: Awaited<ReturnType<typeof instance>>, user: string) {
+  const get = async (path: string) => {
+    const response = await env.call(path, 'GET', undefined, user);
+    assert.equal(response.status, 200, path);
+    return response.json();
+  };
+  const [session, people, board, mine, capacity, load, overview, readiness, permissions, calendar] = await Promise.all([
+    get('/session'), get('/people'), get('/board?types=需求,专项,穿刺'), get('/me/assignments'), get('/capacity'), get('/capacity/load?days=10'), get('/overview'), get('/readiness'), get('/permissions'), get('/calendar'),
+  ]);
+  const actor = session.person ?? people.people.find((person: any) => person.name === user);
+  const queue = actor.roles.includes('开发经理') ? await get('/queue') : undefined;
+  const personCapacity = await get(`/capacity?level=person&from=${capacity.asOf.today}&to=${load.days.at(-1)}`);
+  return homeCards({ actor, roles: actor.roles, level: session.level ?? actor.level, people: people.people, items: board.items,
+    mine: mine.assignments, pools: capacity.pools, today: capacity.asOf.today, queue, capacity, load, overview, readiness, permissions, personCapacity,
+    workdays: calculateCalendar(calendar.config, new Map()).workdays.days });
+}
+
+test('F-64 / H-61 / H-62 / H-63 首页自己的任务和接下来的安排', async (t) => {
+  const env = await instance(t);
+  const mine = await homeOf(env, '开发 5');
+  assert.deepEqual(mine.today.map((row) => row.title), ['正在做需求 B 的开发，预计 3 月 5 日做完']);
+  assert.deepEqual(mine.watch.map((row) => row.title), ['接下来：需求 B 的配合测试 3 月 8 日开始']);
+  assert.equal(mine.watch[0].body, '开发甲组 · 每天 100% · 到 3 月 10 日。测试 2 测的时候，你跟着改问题；测试做完自动结束，不用点。');
+  const design = await homeOf(env, 'SE 1');
+  assert.equal(design.today[0].title, '正在做需求 C 的设计，预计 3 月 8 日做完');
+  assert.equal(design.watch[0].title, '2 个开发任务在等你的设计');
+  const test = await homeOf(env, '测试 2');
+  assert.equal(test.today.length, 0);
+  assert.equal(test.watch[0].title, '接下来：需求 B 的测试 3 月 8 日开始');
+  await advanceD1ToMarch9(env);
+  const active = await homeOf(env, '开发 5');
+  assert.equal(active.today.length, 0);
+  assert.equal(active.empty, '今天没有要你在看板上点的，手里的活见下面。');
+  assert.equal(active.watch[0].title, '你在跟需求 B 的配合测试，到 3 月 10 日');
+  env.onDate('2027-03-10');
+  await swapApi(env).post('/assignments/SW-0003-2/finish', { reportNo: 'R-SW-0003-2' }, '测试 2');
+  env.onDate('2027-03-11');
+  const finished = await homeOf(env, '开发 5');
+  assert.equal(finished.today[0].title, '需求 B 的配合测试做完了，实际人天等你确认');
+  assert.equal(finished.today[0].body, '按计划是 3 人天，对就确认，不对改一下。');
+});
+
+test('F-64 / H-77 参与的人的首页', async (t) => {
+  const env = await instance(t);
+  for (const name of ['开发 2', '开发 3']) {
+    const home = await homeOf(env, name);
+    assert.equal(home.today.length, 0);
+    assert.equal(home.empty, '今天没有要你在看板上点的，手里的活见下面。');
+    assert.deepEqual(home.watch.map((row) => row.title), ['你在做大需求 A 的开发，预计 3 月 18 日做完', '接下来：大需求 A 的配合测试 3 月 19 日开始']);
+  }
+});
+
+test('F-64 / H-64 / H-65 / H-66 / H-67 / H-68 / H-69 / H-71 十角色首页的今天要做和准备清单', async (t) => {
+  const env = await instance(t);
+  for (const [name, titles] of [
+    ['开发组长甲', ['需求 C 的开发还没定人', '准备清单还差 2 项']],
+    ['接入组长甲', ['接入组 3 月 4～9 日每天超出 0.1 人的工作量', '正在做需求 F 的开发，预计 3 月 9 日做完', '正在做配置 E 的开发，预计 3 月 10 日做完', '准备清单还差 2 项']],
+    ['SE 组长甲', ['准备清单还差 1 项']], ['测试组长甲', ['准备清单还差 1 项']],
+    ['测试经理甲', ['需求 C 的测试还没定组', '准备清单还差 1 项']],
+    ['开发经理乙', ['15 人天的新事务等确认排期', '准备清单还差 2 项']],
+  ] as const) {
+    const home = await homeOf(env, name);
+    assert.deepEqual(home.today.map((card) => card.title), titles, name);
+    assert.equal(home.watch[0].key, 'current');
+  }
+});
+
+test('F-64 / H-60 产品首页我的需求', async (t) => {
+  const home = await homeOf(await instance(t), '产品甲');
+  assert.equal(home.today.length, 0);
+  assert.equal(home.watch[0].title, '我提的需求 · 6 条');
+  assert.equal(home.watch[0].rows?.length, 6);
+  assert.equal(home.watch[0].rows?.[0].name, '需求 F');
+  assert.equal(home.links.length, 3);
+});
+
+test('F-64 / V-23 排多了的卡默认打开需求 K', async (t) => {
+  const env = await instance(t);
+  await swapData(env);
+  const home = await homeOf(env, '开发组长甲');
+  const card = home.today.find((row) => row.primary?.kind === 'swap');
+  assert.equal(card?.title, '开发 6 在 3 月 9～12 日已排 120%');
+  assert.equal(card?.primary?.row, 'SW-0013-1');
+});
+
+test('F-65 / H-72 按角色给导航，兼任取并集', () => {
+  assert.deepEqual(navigationFor(['产品']).direct.map(([id]) => id), ['home', 'items', 'overview']);
+  assert.deepEqual(navigationFor(['开发']).direct.map(([id]) => id), ['home', 'my-tasks', 'my-group', 'items']);
+  assert.deepEqual(navigationFor(['SE 组长']).direct.map(([id]) => id), ['home', 'my-tasks', 'my-group', 'items', 'overview']);
+  assert.deepEqual(navigationFor(['开发经理', '管理员']).direct.map(([id]) => id), ['home', 'items', 'overview', 'people', 'queue', 'settings']);
+  assert.deepEqual(navigationFor([]).more, []);
+});
+
+test('F-65 / H-73 我的组打开自己当组长的几个组，或者所在组', async (t) => {
+  const api = swapApi(await instance(t));
+  const { pools } = await api.get('/pools');
+  const { people } = await api.get('/people');
+  for (const [name, expected] of [['开发组长甲', ['开发甲组']], ['测试组长甲', ['测试', '测试二组']], ['开发 5', ['开发甲组']], ['产品甲', []]] as const) {
+    assert.deepEqual(myGroups(pools, people.find((person: any) => person.name === name)).map((pool) => pool.name), expected);
+  }
+});
+
+test('F-67 / H-76 / V-26 候选人顺序、预览四行、剩余天数和回执', async (t) => {
+  const env = await instance(t);
+  const api = await swapData(env);
+  const row = await api.row(api.k);
+  const item = (await api.get('/items/SW-0013')).item;
+  const { pools } = await api.get('/pools');
+  const { people } = await api.get('/people');
+  const cap = await api.get(capacityForSwap);
+  const days = calculateCalendar(config, new Map()).workdays.days;
+  const old = people.find((one: any) => one.name === '开发 6');
+  const next = people.find((one: any) => one.name === '开发 7');
+  assert.ok(canSwap(row, pools.find((one: any) => one.id === row.poolId)));
+  const ranked = candidates(row, old.id, people, cap, new Map(), [], '2027-03-09');
+  assert.deepEqual(ranked.slice(0, 2).map(({ person }) => person.name), ['开发 7', '开发 8']);
+  assert.ok(ranked[0].feasible);
+  const body = swapPayload(row, old.id, next.id);
+  assert.ok(!Object.hasOwn(body.assignments[0], 'remaining'));
+  const preview = await api.post('/items/SW-0013/assignments?preview=true', body);
+  const text = swapPreviewLines(cap, old, next, row, preview, '2027-03-09', days);
+  assert.deepEqual(text.lines, ['开发 6：3 月 9～12 日每天 120% → 100%，不再超出。', '开发 7：3 月 9～12 日每天 0% → 20%。',
+    '这条任务：预计 3 月 12 日做完，日子不变。', '会通知开发 7、开发 6。']);
+  assert.deepEqual(swapReceipt(item, row, old, next, preview, cap, '2027-03-09', days), {
+    text: '已把需求 K 的开发从开发 6 换成开发 7，3 月 9 日起。开发 6 这几天 120% → 100%。', notice: '通知了 2 人',
+  });
+  const extended = await api.post('/items/SW-0013/assignments?preview=true', swapPayload(row, old.id, next.id, [], 5));
+  assert.ok(extended.impact.itemTrains.some((change: any) => change.item === item.id));
+  assert.equal(canSwap(await api.row('SW-0008-1'), pools.find((one: any) => one.id === 'P-007')), false);
+});
+
+test('F-67 / V-28 / H-76 配合测试只随明确选中的人换', async (t) => {
+  const api = swapApi(await instance(t));
+  const item = (await api.get('/items/SW-0001')).item;
+  const row = item.assignments.find((one: any) => one.id === 'SW-0001-1');
+  const support = swapSupports(item, row, personId('开发 2'), personId('开发 7'));
+  assert.deepEqual(support.map((one) => one.id), ['SW-0001-3']);
+  const body = swapPayload(row, personId('开发 2'), personId('开发 7'), support);
+  assert.equal(body.assignments.length, 2);
+  assert.deepEqual(body.assignments[1].named, ['开发 1', '开发 7', '开发 3'].map(personId));
+  assert.ok(!Object.hasOwn(body.assignments[1], 'owner'));
+  assert.equal(swapSupports(item, row, personId('开发 2'), personId('开发 3')).length, 0);
+});
+
+test('F-66 / H-74 / H-59 需求、排序会和各组的第一句', async (t) => {
+  const api = swapApi(await instance(t));
+  const [board, queue, overview, pools, roster, calendar, load] = await Promise.all(['/board?types=需求,专项,穿刺', '/queue', '/overview', '/pools', '/pool', '/calendar', '/capacity/load?days=10'].map(api.get));
+  const context = { trains: overview.trains, today: '2027-03-04' };
+  assert.equal(boardConclusion(board.items, context).text, '共 6 条需求：1 条等确认排期，1 条还没排完，1 条有风险。另有专项、穿刺 1 条。');
+  assert.equal(boardConclusion(board.items.filter((item: any) => item.name === '配置 E'), context).text, '共 1 条需求。');
+  const conclusion = queueConclusion(board.items, queue.waiting, pools.pools, context);
+  assert.equal(conclusion.text, '1 条等确认排期，1 条需求还有 3 个任务等分配。');
+  assert.equal(conclusion.tasks.length, 3);
+  const cap = await api.get(`/capacity?from=2027-03-04&to=${load.days.at(-1)}`);
+  assert.equal(myGroupConclusion(pools.pools.filter((pool: any) => pool.name === '开发甲组'), cap, 1, load.days), '接下来 10 个工作日，开发甲组没有超出，每天还可安排 3 人的工作量；1 个任务等分配。');
+  assert.equal(poolsConclusion(pools.pools), '6 个组有人手，都有组长。');
+  assert.equal(rosterConclusion(roster.people, pools.pools, [], roster.leaves, '2027-03-04'), '28 人，6 个组有人手。');
+  assert.equal(calendarConclusion(2027, calendar.confirmations), '2027 年度：发布计划、测试和修问题的人天都还没确认。');
+});
+
+test('F-64 / H-78 请假撞上配合测试只能改分配', async (t) => {
+  const env = await instance(t);
+  await swapApi(env).post('/pool/leaves', { person: '开发 5', from: '2027-03-08', to: '2027-03-09', note: '请假' });
+  const home = await homeOf(env, '开发组长甲');
+  const card = home.today.find((row) => row.key === `person-${personId('开发 5')}`);
+  assert.equal(card?.title, '开发 5 在 3 月 8～9 日请假，还排着任务');
+  assert.equal(card?.body, '需求 B 的配合测试，每天 100%。');
+  assert.equal(card?.primary?.label, '改分配');
+});
+
+test('F-64 / H-70 没有任务和新人首页', async (t) => {
+  const home = await homeOf(await instance(t), '开发 7');
+  assert.equal(home.today.length, 0);
+  assert.equal(home.empty, '今天没有要你做的事。');
+  const basic = { roles: [], level: 0, people: [], items: [], mine: [], pools: [], today: '2027-03-04' };
+  assert.equal(homeCards(basic).empty, '选身份以后，这里显示要你做的事');
+  const newcomer = homeCards({ ...basic, roles: ['开发'], level: 2, actor: { id: 'new' }, intake: { intakes: [{ person: { id: 'new' }, handlers: [{ name: '管理员甲' }] }] } });
+  assert.equal(newcomer.watch[0].title, '你还没分到组');
+});
+
+test('F-66 / H-75 抽屉只露用得上的格子', () => {
+  assert.equal(rowFields('开发', false, '按人数').named, false);
+  assert.equal(rowFields('开发', false, '按成员', true).manualStart, false);
+  assert.equal(rowFields('配合测试', false).side, false);
+  assert.equal(rowFields('设计', false, '按成员').named, true);
+});
+
+test('F-67 / H-76 配合测试也换时按后面的日子判断请假', async (t) => {
+  const env = await instance(t);
+  const api = await swapData(env, false);
+  await api.post('/pool/leaves', { person: '开发 7', from: '2027-03-22', to: '2027-03-22', note: '请假' });
+  const item = (await api.get('/items/SW-0001')).item;
+  const row = item.assignments.find((one: any) => one.phase === '开发');
+  const people = (await api.get('/people')).people;
+  const cap = await api.get(capacityForSwap);
+  const old = personId('开发 2'), next = personId('开发 7');
+  const support = swapSupports(item, row, old, next);
+  const rank = (supports: any[]) => candidates(row, old, people, cap, new Map(), supports, '2027-03-04');
+  assert.equal(rank([]).find((entry) => entry.person.id === next)?.feasible, true);
+  assert.equal(rank(support).find((entry) => entry.person.id === next)?.feasible, false);
+  assert.equal(rank([]).find((entry) => entry.person.id === next)?.feasible, true);
+});
+
+test('F-63 / H-56 十角色首页的可见文字使用新叫法', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  const [board, pools, roster] = await Promise.all(['/board?types=需求,专项,穿刺', '/pools', '/people'].map(api.get));
+  const names = [...board.items.map((item: any) => item.name), ...pools.pools.map((pool: any) => pool.name), ...roster.people.map((person: any) => person.name)];
+  for (const role of ['产品甲', '开发 5', 'SE 1', '测试 2', '开发组长甲', '接入组长甲', 'SE 组长甲', '测试组长甲', '测试经理甲', '开发经理乙']) {
+    const home = await homeOf(env, role);
+    const cards = [...home.today, ...home.watch];
+    const text = [home.empty, ...home.links.map((action) => action.label), ...cards.flatMap((card) => [card.title, card.body, card.note, card.link,
+      card.primary?.label, card.secondary?.label, ...(card.rows ?? []).flatMap((row) => [row.name, row.status, row.text, row.expected])])].filter(Boolean).join('\n');
+    assert.deepEqual(oldWordMatches(withoutUserText(text, names)), [], `${role} ${text}`);
+  }
+});
 
 test('L7 十倍 D1 部门规模交易走查与耗时', async (t) => {
   const { call, upload, store } = await instance(t, false);
@@ -382,7 +1002,7 @@ test('1.2 逐级调用第二版写接口，拒绝低一级并返回所需等级'
     assert.equal(body.error.details.required, required);
     assert.equal(body.error.details.have, required - 1);
     assert.ok(body.error.details.roles.length);
-    assert.match(body.error.message, new RegExp(`需要 ${required} 级.*你现在是 ${required - 1} 级`));
+    assert.match(body.error.message, new RegExp(`要 ${required} 级.*你现在 ${required - 1} 级`));
   };
   const dev = '开发 6';
   const lead = '测试组长甲';
@@ -674,14 +1294,14 @@ test('V-09 ② / V-12 ② 同日合并检查、依赖排序及前置成环', asy
     [['end', '2027-03-08', '2027-03-08'], ['cloud', '2027-03-04', '2027-03-05']]);
   const cycle = await call('/trials', 'POST', { assignments: [sequential[0], { ...sequential[1], predecessors: ['end'] }] });
   assert.equal(cycle.status, 422);
-  assert.match((await cycle.json()).error.message, /前置互相等待/);
+  assert.match((await cycle.json()).error.message, /任务互相等待/);
   const result = await (await call('/trials', 'POST', { assignments: [
     { key: 'test', phase: '测试', pool: 'P-002', people: 1, personDays: 1, manualStart: '2027-03-11' },
     { key: 'support-a', phase: '配合测试', pool: 'P-007', people: 1, pct: 60, follows: ['test'] },
     { key: 'support-b', phase: '配合测试', pool: 'P-007', people: 1, pct: 60, follows: ['test'] },
   ] })).json();
   assert.equal(result.result.feasible, false);
-  assert.match(result.result.problems[0].message, /接入组只剩 1 人，要 1\.2 人/);
+  assert.match(result.result.problems[0].message, /接入组还可安排 1 人，要 1\.2 人/);
 });
 
 test('V-12 / V-01 预计班次按截止侧，排除配置，保留未分配下限和未上车候选', async (t) => {
@@ -1065,7 +1685,7 @@ test('V-07 / V-08 / H-01 / A-11 分配、硬派、预计延期和本人权限', 
   const assign = { baseVersion: 75, assignments: [{ ...row, id: `${item}-1`, confirmed: true }] };
   const denied = await call(`/items/${item}/assignments`, 'POST', assign, manager);
   assert.equal(denied.status, 422);
-  assert.match((await denied.json()).error.message, /接入组只剩 -0.1 人，要 0.5 人/);
+  assert.match((await denied.json()).error.message, /接入组还可安排 -0.1 人，要 0.5 人/);
   const forced = await call(`/items/${item}/assignments/force`, 'POST', { ...assign, reason: '缩短等待' }, manager);
   assert.equal(forced.status, 200);
   assert.equal((await forced.json()).impact.newOverloads.find((row: any) => row.pool === 'P-007').shortage, 0.6);
@@ -1175,7 +1795,7 @@ test('V-07 指定人只剩 40%，正常确认拒绝，硬派显示个人超载 1
   const payload = { baseVersion: 76, assignments: [{ ...row, id: `${item.id}-1`, confirmed: true }] };
   const denied = await call(`/items/${item.id}/assignments`, 'POST', payload, manager);
   assert.equal(denied.status, 422);
-  assert.match((await denied.json()).error.message, /小王只剩 40%，要 50%/);
+  assert.match((await denied.json()).error.message, /小王 还有 40%，要 50%/);
   const forced = await call(`/items/${item.id}/assignments/force`, 'POST', { ...payload, reason: '赶封版' }, manager);
   const result = await forced.json();
   assert.equal(forced.status, 200, JSON.stringify(result.error));

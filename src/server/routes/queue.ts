@@ -41,16 +41,16 @@ function simulate(view: View, item: Item, result: FeasibleTrial, input: TrialInp
 
 function itemAt(view: View, id: string): Item {
   const item = view.state.items.get(id)?.value;
-  if (!item) return missing(`事务 ${id} 不存在`);
+  if (!item) return missing(`需求 ${id} 不存在`);
   return item;
 }
 
 function requireReplanning(item: Item): void {
   if (item.status === '进行中' || (item.status === '已接纳' && item.remainingAsOf)) {
-    invalid('已开工的事务不能让路或重新接纳，见 Q-27');
+    invalid('已开工的需求不能让路或重新确认排期');
   }
-  if (item.status !== '排队' && item.status !== '已接纳') invalid('仅可接纳排队中或已接纳且尚未开工的事务');
-  if (item.committedTrain === '双月版本') invalid('双月版本事务不能通过排序会接纳');
+  if (item.status !== '排队' && item.status !== '已接纳') invalid('只能给排队中或已确认排期且尚未开工的需求确认排期');
+  if (item.committedTrain === '双月版本') invalid('双月版本需求不能通过排序会确认排期');
 }
 
 function chooseNames(requested: unknown, fallback: string[], candidates: string[], count: number, label: string): string[] {
@@ -58,7 +58,7 @@ function chooseNames(requested: unknown, fallback: string[], candidates: string[
   if (!Array.isArray(requested) || requested.some((name) => typeof name !== 'string')) return badRequest(`${label}姓名必须是列表`);
   const names = requested as string[];
   if (names.length > count || new Set(names).size !== names.length) invalid(`${label}已定的人不能重复或多于人数`);
-  if (names.some((name) => !candidates.includes(name))) invalid(`${label}姓名必须从本次试算候选人中选择`);
+  if (names.some((name) => !candidates.includes(name))) invalid(`${label}姓名必须从本次算出的候选人中选择`);
   return names;
 }
 
@@ -136,7 +136,7 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
     actor, client: ctx.client, baseVersion, targets, preview: ctx.preview,
     async prepare(view): Promise<Prepared> {
       if (accept) {
-        requirePermission(actor, 'accept', '接纳');
+        requirePermission(actor, 'accept', '确认排期');
         const item = itemAt(view, id);
         requireReplanning(item);
         if (!estimated(item)) return invalid('请先填写完整估算');
@@ -153,13 +153,13 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
           useBuffer: body.useBuffer === true,
         });
         const result = createTrialEngine(view.capacity, view.calendar, input).run();
-        if (!result.feasible || (start && start !== result.start)) return invalid('该开工日期已不可行，请重新试算', { result });
+        if (!result.feasible || (start && start !== result.start)) return invalid('该开工日期已不可行，请重新算一下', { result });
         const trains = departingTrains(view.calendar);
         const index = trains.findIndex((train) => train.train === result.train);
         const current = item.status === '已接纳' ? trains.findIndex((train) => train.train === item.committedTrain) : -1;
         const committedTrain = textValue(body.committedTrain, '承诺班次') ?? trains[Math.max(current, index)]?.train;
         const chosen = trains.findIndex((train) => train.train === committedTrain);
-        if (index < 0 || chosen < index) return invalid('承诺班次只能选试算班次或更晚的发车班次');
+        if (index < 0 || chosen < index) return invalid('承诺班次只能选算出的班次或更晚的发车班次');
         const reason = reasonText(body, true);
         const names = {
           dev: chooseNames(dev.names, item.status === '已接纳' ? item.devNames ?? [] : [], result.dev.candidates, k, '开发'),
@@ -178,28 +178,28 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
         const current = ordered(view);
         const distinct = new Set(ids);
         if (ids.length !== current.length || distinct.size !== current.length || current.some((record) => !distinct.has(record.id))) {
-          return invalid('排队顺序必须包含当前所有排队事务');
+          return invalid('排队顺序必须包含当前所有排队需求');
         }
         return { result: { ids }, drafts: [{ kind: 'queue.reorder', target: { type: 'queue', id: 'order' }, payload: { ids }, reason: reasonText(body) }] };
       }
       if (yieldItem) {
         requirePermission(actor, 'queue', '让路');
-        if (!insertId || !yieldId || insertId === yieldId) return badRequest('请填写两个不同的事务编号');
+        if (!insertId || !yieldId || insertId === yieldId) return badRequest('请填写两个不同的需求编号');
         const inserted = itemAt(view, insertId);
         const yielding = itemAt(view, yieldId);
         requireReplanning(yielding);
-        if (inserted.status !== '排队' || yielding.status !== '已接纳') return invalid('插队事务应为排队中，让路事务应为已接纳');
+        if (inserted.status !== '排队' || yielding.status !== '已接纳') return invalid('插队需求应为排队中，让路需求应为已确认排期');
         const without = new Map(view.state.items);
         without.delete(yieldId);
         const state = { ...view.state, items: without };
         const firstView = { ...view, state, capacity: calculateCapacity(state, view.calendar, view.today) };
         const firstInput = forItem(inserted);
         const first = createTrialEngine(firstView.capacity, view.calendar, firstInput).run(false);
-        if (!first.feasible || first.train === '超出日历范围') return invalid('插队事务排不进可用班次', { trial: first });
+        if (!first.feasible || first.train === '超出日历范围') return invalid('插队需求排不进可用班次', { trial: first });
         const shifted = simulate(firstView, inserted, first, firstInput);
         const laterInput = forItem(yielding);
         const later = createTrialEngine(shifted.capacity, view.calendar, laterInput).run(false);
-        if (!later.feasible || later.train === '超出日历范围') return invalid('让路事务排不进可用班次', { trial: later });
+        if (!later.feasible || later.train === '超出日历范围') return invalid('让路需求排不进可用班次', { trial: later });
         const reason = reasonText(body, !ctx.preview);
         const drafts = [
           acceptedDraft(inserted, first, firstInput, first.train, reason, { dev: [], test: [] }),
@@ -211,7 +211,7 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
         return { result: { trials: [first, later] }, drafts };
       }
       if (save) {
-        requirePermission(actor, 'saveTrial', '保存试算');
+        requirePermission(actor, 'saveTrial', '保存这次结果');
         const trial = formatTrial(body, view).result;
         const itemId = textValue(body.itemId, '事务编号');
         const name = itemId ? view.state.items.get(itemId)?.value.name ?? null : textValue(body.name, '名称') ?? null;
@@ -224,21 +224,21 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
       }
       if (revoke) {
         const saved = trialId ? view.state.savedTrials.get(trialId) : undefined;
-        if (!saved) return missing('保存的试算不存在');
+        if (!saved) return missing('保存的结果不存在');
         const own = actor.id === saved.by;
-        requirePermission(actor, 'revokeTrial', own ? '撤销自己的试算' : '撤销别人的试算', { own });
+        requirePermission(actor, 'revokeTrial', own ? '撤销自己保存的结果' : '撤销别人保存的结果', { own });
         return { result: { trialId, name: savedTrialName(view, saved) }, drafts: [{
           kind: 'entry.revoke', target: { type: 'trial', id: trialId! }, payload: { seq: saved.seq }, reason: reasonText(body, true),
         }] };
       }
-      requirePermission(actor, 'buffer', '动用缓冲');
+      requirePermission(actor, 'buffer', '动用预留人手');
       const from = dateValue(body.from, '开始日期');
       const to = dateValue(body.to, '结束日期');
       const people = numeric(body.people, '动用人数');
       const pool = body.pool ?? '开发';
       if (!from || !to || from < view.today || !view.calendar.workdays.between(from, to).length
         || !Number.isSafeInteger(people) || people < 1 || (pool !== '开发' && pool !== '测试')) {
-        return invalid('请填写今天及以后的工作日范围、所在池和正整数人数');
+        return invalid('请填写今天及以后的工作日范围、所在组和正整数人数');
       }
       return { result: { from, to, people, pool }, drafts: [{
         kind: 'buffer.use', target: { type: 'buffer', id: `BU-${view.state.version + 1}` },

@@ -4,7 +4,7 @@ import { day, daySpan, people as amount, type TodoRow } from './v2-view.ts';
 
 type Data = Record<string, any>;
 
-export const intentRule = '意向不算数，确认以后才占人力';
+export const intentRule = '还没分配，不占人';
 const list = (values: readonly string[]) => values.join('、');
 /** 名字以字母或数字开头的，前面接汉字时空一格（结尾那边用 spaced）。 */
 const lead = (name: string) => (/^[A-Za-z0-9]/.test(name) ? ' ' : '') + name;
@@ -49,8 +49,8 @@ export function intentHint(rows: Data[], pools: Data[], verb: string, people: Da
   if (!intents.length) return '';
   const all = intents.length === rows.filter((row) => !row.cancelledOn && !row.forecast?.finished).length;
   const { pools: names, leaders } = who(intents, pools, people, finder);
-  return `${intents.length} 段${all ? '都' : ''}是意向。${intentRule}：现在${verb}，${names.length ? `${list(names)}的` : ''}还剩不变${all ? '，预计还没排定' : ''}。`
-    + `要现在就占人，把那一段切到“确认”；不切也行，${leaders.length ? `${confirmers(leaders, people, me).text}以后在首页确认` : '以后再确认'}。`;
+  return `${intents.length} 个任务${all ? '都' : ''}等分配。${intentRule}：现在${verb}，${names.length ? `${list(names)}的` : ''}可安排人手不变${all ? '，预计还没排完' : ''}。`
+    + `要现在就占人，把那一段切到“分配”；不切也行，${leaders.length ? `${confirmers(leaders, people, me).text}以后在首页分配` : '以后再分配'}。`;
 }
 
 /** 某个池在这一班窗口里每天至少还剩几人。capacity 是 GET /capacity?level=pool（windows、days[].pools[id].remaining）。
@@ -72,8 +72,8 @@ export function intentCells(rows: Data[], pools: Data[], capacity: Data | undefi
     const left = poolLeft(capacity, id, window);
     if (left === undefined) return [];
     const name = pools.find((pool) => pool.id === id)!.name;
-    return [{ label: index === 0 && !shown.length ? `${verb} ${window} ${name}还剩` : `${name}还剩`, before: left, after: left,
-      tone: left < 0 ? 'bad' : left === 0 ? 'warn' : '', note: index === 0 ? '不变：意向不占人' : '不变', tip: '' }];
+    return [{ label: index === 0 && !shown.length ? `${verb} ${window} ${name}还可安排` : `${name}还可安排`, before: left, after: left,
+      tone: left < 0 ? 'bad' : left === 0 ? 'warn' : '', note: index === 0 ? '不变：还没分配，不占人' : '不变', tip: '' }];
   });
 }
 
@@ -88,15 +88,15 @@ export function intentReceipt(rows: Data[], pools: Data[], capacity?: Data, peop
   const counts = left.every((value) => value !== undefined) && left.length ? `（${list(left.map((value) => `${amount(value)} 人`))}）` : '';
   // 要确认的人里有接纳的人自己的，写“你”，排第一（5.31 节，2026-12-17 架构师定）
   const { text, they } = confirmers(leaders, people, me);
-  return `${intents.length} 段承接已记为意向，不占人力：${names.length ? `${list(names)}的` : ''}还剩不变${counts}${all ? '，预计还没排定' : ''}。`
-    + (leaders.length ? `${text}确认以后才占人，${they}首页“要你处理的”里有${intents.length > 1 ? '这几条' : '这一条'}。` : '');
+  return `${intents.length} 个任务等分配，不占人：${names.length ? `${list(names)}的` : ''}可安排人手不变${counts}${all ? '，预计还没排完' : ''}。`
+    + (leaders.length ? `${text}分配以后才占人，${they}首页“今天要做”里有${intents.length > 1 ? '这几条' : '这一条'}。` : '');
 }
 
 /** 排序会“本次结论”一行的小标签“{N} 段意向”：按行首的需求名找需求。 */
 export function conclusionIntents(line: string, items: Data[]): string {
   const item = items.find((entry) => line.startsWith(`${entry.name}：`));
   const n = item && item.decision === '已接纳' ? intentsOf(item.assignments ?? []).length : 0;
-  return n ? `${n} 段意向` : '';
+  return n ? `${n} 个任务等分配` : '';
 }
 
 /** 组长首页的意向行（5.31 节）：负责人是你的（没指定人的意向算池的组长），一段一行，按钮“确认”。items 是 /board 的，pools 是 /capacity 或 /pools 的。
@@ -130,26 +130,32 @@ export function intentNote(actor: Data, pools: Data[]): string {
 }
 
 /** 需求详情承接行的状态：等你确认、等{组长}确认；池未定的“确认时选池”。 */
-export const intentStatus = (row: Data, me?: string) => !row.poolId || /待确认/.test(row.poolName ?? '') ? '确认时选池'
-  : row.owner && row.owner === me ? '等你确认' : `等${spaced(row.ownerName ?? '组长', '确认')}`;
+export const intentStatus = (row: Data, me?: string) => !row.poolId || /待确认/.test(row.poolName ?? '') ? '还没定组'
+  : row.owner && row.owner === me ? '等你分配' : `等${spaced(row.ownerName ?? '组长', '分配')}`;
 
 /** 不到 3 级的块头（5.31 节）：插进“下面 N 段意向一个人都没指定，算池的组长的。” gate 是 roster-view 的 gateLine 拼好的一句。 */
 export function intentHead(gate: string, rows: Data[]): string {
   const n = intentsOf(rows).filter((row) => !row.named?.length).length;
-  return n ? gate.replace(/你现在 (\d+) 级/, `下面 ${n} 段意向一个人都没指定，算池的组长的。你现在 $1 级`) : gate;
+  return n ? gate.replace(/你现在 (\d+) 级/, `下面 ${n} 个任务还没定人，由各组组长分配。你现在 $1 级`) : gate;
 }
 
 /** 抽屉一行展开后出不出“指定的人”“负责人”：配合测试跟着测试走，不出“指定的人”；确认承接抽屉里的配合测试两样都不出（H-45）。 */
-export const rowFields = (phase: string, focus: boolean) => ({ named: phase !== '配合测试', owner: !(focus && phase === '配合测试') });
+export const rowFields = (phase: string, focus: boolean, source?: string, started = false) => ({
+  named: phase !== '配合测试' && source !== '按人数', owner: !(focus && phase === '配合测试'),
+  side: phase !== '配合测试', manualStart: phase !== '配合测试' && !started,
+});
 
-export const focusTitle = (item: Data, row: Data) => `确认承接 · ${spaced(item.name, '的')}${row.phase}`;
+/** 未编辑的剩余天数不可随改负责人或指定的人一起提交。旧工作录入仍提交填写值。 */
+export const remainingField = (remaining: number | undefined, edited: boolean, legacy: boolean) => legacy || edited ? { remaining } : {};
+
+export const focusTitle = (item: Data, row: Data) => `分配 · ${spaced(item.name, '的')}${row.phase}`;
 
 /** 确认承接抽屉的意向提示：“这一段现在是意向。意向不算数，确认以后才占人力：现在它不占{池}的人，也不算进{需求}的预计。” */
-export const focusHint = (item: Data, pool?: string) => `这一段现在是意向。${intentRule}：现在它不占${pool ? `${pool}的人` : '人'}，也不算进${spaced(lead(item.name), '的预计')}。`;
+export const focusHint = (item: Data, pool?: string) => `${intentRule}：现在它不占${pool ? `${pool}的人` : '人'}，也不算进${spaced(lead(item.name), '的预计')}。`;
 
 /** 确认承接抽屉“指定的人”“负责人”下面的小字（5.31 节）。 */
 export const seatHint = (people?: number | null) => `只列这几天空着的。不选也行：先占 ${people ?? 0} 个待定席位，以后再派人。`;
-export const ownerHint = '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，算池的组长。';
+export const ownerHint = '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，由组长负责。';
 
 /** “最早开始”下面那句（原型）：“设计 3 月 8 日做完，开发从 3 月 9 日起。”前面已确认、排上了的段里取最晚做完的；
  *  没有的写需求卡上的可开工日。before 是 core 的 predecessors 算出的前置编号，start 是试算排的开始日。 */
@@ -163,8 +169,8 @@ export function startHint(row: Data, rows: Data[], before: string[], start?: str
 export function focusConflict(conflicts: Data[] = []): string {
   const changes = conflicts.filter((row) => ['people', 'personDays'].includes(row.field));
   const first = conflicts[0];
-  const what = changes.length ? `把这段意向改成了 ${changes.map((row) => `${row.after} ${row.field === 'people' ? '人' : '人天'}`).join('、')}` : first?.text ?? '改了这段承接';
-  return `没确认上：你打开以后，${first ? `${first.byName} ${String(first.at).slice(11, 16)} ` : ''}${what}。下面已换成新值，看一遍再确认。`;
+  const what = changes.length ? `把这个任务改成了 ${changes.map((row) => `${row.after} ${row.field === 'people' ? '人' : '人天'}`).join('、')}` : first?.text ?? '改了这个任务';
+  return `没保存上：你打开以后，${first ? `${first.byName} ${String(first.at).slice(11, 16)} ` : ''}${what}。下面已换成新值，看一遍再分配。`;
 }
 
 /** 确认承接抽屉“负责人”下拉的初值：接口给的 owner 是算出来的负责人（没填的是池的组长），不在指定的人里的当“不填”，
@@ -207,9 +213,9 @@ export function focusPreview({ item, row, cells, names, leader, pool, placed, im
       + `${row.phase !== '配合测试' && row.personDays ? `，${amount(row.personDays)} 人天` : ''}。`] : [],
     ...cells.map((cell, index) => `${cell.label.replace(/^\S+以后 /, '')} ${amount(cell.before)} → ${amount(cell.after)} 人${index === 0 ? tail : ''}。`),
     // 看预览的人就是负责人的写“你的”（原型 v11-intent.html 是组长在看、负责人是开发 6）
-    ...owner ? [viewer && owner === names(viewer) ? '你的“我的承接”多一条。' : `${spaced(owner, '的“我的承接”多一条。')}`] : [],
-    ...waiting ? [waiting === viewer ? '你首页“要你处理的”里这一条没了。' : `${spaced(names(waiting), '首页“要你处理的”里这一条没了。')}`] : [],
-    rest ? `${spaced(item.name, '还有')} ${rest} 段意向。` : `${spaced(item.name, '的承接都确认了。')}`,
+    ...owner ? [viewer && owner === names(viewer) ? '你的“我的任务”多一条。' : `${spaced(owner, '的“我的任务”多一条。')}`] : [],
+    ...waiting ? [waiting === viewer ? '你首页“今天要做”里这一条没了。' : `${spaced(names(waiting), '首页“今天要做”里这一条没了。')}`] : [],
+    rest ? `${spaced(item.name, '还有')} ${rest} 个任务等分配。` : `${spaced(item.name, '的任务都分配了。')}`,
   ];
 }
 
@@ -222,5 +228,5 @@ export function focusReceipt({ item, row, pool, placed, cells, names, leader }: 
   const parts = [named.length ? `${spaced(list(named), named.length > 1 ? '各占一人' : '占一人')}${owner ? `，${spaced(owner, '负责')}` : ''}` : '',
     row.people && `${row.people} 人 × ${row.pct ?? 100}%`, row.phase !== '配合测试' && row.personDays && `${amount(row.personDays)} 人天`,
     placed && daySpan(placed.from, placed.to), '开始占人'].filter(Boolean);
-  return `已确认${spaced(lead(item.name), '在')}${pool ? `${pool}的` : ''}${row.phase}：${parts.join('，')}。${focusPreview({ item, row, cells, names, leader }).join('')}`;
+  return `已分配${spaced(lead(item.name), '在')}${pool ? `${pool}的` : ''}${row.phase}：${parts.join('，')}。${focusPreview({ item, row, cells, names, leader }).join('')}`;
 }

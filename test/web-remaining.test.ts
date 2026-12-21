@@ -142,11 +142,11 @@ test('F-61 / H-43 / H-54 改剩余天数预览：通知按人列“预计改上 
   // 通知：标题写“{需求} 预计改上 {班}”，不写种类名“预计延期”（5.10 节）；标题一样的几个人并成一行
   const notices = noticeBlock(preview.notices);
   assert.match(notices.head, /^通知 · \d+ 人，每人一条$/);
-  assert.ok(notices.lines.some((line) => /^产品甲(、.+)?：大需求 A 预计改上 27\.05$/.test(line)), notices.lines.join('\n'));
+  assert.ok(notices.lines.some((line) => /^产品甲(、.+)?：大需求 A 预计赶不上：承诺 27\.04，预计 27\.05$/.test(line)), notices.lines.join('\n'));
   assert.ok(!notices.lines.some((line) => line.includes('预计延期')), notices.lines.join('\n'));
   // 人力：同当前班次卡写“每天至少还剩”，没超载的接“，没有超载。”；新的超载照 R-04 按池按天写
   const capacity = remainingCapacity(preview, workdays.days);
-  assert.ok(capacity.includes('27.05 开发甲组每天至少还剩 7 → 4 人，没有超载。'), capacity.join('\n'));
+  assert.ok(capacity.includes('27.05 开发甲组每天至少还可安排 7 → 4 人，没有超载。'), capacity.join('\n'));
   assert.ok(capacity.every((line) => !/还剩 [\d.]+ → [\d.]+ 人/.test(line) || line.includes('每天至少还剩')), capacity.join('\n'));
 });
 

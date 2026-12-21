@@ -279,7 +279,7 @@ function leftParts(impact: Data | undefined): string[] {
     const [one] = pools;
     const same = pools.length === 1 && one.pool === last && one.people.every((n: number) => n >= 0);
     last = pools.length === 1 ? one.pool : '';
-    return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还剩 /, '')}` : poolLeftLines([{ train, pools }])[0];
+    return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还可安排 /, '')}` : poolLeftLines([{ train, pools }])[0];
   });
   if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班的还剩也变了`);
   return parts;

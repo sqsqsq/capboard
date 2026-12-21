@@ -13,7 +13,7 @@ export async function correctionRoute(ctx: RequestContext): Promise<Body | undef
   const type = textValue(targetBody.type, '对象类型');
   const id = textValue(targetBody.id, '对象编号');
   const fields = object(body.fields, '更正字段');
-  if (!id || (type !== 'assignment' && type !== 'item' && type !== 'leave' && type !== 'parallel')) return invalid('请选择承接、请假和借调或并行任务');
+  if (!id || (type !== 'assignment' && type !== 'item' && type !== 'leave' && type !== 'parallel')) return invalid('请选择任务、请假和借调或需求外的工作');
   const target = { type, id };
   const date = dateValue(body.date, '所更正的日期');
   if (!date || date >= ctx.view.today || !ctx.view.calendar.workdays.contains(date)) return invalid('请选择日历范围内已经结束的一天');

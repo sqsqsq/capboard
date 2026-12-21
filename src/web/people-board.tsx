@@ -254,7 +254,7 @@ export function PeopleBoard({ days, today, seals, names, conflicts, trial, contr
           })}
         </div>;
       })}
-    </div><p class="faint">斜线是还没定人的位置（<span tabIndex={0} class="term" data-help={terms.待定}>待定</span>）{trial && '，虚线框是试算'}。点一根条看那条事务。</p></section>
+    </div><p class="faint">斜线是还没定人的位置（待定）{trial && '，虚线框是试算'}。点一根条看那条事务。</p></section>
   </div>;
 }
 

@@ -1,6 +1,7 @@
 // 设置 · 日历参数（5.28 节，D-173、D-174、D-180）：日历来源、两张确认卡、班次表、调整班次抽屉、确认抽屉。句子都在 calendar-view.ts。
 
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { calendarConclusion } from './page-conclusions.ts';
 import { ReceiptSlot } from './feedback.tsx';
 import { HistoryList, historyCount, historyPath } from './history.tsx';
 import {
@@ -68,6 +69,7 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
     {lookback && <div class="lookback"><div><b>{lookbackLine(env.asOf).split('。')[0]}。</b>{lookbackLine(env.asOf).split('。').slice(1).join('。')}</div>
       {env.rewind && <button type="button" class="sm" onClick={() => env.rewind!('')}>回到今天</button>}</div>}
     {ending && <Ending calendar={calendar} ending={ending} permissions={permissions.value}/>}
+    <p class="verdict">{calendarConclusion(shown, calendar.confirmations ?? [])}</p>
     <div class="card calinfo">
       <div class="kv"><span class="k">日历</span><span>{lines.head}</span><span></span></div>
       <div class="kv"><span class="k">默认值</span><span>{lines.defaults}</span>

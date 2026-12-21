@@ -98,7 +98,7 @@ test('T-01 / T-02 / T-04 封版清单、验收门槛、记上车、误车报告�
   const missedNotes = notes.filter((note: { body: string }) => note.body.includes('没赶上 27.03'));
   assert.equal(missedNotes.length, 1);
   assert.deepEqual([missedNotes[0].kind, missedNotes[0].title], ['miss-risk', '15 人天的新事务新增误车风险（版本经理甲 3 月 15 日更新了数据，原因：3 月 16 日才合入主干）']);
-  assert.match(missedNotes[0].body, /预计改上 27\.04/);
+  assert.match(missedNotes[0].body, /预计赶不上：承诺 27\.03，预计 27\.04/);
 });
 
 test('T-03 记上车保留当天占用并冻结，下一班再上车以后不再误车', async (t) => {
@@ -347,10 +347,10 @@ test('A-06 / A-07 / X-01 / X-04 两个浏览器同时写，后一个 409；预�
   assert.deepEqual(entry.effect.trains, preview.body.impact.trains);
   for (const person of ['产品甲', '版本经理甲']) {
     const notes = await store.listNotifications(`姓名:${person}`);
-    assert.ok(notes.some((note) => /需求 B.*预计改上 27\.04.*接口联调问题/.test(note.body)));
+    assert.ok(notes.some((note) => /需求 B.*预计赶不上：承诺 27\.03，预计 27\.04.*接口联调问题/.test(note.body)));
   }
   const testing = await store.listNotifications('姓名:测试经理甲');
-  assert.ok(testing.some((note) => /测试池.*2027-03-16.*缺口/.test(note.body)));
+  assert.ok(testing.some((note) => /测试组.*2027-03-16.*缺口/.test(note.body)));
 });
 
 test('X-03 更新的是原计划剩余天数，保留当天阶段且界面数字不变', async (t) => {
@@ -531,7 +531,7 @@ test('K-14 让路预览不写，确认顺序一次写两条并更新工作日起
     ['2027-03-16', '2027-03-19', '2027-03-22', '2027-03-23', '27.04']);
   const blocked = await call('/queue/yield?preview=true', 'POST', { ...body, yieldItemId: 'SW-0003' }, '版本经理甲');
   assert.equal(blocked.status, 422);
-  assert.match(blocked.body.error.message, /已开工.*Q-27/);
+  assert.match(blocked.body.error.message, /已开工的需求不能让路或重新确认排期/);
   const preview = await call('/queue/yield?preview=true', 'POST', body, '版本经理甲');
   assert.equal(preview.status, 200);
   assert.equal(preview.body.dataVersion, 38);
@@ -550,8 +550,8 @@ test('K-14 让路预览不写，确认顺序一次写两条并更新工作日起
   assert.deepEqual(confirm.body.impact, preview.body.impact);
   const combined = (await store.listNotifications('姓名:产品甲')).filter((note) => note.kind === 'item-accepted');
   assert.equal(combined.length, 1);
-  assert.match(combined[0].body, /急需求已接纳，承诺 27\.03/);
-  assert.match(combined[0].body, /15 人天的新事务已接纳，承诺 27\.04/);
+  assert.match(combined[0].body, /急需求已确认排期，承诺 27\.03/);
+  assert.match(combined[0].body, /15 人天的新事务已确认排期，承诺 27\.04/);
   const changes = await call('/changes?since=38');
   assert.deepEqual(changes.body.entries.map((entry: { kind: string }) => entry.kind), ['item.accept', 'item.accept']);
   assert.deepEqual(changes.body.entries.map(({ target, payload, reason }: { target: { id: string }; payload: { committedTrain: string; dev: { names: string[] }; test: { names: string[] } }; reason: string }) =>
@@ -576,7 +576,7 @@ test('K-14 让路预览不写，确认顺序一次写两条并更新工作日起
   assert.equal((await call('/items/SW-0006')).body.status, '已接纳');
   const started = await call('/queue/yield?preview=true', 'POST', { ...body, baseVersion: 41 }, '版本经理甲');
   assert.equal(started.status, 422);
-  assert.match(started.body.error.message, /已开工.*Q-27/);
+  assert.match(started.body.error.message, /已开工的需求不能让路或重新确认排期/);
 });
 
 test('9.2 保存试算不改变占用，4 级可以撤销别人的试算', async (t) => {

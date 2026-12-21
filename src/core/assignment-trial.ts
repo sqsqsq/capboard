@@ -4,6 +4,8 @@ import type { Assignment, Item } from './model.ts';
 import type { PoolCapacity } from './pool-capacity.ts';
 import { splitDays, toHundredths } from './quantities.ts';
 import type { Snapshot } from '../data/replay.ts';
+import { onDays } from './wording.ts';
+import { dayText } from './audit.ts';
 
 type Dates = { from: string; to: string; dates: string[] };
 type Placement = Dates & { id: string; candidates: string[]; train?: string; margin?: number };
@@ -12,6 +14,7 @@ type Problems = { id: string; message: string }[];
 export function trialAssignments(input: {
   item: Item; rows: Assignment[]; pinned: Assignment[]; state: Snapshot; calendar: CalendarResult; today: string;
   base: PoolCapacity; force?: boolean; useBuffer?: boolean; earliestByRow?: ReadonlyMap<string, string>;
+  fixed?: ReadonlySet<string>; carried?: ReadonlySet<string>;
 }) {
   const { item, rows, pinned, state, calendar, today, base, force, useBuffer } = input;
   const wd = calendar.workdays;
@@ -94,12 +97,14 @@ export function trialAssignments(input: {
     const bufferConsumed = new Map<string, number>();
     for (const [day, byPool] of [...byDay].sort(([first], [second]) => first.localeCompare(second))) {
       for (const [poolId, entries] of byPool) {
+        const submitted = entries.filter((row) => !input.carried?.has(row.id));
+        if (!submitted.length) continue;
         const pool = state.pools.get(poolId)?.value;
         const left = base.daily.get(day)?.pools[poolId]?.rem ?? 0;
         const need = entries.reduce((sum, row) => sum + (row.people ?? 0) * row.pct, 0);
         const key = `${poolId}:${day}`;
         const available = left + (buffer.get(key) ?? 0);
-        if (available < need) return { message: `${day} ${pool?.name ?? poolId}只剩 ${available / 100} 人，要 ${need / 100} 人`, bufferConsumed };
+        if (available < need) return { message: `${dayText(day)}${pool?.name ?? poolId}还可安排 ${available / 100} 人，要 ${need / 100} 人`, bufferConsumed };
         if (need > left) bufferConsumed.set(key, need - left);
         if (pool?.source !== '按成员') continue;
         const named = new Map<string, number>();
@@ -109,14 +114,15 @@ export function trialAssignments(input: {
           for (let seat = row.named?.length ?? 0; seat < (row.people ?? 0); seat++) seats.push(row.pct);
         }
         for (const [id, pct] of named) {
+          if (!submitted.some((row) => row.named?.includes(id))) continue;
           const cap = personRemaining(day, id);
-          if (cap < pct) return { message: `${day} ${state.people.get(id)?.value.name ?? id}只剩 ${cap}%，要 ${pct}%`, bufferConsumed };
+          if (cap < pct) return { message: `${dayText(day)}${state.people.get(id)?.value.name ?? id} 还有 ${cap}%，要 ${pct}%`, bufferConsumed };
         }
         seats.sort((a, b) => b - a);
         const candidates = [...state.people.values()].filter(({ value }) => value.poolId === poolId && !named.has(value.id))
           .map(({ value }) => personRemaining(day, value.id)).sort((a, b) => b - a);
         if (seats.some((seat, index) => (candidates[index] ?? 0) < seat)) {
-          return { message: `${day} ${pool.name}符合比例要求的人数不够`, bufferConsumed };
+          return { message: `${onDays(pool.name, dayText(day))}符合比例要求的人数不够`, bufferConsumed };
         }
       }
     }
@@ -144,16 +150,17 @@ export function trialAssignments(input: {
     const row = ready[0];
     remaining.splice(remaining.indexOf(row), 1);
     const dependencies = predecessors(row, all);
+    const followDates = input.fixed?.has(row.id) || input.carried?.has(row.id);
     const intent = dependencies.filter((id) => all.some((entry) => entry.id === id && !entry.confirmed));
-    if (intent.length) reasons.add(`${row.id} 的前置 ${intent.join('、')} 尚未确认，未占用试算日期`);
+    if (intent.length) reasons.add(`${item.name}的${row.phase}要先做完的任务还没分配，不占人`);
     if (dependencies.some((id) => problems.some((issue) => issue.id === id))) {
-      problems.push({ id: row.id, message: '前置承接未排定' });
+      problems.push({ id: row.id, message: '要先做完的任务还没排好' });
       continue;
     }
     const prev = maxDate(dependencies.map((id) => (placed.get(id) ?? pinnedDates(id))?.to));
     const earliest = maxDate([today, calendar.scheduleFrom, item.earliestStart, item.dependencyReady,
-      prev && wd.next(prev), input.earliestByRow?.get(row.id)])!;
-    if (row.manualStart && prev && row.manualStart <= prev) reasons.add(`${row.id} 的手工计划开始日早于前置完成之后`);
+      prev && wd.next(prev), input.earliestByRow?.get(row.id), followDates ? row.trialStart : undefined])!;
+    if (row.manualStart && prev && row.manualStart <= prev) reasons.add(`${item.name}的${row.phase}手工计划开始日早于要求先做完的任务`);
     let start = row.manualStart ?? wd.atOrAfter(earliest);
     if (row.manualStart && row.manualStart < maxDate([today, calendar.scheduleFrom, item.earliestStart, item.dependencyReady])!) {
       problems.push({ id: row.id, message: '手工计划开始日不能早于起算日' });
@@ -175,15 +182,15 @@ export function trialAssignments(input: {
         break;
       }
       firstIssue ??= validation.message;
-      if (row.manualStart) break;
+      if (row.manualStart || followDates) break;
       start = wd.next(start);
     }
-    if (!placed.has(row.id)) problems.push({ id: row.id, message: firstIssue && row.manualStart ? `人力不够：${firstIssue}` : `到 ${wd.range.to} 还排不下` });
+    if (!placed.has(row.id)) problems.push({ id: row.id, message: firstIssue && (row.manualStart || followDates) ? `人手不够：${firstIssue}` : `到 ${dayText(wd.range.to)} 还排不下` });
   }
   const complete = withSupport(placed);
   const checked = check(complete);
-  if (checked.message && !force) problems.push({ id: support[0]?.id ?? selected[0]?.id, message: `人力不够：${checked.message}` });
-  for (const row of support) if (!complete.has(row.id)) problems.push({ id: row.id, message: '配合测试需要有已排定的测试承接' });
+  if (checked.message && !force) problems.push({ id: support[0]?.id ?? selected[0]?.id, message: `人手不够：${checked.message}` });
+  for (const row of support) if (!complete.has(row.id) && !input.carried?.has(row.id)) problems.push({ id: row.id, message: '配合测试需要有已排好日子的测试任务' });
   for (const [key, amount] of checked.bufferConsumed) used.set(key, amount);
   for (const row of selected) {
     const range = complete.get(row.id);
