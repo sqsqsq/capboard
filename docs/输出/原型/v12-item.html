@@ -1,0 +1,206 @@
+<!doctype html>
+<!--
+1.2.0 需求列表和需求详情（同一个文件：不带 ?id 是列表，?id=SW-0007 是详情）。说明书 5.14 节（需求看板和详情）、5.33 节（每页第一句、去掉哪些重复）、5.34 节（任务行的“换人”）；
+能不能赶上的说法按 5.12 节“三种意思分开写”。
+决定：D-185（用语）、D-186（第一句是结论、同一个原因一页只写一次）、D-187（换人）。
+和 1.1.0 比：看板的列、卡片的四层、详情的结论卡和格子照旧；去掉的是重复的字：
+- 卡片只留一个能不能赶上的标签，缺什么、为什么放悬停；
+- 详情的原因只写在第一句，琥珀条、红条都不出；“这条需求”一块并进标题那一行和几格数里；还没定人的任务写清缺人还是缺组、等谁。
+演示数据：
+- “D1 的真实数据”：今天 3 月 4 日，六条需求，期望日期都没填。
+- “换一种数据”：和 v12-people.html 是同一份假设（D1 上加需求 G、H、J、K 四条，都给开发 6，排多了），另加预计赶不上（两种）、过了预计完成日、等封版、已上车、退回产品补充的各一条；期望日期都是假设的。
+- 能不能赶上从上往下判，先中先用：预计班次（含只按已分配的算出来的）晚于承诺是预计赶不上；还有没分配的是还没排完；占着超出的日子、离封版 0 个工作日是有风险；其余预计赶得上。
+-->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>需求 · 产能看板 1.2.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 三页一样的一段：身份下拉和“更多” */
+.who select { font: inherit; color: var(--ink); border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); height: 28px; padding: 0 4px; max-width: 230px; }
+.nav summary { padding: 8px 12px; border-radius: var(--r); color: var(--ink-2); cursor: pointer; list-style: none; }
+.nav summary::-webkit-details-marker { display: none; }
+.nav summary:hover { background: #ecebe7; }
+.nav details > div { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.btn:disabled { opacity: .45; cursor: default; }
+@media (max-width: 600px) {
+  body[data-nav="v11"] .nav { flex-wrap: wrap; }
+  .shell { grid-template-rows: auto 1fr; }
+  .nav summary { padding: 6px 10px; }
+  .nav details > div { flex-direction: row; flex-wrap: wrap; }
+}
+
+.h1 { line-height: 1.4; }
+/* 列表：看板的列和卡片，同第二版 */
+.main.wide { max-width: none; padding: 32px 32px 48px; }
+.bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.bar > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.search { height: 34px; width: 200px; border: 1px solid var(--line-2); border-radius: var(--r); padding: 0 10px; font: inherit; font-size: 13px; background: var(--surface); }
+.board { display: flex; gap: 12px; align-items: flex-start; margin-top: 20px; }
+.colm { flex: 1 1 0; min-width: 180px; }
+.colm-h { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.colm-h .n { font-weight: 400; color: var(--ink-3); }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.strip { flex: 0 0 44px; height: 170px; border-radius: 10px; background: #ecebe7; writing-mode: vertical-rl; display: flex; align-items: center; padding: 14px 0; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.kard { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.kard:hover { border-color: var(--line-2); box-shadow: 0 2px 8px rgba(0, 0, 0, .04); }
+.k1 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.k1 .id, .k4 .g { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.k2 { margin-top: 4px; font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.k2 .lbl { margin-left: 0; }
+.k3 { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.k4 { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; font-size: 13px; }
+/* 详情 */
+.part { padding: 20px 24px; }
+.part + .part { border-top: 1px solid var(--line); overflow-x: auto; }
+.kc.sm { border: 0; border-radius: 0; }
+.kc.sm .kc-row > div { padding: 0 20px; }
+.kc.sm .kc-row > div:first-child { padding-left: 0; }
+.row .acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.row .st { font-size: 13px; color: var(--ink-2); }
+@media (max-width: 600px) {
+  .main.wide { padding: 20px 16px 32px; }
+  .board { flex-direction: column; align-items: stretch; }
+  .strip { flex: none; height: auto; writing-mode: horizontal-tb; padding: 8px 14px; }
+  .kc-row { grid-template-columns: 1fr 1fr; row-gap: 16px; }
+  .kc.sm .kc-row > div { padding: 0 0 0 14px; } .kc.sm .kc-row > div:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .row { flex-direction: column; align-items: flex-start; gap: 8px; } .row .acts { justify-content: flex-start; }
+}
+</style></head>
+<body data-page="items" data-nav="v11" data-asof="3 月 4 日 09:30" data-states="d1:D1 的真实数据|alt:换一种数据">
+<main class="main" id="main"></main>
+<script src="shell.js"></script>
+<script>
+// —— 三页一样的一段：身份、按角色的导航。shell.js 的导航写死五项，这里换成 1.2.0 的（固定顺序，没露出的进“更多”） ——
+const Q = new URLSearchParams(location.search), S = window.proto.s;
+const NAV = { 首页: 'v12-home.html', 我的任务: '#', 我的组: 'v12-people.html?mine=1', 需求: 'v12-item.html', 班次: '#', 各组人手: 'v12-people.html', 排序会: '#', 设置: '#' };
+const WORKER = '首页 我的任务 我的组 需求', LEAD = WORKER + ' 班次';
+const WHO = {   // 名字、工具角色、等级、自己的组、直接露出的导航
+  pm: ['产品甲', '产品', 1, [], '首页 需求 班次'],
+  dev2: ['开发 2', '开发', 2, ['dev'], WORKER],
+  dev5: ['开发 5', '开发', 2, ['dev'], WORKER],
+  se1: ['SE 1', 'SE', 2, ['se'], WORKER],
+  t1: ['测试 1', '测试', 2, ['test'], WORKER],
+  dl: ['开发组长甲', '开发组长', 4, ['dev'], LEAD],
+  al: ['接入组长甲', '开发组长', 4, ['acc'], LEAD],
+  tl: ['测试组长甲', '测试组长', 3, ['test', 'test2'], LEAD],
+  tm: ['测试经理甲', '测试经理', 3, [], '首页 需求 班次 各组人手'],
+  dm: ['开发经理乙', '开发经理、管理员', 5, [], '首页 需求 班次 各组人手 排序会 设置'],
+};
+const who = WHO[Q.get('who')] ? Q.get('who') : 'dl';
+const [ME, , LEVEL, MYG, SHOWN] = WHO[who];
+const to = (u) => { if (u === '#') return u; const [p, q] = u.split('?'), x = new URLSearchParams(q); x.set('who', who); if (S !== 'd1') x.set('s', S); return p + '?' + x; };
+const A = (label, u, cls = 'link', more = '') => `<a class="${cls}" href="${to(u)}"${u === '#' ? ' data-tip="原型没画这一页"' : ''}${more}>${label}</a>`;
+function shellFor(page) {
+  const item = (n) => `<a href="${to(NAV[n])}"${n === page ? ' class="on" aria-current="page"' : ''}${NAV[n] === '#' ? ' data-tip="原型没画这一页"' : ''}>${n}</a>`;
+  const on = SHOWN.split(' '), rest = Object.keys(NAV).filter((n) => !on.includes(n));
+  document.querySelector('nav.nav').innerHTML = on.map(item).join('') + (rest.length ? `<details${rest.includes(page) ? ' open' : ''}><summary>更多 ▾</summary><div>${rest.map(item).join('')}</div></details>` : '');
+  document.querySelector('.bell').href = '#';
+  document.querySelector('.who').innerHTML = `<select aria-label="原型：换一个身份看">${Object.entries(WHO).map(([k, w]) => `<option value="${k}"${k === who ? ' selected' : ''}>${w[0]} · ${w[1]} · ${w[2]} 级</option>`).join('')}</select>`;
+  document.querySelector('.who select').onchange = (e) => { Q.set('who', e.target.value); Q.delete('swap'); location.search = Q; };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('a[href="#"]')) e.preventDefault(); });
+// —— 到这里 ——
+shellFor('需求');
+
+const DAYS = '3/4 3/5 3/8 3/9 3/10 3/11 3/12 3/15 3/16 3/17 3/18 3/19 3/22 3/23 3/24 3/25 3/26 3/29 3/30 3/31 4/1 4/2 4/6 4/7 4/8 4/9 4/12 4/13'.split(' ');
+const SEAL = { '27.03': 7, '27.04': 27 }, PUB = { '27.03': '3 月 25 日', '27.04': '4 月 23 日' };
+const day = (i) => DAYS[i].replace('/', ' 月 ') + ' 日';
+const span = (a, b) => { const [m, x] = DAYS[a].split('/'), [n, y] = DAYS[b].split('/'); return a === b ? day(a) : m === n ? `${m} 月 ${x}～${y} 日` : `${day(a)}～${day(b)}`; };
+const alt = S === 'alt', A3 = '开发 1、2、3';
+
+// 任务：[阶段, 组, 人, 每天几成, 从第几天, 到第几天, 状态, 换人用的编号]。日子空着是还没分配：人一格写缺什么、等谁
+const run = '在做', wait = '还没开始';
+const F_OVER = '接入组 3 月 4～9 日每天超出 0.1 人的工作量', P_OVER = '开发 6 在 3 月 8～12 日已排 120%';
+// 需求：编号、名称、列、做到哪一步、能不能赶上（ok 赶得上｜risk 有风险｜no 赶不上｜open 还没排完｜其余不判断）、承诺、预计、第一句、为什么、期望、任务、提出、最近一次改动、承诺谁定的
+const I = (id, name, col, step, fit, commit, est, say, why, cmp, tasks, meta, log, by) => ({ id, name, col, step, fit, commit, est, say, why, cmp, tasks, meta, log, by });
+const ok = (t, c = '') => `预计赶得上 ${t}，${PUB[t]}发布${c && '，' + c}`, risk = (t, why, c = '') => `有风险：${ok(t, c)}。${why}`;
+const ITEMS = [
+  I('SW-0006', '15 人天的新事务', '等确认排期', '排第 1', '', '', '', '等确认排期，排第 1', '', '', [
+    ['开发', '', '缺组|确认排期时选组', '3 人，15 人天'], ['测试', '', '缺组|确认排期时选组', '1 人，3 人天'], ['配合测试', '', '缺组|跟着开发定', '跟测试全程']],
+    '产品甲 3 月 3 日提 · 3 月 4 日起可开工', '3 月 3 日 18:30 产品甲提了需求。'),
+  I('SW-0007', '需求 C', '设计', '设计中', 'open', '27.04', '27.03', '还没排完：最早 27.03，开发还没定人、测试还没定组，可能更晚', '开发还没定人、测试还没定组', '', [
+    ['设计', 'SE 组', 'SE 1', 100, 0, 2, run, 'c-se'], ['开发', '开发甲组', '缺人|等开发组长甲定谁来做', '2 人，10 人天', 'dev'], ['开发', '云组', '缺人|等组长乙定谁来做、几人几天', '还没填人数和人天', 'cloud'], ['测试', '', '缺组|等测试经理甲定哪个测试组做', '还没填人数和人天', 'tm']],
+    '产品甲 3 月 4 日提 · 估 20 人天', '共 3 条，最近一次 3 月 4 日 09:23，SE 1 点了开始设计。', '开发经理乙 3 月 4 日定的'),
+  I('SW-0001', '大需求 A', '开发', '开发中', 'ok', '27.04', '27.04', ok('27.04'), '', '', [
+    ['开发', '开发甲组', A3, 100, 0, 10, run, 'a', '负责人是开发 1'], ['测试', '测试', '测试 1', 100, 11, 25, wait, 'a-t'], ['配合测试', '开发甲组', A3, 100, 11, 25, wait]],
+    '产品甲提 · 1 月 4 日开始做', '最近一次 3 月 3 日，开发 1 记了还要 11 天。'),
+  I('SW-0003', '需求 B', '开发', '开发中', 'ok', '27.03', '27.03', ok('27.03'), '', '', [
+    ['开发', '开发甲组', '开发 5', 100, 0, 1, run, 'b'], ['测试', '测试', '测试 2', 100, 2, 4, wait, 'b-t'], ['配合测试', '开发甲组', '开发 5', 100, 2, 4, wait]],
+    '产品甲提 · 2 月 22 日开始做', '最近一次 3 月 3 日，开发 5 记了还要 2 天。'),
+  I('SW-0009', '需求 F', '开发', '开发中', 'risk', '27.03', '27.03', risk('27.03', F_OVER), F_OVER, '', [
+    ['开发', '接入组', '', 50, 0, 3, run, '', '接入组长甲超额安排，原因：赶 27.03 封版']],
+    '产品甲 3 月 4 日提 · 估 2 人天', '共 4 条，最近一次 3 月 4 日 09:30，接入组长甲点了开始开发。', '接入组长甲 3 月 4 日定的'),
+  I('SW-0008', '配置 E', '开发', '开发中', '', '', '', '不随火车，3 月 10 日做完', '', '', [['开发', '接入组', '', 60, 0, 4, run]], '产品甲提 · 只有配置，不赶封版', '最近一次 3 月 4 日，接入组长甲点了开始开发。'),
+  ...(alt ? [
+    I('SW-0010', '需求 G', '开发', '等开发', 'risk', '27.03', '27.03', risk('27.03', P_OVER, '和期望一样'), P_OVER, '3 月 25 日|和期望一样', [['开发', '开发甲组', '开发 6', 40, 2, 6, wait, 'g']], '产品甲提', ''),
+    I('SW-0011', '需求 H', '开发', '等开发', 'risk', '27.03', '27.03', risk('27.03', P_OVER, '比期望早 29 天'), P_OVER, '4 月 23 日|比期望早 29 天', [['开发', '开发甲组', '开发 6', 30, 2, 6, wait, 'h']], '产品甲提', ''),
+    I('SW-0012', '需求 J', '开发', '等开发', 'risk', '27.04', '27.03', risk('27.03', P_OVER, '比期望晚 3 天'), P_OVER, '3 月 22 日|比期望晚 3 天', [['开发', '开发甲组', '开发 6', 30, 2, 6, wait, 'j']], '产品甲提', ''),
+    I('SW-0013', '需求 K', '开发', '等开发', 'risk', '27.04', '27.03', risk('27.03', P_OVER), P_OVER, '', [['开发', '开发甲组', '开发 6', 20, 2, 6, wait, 'k', '开发经理乙超额安排，原因：四条要一起开始']], '产品甲提', ''),
+    I('SW-0017', '已读回执', '开发', '开发中', 'no', '27.03', '27.04', '预计赶不上：承诺 27.03，预计 27.04，4 月 23 日发布，比期望晚 29 天', '开发 3 月 16 日才做完', '3 月 25 日|比期望晚 29 天', [['开发', '云组', '云开发 2', 100, 0, 8, run, 'read']], '产品甲提', ''),
+    I('SW-0018', '夜间模式', '开发', '开发中', 'no', '27.03', '27.04', '预计赶不上：承诺 27.03，最早 27.04，测试还没定人，可能更晚', '开发 3 月 17 日才做完', '3 月 25 日|测试还没定人，不比', [['开发', '云组', '云开发 3', 50, 0, 9, run, 'night'], ['测试', '测试二组', '缺人|等测试组长甲定谁来测', '1 人，3 人天', 'test']], '产品甲提', ''),
+    I('SW-0019', '消息撤回提示', '开发', '开发中', 'ok', '27.03', '27.03', ok('27.03', '和期望一样'), '', '3 月 25 日|和期望一样', [['开发', '开发甲组', '开发 8', 20, 0, 0, '过了预计完成日', 'recall']], '产品甲提', '计划 3 月 3 日做完，开发 8 还没点完成。'),
+    I('SW-0020', '头像预览', '等封版', '3 月 3 日做完', 'ok', '27.03', '27.03', ok('27.03', '和期望一样'), '', '3 月 25 日|和期望一样', [['开发', '云组', '云开发 4', '3 月 3 日', -1, -1, '做完了']], '产品甲提', ''),
+    I('SW-0021', '链接预览', '已上车，等发布', '已上车 27.02', '', '27.02', '27.02', '已上车 27.02，等发布', '', '2 月 25 日|和期望一样', [['开发', '云组', '云开发 4', '2 月 3 日', -1, -1, '做完了']], '产品甲提', '27.02 计划 2 月 25 日发布，还没填实际发布日。'),
+    I('SW-0014', '急需求', '', '退回产品补充', '', '', '', '退回产品补充：缺验收标准，云侧要做什么也没写', '', '3 月 25 日|还没排期，不比', [], '产品甲 3 月 2 日提', '3 月 3 日 开发经理乙退回产品补充。'),
+  ] : []),
+];
+const LB = { risk: ['warn', '有风险'], open: ['warn', '还没排完'], no: ['bad', '预计赶不上'] };
+const need = (x) => typeof x[2] === 'string' && /^缺/.test(x[2]);
+// 列里按承诺班次、再按完成日排（5.14 节，照旧）
+const due = (x) => Math.max(-1, ...x.tasks.filter((t) => !need(t)).map((t) => t[5]));
+const main = document.getElementById('main'), it = ITEMS.find((x) => x.id === Q.get('id'));
+
+function list() {
+  main.classList.add('wide');
+  const on = ITEMS.filter((x) => x.col), n = (f) => on.filter((x) => x.fit === f).length;
+  const say = [[on.filter((x) => x.col === '等确认排期').length, '等确认排期'], [n('open'), '还没排完'], [n('risk'), '有风险'], [n('no'), '预计赶不上']].filter(([k]) => k).map(([k, t]) => `${k} 条${t}`).join('，');
+  const card = (x) => { const got = x.tasks.filter((t) => t[0] !== '配合测试'), done = got.filter((t) => !need(t)).length, l = LB[x.fit];
+    return `<a class="kard num" href="${to('v12-item.html?id=' + x.id)}"><div class="k1"><span class="title">${x.name}</span><span class="id">${x.id}</span></div>
+      <div class="k2"><span>${/中$/.test(x.step) ? '<span class="dot run"></span>' : ''}${x.step}</span>${l ? `<span class="lbl ${l[0]}" data-tip="${x.why}">${l[1]}</span>` : ''}</div>
+      <div class="k3">${x.tasks.filter((t) => t[0] !== '配合测试').map((t) => `<div>${t[0]} · ${need(t) ? `<span class="faint">${t[1] ? t[1] + '，还没定人' : '还没定组'}</span>` : `${t[2] || t[1]}${t[5] >= 0 ? ' · 到 ' + DAYS[t[5]] : ' · 做完了'}`}</div>`).join('')}</div>
+      <div class="k4">${!x.commit ? `<span class="muted">${x.col === '等确认排期' ? '确认排期时定班次' : '不随火车'}</span>` : x.fit === 'ok' ? `<span class="ok">预计赶得上 ${x.est}</span>` : x.fit ? `<span>承诺 ${x.commit} · ${x.tasks.some(need) ? '最早' : '预计'} ${x.est}</span>` : `<span>计划 2 月 25 日发布</span>`}${done < got.length ? `<span class="g">已分配 ${done}/${got.length} 个任务</span>` : ''}</div></a>`; };
+  main.innerHTML = `<div class="kicker">需求</div><div class="h1 num">共 ${on.length} 条需求：${say}。<span class="muted" style="font-size:14px;font-weight:400">另有专项、穿刺 1 条。</span></div>
+    <div class="bar"><div>${A('提需求', '#', 'btn primary')}${A('先算一下', '#', 'btn')}</div><div><input class="search" placeholder="搜名称、编号" aria-label="搜名称、编号"><a class="btn" href="#" data-tip="组、负责人、承诺班次、只看要注意的、含专项和穿刺、看已结束的">筛选 ▾</a></div></div>
+    <div class="board">${['等确认排期', '等分配', '设计', '开发', '测试', '等封版', '已上车，等发布'].map((c) => { const xs = on.filter((x) => x.col === c).sort((x, y) => (x.commit || '99').localeCompare(y.commit || '99') || due(x) - due(y));
+      return xs.length ? `<div class="colm"><div class="colm-h"><span>${c}</span><span class="n num">${xs.length}</span></div><div class="stack">${xs.map(card).join('')}</div></div>` : `<div class="strip"><b>${c}</b><span class="num">0</span></div>`; }).join('')}</div>
+    <div class="muted num" style="font-size:13px;margin-top:16px;line-height:1.8">只跟踪，不排期的：没有。${alt ? `<br>退回产品补充的 1 条：${A('急需求 →', 'v12-item.html?id=SW-0014')}` : ''}</div>`;
+}
+
+function detail(x) {
+  document.title = `${x.name} · 产能看板 1.2.0 原型`;
+  const dated = x.tasks.filter((t) => t[4] >= 0 && !need(t)), last = dated.length ? Math.max(...dated.map((t) => t[5])) : -1, own = dated.filter((t) => t[0] !== '配合测试');
+  const seal = SEAL[x.est], [exp, cmp] = x.cmp.split('|'), gap = seal != null && last >= 0 ? seal - last : null;
+  const cell = (lb, vl, mt, c = '') => `<div><div class="lb">${lb}</div><div class="vl ${c}">${vl}</div><div class="mt">${mt}</div></div>`;
+  const unset = x.tasks.some(need);
+  const cells = [
+    x.commit ? cell('承诺', x.commit, x.by || `${{ '27.02': '2 月 15 日', '27.03': '3 月 15 日', '27.04': '4 月 13 日' }[x.commit]}封版`) : cell('承诺', x.col === '等确认排期' ? '还没定' : '没有', x.col === '等确认排期' ? '确认排期时定' : x.col ? '不随火车' : '重新提交以后再排', 'faint'),
+    ...(x.fit ? [cell('预计', x.est, unset ? '最早' : PUB[x.est] + '发布', x.fit === 'no' ? 'bad' : unset ? 'warn' : '')] : []),
+    ...(last >= 0 ? [cell(unset ? '已排到' : '做完', day(last), gap == null ? '不赶封版' : gap >= 0 ? `离 ${x.est} 封版 ${gap} 个工作日` : '')] : []),
+    cell('期望日期', exp || '没填', exp ? cmp : '不比早晚', /晚/.test(cmp || '') ? 'bad' : exp ? '' : 'faint'),
+  ];
+  const row = (t) => {
+    const [ph, g, p] = t;
+    if (need(t)) {   // 等分配：写清缺组还是缺人、等谁。只有办得了的人有按钮，轮到他办的那条是主按钮
+      const [lack, by] = p.split('|'), mine = MYG.includes(t[4]) || t[4] === who, can = LEVEL >= 3 && x.commit;
+      return `<div class="row"><div><div class="title">${ph}${g ? ' · ' + g : ''}<span class="lbl warn">${lack}</span></div><div class="sub num">${t[3]}。还没分配，不占人。</div></div>
+        <div class="acts"><span class="st">${by}</span>${can ? A('分配', '#', mine ? 'btn primary' : 'btn') : ''}</div></div>`;
+    }
+    const [, , , pct, a, b, st, tid, note] = t, sup = ph === '配合测试', mine = p === ME || (!p && who === 'al');
+    return `<div class="row"><div><div class="title">${ph} · ${g}${p ? ' · ' + p : ''}</div><div class="sub num">${st === '做完了' ? `${pct}做完` : `每天 ${pct}%，${span(a, b)}`}${sup ? '。测试做完自动结束，不用点' : ''}${note ? '。' + note : ''}</div></div>
+      <div class="acts"><span class="st"><span class="dot${st === run ? ' run' : st === '做完了' ? ' ok' : st === wait ? '' : ' warn'}"></span>${st}</span>${tid && LEVEL >= 3 ? A('换人', `v12-people.html?swap=${tid}`, 'btn sm') : ''}${mine && st === run ? A('更新剩余天数', '#', 'btn sm') + A('完成', '#', 'btn sm') : ''}</div></div>`;
+  };
+  main.innerHTML = `${A('← 需求', 'v12-item.html')}
+    <div class="kicker num" style="margin-top:12px"><b style="color:var(--ink)">${x.name}</b> · ${x.id} · ${x.step === '排第 1' ? '等确认排期' : x.col === '等封版' ? '等封版' : x.col === '已上车，等发布' ? x.col : x.step} · ${x.meta}</div>
+    <div class="h1 num${x.fit === 'no' ? ' bad' : ''}">${x.say}</div>
+    <div class="card" style="margin-top:20px"><div class="part"><div class="kc sm num"><div class="kc-row" style="--cols:repeat(${cells.length}, minmax(0, 1fr))">${cells.join('')}</div></div></div>
+      ${dated.length ? `<div class="part"><div class="seats num" id="line"></div>${seal != null ? `<div class="faint num" style="font-size:12px;margin-top:8px">最后一列是 ${x.est} 封版日。</div>` : ''}</div>` : ''}</div>
+    ${x.fit === 'no' ? `<div class="muted num" style="margin-top:12px;font-size:13px">${x.why}，${x.commit} 是 3 月 15 日封版。</div>` : ''}
+    ${x.tasks.length ? `<section class="sec"><div class="sec-h"><span>任务 · ${x.tasks.length}</span>${unset && x.commit ? `<span class="faint num" style="font-weight:400">已分配 ${x.tasks.filter((t) => !need(t)).length}/${x.tasks.length} 个</span>` : ''}</div><div class="list">${x.tasks.map(row).join('')}</div></section>` : who === 'pm' ? `<div style="margin-top:20px">${A('补充需求', '#', 'btn primary')}</div>` : ''}
+    ${x.log ? `<section class="sec"><div class="sec-h"><span>改动记录</span><a class="link" href="#">展开 ▾</a></div><div class="muted num" style="font-size:13px">${x.log}</div></section>` : ''}`;
+  if (!dated.length) return;
+  const n = Math.max(seal ?? 0, last) + 1;
+  seats('line', DAYS.slice(0, n), dated.map((t) => [t[0], [...Array(n)].map((_, i) => (t[4] <= i && i <= t[5] ? 't' : 'f')).join(''), t[2] || t[1]]), { labelWidth: 72 });
+}
+it ? detail(it) : list();
+</script>
+</body>
+</html>

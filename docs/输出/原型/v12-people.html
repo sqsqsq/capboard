@@ -1,0 +1,386 @@
+<!doctype html>
+<!--
+1.2.0 各组人手、我的组（同一页，地址带 ?mine=1 是“我的组”）、换人抽屉。说明书 5.17 节（各组人手）、5.33 节（每页第一句）、5.34 节（换人）、5.1 节“1.2.0 的导航”。
+决定：D-185（用语）、D-186（第一句是结论、同类用一张表、同一个原因只写一次）、D-187（任务换人）。
+和 1.1.0 比，版式上合了三样：原来的柱图、组表、负载是三块，现在是一张表，一组一行，点开看到人；柱图的颜色、班次条照旧。
+演示数据：
+- “D1 的真实数据”：今天 3 月 4 日。每组每天还可安排几人、已排百分之几，都由下面的 TASKS 算出来，和 D1 对得上。
+- “换一种数据”：在 D1 上加说明书 13.11 节换人的四条（需求 G、H、J、K），都给 D1 里没有任务的开发 6，3 月 8～12 日 40%、30%、30%、20%，
+  需求 G、H 承诺 27.03，需求 J、K 承诺 27.04；换走需求 K，默认换给开发 7。另有开发 8 一条（消息撤回提示）、云组两条（已读回执、夜间模式）。
+- 换人以后的预计班次按“做完那天不晚于封版日”现算；后面的测试、配合测试按差的天数平移（真的规则是说明书 7 章的排期）。
+看哪些边界：换人抽屉里点开“别的组的人”，点名字说为什么不能选；选“会超出 …%”的人要勾“仍然安排（会超出）”并写原因；
+D1 状态下点开发 5 的“换人”是已经开始的任务，带“配合测试也换成 …？”；把剩余天数改大到预计班次变了，才出原因一格（平时不出）。大需求 A 三个人做，把开发 2 换掉，通知是负责人开发 1、新的人、开发 2 三个人。
+-->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>各组人手 · 产能看板 1.2.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 三页一样的一段：身份下拉和“更多” */
+.who select { font: inherit; color: var(--ink); border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); height: 28px; padding: 0 4px; max-width: 230px; }
+.nav summary { padding: 8px 12px; border-radius: var(--r); color: var(--ink-2); cursor: pointer; list-style: none; }
+.nav summary::-webkit-details-marker { display: none; }
+.nav summary:hover { background: #ecebe7; }
+.nav details > div { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.btn:disabled { opacity: .45; cursor: default; }
+@media (max-width: 600px) {
+  body[data-nav="v11"] .nav { flex-wrap: wrap; }
+  .shell { grid-template-rows: auto 1fr; }
+  .nav summary { padding: 6px 10px; }
+  .nav details > div { flex-direction: row; flex-wrap: wrap; }
+}
+
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 24px; flex-wrap: wrap; }
+.head > div:first-child { flex: 1 1 420px; }
+.h1 { line-height: 1.4; }
+/* 一张表：一组一行，点开到人。名字｜每个工作日｜行尾，三种行用同一套列 */
+.mx { padding: 14px 0 6px; overflow-x: auto; }
+.days { display: grid; grid-template-columns: 132px repeat(var(--n), minmax(0, 1fr)) 128px; column-gap: 6px; padding: 0 20px; align-items: center; min-width: var(--mw, 0); }
+.ax { font-size: 12px; line-height: 1.3; color: var(--ink-3); text-align: center; align-self: end; }
+.ax.seal { color: var(--ink); font-weight: 600; }
+.gp { border-top: 1px solid var(--line); padding-top: 10px; padding-bottom: 10px; }
+.gp.on { background: #f4f6fa; }
+.gname { font: inherit; font-size: 15px; font-weight: 600; text-align: left; background: none; border: 0; padding: 4px 0; color: var(--ink); cursor: pointer; }
+.gname small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.end { text-align: right; font-size: 13px; }
+.end small { display: block; font-size: 12px; color: var(--ink-3); }
+/* 柱子画已排的：绿色从底往上长；整格琥珀是排满，整格淡红是超出（颜色同第二版） */
+.col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.col b { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.col i { position: relative; display: block; width: 100%; height: 26px; border-radius: 4px; background: #f4f3f0; overflow: hidden; }
+.col i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: var(--h); background: #9fd0ae; }
+.col.full b { color: var(--warn); } .col.full i { background: #ecc98c; }
+.col.neg b { color: var(--bad); } .col.neg i { background: #f3c9c3; box-shadow: inset 0 2px 0 var(--bad); }
+.col.full i::after, .col.neg i::after { display: none; }
+.lgd { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-3); }
+.lgd i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+/* 点开一组：一人一段，一个任务一条；两条以上的加一行“每天已排” */
+.pp { background: #fafaf8; padding-bottom: 14px; }
+.pp .note { display: block; padding: 10px 20px 0; border: 0; font-size: 13px; color: var(--ink-2); }
+.p1 { padding-top: 10px; row-gap: 4px; }
+.p1 .nm { font-size: 13px; color: var(--ink-2); }
+.p1.over .nm { color: var(--bad); font-weight: 600; }
+.p1 .pct { font-size: 12px; text-align: center; color: var(--ink-3); }
+.p1 .pct.bad { color: var(--bad); font-weight: 600; }
+.b { height: 24px; line-height: 24px; border-radius: 6px; background: #dedcd6; color: var(--ink-2); font-size: 12px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b.cut { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.b.free { background: #f1f0ec; color: var(--ink-3); }
+.p1 .end { white-space: nowrap; }
+.after { font-size: 13px; color: var(--ink-2); margin-top: 10px; line-height: 1.7; }
+/* 换人抽屉：小抽屉 */
+.drawer.fix { width: 480px; }
+.lead { font-size: 13px; color: var(--ink-2); margin-top: 6px; line-height: 1.6; }
+.drawer .cbx { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; margin: 0; }
+.cbx[hidden] { display: none !important; }
+.pv .cbx { margin-top: 10px; }
+.oth summary { margin-top: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; list-style: none; }
+.oth summary::-webkit-details-marker, .got summary::-webkit-details-marker { display: none; }
+.got { font-size: 13px; color: var(--ink-2); } .got summary { display: inline-block; list-style: none; cursor: pointer; }
+.oth > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.oth .err-box { display: block; font-size: 13px; } .oth .err-box[hidden] { display: none; }
+.drawer .cbx input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+@media (max-width: 600px) {
+  .days { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); column-gap: 3px; padding-left: 12px; padding-right: 12px; }
+  .days .lab { grid-column: 1 / -1; }
+  .gp .end { grid-column: 1 / -1; text-align: left; margin-top: 4px; } .gp .end small { display: inline; margin-left: 8px; }
+  .p1 .end { grid-column: 1 / -1; text-align: left; } .days .end:empty, .p1 .lab:empty { display: none; }
+  .p1 .lab:first-child, .p1 .end:has(button) { grid-row: 1; } .p1 .end:has(button) { justify-self: end; }   /* 换人和名字同一行 */
+  .ax { font-size: 11px; }
+}
+</style></head>
+<body data-page="people" data-nav="v11" data-asof="3 月 4 日 09:30" data-states="d1:D1 的真实数据|alt:换一种数据">
+<main class="main">
+  <div id="rc"></div>
+  <div class="head">
+    <div><div class="kicker" id="kick"></div><div class="h1 num" id="say"></div></div>
+    <div class="seg"><a class="on" href="#">忙闲</a><a href="#" data-tip="原型没画这一页">名单和请假</a></div>
+  </div>
+  <div id="todo"></div>
+  <!-- 班次条照旧（1.1.0），只换状态的字。原型只有 27.03、27.04 两班的数 -->
+  <nav class="tbar" data-sel="27.03" data-cur="27.03" style="margin-top:28px">
+    <div class="tb off" data-t="27.01" data-tip="27.01 不发车"><div class="n num">27.01</div><div class="d num">1 月 13 日封版</div><div class="s num">不发车</div></div>
+    <div class="tb off" data-t="27.02" data-why="已过去"><div class="n num">27.02</div><div class="d num">2 月 15 日封版</div><div class="s num">已过去</div></div>
+    <div class="tb" data-t="27.03"><div class="n num">27.03<span class="tag">当前</span></div><div class="d num">3 月 15 日封版</div><div class="s num"><span class="bad">超出 4 天</span></div></div>
+    <div class="tb" data-t="27.04"><div class="n num">27.04</div><div class="d num">4 月 13 日封版</div><div class="s num">人手够</div></div>
+    <div class="tb off" data-t="27.05" data-why="人手够（原型没画）"><div class="n num">27.05</div><div class="d num">5 月 13 日封版</div><div class="s num">人手够</div></div>
+    <div class="tb off" data-t="27.06" data-why="人手够（原型没画）"><div class="n num">27.06</div><div class="d num">6 月 15 日封版</div><div class="s num">人手够</div></div>
+  </nav>
+  <section style="margin-top:20px">
+    <div class="sec-h" style="flex-wrap:wrap;gap:4px 24px"><span class="num" id="dh"></span>
+      <span class="lgd" style="font-weight:400"><span><i style="background:#9fd0ae"></i>已排</span><span><i style="background:#ecc98c"></i>排满</span><span><i style="background:#f3c9c3;box-shadow:inset 0 2px 0 #b42318"></i>超出</span><span>数字是每天还可安排几人</span></span></div>
+    <div class="card mx num" id="mx"></div>
+    <div class="after num" id="after"></div>
+  </section>
+</main>
+<div id="drawer"></div>
+<script src="shell.js"></script>
+<script>
+// —— 三页一样的一段：身份、按角色的导航。shell.js 的导航写死五项，这里换成 1.2.0 的（固定顺序，没露出的进“更多”） ——
+const Q = new URLSearchParams(location.search), S = window.proto.s;
+const NAV = { 首页: 'v12-home.html', 我的任务: '#', 我的组: 'v12-people.html?mine=1', 需求: 'v12-item.html', 班次: '#', 各组人手: 'v12-people.html', 排序会: '#', 设置: '#' };
+const WORKER = '首页 我的任务 我的组 需求', LEAD = WORKER + ' 班次';
+const WHO = {   // 名字、工具角色、等级、自己的组、直接露出的导航
+  pm: ['产品甲', '产品', 1, [], '首页 需求 班次'],
+  dev2: ['开发 2', '开发', 2, ['dev'], WORKER],
+  dev5: ['开发 5', '开发', 2, ['dev'], WORKER],
+  se1: ['SE 1', 'SE', 2, ['se'], WORKER],
+  t1: ['测试 1', '测试', 2, ['test'], WORKER],
+  dl: ['开发组长甲', '开发组长', 4, ['dev'], LEAD],
+  al: ['接入组长甲', '开发组长', 4, ['acc'], LEAD],
+  tl: ['测试组长甲', '测试组长', 3, ['test', 'test2'], LEAD],
+  tm: ['测试经理甲', '测试经理', 3, [], '首页 需求 班次 各组人手'],
+  dm: ['开发经理乙', '开发经理、管理员', 5, [], '首页 需求 班次 各组人手 排序会 设置'],
+};
+const who = WHO[Q.get('who')] ? Q.get('who') : 'dl';
+const [ME, , LEVEL, MYG, SHOWN] = WHO[who];
+const to = (u) => { if (u === '#') return u; const [p, q] = u.split('?'), x = new URLSearchParams(q); x.set('who', who); if (S !== 'd1') x.set('s', S); return p + '?' + x; };
+const A = (label, u, cls = 'link', more = '') => `<a class="${cls}" href="${to(u)}"${u === '#' ? ' data-tip="原型没画这一页"' : ''}${more}>${label}</a>`;
+function shellFor(page) {
+  const item = (n) => `<a href="${to(NAV[n])}"${n === page ? ' class="on" aria-current="page"' : ''}${NAV[n] === '#' ? ' data-tip="原型没画这一页"' : ''}>${n}</a>`;
+  const on = SHOWN.split(' '), rest = Object.keys(NAV).filter((n) => !on.includes(n));
+  document.querySelector('nav.nav').innerHTML = on.map(item).join('') + (rest.length ? `<details${rest.includes(page) ? ' open' : ''}><summary>更多 ▾</summary><div>${rest.map(item).join('')}</div></details>` : '');
+  document.querySelector('.bell').href = '#';
+  document.querySelector('.who').innerHTML = `<select aria-label="原型：换一个身份看">${Object.entries(WHO).map(([k, w]) => `<option value="${k}"${k === who ? ' selected' : ''}>${w[0]} · ${w[1]} · ${w[2]} 级</option>`).join('')}</select>`;
+  document.querySelector('.who select').onchange = (e) => { Q.set('who', e.target.value); Q.delete('swap'); location.search = Q; };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('a[href="#"]')) e.preventDefault(); });
+// —— 到这里 ——
+const MINE = Q.get('mine') === '1', $ = (id) => document.getElementById(id);
+shellFor(MINE ? '我的组' : '各组人手');
+if (MINE) document.title = '我的组 · 产能看板 1.2.0 原型';
+
+// 工作日从今天（3 月 4 日，第 0 天）数起；4 月 5 日放假。27.03 封版是第 7 天，27.04 是第 27 天
+const DAYS = '3/4 3/5 3/8 3/9 3/10 3/11 3/12 3/15 3/16 3/17 3/18 3/19 3/22 3/23 3/24 3/25 3/26 3/29 3/30 3/31 4/1 4/2 4/6 4/7 4/8 4/9 4/12 4/13 4/14 4/15 4/16 4/19 4/20 4/21 4/22 4/23'.split(' ');
+const LAST = DAYS.length - 1, TR = { '27.03': [0, 7], '27.04': [8, 27] };
+const trainOf = (b) => (b <= 7 ? '27.03' : b <= 27 ? '27.04' : '27.05');
+const dd = (i) => DAYS[Math.min(i, LAST)].split('/');
+const day = (i) => `${dd(i)[0]} 月 ${dd(i)[1]} 日`;
+const span = (a, b) => (a === b ? day(a) : dd(a)[0] === dd(b)[0] ? `${dd(a)[0]} 月 ${dd(a)[1]}～${dd(b)[1]} 日` : `${day(a)}～${day(b)}`);
+// 连着几天值一样的合成一段：[从, 到, 值]；值是 null 的跳过
+const runs = (from, end, f) => { const r = []; for (let i = from; i <= end; i++) { const v = f(i), l = r[r.length - 1]; if (v == null) continue; if (l && l[1] === i - 1 && String(l[2]) === String(v)) l[1] = i; else r.push([i, i, v]); } return r; };
+// 中文和字母、数字之间空一格（5.10 节 W-75）；只用在不带标签的句子上
+const tidy = (s) => s.replace(/([\u4e00-\u9fff])(?=[A-Za-z0-9])/g, '$1 ').replace(/([A-Za-z0-9])(?=[\u4e00-\u9fff])/g, '$1 ');
+const r1 = (x) => Math.round(x * 10) / 10, neg = (x) => (x < 0 ? '−' + -x : String(x));
+
+// 组：名字、每天可投入几人、怎么算、组长、名单（按人数算的组没有名单）
+const G = {
+  se: ['SE 组', 2.5, '按名单算', 'SE 组长甲', ['SE 1', 'SE 2', 'SE 组长甲']],
+  acc: ['接入组', 1, '按人数算，2 人 × 50%', '接入组长甲', null],
+  dev: ['开发甲组', 8, '按名单算', '开发组长甲', [1, 2, 3, 4, 5, 6, 7, 8].map((i) => '开发 ' + i)],
+  cloud: ['云组', 4.5, '按名单算', '组长乙', ['小王', '云开发 2', '云开发 3', '云开发 4', '组长乙']],
+  test: ['测试', 3, '按名单算', '测试组长甲', ['测试 1', '测试 2', '测试 3']],
+  test2: ['测试二组', 2, '按名单算', '测试组长甲', ['测试 4', '测试 5']],
+};
+const capOf = (p) => (p === 'SE 组长甲' || p === '组长乙' ? 50 : 100);   // 只投入一半的两个人
+// 任务：编号、需求、阶段、组、人、每天几成、从第几天、到第几天、承诺班次、已经开始的写哪天开始、备注
+const T = (id, item, ph, g, w, pct, a, b, train, start, note) => ({ id, item, ph, g, w, pct, a, b, train, start, note });
+const alt = S === 'alt', teamA = [1, 2, 3].map((i) => '开发 ' + i);
+let TASKS = [
+  T('c-se', '需求 C', '设计', 'se', ['SE 1'], 100, 0, 2, '27.04', '3 月 4 日'),
+  T('e', '配置 E', '开发', 'acc', [], 60, 0, 4, null, '3 月 4 日'),
+  T('f', '需求 F', '开发', 'acc', [], 50, 0, 3, '27.03', '3 月 4 日', '超额安排，原因：赶 27.03 封版'),
+  T('a', '大需求 A', '开发', 'dev', teamA, 100, 0, 10, '27.04', '1 月 4 日'),
+  T('a-t', '大需求 A', '测试', 'test', ['测试 1'], 100, 11, 25, '27.04'),
+  T('a-s', '大需求 A', '配合测试', 'dev', teamA, 100, 11, 25, '27.04'),
+  T('y', '年度专项', '开发', 'dev', ['开发 4'], 100, 0, LAST, null, '1 月 4 日'),
+  T('b', '需求 B', '开发', 'dev', ['开发 5'], 100, 0, 1, '27.03', '2 月 22 日'),
+  T('b-t', '需求 B', '测试', 'test', ['测试 2'], 100, 2, 4, '27.03'),
+  T('b-s', '需求 B', '配合测试', 'dev', ['开发 5'], 100, 2, 4, '27.03'),
+  T('full', '27.03', '全量测试', 'test', ['测试 1', '测试 2', '测试 3'], 100, 8, 10, '27.03', null, '不能挪'),
+  ...(alt ? [
+    T('g', '需求 G', '开发', 'dev', ['开发 6'], 40, 2, 6, '27.03'),
+    T('h', '需求 H', '开发', 'dev', ['开发 6'], 30, 2, 6, '27.03'),
+    T('j', '需求 J', '开发', 'dev', ['开发 6'], 30, 2, 6, '27.04'),
+    T('k', '需求 K', '开发', 'dev', ['开发 6'], 20, 2, 6, '27.04', null, '超额安排，原因：四条要一起开始'),
+    T('recall', '消息撤回提示', '开发', 'dev', ['开发 8'], 20, 0, 0, '27.03', '3 月 1 日', '过了预计完成日'),
+    T('read', '已读回执', '开发', 'cloud', ['云开发 2'], 100, 0, 8, '27.03', '3 月 3 日'),
+    T('night', '夜间模式', '开发', 'cloud', ['云开发 3'], 50, 0, 9, '27.03', '3 月 4 日'),
+  ] : []),
+];
+const at = (t, i) => t.a <= i && i <= t.b;
+const pctOf = (p, i, ts = TASKS) => ts.reduce((s, t) => s + (t.w.includes(p) && at(t, i) ? t.pct : 0), 0);
+const usedOf = (g, i, ts = TASKS) => r1(ts.reduce((s, t) => s + (t.g === g && at(t, i) ? t.pct / 100 * (t.w.length || 1) : 0), 0));
+const leftOf = (g, i, ts) => r1(G[g][1] - usedOf(g, i, ts));
+const overP = (p, ts, end = 9) => runs(0, end, (i) => (pctOf(p, i, ts) > capOf(p) ? pctOf(p, i, ts) : null));
+// 跟着别的任务走的、不能挪的，不出“换人”。年度专项照规则能换，原型的日子只排到 4 月，不演示
+const fixed = (t) => t.ph === '配合测试' || t.ph === '全量测试' || t.id === 'y';
+
+// 换人先打开哪一条（说明书 5.11 节）：这几天里比例不小于超出那部分、又最小的一条；都不够的取最大的；一样的，承诺班次晚的先换
+function pickTask(p) {
+  const o = overP(p)[0], need = o ? o[2] - capOf(p) : 0;
+  const c = TASKS.filter((t) => t.w.includes(p) && !fixed(t) && (!o || (t.a <= o[1] && t.b >= o[0])));
+  const big = c.filter((t) => t.pct >= need), by = (x, y) => (y.train || '').localeCompare(x.train || '');
+  return big.length ? big.sort((x, y) => x.pct - y.pct || by(x, y))[0] : c.sort((x, y) => y.pct - x.pct || by(x, y))[0];
+}
+
+// —— 页面 ——
+const TODO = (MINE && { dl: ['需求 C 的开发还没定人', '开发甲组，2 人，10 人天。', 'SW-0007'], ...(alt ? { tl: ['夜间模式的测试还没定人', '测试二组，1 人，3 人天。', 'SW-0018'] } : {}) }[who]) || null;   // 等分配的任务，只有当组长的人有
+const keys = MINE ? MYG : Object.keys(G);
+let open = new Set(MINE ? MYG : []);
+function verdict(a, b) {   // 第一句（5.33 节）：默认说今天起 10 个工作日；选了别的班，换成那一班的日子
+  const near = a === 0, z = near ? 9 : b, bad = [];
+  let man = false;
+  for (const g of keys) {
+    for (const [x, y, v] of runs(a, z, (i) => (leftOf(g, i) < 0 ? -leftOf(g, i) : null))) bad.push(`<span class="bad">${G[g][0]} ${span(x, y)}每天超出 ${v} 人的工作量</span>`);
+    for (const p of G[g][4] || []) for (const [x, y, v] of overP(p, TASKS, z)) if (y >= a) { man = true; bad.push(`<span class="bad">${p} 在 ${span(x, y)}已排 ${v}%</span>`); }
+  }
+  const head = near ? '接下来 10 个工作日，' : span(a, b) + '，', todo = TODO ? '；1 个任务等分配' : '';
+  if (bad.length) return head + bad.join('，') + (MINE && !man ? '' : man ? '，其余够' : '，其他组够') + todo + '。';
+  if (!MINE) return head + '各组都够。';
+  // 全量测试那几天是定好的，不算进“每天还可安排”（7.4 节）
+  const min = (g) => Math.min(...runs(a, z, (i) => (TASKS.some((t) => t.id === 'full' && t.g === g && at(t, i)) ? null : leftOf(g, i))).map((r) => r[2]));
+  return head + keys.map((g) => `${G[g][0]}没有超出，每天还可安排 ${min(g)} 人的工作量`).join('；') + todo + '。';
+}
+function people(g, a, b) {
+  const [, , , lead, list] = G[g], n = b - a + 1, vis = (t) => t.a <= b && t.b >= a;
+  const bar = (t, name, tail) => { const x = Math.max(t.a, a), y = Math.min(t.b, b); return `<span class="lab nm">${name}</span>${x > a ? `<span style="grid-column:span ${x - a}"></span>` : ''}<span class="b${t.b > b ? ' cut' : ''}" style="grid-column:span ${y - x + 1}" data-tip="${t.item} · ${t.ph}，每天 ${t.pct}%，${span(t.a, Math.min(t.b, LAST))}${t.note ? '，' + t.note : ''}">${t.item} · ${t.ph === '开发' ? '' : t.ph + ' · '}${t.pct}%</span>${y < b ? `<span style="grid-column:span ${b - y}"></span>` : ''}<span class="end">${tail}</span>`; };
+  if (!list) return `<div class="note">按人数算的组没有指定的人，不能换人；可以改负责人、比例或剩余天数。</div>` + TASKS.filter((t) => t.g === g && vis(t)).map((t) => `<div class="days p1">${bar(t, '', t.note ? '超额安排' : '')}</div>`).join('');
+  const free = [];
+  let h = '';
+  for (const p of list) {
+    const ts = TASKS.filter((t) => t.w.includes(p) && vis(t));
+    if (!ts.length) { free.push(p); continue; }
+    const over = overP(p, TASKS, b).filter(([, y]) => y >= a), can = LEVEL >= 3 && ts.some((t) => !fixed(t));
+    // 按钮在人那一行，不在每条任务上：点了先打开最该换的那条，抽屉里能改
+    const btn = can ? `<button class="btn sm" data-swap="${p}">换人</button>` : '';
+    h += `<div class="days p1${over.length ? ' over' : ''}">` + ts.map((t, k) => bar(t, k ? '' : p, k ? '' : btn)).join('')
+      + (ts.length > 1 ? `<span class="lab nm" style="font-weight:400;color:var(--ink-3)">每天已排</span>${DAYS.slice(a, b + 1).map((_, k) => { const v = pctOf(p, a + k); return `<span class="pct${v > capOf(p) ? ' bad' : ''}">${v}%</span>`; }).join('')}<span class="end"></span>` : '') + '</div>';
+  }
+  if (free.length) h += `<div class="days p1"><span class="lab nm">${free.length > 2 ? `另外 ${free.length} 人` : free.join('、')}</span><span class="b free" style="grid-column:span ${n}">${free.length > 2 ? free.join('、') + '，' : ''}没有安排</span><span class="end"></span></div>`;
+  return h;
+}
+function render() {
+  const [a, b] = TR[document.querySelector('.tbar').dataset.sel] || TR['27.03'], n = b - a + 1;
+  $('kick').textContent = MINE ? `我的组 · ${keys.map((g) => G[g][0]).join('、') || '还没有'}` : '各组人手';
+  if (!keys.length) {   // 不在哪个组里的人从“更多”点进“我的组”
+    $('say').textContent = '你还没分到组，可以找开发经理乙。';
+    document.querySelector('.tbar').style.display = 'none';
+    $('mx').closest('section').hidden = true;
+    $('todo').innerHTML = `<div style="margin-top:20px">${A('看各组人手 →', 'v12-people.html')}</div>`;
+    return;
+  }
+  $('say').innerHTML = verdict(a, b);
+  $('todo').innerHTML = TODO ? `<section class="sec" style="margin-top:24px"><div class="sec-h"><span>等分配的任务 · 1</span></div><div class="list"><div class="row"><div><div class="title">${TODO[0]}</div><div class="sub num">${TODO[1]}还没分配，不占人。</div></div>${A('分配', 'v12-item.html?id=' + TODO[2], 'btn')}</div></div></section>` : '';
+  $('dh').textContent = `${span(a, b)}，到 ${trainOf(b)} 封版`;
+  const mw = n > 8 ? ' style="--n:' + n + ';--mw:900px"' : ` style="--n:${n}"`;
+  $('mx').innerHTML = `<div class="days"${mw}><span class="lab"></span>${DAYS.slice(a, b + 1).map((d, i) => `<span class="ax${a + i === b ? ' seal' : ''}">${a + i === 0 ? '今天' : a + i === b ? '封版 ' + d : d}</span>`).join('')}<span class="end"></span></div>`
+    + keys.map((g) => {
+      const [name, cap, how, lead] = G[g], on = open.has(g), used = r1(DAYS.slice(a, b + 1).reduce((s, _, i) => s + usedOf(g, a + i), 0) - (g === 'test' && a > 7 ? 9 : 0));
+      const cells = DAYS.slice(a, b + 1).map((_, k) => { const i = a + k, v = leftOf(g, i); const what = TASKS.filter((t) => t.g === g && at(t, i)).map((t) => `${t.item}${t.ph === '开发' ? '' : t.ph} ${r1(t.pct / 100 * (t.w.length || 1))}`).join('、');
+        return `<span class="col${v < 0 ? ' neg' : v === 0 ? ' full' : ''}" data-tip="${day(i)} ${name}：每天可投入 ${cap} 人，已排 ${usedOf(g, i)} 人${what ? `（${what}）` : ''}，${v < 0 ? `超出 ${-v} 人` : `还可安排 ${v} 人`}"><b>${neg(v)}</b><i style="--h:${usedOf(g, i) / cap * 100}%"></i></span>`; }).join('');
+      return `<div class="days gp${on ? ' on' : ''}"${mw}><button class="gname lab" data-g="${g}" aria-expanded="${on}">${on ? '▾' : '▸'} ${name}<small>组长 ${lead}</small></button>${cells}<span class="end" data-tip="${used} / ${r1(cap * n)} 人天。${how}${g === 'test' && a > 7 ? '。不算 27.03 的全量测试' : ''}">已排 ${r1(used / (cap * n) * 100)}%<small>每天可投入 ${cap} 人</small></span></div>${on ? `<div class="pp"${mw}>${people(g, a, b)}</div>` : ''}`;
+    }).join('');
+  $('after').innerHTML = MINE ? A('看各组人手 →', 'v12-people.html')
+    : `还没定组的任务 4 条：需求 C 的测试；15 人天的新事务的开发、测试、配合测试（等确认排期）。${A('去看需求 →', 'v12-item.html')}<br>没有经常排多的组和人（最近 60 个工作日里超出不少于 12 天才算）。`;
+}
+if (!MINE) for (const g of keys) if (runs(0, 9, (i) => (leftOf(g, i) < 0 ? 1 : null)).length || (G[g][4] || []).some((p) => overP(p).length)) open.add(g);   // 有超出的组先展开
+render();
+document.addEventListener('tbar', render);
+$('mx').addEventListener('click', (e) => {
+  const g = e.target.closest('[data-g]')?.dataset.g, p = e.target.closest('[data-swap]')?.dataset.swap;
+  if (g) { open.has(g) ? open.delete(g) : open.add(g); render(); $('mx').querySelector(`[data-g="${g}"]`).focus(); }
+  if (p) swapBox(pickTask(p).id, p, true);
+});
+
+// —— 换人抽屉（5.34 节）：填 → 预览（跟着填的变）→ 换人 → 回执 ——
+let cur = null;   // { t 任务, out 换掉谁, pick 从人进来的，能改换哪条 }
+const shut = () => { $('drawer').innerHTML = ''; cur = null; };
+const when = (t) => span(t.a, t.b);
+function swapBox(id, out, pick) {
+  const t = TASKS.find((x) => x.id === id);
+  if (!t || LEVEL < 3 || fixed(t) || !t.w.length) return;
+  out = t.w.includes(out) ? out : t.w[0];
+  cur = { t, out, pick };
+  const over = overP(out).find(([a, b]) => t.a <= b && t.b >= a), mates = G[t.g][4], hit = [];
+  // 同组的人：按这段日子里最忙的一天算（没算上这条）。排得下的在前、空得多的先，排不下的在后、超出少的先；排得下的第一个默认选中
+  const list = mates.filter((p) => !t.w.includes(p)).map((p) => { let f = 100; for (let i = t.a; i <= t.b; i++) f = Math.min(f, capOf(p) - pctOf(p, i)); return [p, f]; }).sort((x, y) => y[1] - x[1]);
+  const fit = list.filter(([, f]) => f >= t.pct), not = list.filter(([, f]) => f < t.pct);
+  const cat = { se: 'SE', test: '测试', test2: '测试' }, others = Object.keys(G).filter((g) => g !== t.g && G[g][4] && (cat[g] || '开发') === (cat[t.g] || '开发'));
+  const mine = TASKS.filter((x) => x.w.includes(out) && !fixed(x));
+  const sup = t.ph === '开发' && TASKS.find((x) => x.item === t.item && x.ph === '配合测试' && x.w.includes(out));
+  $('drawer').innerHTML = `<div class="dim"></div><aside class="drawer fix" role="dialog" aria-label="换人"><div class="body">
+    <div class="dh"><div class="h1" style="margin:0">换人：${t.item} · ${t.ph}</div><button class="btn text shut" type="button">关闭</button></div>
+    <div class="lead num">${tidy(t.w.join('、') + '在做')}，每天 ${t.pct}%，${when(t)}。${over ? `<br><span class="bad">${out} 在 ${span(over[0], over[1])}已排 ${over[2]}%。</span>` : ''}</div>
+    ${pick && mine.length > 1 ? `<div class="field"><label for="f-t">换哪条</label><select id="f-t">${mine.map((x) => `<option value="${x.id}"${x === t ? ' selected' : ''}>${x.item} · ${x.ph} · ${x.pct}% · ${when(x)}</option>`).join('')}</select></div>` : ''}
+    ${t.w.length > 1 ? `<div class="field"><label for="f-o">换掉谁（一次换一个）</label><select id="f-o">${t.w.map((p) => `<option${p === out ? ' selected' : ''}>${p}</option>`).join('')}</select></div>` : ''}
+    <div class="field"><label for="f-in">换成谁（${G[t.g][0]}）</label><select id="f-in">${fit.length ? '' : '<option value="">选一个人</option>'}${fit.map(([p, f]) => `<option value="${p}">${p} · 每天还有 ${f}%</option>`).join('')}${not.map(([p, f]) => `<option value="${p}">${p} · 会超出 ${t.pct - f}%</option>`).join('')}</select>
+      ${others.length ? `<details class="oth"><summary>别的组的人 ▾</summary><div>${others.map((g) => G[g][4].map((p) => `<button class="btn sm" type="button" data-oth="${p}" data-in="${g}">${p}</button>`).join('')).join('')}</div><div class="err-box" id="f-err" role="alert" hidden></div></details>` : ''}</div>
+    ${t.start ? `<div class="field"><label for="f-n">剩余天数</label><input id="f-n" type="number" min="1" max="${LAST}" value="${t.b}"><div class="hint num" id="f-nh"></div></div>` : ''}
+    ${sup ? '<div class="field"><label class="cbx"><input id="f-s" type="checkbox" checked><span id="f-sl"></span></label></div>' : ''}
+    <div class="pv num" id="f-pv"><div class="pv-h">保存以后</div><ul id="f-ul" aria-live="polite"></ul><label class="cbx" id="f-fw" hidden><input id="f-f" type="checkbox"><span>仍然安排（会超出）</span></label></div>
+    <div class="field" id="f-wf" hidden><label for="f-w" id="f-wl"></label><input id="f-w"></div>
+  </div><div class="foot"><span class="faint" id="f-tip" style="font-size:13px;margin-right:auto"></span><button class="btn text shut" type="button">取消</button><button class="btn primary" id="f-ok" type="button">换人</button></div></aside>`;
+  preview();
+  $('f-in').focus();
+}
+// 保存以后的样子：只动这一条（和选了一起换的配合测试），后面的阶段跟着平移；别的任务一个字段都不动
+function result(n) {
+  const { t, out } = cur, inn = $('f-in').value, d = n == null ? 0 : n - t.b, sup = $('f-s')?.checked;
+  const sw = (w) => w.map((p) => (p === out ? inn : p));
+  return TASKS.map((x) => {
+    if (x === t) return { ...x, w: sw(x.w), b: x.b + d, note: $('f-f').checked ? '超额安排' : null };   // 正常换走，原来的超额标记去掉（5.34 节“边界”）
+    const s = x.ph === '配合测试' && sup;
+    return x.item === t.item && x.a > t.b && (d || s) ? { ...x, w: s ? sw(x.w) : x.w, a: Math.min(LAST, x.a + d), b: Math.min(LAST, x.b + d) } : x;
+  });
+}
+function preview() {
+  const { t, out } = cur, inn = $('f-in').value, n = $('f-n') ? Number($('f-n').value) : null;
+  const okN = n == null || (Number.isInteger(n) && n >= 1 && n <= LAST);
+  const ok = (why) => { $('f-ok').disabled = !!why; $('f-tip').textContent = why; };
+  if ($('f-nh')) $('f-nh').textContent = okN ? `${day(0)}以后还要 ${n} 个工作日（每天 ${t.pct}%，约 ${r1(n * t.w.length * t.pct / 100)} 人天），${day(n)}做完` : `填 1～${LAST} 的整数。`;
+  if ($('f-s')) $('f-sl').textContent = tidy(`配合测试也换成${inn || '新的人'}？`);
+  $('f-pv').hidden = !inn || !okN;
+  $('f-wf').hidden = true;   // 原因只在必填时才出
+  if (!inn || !okN) return ok(okN ? '先选换成谁' : '剩余天数没填对');
+  const nt = result(n), now = nt.find((x) => x.id === t.id), end = (ts) => Math.max(...ts.filter((x) => x.item === t.item && x.ph !== '配合测试').map((x) => x.b));
+  const tr0 = t.train && trainOf(end(TASKS)), tr1 = t.train && trainOf(end(nt)), moved = tr0 !== tr1;
+  // 几天的比例不一样时按连着的日子分段写
+  const diff = (p) => runs(0, LAST, (i) => { const x = pctOf(p, i), y = pctOf(p, i, nt); return x === y ? null : [x, y]; });
+  const line = (p) => `<li>${p}：${diff(p).map(([a, b, [x, y]]) => `${span(a, b)}每天 ${x}% → ${y}%，${y > capOf(p) ? `<span class="bad">${x > capOf(p) ? '还' : '会'}超出 ${y - capOf(p)}%</span>` : x > capOf(p) ? '<span class="ok">不再超出</span>' : '没有超出'}`).join('；')}。</li>`;
+  const over = diff(inn).filter(([, , [x, y]]) => y > capOf(inn) && y > x), must = moved || over.length;
+  const train = !t.train ? '' : moved ? `，<span class="${tr1 > t.train ? 'bad' : ''}">预计 ${tr0} → ${tr1}${tr1 > t.train ? `，预计赶不上承诺的 ${t.train}` : ''}</span>` : `，预计 ${tr1}，不变`;
+  // 通知（D-187）：每条改了的任务，负责人没换的一条、新的人一条、换下来的人一条；预计班次变了的照 5.10 节
+  const tell = {}, say = (p, s) => (tell[p] ||= []).push(tidy(s));
+  for (const x of [t, $('f-s')?.checked && TASKS.find((x) => x.item === t.item && x.ph === '配合测试')].filter(Boolean)) {
+    const what = `${x.item}的${x.ph}`;
+    if (x.w[0] !== out) say(x.w[0], what + '改了安排');   // 指定的人里第一个是负责人
+    say(inn, `${what}安排给你了${over.length ? '（超额安排）' : ''}`);
+    say(out, `${what}换给${inn}了，你不用再做`);
+  }
+  if (moved) for (const p of ['产品甲', '4 级的人']) say(p, `${t.item}预计改到 ${tr1}`);
+  $('f-ul').innerHTML = line(out) + line(inn)
+    + `<li>${now.b === t.b ? `还是 ${day(t.b)}做完` : `${day(t.b)} → ${day(now.b)}做完`}${train}。${t.start && t.start !== day(0) ? `到 3 月 3 日为止的还算${tidy('算' + out).slice(1)}。` : ''}</li><li>会通知${tidy('知' + Object.keys(tell).join('、')).slice(1)}。</li>`;
+  $('f-fw').hidden = !over.length;
+  $('f-wf').hidden = !must;
+  $('f-wl').textContent = over.length ? '原因（必填：会超出）' : '原因（必填：预计班次会变）';
+  ok(over.length && !$('f-f').checked ? '排不下，要换就勾“仍然安排”' : must && !$('f-w').value.trim() ? '写了原因才能换' : '');
+  Object.assign(cur, { nt, over, tell, top: diff(out).sort((x, y) => y[2][0] - x[2][0])[0] });
+}
+function save() {
+  const { t, out, nt, over, tell, top: [, , [x, y]] } = cur, inn = $('f-in').value, sup = $('f-s')?.checked;
+  TASKS = nt;
+  shut();
+  open.add(t.g);
+  render();
+  $('rc').innerHTML = `<div class="rcpt num" role="status" style="margin-bottom:20px"><div>${tidy(`已把${t.item}的${t.ph}从${out}换成${inn}，${day(t.a)}起。${out}这几天 ${x}% → ${y}%。${over.length ? `超额安排，${inn}在${span(over[0][0], over[0][1])}已排 ${over[0][2][1]}%。` : ''}${sup ? '配合测试也换了。' : ''}`)}
+    <div class="sub">${tell['4 级的人'] ? tidy('通知了' + Object.keys(tell).join('、')) : `通知了 ${Object.keys(tell).length} 人`}</div>
+    <details class="got"><summary class="link">看谁收到什么 →</summary>${Object.entries(tell).map(([p, s]) => `<div>${p}：${s.join('；')}</div>`).join('')}</details></div><span class="acts"><a class="btn text x" href="#">关闭</a></span></div>`;
+  scrollTo({ top: 0 });
+}
+const box = $('drawer');
+box.addEventListener('click', (e) => {
+  if (e.target.closest('.shut, .dim')) return shut();
+  if (e.target.id === 'f-ok') return save();
+  const o = e.target.closest('[data-oth]'); if (!o) return;
+  const g = G[o.dataset.in][0];   // 别的组的人不能选，只说为什么、怎么办
+  $('f-err').hidden = false;
+  $('f-err').textContent = tidy(`${o.dataset.oth}在${g}，不能直接接${G[cur.t.g][0]}的任务。可以把这条点完成，再给${g}加一条。`);
+});
+box.addEventListener('input', (e) => {
+  if (e.target.id === 'f-t') return swapBox(e.target.value, cur.out, true);
+  if (e.target.id === 'f-o') return swapBox(cur.t.id, e.target.value, cur.pick);
+  preview();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) shut(); });
+if (Q.get('swap')) swapBox(Q.get('swap'), Q.get('p'), !!Q.get('p'));   // 从首页的卡（带人）、需求详情的任务行（不带人）直接打开
+</script>
+</body>
+</html>

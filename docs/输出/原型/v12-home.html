@@ -1,0 +1,214 @@
+<!doctype html>
+<!--
+1.2.0 首页原型。说明书 5.11 节“1.2.0 的首页”、5.1 节“1.2.0 的导航”；用语按 5.12 节“1.2.0 的用语对照表”。
+决定：D-185（用语）、D-186（首页三块、按角色的导航、每页先写结论）、D-187（换人，从这一页的卡进去）。
+演示数据：
+- “D1 的真实数据”：今天 2027 年 3 月 4 日，数据截至 09:30，选人模式。各身份的卡同说明书 5.11 节“D1 下各角色的首页”。
+- “换一种数据”：D1 里没有的情况，不混进 D1。产品甲、各组长、测试经理甲的这一组和 v12-people.html、v12-item.html 是同一份假设：
+  D1 上加四条任务给开发 6（需求 G、H、J、K，说明书 13.11 节换人的数据），3 月 8～12 日 40% + 30% + 30% + 20% = 120%，另加几条需求看别的情况。
+  测试经理甲多假设一条测试 3 请假。开发 5、测试 1、开发经理乙各是单独的假设，只看卡怎么写，不和别的页对数；开发经理乙的今天改成 3 月 15 日（27.03 封版日）。
+  SE 1 两组数据一样。
+- 能不能赶上从上往下判：预计班次（含只按已分配的算出来的）晚于承诺是预计赶不上，还有没分配的是还没排完，占着超出的日子是有风险，其余预计赶得上。
+右上角换身份（地址里的 ?who=），这是原型的开关；产品里点右上角的名字是身份菜单，照旧。
+-->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>首页 · 产能看板 1.2.0 原型</title><link rel="stylesheet" href="style.css">
+<style>
+/* 三页一样的一段：身份下拉和“更多” */
+.who select { font: inherit; color: var(--ink); border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); height: 28px; padding: 0 4px; max-width: 230px; }
+.nav summary { padding: 8px 12px; border-radius: var(--r); color: var(--ink-2); cursor: pointer; list-style: none; }
+.nav summary::-webkit-details-marker { display: none; }
+.nav summary:hover { background: #ecebe7; }
+.nav details > div { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.btn:disabled { opacity: .45; cursor: default; }
+@media (max-width: 600px) {
+  body[data-nav="v11"] .nav { flex-wrap: wrap; }
+  .shell { grid-template-rows: auto 1fr; }
+  .nav summary { padding: 6px 10px; }
+  .nav details > div { flex-direction: row; flex-wrap: wrap; }
+}
+
+/* 首页卡片：今天要做、需要关注同一种卡。只有今天要做的卡有实心按钮 */
+.hcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.hc { display: flex; flex-direction: column; padding: 16px 18px; }
+.hc .title { line-height: 1.4; }
+.hc .sub { margin-top: 4px; line-height: 1.6; }
+.hc .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; padding-top: 14px; }
+.none { padding: 16px 18px; color: var(--ink-2); }
+/* 我提的需求：一条一行 */
+.mine .gr { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, 3fr) minmax(0, .9fr); gap: 16px; padding-top: 10px; padding-bottom: 10px; }
+.mine.no4 .gr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 3fr); }
+.mine .end { padding: 10px 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+.links { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.links .link { font-size: 14px; }
+@media (max-width: 600px) {
+  .hcs { grid-template-columns: minmax(0, 1fr); }
+  .mine .gr.gh { display: none; }
+  .mine .gr, .mine.no4 .gr { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ready .it { grid-template-columns: 18px minmax(0, 1fr); }
+  .ready .it .r { grid-column: 2; align-items: flex-start; }
+}
+</style></head>
+<body data-page="home" data-nav="v11" data-asof="3 月 4 日 09:30" data-states="d1:D1 的真实数据|alt:换一种数据">
+<main class="main" id="main"></main>
+<div id="drawer"></div>
+<script src="shell.js"></script>
+<script>
+// —— 三页一样的一段：身份、按角色的导航。shell.js 的导航写死五项，这里换成 1.2.0 的（固定顺序，没露出的进“更多”） ——
+const Q = new URLSearchParams(location.search), S = window.proto.s;
+const NAV = { 首页: 'v12-home.html', 我的任务: '#', 我的组: 'v12-people.html?mine=1', 需求: 'v12-item.html', 班次: '#', 各组人手: 'v12-people.html', 排序会: '#', 设置: '#' };
+const WORKER = '首页 我的任务 我的组 需求', LEAD = WORKER + ' 班次';
+const WHO = {   // 名字、工具角色、等级、自己的组、直接露出的导航
+  pm: ['产品甲', '产品', 1, [], '首页 需求 班次'],
+  dev2: ['开发 2', '开发', 2, ['dev'], WORKER],
+  dev5: ['开发 5', '开发', 2, ['dev'], WORKER],
+  se1: ['SE 1', 'SE', 2, ['se'], WORKER],
+  t1: ['测试 1', '测试', 2, ['test'], WORKER],
+  dl: ['开发组长甲', '开发组长', 4, ['dev'], LEAD],
+  al: ['接入组长甲', '开发组长', 4, ['acc'], LEAD],
+  tl: ['测试组长甲', '测试组长', 3, ['test', 'test2'], LEAD],
+  tm: ['测试经理甲', '测试经理', 3, [], '首页 需求 班次 各组人手'],
+  dm: ['开发经理乙', '开发经理、管理员', 5, [], '首页 需求 班次 各组人手 排序会 设置'],
+};
+const who = WHO[Q.get('who')] ? Q.get('who') : 'dl';
+const [ME, , LEVEL, MYG, SHOWN] = WHO[who];
+const to = (u) => { if (u === '#') return u; const [p, q] = u.split('?'), x = new URLSearchParams(q); x.set('who', who); if (S !== 'd1') x.set('s', S); return p + '?' + x; };
+const A = (label, u, cls = 'link', more = '') => `<a class="${cls}" href="${to(u)}"${u === '#' ? ' data-tip="原型没画这一页"' : ''}${more}>${label}</a>`;
+function shellFor(page) {
+  const item = (n) => `<a href="${to(NAV[n])}"${n === page ? ' class="on" aria-current="page"' : ''}${NAV[n] === '#' ? ' data-tip="原型没画这一页"' : ''}>${n}</a>`;
+  const on = SHOWN.split(' '), rest = Object.keys(NAV).filter((n) => !on.includes(n));
+  document.querySelector('nav.nav').innerHTML = on.map(item).join('') + (rest.length ? `<details${rest.includes(page) ? ' open' : ''}><summary>更多 ▾</summary><div>${rest.map(item).join('')}</div></details>` : '');
+  document.querySelector('.bell').href = '#';
+  document.querySelector('.who').innerHTML = `<select aria-label="原型：换一个身份看">${Object.entries(WHO).map(([k, w]) => `<option value="${k}"${k === who ? ' selected' : ''}>${w[0]} · ${w[1]} · ${w[2]} 级</option>`).join('')}</select>`;
+  document.querySelector('.who select').onchange = (e) => { Q.set('who', e.target.value); Q.delete('swap'); location.search = Q; };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('a[href="#"]')) e.preventDefault(); });
+// —— 到这里 ——
+shellFor('首页');
+
+// 一张卡：t 标题（≤ 25 个字，写结论）、b 正文、a 按钮（[字, 去哪]；第一个是主按钮，最多两个）、l 需要关注里的链接
+const card = ({ t, b, a, l, dot }) => `<div class="card hc"><div class="title num">${dot ? `<span class="dot ${dot}"></span>` : ''}${t}</div><div class="sub num">${b}</div>
+  <div class="acts">${(a || []).map(([x, u, more], i) => A(x, u, i ? 'btn' : 'btn primary', more)).join('')}${l ? A(l[0] + ' →', l[1]) : ''}</div></div>`;
+
+const itemC = 'v12-item.html?id=SW-0007', swap = 'v12-people.html?swap=k&p=开发 6';
+// 正在做的：标题写哪天做完，不写天数（天数只在更新剩余天数的抽屉里出现）；排在组里的事和该动的后面、准备清单前面
+const doing = (what, d, b) => ({ t: `正在做${what}，预计 ${d}做完`, b, a: [['完成', '#'], ['更新剩余天数', '#']] });
+// 接下来的配合测试：三处一样写
+const helpT = (item, from, end, tester) => ({ t: `接下来：${item}的配合测试 ${from}开始`, b: `开发甲组 · 每天 100% · 到 ${end}。${tester} 测的时候，你跟着改问题；测试做完自动结束，不用点。`, l: ['看我的任务', '#'] });
+const ready = (n) => ({ t: `准备清单还差 ${n} 项`, b: n === 2 ? '发布计划、测试和修问题的人天还没确认。' : '测试和修问题的人天还没确认。', a: [['打开清单', '#', ' data-ready']] });
+const TRAIN = '3 月 15 日封版，还有 8 个工作日；3 月 25 日发布。';
+const train = { t: '27.03 预计赶得上 1 条，有风险 1 条', b: TRAIN, l: ['看 27.03', '#'], dot: 'warn' };
+const accOver = '配置 E 60%、需求 F 50% 叠在一起。需求 F 是接入组长甲超额安排的。';
+const needC = (b) => ({ t: '需求 C 的开发还没定人', b: b + '还没分配，不占人。', a: [['分配', itemC], ['看需求', itemC]] });
+
+const D1 = {
+  pm: { today: [], list: { head: '我提的需求 · 6 条', rows: [
+    ['需求 F', 'SW-0009', '开发中', '<span class="warn">有风险</span>：3 月 25 日发布（27.03）。接入组 3 月 4～9 日每天超出 0.1 人的工作量'],
+    ['15 人天的新事务', 'SW-0006', '等确认排期，排第 1', '确认排期时定。还没定哪个组做'],
+    ['需求 C', 'SW-0007', '设计中', '最早 3 月 25 日发布（27.03）。开发还没定人、测试还没定组，可能更晚'],
+    ['大需求 A', 'SW-0001', '开发中', '4 月 23 日发布，预计赶得上 27.04'],
+    ['需求 B', 'SW-0003', '开发中', '3 月 25 日发布，预计赶得上 27.03'],
+    ['配置 E', 'SW-0008', '开发中', '不随火车，3 月 10 日做完'],
+  ], end: '6 条都没填期望日期，不比早晚。另有专项 1 条：年度专项，不随火车。' } },
+  // 参与的任务：指定的人里有开发 2，负责人是开发 1。他点不了，所以放需要关注，不进今天要做
+  dev2: { today: [], watch: [{ t: '你在做大需求 A 的开发，预计 3 月 18 日做完', b: '开发甲组 · 每天 100%。负责人是开发 1，开始、完成由负责人点。', l: ['看大需求 A', 'v12-item.html?id=SW-0001'] }, helpT('大需求 A ', '3 月 19 日', '4 月 9 日', '测试 1')] },
+  dev5: { today: [doing('需求 B 的开发', '3 月 5 日', '开发甲组 · 每天 100% · 2 月 22 日开始。')],
+    watch: [helpT('需求 B ', '3 月 8 日', '3 月 10 日', '测试 2')] },
+  se1: { today: [doing('需求 C 的设计', '3 月 8 日', 'SE 组 · 每天 100% · 3 月 4 日开始。')], watch: [{ t: '2 个开发任务在等你的设计', b: '需求 C：开发甲组、云组的开发。你的设计预计 3 月 8 日做完。', l: ['看需求 C', itemC] }] },
+  t1: { today: [], watch: [{ t: '接下来：大需求 A 的测试 3 月 19 日开始', b: '测试 · 每天 100% · 到 4 月 9 日。要先等开发做完（3 月 18 日）。', l: ['看我的任务', '#'] }] },
+  dl: { today: [needC('开发甲组，2 人，10 人天。'), ready(2)],
+    watch: [train, { t: '开发甲组每天还可安排 3 人的工作量', b: '接下来 10 个工作日，3 月 4～10 日最紧。', l: ['看我的组', 'v12-people.html?mine=1'] }] },
+  // 配置 E、需求 F 是接入组长甲自己在做的，照样出“正在做”（名下有任务的组长照开发那一行给）
+  al: { today: [{ t: '接入组 3 月 4～9 日每天超出 0.1 人的工作量', b: accOver + '接入组按人数算，没有指定的人，不能换人。', a: [['看本组安排', 'v12-people.html?mine=1']] },
+      doing('需求 F 的开发', '3 月 9 日', '接入组 · 每天 50% · 3 月 4 日开始。'), doing('配置 E 的开发', '3 月 10 日', '接入组 · 每天 60% · 3 月 4 日开始。'), ready(2)],
+    watch: [train] },
+  tl: { today: [ready(1)],
+    watch: [train, { t: '测试每天还可安排 2 人，测试二组 2 人', b: '接下来 10 个工作日，不算 27.03 全量测试的日子。测试 3 月 8～10 日最紧。', l: ['看我的组', 'v12-people.html?mine=1'] },
+      { t: '27.03 全量测试 3 月 16～18 日，不能挪', b: '测试这 3 天每天 3 人，共 9 人天。', l: ['看我的组', 'v12-people.html?mine=1&train=27.04'] }] },
+  tm: { today: [{ t: '需求 C 的测试还没定组', b: '还没填人数和人天。还没分配，不占人。', a: [['分配', itemC], ['看需求', itemC]] }, ready(1)],
+    watch: [train, { t: '27.03 有 2 条需求测试没做完', b: '需求 B：测试 2，3 月 8～10 日；需求 C：测试还没定组。', l: ['看需求', 'v12-item.html'] }] },
+  dm: { today: [{ t: '15 人天的新事务等确认排期', b: '产品甲提；还没定哪个组做，确认排期时选组。', a: [['去排序会', '#']] }, ready(2)],
+    watch: [train, { t: '接入组 3 月 4～9 日每天超出 0.1 人的工作量', b: accOver, l: ['看各组人手', 'v12-people.html'], dot: 'bad' }] },
+};
+const four = '开发 6 在 3 月 8～12 日已排 120%';
+const trainB = { t: '27.03 有风险 3 条，预计赶不上 2 条', b: TRAIN + '另有 3 条预计赶得上。', l: ['看 27.03', '#'], dot: 'bad' };
+const ALT = {
+  pm: { today: [{ t: '急需求退回来了，要你补充', b: '退回原因：缺验收标准，云侧要做什么也没写。', a: [['补充需求', '#'], ['看需求', 'v12-item.html?id=SW-0014']] }],
+    list: { head: '我提的需求 · 15 条', rows: [
+      ['已读回执', 'SW-0017', '开发中', '<span class="bad">预计赶不上</span>：承诺 27.03，预计 27.04，4 月 23 日发布', '比期望晚 29 天'],
+      ['夜间模式', 'SW-0018', '开发中', '<span class="bad">预计赶不上</span>：承诺 27.03，最早 27.04，测试还没定人，可能更晚', '测试还没定人，不比'],
+      ['需求 F', 'SW-0009', '开发中', '<span class="warn">有风险</span>：3 月 25 日发布（27.03）。接入组 3 月 4～9 日每天超出 0.1 人的工作量', '没填，不比'],
+      ['需求 G', 'SW-0010', '等开发', `<span class="warn">有风险</span>：3 月 25 日发布（27.03）。${four}`, '和期望一样'],
+      ['需求 H', 'SW-0011', '等开发', '<span class="warn">有风险</span>：3 月 25 日发布（27.03）。原因同需求 G', '比期望早 29 天'],
+      ['需求 J', 'SW-0012', '等开发', '<span class="warn">有风险</span>：3 月 25 日发布（27.03）。原因同需求 G', '比期望晚 3 天'],
+    ], end: A('还有 9 条 →', 'v12-item.html') + '　另有专项 1 条：年度专项，不随火车。' } },
+  dev5: { today: [
+      { t: '语音转写的开发该开始了，还没点开始', b: '开发甲组 · 每天 20% · 计划 3 月 3 日开始。', a: [['开始', '#'], ['看需求', '#']] },
+      { t: '图片压缩的开发今天该开始', b: '开发甲组 · 每天 30% · 计划 3 月 4 日开始。', a: [['开始', '#'], ['看需求', '#']] },
+      { t: '需求 B 的开发预计今天做完', b: '做完了点完成；没做完，更新剩余天数。', a: [['完成', '#'], ['更新剩余天数', '#']] }],
+    watch: [{ t: '你今天已排 150%', b: '需求 B 100%、图片压缩 30%、语音转写 20% 叠在一起，超出 50%。要换人，找开发组长甲。', l: ['看我的任务', '#'], dot: 'bad' },
+      helpT('需求 B ', '3 月 5 日', '3 月 9 日', '测试 2'),
+      { t: '文件预览的开发可以提前开始', b: '计划 3 月 9 日开始，要先做完的都做完了。你今天手里还有需求 B（100%），提前开始会叠在一起。', l: ['看我的任务', '#'] }] },
+  t1: { today: [{ t: '文件预览的测试过了预计完成日', b: '计划 3 月 3 日做完，还没点完成。做完了点完成；没做完，更新剩余天数。', a: [['完成', '#'], ['更新剩余天数', '#']] }], watch: D1.t1.watch },
+  dl: { today: [needC('开发甲组，2 人，10 人天。'),
+      { t: four, b: '需求 G 40%、需求 H 30%、需求 J 30%、需求 K 20% 叠在一起，超出 20%。', a: [['换人', swap], ['看这个人', 'v12-people.html?mine=1']] },
+      { t: '消息撤回提示的开发过了预计完成日', b: '计划 3 月 3 日做完，开发 8 还没点完成。', a: [['看任务', 'v12-item.html?id=SW-0019']] },
+      { t: '开发 9 新加入，还没分组', b: '3 月 3 日 16:20 自己加入，选了开发甲组。分到组以前不算进组里人手。', a: [['分到组', '#'], ['不分组', '#']] }, ready(2)],
+    // “排多了”已经出了卡，本组还可安排那张不出（5.33 节）
+    watch: [trainB] },
+  al: { today: D1.al.today, watch: [trainB] },
+  tl: { today: [{ t: '夜间模式的测试还没定人', b: '测试二组，1 人，3 人天。还没分配，不占人。', a: [['分配', 'v12-item.html?id=SW-0018'], ['看需求', 'v12-item.html?id=SW-0018']] }, ready(1)], watch: [trainB, ...D1.tl.watch.slice(1)] },
+  tm: { today: D1.tm.today, watch: [trainB, { t: '27.03 有 3 条需求测试没做完', b: '需求 B：测试 2，3 月 8～10 日；需求 C：测试还没定组；夜间模式：测试还没定人。', l: ['看需求', 'v12-item.html'] },
+      { t: '27.03 全量测试 3 月 16～18 日人手不够', b: '每天要 3 人，只到 2 人：测试 3 那 3 天请假。', l: ['看各组人手', 'v12-people.html?train=27.04'], dot: 'bad' }] },
+  dm: { day: ['3 月 15 日 09:00', '3 月 15 日（周一）'], today: [
+      { t: '2 条需求等确认排期', b: '15 人天的新事务、急需求。', a: [['去排序会', '#']] },
+      // 封版检查、确认发布：这一班有需求才出卡。D1 的 27.02 没有需求，所以 D1 不出
+      { t: '27.03 今天封版，还有 8 条没定', b: '逐条定上车还是没赶上。', a: [['去封版检查', '#']] },
+      { t: '27.02 等确认发布', b: '1 条需求已上车。计划 2 月 25 日发布，还没填实际发布日。', a: [['填实际发布日', '#']] },
+      { t: '2 条加入申请等你批', b: '开发 9 申请的角色是开发，测试 6 申请的是测试。', a: [['审批', '#']] }, ready(2)],
+    watch: [{ t: '27.03 预计赶得上 6 条，预计赶不上 2 条', b: '今天封版；3 月 25 日发布。', l: ['看 27.03', '#'], dot: 'bad' },
+      { t: '2 条需求预计赶不上', b: '已读回执：承诺 27.03，预计 27.04；夜间模式：承诺 27.03，最早 27.04，测试还没定人。', l: ['看需求', 'v12-item.html'], dot: 'bad' }] },
+};
+const LEADL = [['我的组', 'v12-people.html?mine=1'], ['名单和请假', '#'], ['设置 › 各组设置', '#']], WORKL = [['我的任务', '#'], ['我的组', 'v12-people.html?mine=1']];
+const LINKS = { pm: [['提需求', '#'], ['先算一下', '#'], ['看全部需求', 'v12-item.html']], dev2: WORKL, dev5: WORKL, se1: WORKL, t1: WORKL, dl: LEADL, al: LEADL, tl: LEADL,
+  tm: [['各组人手', 'v12-people.html'], ['设置 › 日历参数', '#']],
+  // 兼几个角色的只取先出现的那个角色（开发经理）的
+  dm: [['排序会', '#'], ['设置 › 日历参数', '#'], ['设置 › 导入和导出', '#']] };
+
+const H = (S === 'alt' && ALT[who]) || D1[who];
+if (H.day) { const n = document.querySelectorAll('.top-right > .num'); n[0].textContent = '数据截至 ' + H.day[0]; n[1].textContent = '今天 ' + H.day[1]; }
+const rows = ({ rows, end, head }) => { const cmps = rows[0].length > 4; return `<div class="card grid-rows mine${cmps ? '' : ' no4'}">
+  <div class="gr gh"><span>${head}</span><span>做到哪一步</span><span>预计哪天发布</span>${cmps ? '<span>和期望比</span>' : ''}</div>
+  ${rows.map(([n, id, st, pub, cmp]) => `<a class="gr num" href="${to('v12-item.html?id=' + id)}"><span class="title">${n}</span><span class="muted">${st}</span><span>${pub}</span>${cmps ? `<span class="${/晚/.test(cmp) ? 'bad' : 'muted'}">${cmp}</span>` : ''}</a>`).join('')}
+  <div class="end num">${end}</div></div>`; };
+const watch = (H.list ? rows(H.list) : '') + (H.watch ? `<div class="hcs">${H.watch.map(card).join('')}</div>` : '');
+document.getElementById('main').innerHTML = `<div class="h1" style="margin:0 0 12px">今天要做${H.today.length ? ` · ${H.today.length}` : ''}</div>
+  ${H.today.length ? `<div class="hcs">${H.today.map(card).join('')}</div>` : `<div class="card none">${who === 'dev2' ? '今天没有要你在看板上点的，手里的活见下面。' : '今天没有要你做的事。'}</div>`}
+  ${watch ? `<section class="sec"><div class="sec-h"><span>需要关注</span></div>${watch}</section>` : ''}
+  <section class="sec"><div class="sec-h"><span>常用入口</span></div><div class="links">${LINKS[who].map(([n, u]) => A(n + ' →', u)).join('')}</div></section>
+  ${S === 'alt' ? `<div class="proto-note" style="margin-top:28px">原型注：这一组不是 D1。${ALT[who] ? ({ dev5: '只看卡怎么写，不和别的页对数。', t1: '只看卡怎么写，不和别的页对数。', dm: '假设今天是 3 月 15 日（27.03 封版日），只看卡怎么写，不和别的页对数。', tm: '和“各组人手”“需求”页的“换一种数据”是同一份，只多假设测试 3 请假 3 天。' })[who] || '和“各组人手”“需求”页的“换一种数据”是同一份。' : '这个身份没有另设，和 D1 一样。'}</div>` : ''}`;
+
+// 准备清单：点“打开清单”在右侧抽屉里看原来的清单（5.24 节）。3 级看不到第 2 项，4 级看不到第 6 项
+const READY = [
+  ['必要', 3, 1, '开发、测试各有一个有人手的组', '开发 3 个组、测试 2 个组有人手。', '看各组设置'],
+  ['必要', 4, 0, '确认 2027 年度的发布计划', '发布日、众测天数、云侧提前天数、是否发车。确认只是标记，不改数。', '确认'],
+  ['必要', 3, 0, '确认 2027 年度的测试和修问题的人天', '现在每班全量测试 9 人天，是第 1 批导入的；开发修问题人天没指定。', '确认'],
+  ['建议', 3, 1, '有人手的组都指定了组长', '6 个组都有组长。', ''],
+  S === 'alt' && who === 'dl' ? ['建议', 3, 0, '新加入的人都分好组了', '开发 9 还没分组。', '分到组'] : ['建议', 3, 1, '新加入的人都分好组了', '没有等着分组的人。', ''],
+  ['建议', 5, 1, '除了配置管理员，有人接手日常维护', '发布计划、测试人天、各组和人员都有人能维护。', '看名单'],
+].filter(([, lv]) => lv <= LEVEL);
+const box = document.getElementById('drawer');
+const shut = () => { box.innerHTML = ''; };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+box.addEventListener('click', (e) => { if (e.target.closest('.shut, .dim')) shut(); });
+document.querySelector('[data-ready]')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  const grp = (g) => `<div class="grp">${g}</div>` + READY.filter((x) => x[0] === g).map(([, lv, done, t, b, go]) => `<div class="it${done ? ' done' : ''}"><span class="ck"></span><div><div class="title">${t}</div><div class="sub num">${b}</div></div>
+    <div class="r"><div class="acts">${go ? A(done ? go + ' →' : go, '#', done ? 'link' : 'btn sm primary') : ''}</div><div class="lv">${lv} 级</div></div></div>`).join('');
+  box.innerHTML = `<div class="dim"></div><aside class="drawer fix" role="dialog" aria-label="准备清单"><div class="body"><div class="dh"><div class="h1" style="margin:0">准备清单还差 ${READY.filter((x) => x[0] === '必要' && !x[2]).length} 项</div><button class="btn text shut">关闭</button></div>
+    <div class="sub" style="margin:4px 0 16px">要准备 2027 年度（27.01～27.12）。做完自动打勾。</div><div class="ready">${grp('必要')}${grp('建议')}</div></div></aside>`;
+  box.querySelector('.shut').focus();
+});
+</script>
+</body>
+</html>
