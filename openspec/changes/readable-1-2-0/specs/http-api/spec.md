@@ -1,16 +1,17 @@
 ## ADDED Requirements
 
 ### Requirement: 1.2.0 的接口
-1.2.0 MUST NOT 加新接口，已有接口的路径、参数、字段、枚举值、错误码都不变，老的调用方不改也照样能用；变的只有三样：给人看的字，`assign-changed`、`forced` 的收件人，和已开始的承接放开 `named`（说明书 8.2 节“1.2.0 的接口”，2026-12-20，D-185、D-187）。
+1.2.0 MUST NOT 加新接口，已有接口的路径、参数、字段、枚举值、错误码都不变，老的调用方不改也照样能用；变的只有四样：给人看的字，`assign-changed`、`forced` 的收件人，没开始的承接只换人时日子不动，和已开始的承接放开 `named`（说明书 8.2 节“1.2.0 的接口”，2026-12-20，D-185、D-187）。
 
 - 给人看的字：`message`、通知的 `title` 和 `body`、改动记录的说明句按 web-shell 的“界面用语”改。
-- 保存接口返回的通知列表：多了换上的人（`assign-changed`、`forced`）和换下的人（总是 `assign-changed`），字段、种类不变（见 change-impact-and-notification 的“分配和换人的通知”）。
+- 保存接口返回的通知列表：多了换上的人（`assign-changed`、`forced`）和换下的人（总是 `assign-changed`），只换负责人的新旧两人各一条，字段、种类不变（见 change-impact-and-notification 的“分配和换人的通知”）。
+- 没开始的承接只改 `named`、`owner` 的，日子 MUST NOT 重算，`/assignments`、`/assignments/force` 一样；修 1.1.0 的三处缺陷，见 assignments 的“任务换人”（2026-12-21 设计审查后定）。
 - `POST /items/{id}/assignments`（含 `preview=true`）、`/assignments/force`、`POST /trials` 对已开始、没做完的承接放开 `named`，`owner` 照旧能改：
 
 | 项 | 规则 |
 |---|---|
 | 请求 | 只送要改的行，如 `{ "baseVersion": 95, "assignments": [{ "id": "SW-0013-1", "named": ["开发 7 的人员 id"], "owner": "开发 7 的人员 id" }], "reason": "…" }`。不送的字段照原来的；`remaining` 不送就是不改剩余天数，送了就是今天更新的剩余天数 |
-| 怎么算 | 已开始的从今天起按剩余天数重排、逐日逐人校验，同改人数、比例；写入以后 `remaining` 记成今天的、`remainingAsOf` 是今天（现行规则），`actualStart` 不变。没开始的只改 `named`、`owner` 不重算日期（D-116） |
+| 怎么算 | 已开始的从今天起按剩余天数重排、逐日逐人校验，同改人数、比例；写入以后 `remaining` 记成今天的、`remainingAsOf` 是今天（现行规则），`actualStart` 不变。没开始的只改 `named`、`owner` 不重算日期（D-116）：计划开始日是今天或以后的不动；已经过了的从今天起第一个工作日开始（`earliestStart`、`dependencyReady` 更晚的取那天），`manualStart` 有值的也改成这一天，`planned` 不变。那几天没空就是 422，不往后挪；`/assignments/force` 排在同样的日子（5.34 节） |
 | 照旧不能改 | 已开始的 `phase`、`poolId`、`side`、`personDays`、`manualStart`、`predecessors`、`follows`、`span`，取消确认，删掉 |
 | 权限 | 3 级。不够的 403，句子照 5.27 节 |
 | 写什么 | 正常 `assign.save`，超出的 `assign.force` 加原因；载荷照旧是改前改后 |
@@ -34,6 +35,11 @@
 - **WHEN** 开发组长甲调 `POST /items/SW-0013/assignments`，只送那一条的 `id`、`named`（开发 7）、`owner`（开发 7），先 `preview=true` 再保存
 - **THEN** 预览不写入；保存成功，写一条 `assign.save`；没送的字段照原来的，预计完成日还是 3 月 12 日，`actualStart` 还是 3 月 8 日
 
+#### Scenario: 没开始的只换人，日子不重算（V-33 ①）
+- **GIVEN** D1，今天 3 月 4 日；一条随火车的需求，开发 · 开发甲组 · 1 × 100% · 2 人天 · 端侧 · 指定开发 5，不填手工计划开始日，排在 3 月 11～12 日，没开始
+- **WHEN** 只送那一条的 `id`、`named`（开发 1）、`owner`（开发 1）：先调 `/assignments` 带 `preview=true`，再调 `/assignments/force` 带 `preview=true`（不送原因），再带原因保存
+- **THEN** 第一次 422，写 3 月 11 日开发 1 没空；第二次通过，日子还是 3 月 11～12 日；保存以后重新取 `GET /board`、`GET /capacity`，日子和预览一样
+
 #### Scenario: 指定的人不对（V-29 ②、V-30 ②）
 - **GIVEN** 同上
 - **WHEN** 给配置 E 的承接送 `named`；给需求 K 送 `named` 是小王
@@ -45,6 +51,6 @@
 - **THEN** 每次都是 422，什么都没写入；换阶段、换组那两次先报组不对、人不在那个组也算对，删掉那次写不能删；其余的句子是“大需求 A 的开发已开始，只能换人，改人数、比例、剩余天数和负责人”
 
 #### Scenario: 数和字段逐字段不变（V-32）
-- **GIVEN** 同一份 D1，今天 3 月 4 日、3 月 9 日各一次；1.1.0 的返回在动代码以前先存成测试数据
+- **GIVEN** 同一份 D1，今天 3 月 4 日、3 月 9 日各一次；3 月 9 日那一次照 13.2 节的约定先点过（3 月 5 日需求 B 的开发点完成，3 月 8 日需求 B 的测试点开始、需求 C 的设计点完成，D-140）；1.1.0 的返回在动代码以前先存成测试数据
 - **WHEN** 1.2.0 取 `GET /overview`、`GET /capacity`（`level=pool`、`level=person`）、`GET /board`、`GET /pools`
 - **THEN** 和 1.1.0 的逐字段相同，给人看的提示句除外
