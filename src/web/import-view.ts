@@ -4,7 +4,7 @@ type Data = Record<string, any>;
 
 export const keptNote = '文件里没列出的人，档案不会被删除或覆盖。';
 
-const poolText = (pool: Data | null) => !pool ? '不占池' : `${pool.name}${pool.new ? '（新建）' : ''}`;
+const poolText = (pool: Data | null) => !pool ? '不分组' : `${pool.name}${pool.new ? '（新建）' : ''}`;
 
 /** “每个人落到哪个池”：人、现在的池、导入以后的池；新建的池标“新建”，不占池的写“不占池”，名单里还没有的人现在一格空着。 */
 export function placementRows(result: Data): string[][] {

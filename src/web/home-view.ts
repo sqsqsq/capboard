@@ -2,7 +2,7 @@
 // 只放纯函数，测试直接引。
 
 import { bySource, cellValue, findConfirmation, sourceText, trainYear } from './calendar-view.ts';
-import { ownIntakeText } from '../core/wording.ts';
+import { onDays, ownIntakeText, shown } from '../core/wording.ts';
 import { day, people, sealDay } from './v2-view.ts';
 
 type Data = Record<string, any>;
@@ -50,7 +50,7 @@ export function sourceNote(item: Data, total: number, builtin = '内置默认'):
 /** 这一年度有几班：班次号是“年.月”，第一班到最后一班。 */
 const trainCount = (years: Data[]) => years.reduce((n, { first, last }) => n + Number(last.slice(3)) - Number(first.slice(3)) + 1, 0);
 
-const testUnconfirmed = '没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。';
+const testUnconfirmed = '没确认时照样按这些数算。班次、各组人手页面上可安排人手和超出的数，标“按未确认的全量测试人天算”。';
 
 /**
  * 第 6 项没做完时，现状前面那一句（5.24 节“自己加入的人、在等审批的申请写在现状里”，原型 v11-init.html 的 S2、S3）。
@@ -80,7 +80,7 @@ export function intakeLine(intake: Data, me: string | undefined, pools: Data[], 
     : `${pool.name}的组长${leader?.name ?? ''}能办理，他首页有这一条；你也能办理。`;
   if (!leader) return '';
   const handlers: Data[] = [...intake.handlers].sort((a, b) => Number(b.id === me) - Number(a.id === me));
-  return `${pool.name}的组长${leader.name}现在 ${leader.level} 级，不能办理入池；这一条给能办理的 ${handlers.length} 个人：`
+  return `${pool.name}的组长${leader.name}现在 ${leader.level} 级，不能办理分组；这一条给能办理的 ${handlers.length} 个人：`
     + `${handlers.map((row) => row.id === me ? '你' : row.name).join('、')}。谁先办都行，办了别人那里就消失。`;
 }
 
@@ -111,12 +111,12 @@ export function readinessView(data: Data | undefined, { primary, pools, roster =
     const done = item.status === 'done';
     const actions: ReadyAction[] = [];
     if (item.key === 'capacity') {
-      if (done) actions.push({ label: '看池管理 →', href: '#settings/pools', link: true });
-      else actions.push({ label: '建池', href: '#settings/pools' }, ...data!.level >= 4 ? [{ label: '导入人员表', href: '#settings/transfer' }] : []);
+      if (done) actions.push({ label: '看各组设置 →', href: '#settings/pools', link: true });
+      else actions.push({ label: '建组', href: '#settings/pools' }, ...data!.level >= 4 ? [{ label: '导入人员表', href: '#settings/transfer' }] : []);
     } else if (confirm) actions.push(done ? { label: '看日历参数 →', href: '#settings/calendar', link: true } : { label: '确认', open: item.key, year: item.year });
     else if (item.key === 'leaders' && todo(item)) actions.push({ label: '指定组长', href: '#settings/pools' });
     else if (item.key === 'intake' && todo(item)) {
-      if (!own || pending.length > 1) actions.push(pools.some((pool) => !pool.pending) ? { label: '纳入', open: 'intake' } : { label: '去名单', href: '#people/roster' });
+      if (!own || pending.length > 1) actions.push(pools.some((pool) => !pool.pending) ? { label: '分到组', open: 'intake' } : { label: '去名单', href: '#people/roster' });
     } else if (item.key === 'handover') actions.push(done ? { label: '看名单 →', href: '#people/roster', link: true } : { label: '给角色', href: '#people/roster' });
     const extra = item.key !== 'intake' ? '' : own ? ownIntakeText(own.handlers ?? []) : pending.length === 1 ? intakeLine(pending[0], me, pools, roster) : '';
     // 发布计划确认了、测试人天还没确认：小字再接一句没确认时怎么算（原型 v11-init.html 的“确认以后”，句子用 5.28 节确认卡上的）
@@ -165,8 +165,8 @@ export function maintainRows(level: number, five: string) {
   const rows = [
     { title: '每一班的日子和人天', sub: level === 4 ? '发布计划（4 级）、测试和修问题的人天（3 级），都在“调整班次”里改；改完要确认的，在这里确认。'
       : '测试和修问题的人天（3 级）。发布计划要 4 级，你那里只读。', label: '调整班次', href: '#settings/calendar' },
-    { title: '池和组长', sub: '建池、改池、填人数档、指定组长（3 级）。', label: '去池管理', href: '#settings/pools' },
-    { title: '人员、请假借调、并行任务', sub: `加人、调池、比例、请假借调（3 级）。改工具角色要 5 级${five ? `，找 ${five}` : ''}。`, label: '去名单', href: '#people/roster' },
+    { title: '组和组长', sub: '建组、改组、填人数档、指定组长（3 级）。', label: '去各组设置', href: '#settings/pools' },
+    { title: '人员、请假借调、需求外的工作', sub: `加人、换组、比例、请假借调（3 级）。改工具角色要 5 级${five ? `，找 ${five}` : ''}。`, label: '去名单', href: '#people/roster' },
     ...level === 4 ? [{ title: '正式导入 Excel', sub: '批量改人员、班次参数、需求（4 级）。', label: '导入', href: '#settings/transfer' }] : [],
   ];
   const note = level === 4 ? '日历离到头不到 90 天时，你和管理员会收到提醒。准备明年：先由运维替换服务器上的日历文件并重启；明年的班次出来以后，你再在这里调整、确认。' : '';
@@ -194,35 +194,34 @@ export function assignFinder(permissions: Data | undefined, roster: Data[]) {
 export function newcomerBlock(intake: Data | null | undefined, person: Data | undefined) {
   if (!intake) return undefined;
   const handlers: Data[] = intake.handlers ?? [];
-  const where = intake.pool ? intake.pool.name : '人力池';
+  const where = intake.pool?.name;
   const list = (cut: number) => `${handlers.slice(0, cut).map((row) => row.name).join('、')}${handlers.length > cut ? ` 等 ${handlers.length} 人` : ''}`;
   // 选了池、组长办不了的（从第 2 档起找）：按 5.27 节块头的列人规则，不超过 5 人全列，多于 5 人列前 2 人加“等 N 人”
-  const title = !handlers.length ? `你在等着纳入${where}。还没有能办理的人；管理员登录以后会看到。`
-    : intake.pool && intake.tier === 1 ? `你在等着纳入${where}，${handlers[0].name}（${where}组长）可以办理。`
-      : `你在等着纳入${where}，${intake.pool && handlers.length <= 5 ? list(5) : list(2)}可以办理。`;
+  const title = !handlers.length ? '你还没分到组。还没有能办理的人，管理员登录以后会看到。'
+    : intake.pool && intake.tier === 1 ? `你还没分到${where}，${handlers[0].name}（${where}组长）可以办理。`
+      : `你还没分到${where ?? '组'}，${intake.pool && handlers.length <= 5 ? list(5) : list(2)}可以办理。`;
   const roles = (person?.roles ?? []).join('、');
   // 有办理人的，第一句已写“等着纳入”，下一行不再重复“你已加入看板……”（原型 v11-join.html 的 joined，R-24）；没有办理人的照原型 nobody 写全
-  const stay = '确认之前，你不占池，不算产能。';
-  return { title, sub: handlers.length ? stay : `你已加入看板：${roles || '没有工具角色'}（${person?.level ?? 0} 级），等着纳入人力池。${stay}` };
+  const stay = '分到组以前，你不算进组里人手。';
+  return { title, sub: handlers.length ? stay : `你已加入看板：${roles || '没有工具角色'}（${person?.level ?? 0} 级）。${stay}` };
 }
 
 /** 纳入抽屉“所在池”旁边那句（5.25 节）：noPoolsThen 是 GET /intake 的。 */
 export const intakePoolHint = (intake: Data) => intake.pool ? '他加入时选的'
-  : intake.noPoolsThen ? '他加入时选了“不知道”：那时还没有池可选。' : '他加入时选了“不知道”';
+  : intake.noPoolsThen ? '他加入时选了“不知道”：那时还没有组可选。' : '他加入时选了“不知道”';
 
 /** 清单收起以后，办理人首页单独一行（5.25 节）。只给找到的那一档（mine）。 */
 export function intakeRows(intakes: Data[] = [], pools: Data[], roster: Data[], me?: string) {
   return intakes.filter((row) => row.mine).map((row) => {
-    const where = row.pool?.name ?? '人力池';
     const chose = row.pool ? `选了${row.pool.name}` : '没选组';
-    return { key: `intake:${row.person.id}`, id: row.person.id as string, title: `${row.person.name}等着纳入${where}`,
+    return { key: `intake:${row.person.id}`, id: row.person.id as string, title: `${row.person.name}新加入，还没分组`,
       sub: `他 ${clock(row.since)} 自己加入，${chose}。${intakeLine(row, me, pools, roster) || '名单里能办理的人也都看得到，谁先办都行。'}` };
   });
 }
 
 /** 纳入抽屉的头一句。 */
 export const intakeLead = (person: Data, intake: Data) => `${[person.empNo, `${day(intake.since)} ${clock(intake.since)} 自己加入`,
-  `${(person.roles ?? []).join('、') || '没有工具角色'}（${person.level ?? 0} 级，已生效）`].filter(Boolean).join(' · ')}。纳入就是定他从哪天起、按多少比例算进哪个池。`;
+  `${(person.roles ?? []).join('、') || '没有工具角色'}（${person.level ?? 0} 级，已生效）`].filter(Boolean).join(' · ')}。分组时定下他从哪天起、按多少比例算进哪个组。`;
 
 /** 预览、回执里的“{班次}{池}还剩 原 → 新 人；{类}合计 原 → 新 人”：取影响里第一个这个池变了的班。 */
 export function intakeChange(impact: Data | undefined, poolId: string, category?: string) {
@@ -230,7 +229,7 @@ export function intakeChange(impact: Data | undefined, poolId: string, category?
     const pool = (train.pools ?? []).find((row: Data) => row.pool === poolId);
     if (!pool || pool.people[0] === pool.people[1]) continue;
     const total = category && train[({ SE: 'se', 开发: 'dev', 测试: 'test' } as Data)[category]];
-    return `${train.train} ${pool.name}还剩 ${people(pool.people[0])} → ${people(pool.people[1])} 人`
+    return `${train.train} ${pool.name}还可安排 ${people(pool.people[0])} → ${people(pool.people[1])} 人`
       + (total ? `；${category}合计 ${people(total.people[0])} → ${people(total.people[1])} 人` : '');
   }
   return '';
@@ -241,10 +240,10 @@ export function intakePreview(value: Data, body: Data, person: Data, pool: Data,
   const from = body.joinDate && body.joinDate > today ? body.joinDate : today;
   const change = intakeChange(value.impact, pool.id, pool.category);
   return [
-    `${person.name} ${day(from)}起算进${pool.name}，每天 ${people(body.pct / 100)} 人（${body.pct}%）。`,
+    `${onDays(person.name, day(from))}起算进${pool.name}，每天 ${people(body.pct / 100)} 人（${body.pct}%）。`,
     ...change ? [`${change}。`] : [],
-    ...body.pct === 100 && !body.joinDate ? ['比例、入池日是系统默认，不是他填的；不对就在上面改。'] : [],
-    `${person.name}会收到一条站内通知：已纳入${pool.name}，${day(from)}起。他首页那句“等着纳入”去掉。`,
+    ...body.pct === 100 && !body.joinDate ? ['比例、进组日是系统默认，不是他填的；不对就在上面改。'] : [],
+    `${person.name}会收到一条站内通知：已分到${pool.name}，${day(from)}起。他首页的分组提醒去掉。`,
     '这一条从所有能办理的人那里消失。',
     ...body.roles ? [] : [`工具角色、等级不变：${(person.roles ?? []).join('、') || '没有工具角色'}，${person.level ?? 0} 级。`],
   ];
@@ -254,21 +253,21 @@ export function intakePreview(value: Data, body: Data, person: Data, pool: Data,
 export function intakeReceipt(value: Data, body: Data, person: Data, pool: Data, today: string) {
   const from = body.joinDate && body.joinDate > today ? body.joinDate : today;
   const change = intakeChange(value.impact, pool.id);
-  return `已把${person.name}纳入${pool.name}：${day(from)}起，可投入比例 ${body.pct}%。${change ? `${change}。` : ''}已通知${person.name}。`;
+  return `已把${person.name}分到${pool.name}：${day(from)}起，可投入比例 ${body.pct}%。${change ? `${change}。` : ''}已通知${person.name}。`;
 }
 
 /** 纳入抽屉还没有池时的“保持不占池”说明块（原型 v11-join.html 的 nopool）。 */
-export const keepLines = (person: Data) => [`这一条待纳入就结束。他还在名单里（${(person.roles ?? []).join('、') || '没有工具角色'}，${person.level ?? 0} 级），不算产能。`,
-  '以后建了池，在名单里编辑他，改所在池就行。'];
+export const keepLines = (person: Data) => [`这一条分组待办就结束。他还在名单里（${(person.roles ?? []).join('、') || '没有工具角色'}，${person.level ?? 0} 级），不算进组里人手。`,
+  '以后建了组，在名单里编辑他，改所在组就行。'];
 
 /** 纳入抽屉各格下面的提示（原型 v11-join.html）。 */
 export const intakeHints = {
-  pool: '名单里能办理入池的人都看得到这一条，谁先办都行。',
+  pool: '名单里能办理分组的人都看得到这一条，谁先办都行。',
   pct: '不是他填的。兼着别的事的，改小。',
-  joinDate: '填将来的日子，到那天才算进池，在那之前他不算任何池。',
+  joinDate: '填将来的日子，到那天才算进组里人手，在那之前他不算任何组。',
 };
 
-export const keepReceipt = (name: string) =>`已把${name}留在不占池：这一条待办结束了。以后要调池，去名单编辑他。`;
+export const keepReceipt = (name: string) =>`已将${name}设为不分组：这一条待办结束了。以后要分组，去名单编辑他。`;
 
 /** 别人已经办了（409，原型 v11-join.html 的 err）：“没纳入上：你打开以后，{人} {时:分} 已经把{姓名}纳入了{池}（{日子}起，可投入比例 {N}%）。这一条已经办完，从你的待办里去掉了。”
  *  日子、比例取 conflicts 里同一次写入的 joinDate、pct；没改到的（比例本来就是这个数、入池日空着=办理那天）取 pct（他现在的比例）和办理那天。 */
@@ -277,12 +276,12 @@ export function intakeConflict(error: Data, name: string, pools: Data[], pct?: n
   const rows: Data[] = error.details?.conflicts ?? [];
   const moved = rows.find((row) => row.field === 'poolId' || row.field === 'pool') ?? rows.find((row) => row.kind === 'intake.keep');
   if (!moved) return undefined;
-  if (moved.kind === 'intake.keep') return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}留在不占池。这一条已经办完，从你的待办里去掉了。`;
+  if (moved.kind === 'intake.keep') return `没保存上：你打开以后，${moved.byName} ${clock(moved.at)} 已经将${name}设为不分组。这一条已经办完，从你的待办里去掉了。`;
   const pool = pools.find((row) => row.id === moved.after || row.name === moved.after)?.name ?? moved.after;
   const same = (field: string) => rows.find((row) => row.field === field && row.seq === moved.seq)?.after;
   const from = same('joinDate') ?? String(moved.at ?? '').slice(0, 10);
   const ratio = same('pct') ?? pct ?? 100;
-  return `没纳入上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}纳入了${pool}（${day(from)}起，可投入比例 ${ratio}%）。这一条已经办完，从你的待办里去掉了。`;
+  return `没保存上：你打开以后，${moved.byName} ${clock(moved.at)} 已经把${name}分到了${pool}（${day(from)}起，可投入比例 ${ratio}%）。这一条已经办完，从你的待办里去掉了。`;
 }
 
 // ---- 当前班次卡的空和零（5.24、5.30 节）----
@@ -292,7 +291,7 @@ export function cardFoot(calendar: Data | undefined, today: string, train: strin
   if (!calendar) return '';
   const year = trainYear(train ?? '');
   const confirmed = (['plan', 'test'] as const).every((group) => findConfirmation(calendar, year, group)?.status === '已确认');
-  if (upgradedAt && !confirmed) return '从 1.0.0 升级来的：日历的数没变，只是都标成未确认，升级前后算出的还剩一样。';
+  if (upgradedAt && !confirmed) return '从 1.0.0 升级来的：日历的数没变，只是都标成未确认，升级前后算出的可安排人手一样。';
   const from: string | undefined = calendar.config?.scheduleFrom;
   const off = (calendar.trains ?? []).filter((row: Data) => row.depart === false && row.release >= today).map((row: Data) => row.train);
   if (!(from && today < from) && !off.length) return '';
@@ -311,9 +310,9 @@ export function emptyCard(window: Data, calendar: Data | undefined, pools: Data[
     dates: train ? `${sealDay(train.seal)}封版 · ${day(train.release)}发布` : '',
     source: train ? sourceText('releaseDate', train.source?.releaseDate, calendar!, train.train, train.release) : '',
     confirmed: confirm?.status === '已确认',
-    value: kind === 'no-pools' ? '还没有池' : '还没有开发池、测试池',
-    lines: [...kind === 'pending-only' ? [`现在只有${pending === 2 ? '两' : ` ${pending} `}个待确认池。待确认池只放还没定给哪个池的意向，不算产能。`] : [],
-      sees ? '准备清单第一项还没做：开发、测试各要有一个有产能的池。建池或导入人员表以后，这里才算每天还剩几人。' : '看板还在准备。管理员登录以后会看到准备清单。'],
+    value: kind === 'no-pools' ? '还没有组' : '还没有开发组、测试组',
+    lines: [...kind === 'pending-only' ? [`有${pending === 2 ? '两' : ` ${pending} `}个类别的任务还没定组，暂时不占人手。`] : [],
+      sees ? '准备清单第一项还没做：开发、测试各要有一个有人手的组。建组或导入人员表以后，这里才算每天还可安排多少人。' : '看板还在准备。管理员登录以后会看到准备清单。'],
     buttons: sees,
     foot: cardFoot(calendar, today, window.train, upgradedAt),
   };
@@ -324,8 +323,8 @@ export function emptyCard(window: Data, calendar: Data | undefined, pools: Data[
 /** 建池预览“建好以后”：产能 0 的写四条；有产能的照旧写每天产能。 */
 export function poolCreateLines(value: Data, body: Data): string[] {
   const after = Array.isArray(value.capacityChange) ? value.capacityChange[1] : value.capacityChange;
-  if (after) return [`每天产能 ${people(after)} 人`];
-  return ['产能 0：加人或填人数档以后才算。', '“没有产能”不算排满，也不算人手够。', '别的池、班次不变。',
+  if (after) return [`每天可投入 ${people(after)} 人`];
+  return ['还没有人手：加人或填人数档以后才算。', '还没有人手，暂时无法判断是否够用。', '别的组、班次不变。',
     ...body.leader ? [] : ['还没定组长不影响准备清单的必要项。']];
 }
 
@@ -333,6 +332,6 @@ export function poolCreateLines(value: Data, body: Data): string[] {
 export function poolCreateReceipt(value: Data, body: Data) {
   const after = Array.isArray(value.capacityChange) ? value.capacityChange[1] : value.pool?.capacity;
   // 有产能的照旧（1.0.0 的写法）；产能 0 的照 5.30 节
-  return after ? { text: `已建池 ${body.name}（${body.source}）`, zero: false }
-    : { text: `已建${String(body.name).trim()}（${body.category}，${body.source}）。产能 0：加人或填人数档以后才算，别的池和日子都没变`, zero: true };
+  return after ? { text: `已建组 ${body.name}（${shown(body.source)}）`, zero: false }
+    : { text: `已建${String(body.name).trim()}（${body.category}，${shown(body.source)}）。还没有人手：加人或填人数档以后才算，别的组和日子都没变`, zero: true };
 }

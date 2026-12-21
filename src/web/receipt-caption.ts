@@ -18,15 +18,15 @@ export function trialCaption(value: {
   const trial = value.trial;
   const reasons = trial?.reasons ?? [];
   const limit = reasons.map((reason) => reason.match(/^到 (\d{4}-\d{2}-\d{2}) 还排不下$/)?.[1]).find(Boolean);
-  const text = trial?.feasible ? trial.train && trial.train !== '超出日历范围' ? '试算能上 ' + trial.train : '试算超出日历范围'
-    : limit ? '试算到 ' + Number(limit.slice(0, 4)) + ' 年 ' + peopleDate(limit) + '还排不下'
-      : '试算不可行' + (reasons.length ? '：' + reasons.join('；') : '');
-  return '已保存试算：' + (value.name ?? '未命名试算') + '，' + text + '。';
+  const text = trial?.feasible ? trial.train && trial.train !== '超出日历范围' ? '预计赶得上 ' + trial.train : '算出的日期超出日历范围'
+    : limit ? '到 ' + Number(limit.slice(0, 4)) + ' 年 ' + peopleDate(limit) + '还排不下'
+      : '排不下' + (reasons.length ? '：' + reasons.join('；') : '');
+  return '已保存这次结果：' + (value.name ?? '未命名结果') + '，' + text + '。';
 }
 
 /** 改人员的回执：工具角色真改了才写那一句，同时改了的工号、入池离池日期接在后面（5.8、5.12 节，D-168 ②）；末尾的句号由回执加。 */
 export function personCaption(person: string, body: Record<string, any>, before: Record<string, any> = {}) {
-  const changes = ([['入池日期', 'joinDate'], ['离池日期', 'leaveDate'], ['工号', 'empNo']] as const)
+  const changes = ([['进组日期', 'joinDate'], ['离组日期', 'leaveDate'], ['工号', 'empNo']] as const)
     .filter(([, key]) => Object.hasOwn(body, key) && (before[key] ?? '') !== (body[key] ?? ''))
     .map(([label, key]) => label + '改为 ' + (body[key] ? key === 'empNo' ? body[key] : peopleDate(body[key]) : '空'));
   if (Array.isArray(body.roles)) {

@@ -9,6 +9,7 @@ import {
   effectLine, laterLines, objectKind, whatLines, whoText,
 } from './audit-view.ts';
 import { clock, yearDay } from './calendar-view.ts';
+import { auditConclusion } from './page-conclusions.ts';
 import { errorString, Loading, request, useResource, type Env } from './index.tsx';
 
 type Data = Record<string, any>;
@@ -152,8 +153,9 @@ export function AuditPage({ env, search }: { env: Env; search: string }) {
     } catch (error) { setFailure(errorString(error)); }
   };
   const header = auditHeader(level, accounts);
+  const conclusion = data.value && auditConclusion(data.value, !!filters.size);
   return <section class="audit-page">
-    {data.value && <p class="verdict">{filters.size ? `筛出 ${data.value.total} 条。` : `共 ${data.value.total} 条改动${rows.length ? `，最近一次 ${rows[0].at?.slice(0, 16).replace('T', ' ')}，${rows[0].byName}${rows[0].summary ?? rows[0].changes?.[0]?.label ?? '更新了数据'}` : ''}。`}</p>}
+    {conclusion && <p class="verdict">{conclusion.prefix}{conclusion.link && <a href={conclusion.link.href}>{conclusion.link.name}</a>}{conclusion.suffix}</p>}
     <div class="audit-filters">
       <div class="seg" role="group" aria-label="对象类型">{auditTabs(level, accounts).map(([key, name]) =>
         <button key={key} type="button" class={type === key ? 'on' : undefined} aria-pressed={type === key} onClick={() => setType(key)}>{name}</button>)}</div>

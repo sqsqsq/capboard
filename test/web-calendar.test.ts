@@ -55,7 +55,7 @@ test('F-56 / C-17 确认卡（页面）', async (t) => {
   // 3 级（测试经理甲）：测试那张给主按钮、写未确认的标记；发布计划那张没有按钮，写一句要几级
   const test3 = confirmCard(calendar, 2027, 'test', { level: 3, permissions });
   assert.deepEqual([test3.title, test3.need, test3.button], ['测试和修问题的人天', '3 级确认', { label: '确认 2027 年度测试和修问题的人天', primary: true }]);
-  assert.ok(test3.notes.includes('没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。'));
+  assert.ok(test3.notes.includes('没确认时照样按这些数算；班次、各组人手上用到它的可安排人手和超出情况，标“按未确认的全量测试人天算”。'));
   const plan3 = confirmCard(calendar, 2027, 'plan', { level: 3, permissions });
   assert.equal(plan3.button, undefined);
   assert.match(plan3.perm!, /^确认发布计划要 4 级：开发经理、开发组长（名单里有 .+）。你现在 3 级，这一组只能看。$/);
@@ -77,13 +77,13 @@ test('F-56 / C-17 确认卡（页面）', async (t) => {
   assert.equal(drawer.lead, '27.01～27.12。这一组 3 级就能确认，发布计划另由 4 级确认。确认就是说这些数对：各班 9 人天是第 1 批导入的，不对先去调整班次。');
   assert.equal(confirmDrawerText(calendar, 2027, 'plan').lead, '27.01～27.12，12 班。确认只是标记：记下你、今天、每一格现在的值，不改任何数。');
   assert.deepEqual(confirmAfterLines('test', '测试组长甲', '2027-03-04', ['27.01', '27.02'], 2027, '27.03').slice(0, 4), [
-    '2027 年度的测试和修问题的人天标成已确认：测试组长甲，3 月 4 日。', '数都不变。27.03 起各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。',
-    '27.01、27.02 已经过去：确认记在今天，回看那几天照旧是未确认。', '确认不改分摊的结果，各池分到多少不变。']);
+    '2027 年度的测试和修问题的人天标成已确认：测试组长甲，3 月 4 日。', '数都不变。27.03 起各班测试的可安排人手和超出的数，去掉“按未确认的全量测试人天算”。',
+    '27.01、27.02 已经过去：确认记在今天，回看那几天照旧是未确认。', '确认不改分摊的结果，各组分到多少不变。']);
   assert.deepEqual(confirmAfterLines('plan', '开发经理乙', '2027-03-04', ['27.01', '27.02'], 2027).slice(0, 2),
-    ['2027 年度的发布计划标成已确认：开发经理乙，3 月 4 日。', '班次的日子、还剩、超载都不变。']);
+    ['2027 年度的发布计划标成已确认：开发经理乙，3 月 4 日。', '班次的日子、可安排人手和超出的数都不变。']);
   // ① 开发经理乙确认发布计划：卡上“已确认 · 开发经理乙 3 月 4 日确认”，不再给按钮
   const confirmed = await ok('/calendar/confirm', '开发经理乙', 'POST', { year: 2027, group: 'plan' });
-  assert.equal(confirmReceipt(confirmed.year, 'plan', confirmed.trains), '已确认 2027 年度的发布计划（27.01～27.12）。确认时的值都记下了，班次的日子和还剩没变。');
+  assert.equal(confirmReceipt(confirmed.year, 'plan', confirmed.trains), '已确认 2027 年度的发布计划（27.01～27.12）。确认时的值都记下了，班次的日子和可安排人手没变。');
   calendar = await ok('/calendar');
   const done = confirmCard(calendar, 2027, 'plan', { level: 5, permissions });
   assert.deepEqual([`${done.status} · ${done.by}`, done.changed, done.button], ['已确认 · 开发经理乙 3 月 4 日确认', undefined, undefined]);
@@ -141,7 +141,7 @@ test('F-56 / C-13 各格的来源和日历来源块（页面）', async (t) => {
   assert.equal(hint('27.04', 'releaseDate'), '开发经理乙 3 月 4 日改 · 默认 4 月 23 日');
   assert.equal(hint('27.06', 'crowdDays'), '内置默认');
   assert.equal(hint('27.06', 'devFixPersonDays'), '没指定，不扣');
-  assert.match(hint('27.04', 'fullTestPersonDays'), /^第 1 批导入 · 现在都给测试。没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。$/);
+  assert.match(hint('27.04', 'fullTestPersonDays'), /^第 1 批导入 · 现在都给测试。没手工指定的组，按承诺这一班、已确认排期的需求里已分配的相应任务的人天分；这些组的这种人天合计为零时，按这些组在那几天可投入的人手分。$/);
   const lines = sourceLines(calendar, '2027-03-04');
   assert.equal(lines.head, '程序内置的日历 · 2026 年 12 月 1 日～2027 年 12 月 31 日 · 节假日按 国办发明电〔2026〕10 号 · 起排日 2027 年 1 月 4 日');
   assert.equal(lines.defaults, '每月 25 日发布，遇周末、节假日提前 · 众测 4 天 · 云侧提前 4 天 · 全量测试 3 天、120 人天 · 开发修问题不扣 · 27.01 不发车');
@@ -228,22 +228,22 @@ test('F-57 / C-24 / W-31 调整班次预览（补截图）：人力块没超载�
   const rows = previewItems(preview, '27.04').rows;
   assert.deepEqual(rows.map(({ name, finish, finishBy, toSeal }) => [name, finish, finishBy, toSeal]),
     [['大需求 A', '4 月 9 日', '测试 1 测完', '2 → 1 个工作日'], ['需求 C', '算不出', '开发、测试还没分配', '算不出']]);
-  assert.deepEqual(adjustCapacity(preview), ['全量测试 9 人天摊到 4 天：测试每天 3 → 2.25 人，没有超载。']);
+  assert.deepEqual(adjustCapacity(preview), ['全量测试 9 人天摊到 4 天：测试每天 3 → 2.25 人，没有超出。']);
   assert.deepEqual(previewConfirm(preview, '测试组长甲', '2027-03-04', body, row),
     ['2027 年度的测试和修问题的人天还没确认，保存以后照样未确认。', '这次改动进改动记录：全量测试天数 3 天（默认）→ 4 天，原因照你填的。']);
   // 只挪了日子（发布日提前）：“全量测试挪到 ……，测试每天 3 人”
   const moved = await ok('/calendar/trains/27.04?preview=true', '开发经理乙', 'PUT', { releaseDate: '2027-04-21', reason: '补截图' });
-  assert.deepEqual(adjustCapacity(moved), ['全量测试挪到 4 月 12～14 日，测试每天 3 人，没有超载。']);
+  assert.deepEqual(adjustCapacity(moved), ['全量测试挪到 4 月 12～14 日，测试每天 3 人，没有超出。']);
   // 加人天、有超载的不写“没有超载”；什么都没变的也写一句
   const more = await ok('/calendar/trains/27.04?preview=true', '测试组长甲', 'PUT', { fullTestPersonDays: 12, reason: '补截图' });
   assert.deepEqual(adjustCapacity(more), ['全量测试 9 → 12 人天摊到 3 天：测试每天 3 → 4 人。', '测试 4 月 14～16 日每天超出 1 人的工作量。']);
-  assert.deepEqual(adjustCapacity({}), ['各池还剩不变，没有超载。']);
+  assert.deepEqual(adjustCapacity({}), ['各组可安排人手不变，没有超出。']);
 });
 
 test('F-60 / C-25 日历快到头的页顶（页面）', () => {
   const calendar = { calendarSource: { range: { from: '2026-12-01', to: '2027-12-31' } }, endsInDays: 89 };
   const block = endingBlock(calendar)!;
-  assert.equal(block.title, '日历快到头：只到 2027 年 12 月 31 日，还剩 89 天');
+  assert.equal(block.title, '日历快到头：只到 2027 年 12 月 31 日，还有 89 天');
   assert.equal(block.sent, '10 月 3 日进入最后 90 天时，已经提醒过 4 级的人和管理员，各一条，只提醒这一次；重启看板不会再提醒。');
   assert.equal(endingBlock({ ...calendar, endsInDays: 90 }), undefined, '正好差 90 天不写');
   assert.equal(endingBlock({ calendarSource: { range: { to: '2028-12-31' } }, endsInDays: 453 }), undefined, '换了日历文件以后不再提示');

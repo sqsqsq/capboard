@@ -48,10 +48,10 @@ export function CalendarPage({ env, search }: { env: Env; search: string }) {
   useEffect(() => {
     const id = query.get('train');
     const train = id && calendar?.trains.find((row: Data) => row.train === id);
-    if (!train || opened.current === search || !permissions.value) return;
+    if (!train || opened.current === search || !permissions.value || !pools.value) return;
     opened.current = search;
     openAdjust(train, query.get('tab') === 'history' ? 'history' : 'adjust');
-  }, [!!calendar, !!permissions.value, search]);
+  }, [!!calendar, !!permissions.value, !!pools.value, search]);
   if (!calendar) return <Loading error={data.error}/>;
   const years = [...new Set<number>(calendar.trains.map((train: Data) => trainYear(train.train)).filter(Boolean))];
   const past = (train: Data) => !!train.seal && train.seal < today;

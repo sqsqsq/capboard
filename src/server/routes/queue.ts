@@ -124,9 +124,9 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
   const actor = requireIdentity(ctx);
   const body = await readJson(ctx.request);
   const baseVersion = writeBase(body);
-  const insertId = yieldItem ? textValue(body.insertItemId ?? body.insertId, '插队事务') : undefined;
-  const yieldId = yieldItem ? textValue(body.yieldItemId ?? body.yieldId, '让路事务') : undefined;
-  const trialId = revoke ? textValue(body.trialId ?? action, '试算编号') : undefined;
+  const insertId = yieldItem ? textValue(body.insertItemId ?? body.insertId, '插队需求') : undefined;
+  const yieldId = yieldItem ? textValue(body.yieldItemId ?? body.yieldId, '让路需求') : undefined;
+  const trialId = revoke ? textValue(body.trialId ?? action, '保存的结果编号') : undefined;
   const targets = accept ? [{ type: 'item', id }]
     : reorder ? [{ type: 'queue', id: 'order' }]
       : yieldItem && insertId && yieldId ? [{ type: 'item', id: insertId }, { type: 'item', id: yieldId }]
@@ -213,7 +213,7 @@ export async function queueRoute(ctx: RequestContext): Promise<Body | undefined>
       if (save) {
         requirePermission(actor, 'saveTrial', '保存这次结果');
         const trial = formatTrial(body, view).result;
-        const itemId = textValue(body.itemId, '事务编号');
+        const itemId = textValue(body.itemId, '需求编号');
         const name = itemId ? view.state.items.get(itemId)?.value.name ?? null : textValue(body.name, '名称') ?? null;
         const all = (await ctx.store.listEntries()).filter((entry) => entry.kind === 'trial.save');
         const nextId = `TR-${String(all.length + 1).padStart(4, '0')}`;

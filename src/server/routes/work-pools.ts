@@ -27,11 +27,11 @@ function preparePool(view: View, body: Body, entries: readonly Entry[], id?: str
     if (!['baseVersion', 'reason', 'name', 'category', 'side', 'source', 'leader', 'tiers'].includes(key)) badRequest(`不能改 ${key}`);
   }
   const input = { ...old, ...body };
-  const name = textValue(input.name, '人力池名称');
+  const name = textValue(input.name, '组名称');
   const category = input.category as WorkPool['category'];
   if (!name || !categories.includes(category)) invalid('组名称、类别必填');
   if (input.side !== '端侧' && input.side !== '云侧') return invalid('端云侧请填端侧或云侧');
-  if (input.source !== '按成员' && input.source !== '按人数') return invalid('产能来源请填按成员或按人数');
+  if (input.source !== '按成员' && input.source !== '按人数') return invalid('可投入人手的计算方式请选按名单算或按人数算');
   const leader = textValue(input.leader, '组长');
   if (leader && !view.state.people.has(leader)) invalid('人员表里没有这个组长');
   // 池名不许重名（7.18 节，D-175）：新建、改名都查，去掉首尾空格比，待确认池也算；存的池名已经去掉了首尾空格（textValue）

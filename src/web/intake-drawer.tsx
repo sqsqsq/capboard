@@ -57,20 +57,20 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
   });
   const locked = !!taken || !real.length;
   const roHead = table ? heads.roles(table, level, true) : '';
-  return <div class="intake-drawer"><h2>纳入 {row.name}</h2>
+  return <div class="intake-drawer"><h2>把 {row.name} 分到组</h2>
     <p class="sub num">{intakeLead(row, intake)}</p>
-    {taken && <div class="err-box" role="alert">{taken}要改他的池、比例或入池日，去名单编辑他。</div>}
-    {!real.length && <div class="nopool"><span>还没有池，现在纳入不了。先建池，再回来纳入。</span><a class="button sm" href="#settings/pools" onClick={() => env.drawer(null)}>去建池</a></div>}
+    {taken && <div class="err-box" role="alert">{taken}要改他的组、比例或进组日，去名单编辑他。</div>}
+    {!real.length && <div class="nopool"><span>还没有组。先建组，再回来分组。</span><a class="button sm" href="#settings/pools" onClick={() => env.drawer(null)}>去建组</a></div>}
     <div class="form-grid">
-      <label><span>所在池{intake.pool && <span class="src set"> 他加入时选的</span>}</span>
+      <label><span>所在组{intake.pool && <span class="src set"> 他加入时选的</span>}</span>
         {real.length ? <select value={poolId} disabled={!!taken} class={taken ? 'ro' : undefined} onChange={(event) => setPoolId(event.currentTarget.value)}>
-          {!pool && <option value="">选一个池</option>}{real.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
-          : <select class="ro" disabled><option>还没有池</option></select>}
+          {!pool && <option value="">选一个组</option>}{real.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+          : <select class="ro" disabled><option>还没有组</option></select>}
         <small>{real.length && intake.pool ? intakeHints.pool : intakePoolHint(intake)}</small></label>
       <div class="pair">
         <label><span>可投入比例<span class="src"> 系统默认</span></span><input type="number" min="10" max="100" step="10" value={pct} readOnly={locked} class={locked ? 'ro' : undefined}
           onInput={(event) => setPct(Number(event.currentTarget.value))}/><small>{intakeHints.pct}</small></label>
-        <label><span>入池日<span class="src"> 系统默认：今天</span></span><input type="date" value={joinDate} min={today} readOnly={locked} class={locked ? 'ro' : undefined}
+        <label><span>进组日<span class="src"> 系统默认：今天</span></span><input type="date" value={joinDate} min={today} readOnly={locked} class={locked ? 'ro' : undefined}
           onInput={(event) => setJoinDate(event.currentTarget.value || today)}/><small>{intakeHints.joinDate}</small></label>
       </div>
       <div class="field"><span class="field-h" id={`intake-roles-${row.id}`}>工具角色</span>
@@ -81,14 +81,14 @@ export function IntakeDrawer({ env, row, intake, pools, table }: { env: Env; row
         })}</div> : <><input class="ro" readOnly value={initial.join('、') || '没有工具角色'} aria-labelledby={`intake-roles-${row.id}`}/>
           <small class="ro-why">{roHead || '改工具角色要 5 级。'}{initial.length ? `他加入时自己选的${initial.join('、')}已经生效。` : ''}</small></>}</div>
     </div>
-    {!taken && pool && preview && <div class="pv"><div class="pv-h">纳入以后</div><ul>{intakePreview(preview, body, row, pool, today).map((line) => <li key={line}>{line}</li>)}</ul></div>}
-    {!real.length && <div class="pv"><div class="pv-h">保持不占池</div><ul>{keepLines(row).map((line) => <li key={line}>{line}</li>)}</ul></div>}
+    {!taken && pool && preview && <div class="pv"><div class="pv-h">分组以后</div><ul>{intakePreview(preview, body, row, pool, today).map((line) => <li key={line}>{line}</li>)}</ul></div>}
+    {!real.length && <div class="pv"><div class="pv-h">不分组</div><ul>{keepLines(row).map((line) => <li key={line}>{line}</li>)}</ul></div>}
     {error && <p class="alert error" role="alert">{error}</p>}
     <div class="toolbar drawer-footer">{taken ? <><button type="button" onClick={() => env.drawer(null)}>关闭</button>
       <a class="button primary" href="#people/roster" onClick={() => env.drawer(null)}>去名单</a></>
       : own ? <><span class="why">{ownIntakeText(intake.handlers ?? [])}</span><button type="button" onClick={() => env.drawer(null)}>关闭</button></>
       : <><button type="button" onClick={() => env.drawer(null)}>取消</button>
-        <button type="button" aria-busy={busy} disabled={busy} onClick={() => void keep()}>保持不占池</button>
-        <button type="button" class="primary" aria-busy={busy} disabled={busy || !pool} onClick={() => void join()}>{pool ? `纳入${pool.name}` : '纳入'}</button></>}</div>
+        <button type="button" aria-busy={busy} disabled={busy} onClick={() => void keep()}>不分组</button>
+        <button type="button" class="primary" aria-busy={busy} disabled={busy || !pool} onClick={() => void join()}>{pool ? `分到${pool.name}` : '分到组'}</button></>}</div>
   </div>;
 }

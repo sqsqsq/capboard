@@ -571,7 +571,7 @@ test('F-57 / E-29 文件里没列出的人，档案不会被删除或覆盖；�
   assert.ok(rows.every(([, now, after]) => now && after), JSON.stringify(rows));
   // 新建的池标“新建”，不占池的写“不占池”，名单里还没有的人现在一格空着
   assert.deepEqual(placementRows({ placements: [{ person: { name: '甲', added: true }, now: null, after: { name: '新组', new: true } }, { person: { name: '乙' }, now: { name: '测试' }, after: null }] }),
-    [['甲', '', '新组（新建）'], ['乙', '测试', '不占池']]);
+    [['甲', '', '新组（新建）'], ['乙', '测试', '不分组']]);
   // 正式导入以后，文件里没有的测试组长甲照旧在名单里
   const saved = await upload(bytes, 73, '开发经理乙');
   assert.equal(saved.status, 200, JSON.stringify(saved.body));

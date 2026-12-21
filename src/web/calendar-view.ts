@@ -16,7 +16,7 @@ export const groupFields: Record<Group, string[]> = {
 };
 export const fieldLabel: Record<string, string> = {
   releaseDate: '发布日', crowdDays: '众测天数', cloudAheadDays: '云侧提前天数', depart: '是否发车', fullTestDays: '全量测试天数',
-  fullTestPersonDays: '全量测试人天', fullTestShares: '全量测试分摊', devFixPersonDays: '开发修问题人天', devFixShares: '开发修问题分摊', note: '备注',
+  fullTestPersonDays: '全量测试人天', fullTestShares: '各测试组分担的全量测试', devFixPersonDays: '开发修问题人天', devFixShares: '开发修问题分摊', note: '备注',
 };
 
 const weekdays = '日一二三四五六';
@@ -129,7 +129,7 @@ export function endingBlock(calendar: Data) {
   if (!to || calendar.endsInDays == null || calendar.endsInDays >= 90) return undefined;
   const next = Number(to.slice(0, 4)) + 1;
   return {
-    title: `日历快到头：只到 ${fullDay(to)}，还剩 ${calendar.endsInDays} 天`,
+    title: `日历快到头：只到 ${fullDay(to)}，还有 ${calendar.endsInDays} 天`,
     planner: `4 级的人：定明年（${next} 年）哪几班不发车、大概哪天发布，交给运维`,
     ops: `运维：替换服务器上的日历文件，加上 ${next} 年，再重启看板`,
     // 第一次进入最后 90 天那天：最后一天减 89 天（2027-12-31 → 10 月 3 日）
@@ -192,7 +192,7 @@ export function confirmCard(calendar: Data, year: number, group: Group, { level,
   const confirmed = row.status === '已确认';
   const notes = [group === 'plan' ? '发布日、众测天数、云侧提前天数、是否发车。确认只是标记，记下谁、哪天、每一格的值，不改数。'
     : '全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。'];
-  if (group === 'test' && !confirmed) notes.push('没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。');
+  if (group === 'test' && !confirmed) notes.push('没确认时照样按这些数算；班次、各组人手上用到它的可安排人手和超出情况，标“按未确认的全量测试人天算”。');
   const defaultsChanged = (row.defaultsChanged ?? []).map((cell: Data) =>
     `${cell.train} 的${fieldLabel[cell.field] ?? cell.field}：确认时 ${cellValue(cell.field, cell.before)}，现在 ${cellValue(cell.field, cell.after)}（${cell.from === 'file' ? '日历文件' : '内置默认'}）`);
   const allowed = !lookback && (level === undefined || level >= need);
@@ -267,7 +267,7 @@ export function confirmDrawerText(calendar: Data, year: number, group: Group) {
 }
 
 /** 分摊的实际算法（7.16 节），确认抽屉、调整抽屉共用。 */
-export const shareRule = '没手工指定的池，按承诺这一班、已接纳的需求里已确认的相应承接的人天分；这些池的这种人天合计为零时，按这些池在那几天的产能分。';
+export const shareRule = '没手工指定的组，按承诺这一班、已确认排期的需求里已分配的相应任务的人天分；这些组的这种人天合计为零时，按这些组在那几天可投入的人手分。';
 
 /** 准备清单涉及的年度（至少有一班的发布日不早于今天）里，除了 year 还没确认这一组的（5.24、5.28 节）。 */
 export function confirmWaiting(calendar: Data, group: Group, today: string, year: number): number[] {
@@ -281,13 +281,13 @@ export function confirmAfterLines(group: Group, who: string, today: string, past
   const past = pastTrains.length ? [`${pastTrains.join('、')} 已经过去：确认记在今天，回看那几天照旧是未确认。`] : [];
   const ready = waiting.length ? `准备清单这一项还要等 ${waiting.join('、')} 年度确认。` : '准备清单这一项打勾，管理员那里也打勾。';
   const head = `${year} 年度的${groupTitle[group]}标成已确认：${who}，${day(today)}。`;
-  if (group === 'plan') return [head, '班次的日子、还剩、超载都不变。', ...past,
+  if (group === 'plan') return [head, '班次的日子、可安排人手和超出的数都不变。', ...past,
     `以后有人再改，不撤销确认；那一格写“${who} ${day(today)}确认后，某人某日改为 …”，这次改动进改动记录。`, ready];
-  return [head, `数都不变。${pastTrains.length && from ? `${from} 起` : ''}各班测试的还剩、超载，去掉“按未确认的全量测试人天算”。`, ...past,
-    '确认不改分摊的结果，各池分到多少不变。',
-    `分摊照旧这样算：手工指定了的池按指定的；${shareRule}`
-    + '相应承接：测试池看测试承接，开发池看开发承接。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。'
-    + '不是按人数：比例、请假、按人数的池都会让产能和人数不同。',
+  return [head, `数都不变。${pastTrains.length && from ? `${from} 起` : ''}各班测试的可安排人手和超出的数，去掉“按未确认的全量测试人天算”。`, ...past,
+    '确认不改分摊的结果，各组分到多少不变。',
+    `分摊照旧这样算：手工指定了的组按指定的；${shareRule}`
+    + '任务：测试组看测试任务，开发组看开发任务。那几天：全量测试人天看全量测试那几天，开发修问题人天看全量测试第一天到发布前一天。'
+    + '按可投入人手算，比例、请假和各组的计算方式都会影响可投入人手。',
     '以后有人再改，不撤销确认；改的那一格写明是谁、哪天改的。', ready];
 }
 
@@ -355,7 +355,7 @@ export function shareCell(calendar: Data, train: Data, field: string, poolName?:
 }
 
 export const confirmReceipt = (year: number, group: Group, trains: string[]) =>
-  `已确认 ${year} 年度的${groupTitle[group]}${trains.length ? `（${trains[0]}～${trains.at(-1)}）` : ''}。确认时的值都记下了，班次的日子和还剩没变。`;
+  `已确认 ${year} 年度的${groupTitle[group]}${trains.length ? `（${trains[0]}～${trains.at(-1)}）` : ''}。确认时的值都记下了，班次的日子和可安排人手没变。`;
 
 // —— 409（5.23、5.28 节）——
 
@@ -425,7 +425,7 @@ export function previewItems(preview: Data, train: string) {
     const pair = (now: unknown, after: unknown, show: (v: any) => string) => now === after ? show(now) : `${show(now)} → ${show(after)}`;
     const incomplete = item.incomplete ?? {};
     const unknown = !!incomplete.now && !!incomplete.after;
-    const missing = `${(item.missing ?? []).join('、') || '承接'}还没分配`;
+    const missing = `${(item.missing ?? []).join('、') || '任务'}还没分配`;
     const finish = unknown || item.finish?.now == null && item.finish?.after == null ? '算不出' : pair(item.finish.now, item.finish.after, (v) => v ? day(v) : '算不出');
     const last = item.last;
     const finishBy = unknown ? missing : finish !== '算不出' && last
@@ -450,7 +450,7 @@ export function previewItems(preview: Data, train: string) {
   return { rows, notes };
 }
 
-const overloadLine = (row: Data) => `${row.poolName ?? row.personName ?? row.pool ?? row.person} ${day(String(row.date ?? row.from))}超载 ${row.shortage} 人`;
+const overloadLine = (row: Data) => `${row.personName ?? row.poolName ?? row.person ?? row.pool} ${day(String(row.date ?? row.from))}${row.person ? `超出 ${row.shortage * 100}%` : `超出 ${row.shortage} 人的工作量`}`;
 
 /** 人力（W-31，5.23 节“会变的”）：按池、按天写，单位是人——各班各池每天至少还剩几人怎么变，新的超载按池（人）并成几段。
  *  people: false 的不列个人超载（人员抽屉、请假借调的预览另有承接和个人超载的表）。workdays 是完整的工作日日历，给了的按它并段。 */
@@ -459,7 +459,7 @@ export function previewCapacity(preview: Data, { workdays, people = true, also =
   const overloads = (impact.newOverloads ?? []).filter((row: Data) => row.date && (people || !row.person));
   // 原型只写最先变的两班；后面的班一句带过（同改动记录的“带来的”）
   const left = poolLeftLines(impact.trains ?? [], also);
-  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans(overloads, workdays)];
+  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班可安排的人手也变了`] : [], ...overloadSpans(overloads, workdays)];
 }
 
 const shareWord: Record<string, string> = { 测试: '全量测试', 开发: '开发修问题' };
@@ -490,8 +490,8 @@ export function adjustCapacity(preview: Data): string[] {
   });
   const lines = [...shares, ...previewCapacity(preview)];
   const calm = !(preview.impact?.newOverloads ?? []).some((row: Data) => row.date);
-  if (!lines.length) return ['各池还剩不变，没有超载。'];
-  return lines.map((line, index) => index === lines.length - 1 && calm ? `${line}，没有超载。` : `${line}。`);
+  if (!lines.length) return ['各组可安排人手不变，没有超出。'];
+  return lines.map((line, index) => index === lines.length - 1 && calm ? `${line}，没有超出。` : `${line}。`);
 }
 
 /** 确认和记录（5.28 节）：确认状态，再一句“这次改动进改动记录：全量测试天数 3 天（默认）→ 4 天，原因照你填的。”

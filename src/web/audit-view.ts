@@ -104,13 +104,13 @@ export function batchSummary(batch: Data): string {
   const entries: Data[] = batch.entries ?? [];
   const groups: [string, string, (row: Data) => boolean][] = [
     ['需求', '条', (row) => row.category === 'item'], ['人员', '个', (row) => row.target?.type === 'person'], ['组', '个', (row) => row.category === 'pool'],
-    ['请假和并行任务', '条', (row) => ['leave', 'parallel'].includes(row.target?.type)], ['班次参数', '班', (row) => row.category === 'train'],
+    ['请假和需求外的工作', '条', (row) => ['leave', 'parallel'].includes(row.target?.type)], ['班次参数', '班', (row) => row.category === 'train'],
   ];
   const touched: string[] = [];
   const quiet: string[] = [];
   for (const [name, unit, match] of groups) {
     const rows = entries.filter(match);
-    if (!rows.length) { if (name !== '请假和并行任务') quiet.push(name); continue; }
+    if (!rows.length) { if (name !== '请假和需求外的工作') quiet.push(name); continue; }
     // 班次参数没有“新建”：导入只是给已有的班填值
     const created = name === '班次参数' ? 0 : rows.filter((row) => row.created).length;
     touched.push(created ? `新建 ${created} ${unit}${name}${rows.length > created ? `，改 ${rows.length - created} ${unit}` : ''}` : `改 ${rows.length} ${unit}${name}`);

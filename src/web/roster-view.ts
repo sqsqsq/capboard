@@ -40,8 +40,8 @@ export function gateLine(table: Permissions, gates: Gate[], me: number, unified:
 /** 各页的块头（5.27 节）；等级够的返回空。 */
 export const heads = {
   roster: (table: Permissions, me: number, unified: boolean) => me >= 3 ? ''
-    : gateLine(table, [{ what: '改人员、请假借调、并行任务', level: 3 }, { what: unified ? '改工具角色、改已有人员的工号' : '改工具角色', level: 5 }], me, unified),
-  pools: (table: Permissions, me: number, unified: boolean) => me >= 3 ? '' : gateLine(table, [{ what: '建池、改池、填人数档、指定组长', level: 3 }], me, unified),
+    : gateLine(table, [{ what: '改人员、请假借调、需求外的工作', level: 3 }, { what: unified ? '改工具角色、改已有人员的工号' : '改工具角色', level: 5 }], me, unified),
+  pools: (table: Permissions, me: number, unified: boolean) => me >= 3 ? '' : gateLine(table, [{ what: '建组、改组、填人数档、指定组长', level: 3 }], me, unified),
   calendar: (table: Permissions, me: number, unified: boolean) => me >= 3 ? ''
     : gateLine(table, [{ what: '改测试和修问题的人天', level: 3 }, { what: '改发布计划', level: 4, brief: true }], me, unified),
   /** 调整班次抽屉里发布计划那一组，3 级只读（5.27 节“只读的格子”）。 */
@@ -85,18 +85,18 @@ export function rosterGroups({ people, pools, leaves = [], intakes = [], today, 
     ];
     const buttons: Card['buttons'] = level >= 3 ? [{ action: 'edit', label: '编辑', aria: `编辑 ${person.name}` }]
       : [{ action: 'view', label: '看详情', aria: `看 ${person.name} 的详情` }];
-    if (intake && level >= 3 && person.id !== me) buttons.push({ action: 'intake', label: '纳入', aria: `纳入 ${person.name}` });
+    if (intake && level >= 3 && person.id !== me) buttons.push({ action: 'intake', label: '分到组', aria: `把 ${person.name} 分到组` });
     return { id: person.id, name: person.name, empNo: person.empNo || '没填工号', roles: roleLine(person, unified), marks,
-      warn: intake ? `等着纳入 · 他选了${intake.pool ? intake.pool.name : '“不知道”'}` : undefined, buttons };
+      warn: intake ? `新加入、还没分组 · 他选了${intake.pool ? intake.pool.name : '“不知道”'}` : undefined, buttons };
   };
   const groups: Group[] = shown.map((pool) => {
     const members = people.filter((person) => person.poolId === pool.id);
-    const source = pool.source === '按人数' ? `按人数 ${(pool.tiers ?? []).map((tier: Data) => `${tier.people} 人 × ${tier.pct}%`).join('、')} · 名单里` : '按成员 ·';
+    const source = pool.source === '按人数' ? `按人数算 ${(pool.tiers ?? []).map((tier: Data) => `${tier.people} 人 × ${tier.pct}%`).join('、')} · 名单里` : '按名单算 ·';
     return { id: pool.id, name: pool.name, head: `${source} ${members.length} 人 · 组长 ${pool.leaderName ?? '未定'}`,
       label: `${pool.name}，${members.length} 人`, cards: members.map(card) };
   });
   const loose = people.filter((person) => !shown.some((pool) => pool.id === person.poolId));
-  if (loose.length) groups.push({ id: 'none', name: '不占池', head: `${loose.length} 人 · 不算产能`, label: `不占池，${loose.length} 人`, cards: loose.map(card) });
+  if (loose.length) groups.push({ id: 'none', name: '还没分组', head: `${loose.length} 人 · 不算进组里人手`, label: `还没分组，${loose.length} 人`, cards: loose.map(card) });
   return groups;
 }
 
@@ -135,8 +135,8 @@ export function changedRoles(was: readonly string[], now: readonly string[]): st
 // ---- 预览（5.23、5.26 节）----
 
 const noticeNames: Record<string, string> = {
-  'item-new': '新提的需求', 'card-changed': '产品改了退回的需求', 'train-changed': '预计改班次', delay: '延期', boarded: '上车',
-  'not-boarded': '没赶上', 'to-board': '待上车', 'calendar-ending': '日历快到头', 'train-dates': '班次的日子变了',
+  'item-new': '新提的需求', 'card-changed': '产品补充了需求', 'train-changed': '预计改班次', delay: '预计赶不上', boarded: '上车',
+  'not-boarded': '没赶上', 'to-board': '等封版', 'calendar-ending': '日历快到头', 'train-dates': '班次的日子变了',
   'join-request': '加入申请', assigned: '需求分到某组',
 };
 /** notes 是 roleDiff.notes：带条件的几种（等着纳入的人、没有组长的池超载）用接口写好的名字。 */
@@ -161,11 +161,11 @@ export interface LoadRow { what: string; started: boolean; days: string; overloa
 export function loadRows(rows: Data[] | undefined): LoadRow[] {
   return (rows ?? []).map((row) => ({
     what: row.kind === 'parallel' ? row.name : `${spaced(row.item?.name ?? row.id, '的')}${row.phase ?? ''}`, started: !!row.started,
-    days: dayList(row.days ?? []), overload: row.overload ? `${row.overload} 人` : '',
+    days: dayList(row.days ?? []), overload: row.overload ? `${num(row.overload * 100)}%` : '',
   }));
 }
 
-const fieldNames: Record<string, string> = { poolId: '所在池', pct: '可投入比例', joinDate: '入池日', leaveDate: '离池日', roles: '工具角色', empNo: '工号', name: '姓名' };
+const fieldNames: Record<string, string> = { poolId: '所在组', pct: '可投入比例', joinDate: '进组日', leaveDate: '离组日', roles: '工具角色', empNo: '工号', name: '姓名' };
 
 /** 人员抽屉的预览：工具角色（roleDiff）、工号（configAdmin）、调池（move）、改回（revert）、比例，每项都列。 */
 export function personPreview(result: Data, body: Data, row: Data, today: string, unified: boolean) {
@@ -184,10 +184,10 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     const gapDays = move.gap ? Math.round((Date.parse(move.gap.to) - Date.parse(move.gap.from)) / 86_400_000) + 1 : 0;
     const which = !move.gap || workdays.length === gapDays ? '' : workdays.length ? `，其中 ${dayList(workdays)}是工作日` : '，这几天都不是工作日';
     if (from && to) {
-      lines.push(move.gap ? `${now}起不算${from}，${md(joinFrom)}起算进${to}，${span(move.gap.from, move.gap.to)}他不算任何池${which}。`
+      lines.push(move.gap ? `${now}起不算${from}，${md(joinFrom)}起算进${to}，${span(move.gap.from, move.gap.to)}他不算任何组${which}。`
         : `${now}起不算${from}，算进${to}。`);
     } else if (to) lines.push(`${joinFrom === today ? now : md(joinFrom)}起算进${to}。`);
-    else lines.push(`${now}起不算${from}，不占池。`);
+    else lines.push(`${now}起不算${from}，不分组。`);
   }
   const ratio = Object.hasOwn(body, 'pct') && body.pct !== (row.pct ?? 100);
   if (ratio) lines.push(`可投入比例：${pct(row.pct)} → ${pct(body.pct)}。`);
@@ -204,7 +204,7 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     lines.push(...previewCapacity(result, { people: false, also: moveTo?.id ? [moveTo.id] : [] })
       .map((line) => `${gap.length ? line.replace('人不变', `人不变（${dayList(gap)}他还没算进${moveTo.name}）`) : line}。`));
   }
-  if (result.move?.gap) lines.push(`不想要空档：入池日空着，${md(result.move.joinFrom)}当天再改。`);
+  if (result.move?.gap) lines.push(`不想要空档：进组日空着，${md(result.move.joinFrom)}当天再改。`);
   if (body.roles) {
     const diff = result.roleDiff;
     const was = list(shownRoles({ roles: row.roles }, unified)) || '没有';
@@ -212,12 +212,12 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
     if (diff) {
       levelAt = lines.push(diff.level.now === diff.level.after ? `等级没变（${diff.level.now} 级）。` : `等级 ${diff.level.now} 级 → ${diff.level.after} 级。`) - 1;
       const leader = list(diff.leaderOf.map((pool: Data) => pool.name));
-      lines.push(leader ? `他还是${leader}的组长。` : '他不是哪个池的组长，首页没有组长那几类待办。');
+      lines.push(leader ? `他还是${leader}的组长。` : '他还没有负责的组，首页没有组长那几类待办。');
       if (diff.home.added.length) lines.push(`首页多了：${list(diff.home.added)}。`);
       if (diff.home.removed.length) lines.push(`首页少了：${list(diff.home.removed)}。`);
       // 不变的只列改前改后都有的几类（kept）；组长那几类按是不是某个池的组长给，不看角色（W-03，2026-12-17 架构师补定）
       const kept = [...diff.home.kept ?? [], ...leader ? [`${leader}组长那几类`] : []];
-      if (kept.length) lines.push(`首页不变的：${list(kept)}${leader ? '；组长那几类按“是不是某个池的组长”给，不看角色' : ''}。`);
+      if (kept.length) lines.push(`首页不变的：${list(kept)}${leader ? '；组长的待办按实际负责的组给' : ''}。`);
       if (diff.notices.added.length) lines.push(`通知多了：${quoted(diff.notices.added, diff.notes)}。`);
       if (diff.notices.removed.length) lines.push(`通知少了：${quoted(diff.notices.removed, diff.notes)}。`);
       if (diff.notices.kept?.length) lines.push(`通知不变的：${quoted(diff.notices.kept, diff.notes)}。`);
@@ -240,12 +240,12 @@ export function personPreview(result: Data, body: Data, row: Data, today: string
   const load = result.move ? loadRows(result.move.assignments) : [];
   const from = result.move?.from?.name;
   const loadNote = load.length ? [
-    `已分配给他的承接不会自动转给别人：下面这几段还指定给他，还算在${from}、算他个人超载。`,
-    `这是他一个人超载，和上面${from}整池还剩几人分开算。没开始的承接可以先在分配抽屉改指定的人；已开始的不能换人；配合测试沿用开发指定的人。最稳的是等做完再调；调早了可以调回，只改以后。`,
-    ...result.move.gap ? [`入池日往后填不管用：今天就离开${from}。`] : [],
+    `下面这些任务还指定给他，还算在${from}，会超出他个人可投入的工作量。`,
+    `他个人超出的数和${from}可安排的人手分开算。要换人，请在原组的任务上换成原组的人。配合测试可以在换人时一起调整。换组的安排可以调回，只改以后的日子。`,
+    ...result.move.gap ? [`进组日往后填，他也会从今天起离开${from}。`] : [],
   ] : [];
   // 个人超载单独一块，小标题“{人} 个人超载”（原型 v11-roster.html 的 move）
-  return { lines, load, loadNote, levelAt, loadHead: load.some((row) => row.overload) ? spaced(name, '个人超载') : undefined };
+  return { lines, load, loadNote, levelAt, loadHead: load.some((row) => row.overload) ? spaced(name, '个人排多了') : undefined };
 }
 
 /** 名单顶上“按姓名或工号找”（原型 v11-roster.html）：只留对得上的卡片，一张都没有的组不列；空着照旧全列。 */
@@ -258,9 +258,9 @@ export function rosterFilter(groups: Group[], query: string): Group[] {
 
 /** 人员抽屉各格下面的提示（原型 v11-roster.html）。比例那句只在不占池时写。 */
 export const rosterHints = {
-  pool: '不占池的人不算产能。组长、经理不占池也可以。',
+  pool: '没有分组的人不算进组里人手。组长、经理也可以不分组。',
   leaveDate: '离开的人填这一天；人员不删。',
-  pct: '不占池的人，这一格不起作用。',
+  pct: '没有分组的人，这一格不起作用。',
 };
 
 /** 人员“历史”页签下的小字（5.29 节可见性，原型 v11-roster.html 的 hist）：加入申请的内容只给 5 级看（选人模式没有加入申请）；请假说明、原因 3 级以上才看得到。 */
@@ -281,7 +281,7 @@ function leftParts(impact: Data | undefined): string[] {
     last = pools.length === 1 ? one.pool : '';
     return same ? `${train} ${leftChange(one.people[0], one.people[1]).replace(/^还可安排 /, '')}` : poolLeftLines([{ train, pools }])[0];
   });
-  if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班的还剩也变了`);
+  if (trains.length > 2) parts.push(`另有 ${trains.length - 2} 班可安排的人手也变了`);
   return parts;
 }
 
@@ -304,16 +304,16 @@ export function leavePreview(result: Data, body: Data) {
   if (from) lines.push(...previewCapacity({ impact: { newOverloads: result.impact?.newOverloads } }, { people: false }).map((line) => `${line}。`));
   // 说明是随手写的，不从里面认池名（N-02，5.26 节），固定两句
   if (String(body.note ?? '').includes('借调')) {
-    lines.push('借入的组不会多出人力。“说明”里写的去向只给人看，不算进任何池。');
-    lines.push('要让借入的组算上他：调池当天改所在池（调池是替代登记借调的做法，不是两样都做）。');
+    lines.push('“说明”里的借调去向只给人看，不算进任何组的人手。');
+    lines.push('要让借入的组算上他，当天直接改所在组即可。');
   }
   const load = loadRows(result.assignments);
   if (load.length) {
     const over: Data[] = (result.assignments ?? []).filter((row: Data) => row.overload);
     const days = [...new Set(over.flatMap((row) => row.days ?? []))].sort() as string[];
     const most = over.length ? Math.max(...over.map((row) => row.overload)) : 0;
-    lines.push(`已分配给他的承接不会自动转给别人：${list(load.map((row) => row.what))}还写着他${from ? `，还算在${from}` : ''}`
-      + `${most ? `；${dayList(days)}他会显示超载 ${num(most)} 人（请假和已有安排冲突）` : ''}。`);
+    lines.push(`已分配给他的任务还写着他：${list(load.map((row) => row.what))}${from ? `，还算在${from}` : ''}`
+      + `${most ? `；${dayList(days)}他的安排超出 ${num(most * 100)}%（请假和已有安排冲突）` : ''}。`);
   }
   return { lines };
 }
@@ -333,11 +333,11 @@ export function personReceipt(args: PersonReceiptArgs): string {
  *  （原型 v11-roster.html 的 adminrc，2026-12-17 架构师补定）。notices 是保存返回的，发给本人的才写“已通知”。 */
 export function personReceiptParts({ row, body, pools, today, preview, unified, level, notices = [] }: PersonReceiptArgs): { head: string; tail: string } {
   const name = row.name;
-  const poolName = (id?: string | null) => id ? pools.find((pool) => pool.id === id)?.name ?? id : '不占池';
+  const poolName = (id?: string | null) => id ? pools.find((pool) => pool.id === id)?.name ?? id : '不分组';
   const items: { key: string; text: string }[] = [];
   const moved = Object.hasOwn(body, 'poolId') && (body.poolId ?? null) !== (row.poolId ?? null);
   const joinFrom = body.joinDate && body.joinDate > today ? body.joinDate : today;
-  if (moved) items.push({ key: 'poolId', text: `所在池 ${poolName(row.poolId)} → ${poolName(body.poolId)}，${md(joinFrom)}起` });
+  if (moved) items.push({ key: 'poolId', text: `所在组 ${poolName(row.poolId)} → ${poolName(body.poolId)}，${md(joinFrom)}起` });
   if (Object.hasOwn(body, 'pct') && body.pct !== (row.pct ?? 100)) items.push({ key: 'pct', text: `可投入比例 ${pct(row.pct)} → ${pct(body.pct)}` });
   const diff = preview?.roleDiff;
   const after = diff?.level.after ?? level;
@@ -356,7 +356,7 @@ export function personReceiptParts({ row, body, pools, today, preview, unified, 
   const changed = after != null && after !== row.level;
   const refresh = !body.roles ? '' : spaced(changed || mine ? '他' : name, `刷新页面以后按${changed ? ` ${after} 级` : '新角色'}看。`);
   const tail = mine ? `已通知${name}${refresh ? `；${refresh}` : '。'}` : refresh;
-  const ended = mine?.kinds?.includes('intake-done') ? '他的待纳入结束了。' : '';
+  const ended = mine?.kinds?.includes('intake-done') ? '他的分组待办结束了。' : '';
   const parts = (head: string) => ({ head: head + ended, tail });
   if (!items.length) return parts(`已保存 ${name} 的人员信息。`);
   if (items.length === 1 && items[0].key === 'roles') {
@@ -373,7 +373,7 @@ export function personReceiptParts({ row, body, pools, today, preview, unified, 
     const from = poolName(row.poolId);
     const to = poolName(body.poolId);
     if (row.poolId && body.poolId) {
-      const gap = joinFrom > today ? `，${md(joinFrom)}起算进${to}，${span(today, prevDay(joinFrom))}他不算任何池` : `，算进${to}`;
+      const gap = joinFrom > today ? `，${md(joinFrom)}起算进${to}，${span(today, prevDay(joinFrom))}他不算任何组` : `，算进${to}`;
       return parts(`已把${spaced(name, '调到')}${to}：今天（${md(today)}）起不算${from}${gap}。`);
     }
     return parts(`已把${spaced(name, '调到')}${to}，${md(joinFrom)}起。`);
@@ -392,7 +392,7 @@ export function overloadSentence(name: string, preview: Data | undefined): strin
   const rows = (preview?.move?.assignments ?? []).filter((row: Data) => row.overload);
   if (!rows.length) return '';
   const most = Math.max(...rows.map((row: Data) => row.overload));
-  return `${spaced(name, '个人超载')} ${most} 人：${loadRows(rows).map((row) => `${row.what}（${row.days}）`).join('、')}还指定给他，还算在${preview!.move.from?.name}。`;
+  return `${spaced(name, '个人超出')} ${num(most * 100)}%：${loadRows(rows).map((row) => `${row.what}（${row.days}）`).join('、')}还指定给他，还算在${preview!.move.from?.name}。`;
 }
 
 /** 改对应表的回执：“已改对应表：开发组长 4 级 → 3 级。3 个人的等级变了，他们打开着的页面会提示刷新。” */
@@ -439,7 +439,7 @@ export function levelCanRows(table: Permissions, unified: boolean, me?: number) 
         ...level === 5 && unified ? ['管理员（配置）'] : []]);
     const [, tag, rest] = can.match(/^(自己的|别人的)：(.*)$/) ?? [null, '', level === 0 ? can.replace(/^没登录、还不在名单里；在名单里但一个生效的角色都没有。/, '') : can];
     // 5 级的“更正实际开始日、完成日”补一句在哪做（原型 v11-levels.html）
-    const text = level === 5 && rest.includes('完成日') && !rest.includes('承接行上') ? rest.replace(/完成日。?$/, '完成日（在需求详情的承接行上）') : rest;
+    const text = level === 5 && rest.includes('完成日') && !rest.includes('任务行上') ? rest.replace(/完成日。?$/, '完成日（在需求详情的任务行上）') : rest;
     return { level, name, roles, tag, can: text.endsWith('。') ? text : text + '。', me: level === me };
   });
 }
@@ -456,7 +456,7 @@ export const opsLine = (accounts: boolean) => `换日历文件；改服务器配
 
 // ---- 权限变了（5.27 节，A-21）----
 
-const levelExamples: Record<number, string> = { 3: '接纳、分配、建池', 4: '排队、改发布日、正式导入', 5: '改工具角色、改对应表' };
+const levelExamples: Record<number, string> = { 3: '确认排期、分配、建组', 4: '排队、改发布日、正式导入', 5: '改工具角色、改对应表' };
 
 /** “{人} {时:分} 改了……”的时刻：按北京时间写，不看浏览器所在的时区（R-26）。 */
 export const beijingClock = (date: Date) => new Date(date.getTime() + 8 * 3600_000).toISOString().slice(11, 16);

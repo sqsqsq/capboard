@@ -570,7 +570,7 @@ function effectFor(effect: AuditEffect, item: string, fallback?: string): string
   const name = [...effect.items, ...effect.delays].find(({ id }) => id === item)?.name ?? fallback ?? item;
   const parts = [
     ...effect.items.filter(({ id }) => id === item).map(({ from, to }) => `预计 ${from ?? '未定'} → ${to ?? '未定'}`),
-    ...effect.delays.filter(({ id }) => id === item).map(() => '预计延期'),
+    ...effect.delays.filter(({ id }) => id === item).map(() => '预计赶不上'),
     ...overloadLines(effect.overloads.filter(({ items }) => items.includes(item))),
   ];
   return spaced(name, `带来的：${parts.join('；')}`);

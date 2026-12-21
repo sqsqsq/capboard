@@ -13,7 +13,7 @@ export function remainingEffort(remaining: number, people: number, pct: number):
  *  没记过的写“{阶段}：计划 {从哪天到哪天}”。 */
 export function remainingNow(row: Data, prefill: Data, who?: string): string {
   const last = prefill.last;
-  return last ? `还剩 ${last.remaining} 天（${day(last.date)}${who ? `，${who} ` : ''}记）· 计划 ${day(prefill.plannedEnd)}做完`
+  return last ? `还要 ${last.remaining} 天（${day(last.date)}${who ? `，${who} ` : ''}记）· 计划 ${day(prefill.plannedEnd)}做完`
     : `${row.phase}：计划 ${daySpan(row.forecast?.from ?? row.actualStart, prefill.plannedEnd)}`;
 }
 
@@ -29,7 +29,7 @@ export function prefillHint(prefill: Data, workdays: Workdays, value?: string): 
   const { date, last } = prefill;
   if (last?.date === date) return `${day(date)}记的是 ${last.remaining} 天`;
   const lead = `${value != null && value !== String(prefill.prefill) ? '原来预填' : '预填'} ${prefill.prefill}，是计划推算：`;
-  const head = `按计划到 ${day(date)}还剩 ${prefill.prefill} 天`;
+  const head = `按计划到 ${day(date)}还要 ${prefill.prefill} 天`;
   if (!last) return `${lead}${head}。`;
   const counted = workdays.between(last.date, date).filter((one) => one > last.date).length;
   const calendarDays = (Date.parse(date) - Date.parse(last.date)) / 86_400_000;
@@ -72,14 +72,14 @@ export function remainingTable(preview: Data, row: Data, item: Data, seal?: stri
   const late = !!item.committedTrain && !!train.after && train.after > item.committedTrain;
   const moved = train.now !== train.after;
   rows.push({ name: '预计', now: train.now ?? '未定',
-    after: moved ? `${train.after ?? '未定'}${late ? `（承诺 ${item.committedTrain}，预计延期）` : ''}` : `${train.now ?? '未定'}，不变`, tone: tone(moved, late) });
+    after: moved ? `${train.after ?? '未定'}${late ? `（承诺 ${item.committedTrain}，预计赶不上）` : ''}` : `${train.now ?? '未定'}，不变`, tone: tone(moved, late) });
   return rows;
 }
 
 /** 后面那段是谁的（原型“测试 · 测试 1”）：指定了人的写人名，配合测试和没指定人的写池名。 */
 function who(next: Data, item: Data): string {
   const names: string[] = next.phase === '配合测试' ? [] : (item.assignments ?? []).find((row: Data) => row.id === next.id)?.names ?? [];
-  return names.length ? names.join('、') : next.poolName ?? '池未定';
+  return names.length ? names.join('、') : next.poolName ?? '还没定组';
 }
 
 const moved = (next: Data) => next.from.now !== next.from.after || next.to.now !== next.to.after;
@@ -117,9 +117,9 @@ export function remainingCapacity(preview: Data, workdays?: readonly string[]): 
     const changed = pools.filter(({ people: [a, b] }: Data) => a != null && b != null && a !== b);
     if (!changed.length) return [];
     const parts = changed.map(({ pool, name, people: [a, b] }: Data) => spaced(name ?? pool, leftChange(a, b).replace(/^还可安排 (?=[\d.]+ →)/, '每天至少还可安排 ')));
-    return [`${train} ${parts.join('；')}${changed.every(({ people: [, b] }: Data) => b >= 0) ? '，没有超载。' : ''}`];
+    return [`${train} ${parts.join('；')}${changed.every(({ people: [, b] }: Data) => b >= 0) ? '，没有超出。' : ''}`];
   });
-  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班的还剩也变了`] : [], ...overloadSpans((impact.newOverloads ?? []).filter((row: Data) => row.date), workdays)];
+  return [...left.slice(0, 2), ...left.length > 2 ? [`另有 ${left.length - 2} 班可安排的人手也变了`] : [], ...overloadSpans((impact.newOverloads ?? []).filter((row: Data) => row.date), workdays)];
 }
 
 /** 原因框的标签：预计班次会变的必填（7.14 节）。 */
@@ -142,13 +142,13 @@ export function remainingReceipt(item: Data, row: Data, n: number, preview?: Dat
 /** 没开工的承接（5.32 节）：没有“改剩余天数”，状态旁的说明，第一句加粗。who 是能改预估的人：组长够 3 级写组长，不够的按 5.31 节规则取（assignFinder）。
  *  follow 是 v2-view 的 followLine（“日子跟着开发走：……不用你改。”，原型），跟在前面哪段后面的才有。 */
 export function notStartedNote(level: number, who?: string, follow = ''): string[] {
-  return ['还没开工，没有“改剩余天数”：开工以后才改剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的承接也一样。',
-    ...level < 3 ? [`你现在 ${level} 级：改预估要 3 级，可以找 ${who ?? '池的组长'}。`] : [], ...follow ? [follow] : [], '提前开工：点“开始”，以后就能改剩余天数。'];
+  return ['还没开工，开工以后才能更新剩余天数。', '还没开工时，改的是预估人天。改预估要 3 级，自己的任务也一样。',
+    ...level < 3 ? [`你现在 ${level} 级：改预估要 3 级，可以找 ${who ?? '组长'}。`] : [], ...follow ? [follow] : [], '提前开工：点“开始”，以后就能更新剩余天数。'];
 }
 
 /** 409（5.32 节）：“没保存上：你打开以后，{人} {时:分} 把剩余天数改成了 12 天。……” */
 export function remainingConflict(conflicts: Data[] = []): string {
   const row = conflicts.find((one) => one.field === 'remaining') ?? conflicts[0];
-  const what = row?.field === 'remaining' ? `把剩余天数改成了 ${row.after} 天` : row?.text ?? '改了这段承接';
+  const what = row?.field === 'remaining' ? `把剩余天数改成了 ${row.after} 天` : row?.text ?? '改了这个任务';
   return `没保存上：你打开以后，${row ? `${row.byName} ${String(row.at).slice(11, 16)} ` : ''}${what}。“现在”已换成新值，你填的还在，看一遍预览再保存。`;
 }

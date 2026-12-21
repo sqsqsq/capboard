@@ -16,8 +16,8 @@ export function receiptMetric(impact: Impact | undefined, { item, train, exclude
     from && from !== to && !exclude.includes(id) && (!item || item === id));
   const shift = shifts[0];
   if (shift) {
-    if (!item && shifts.length > 1) return `${shifts.length} 条事务预计班次变了`;
-    return `${item ? '' : names[shift.item] ?? '该事务'}预计 ${shift.from} → ${shift.to ?? '没有预计班次'}`;
+    if (!item && shifts.length > 1) return `${shifts.length} 条需求预计班次变了`;
+    return `${item ? '' : names[shift.item] ?? '该需求'}预计 ${shift.from} → ${shift.to ?? '没有预计班次'}`;
   }
   for (const row of [...impact.trains].sort((a, b) => a.train.localeCompare(b.train))) {
     const pairs = [{ pool: '开发', pair: row.devPeople }, { pool: '测试', pair: row.testPeople }]
@@ -25,11 +25,11 @@ export function receiptMetric(impact: Impact | undefined, { item, train, exclude
       .sort((a, b) => a.pair[1]! - b.pair[1]!);
     if (pairs.length) {
       const { pool, pair } = pairs[0];
-      return `${train === row.train ? '' : row.train + ' '}${pool}还空 ${pair[0]} → ${pair[1]} 人`;
+      return `${train === row.train ? '' : row.train + ' '}${pool}还可安排 ${pair[0]} → ${pair[1]} 人`;
     }
   }
   const risk = impact.newRisks[0];
-  if (risk) return `${names[risk] ?? '该事务'}有误车风险`;
+  if (risk) return `${names[risk] ?? '该需求'}有误车风险`;
   const shortage = impact.newOverloads.find((entry) => entry.type === '池缺口' && entry.shortage);
   if (shortage) return `${shortage.pool} ${peopleDateSpan(shortage.from, shortage.to)}少 ${shortage.shortage} 人`;
   const people = new Map<string, Set<string>>();
@@ -45,7 +45,7 @@ export function receiptMetric(impact: Impact | undefined, { item, train, exclude
     people.set(entry.person, days);
   }
   const first = people.entries().next().value;
-  if (first) return people.size > 1 ? `${first[0]} 等 ${people.size} 人超载` : `${first[0]} 有 ${first[1].size} 天超载`;
+  if (first) return people.size > 1 ? `${first[0]} 等 ${people.size} 人排多了` : `${first[0]} 有 ${first[1].size} 天超出`;
 }
 
 
@@ -81,14 +81,14 @@ export function poolReceiptMetric(impact: PoolImpactLike | undefined, { item, tr
     }
   }
   const delay = impact.newDelays.find((id) => !exclude.includes(id));
-  if (delay) return `${names[delay] ?? '该需求'}有预计延期`;
+  if (delay) return `${names[delay] ?? '该需求'}预计赶不上`;
   const poolRows = impact.newOverloads.filter((row) => !row.person);
   if (poolRows.length) {
     // ponytail: 不知道工作日，“第一段”按这个池所有超载日的头尾算。
     const first = [...poolRows].sort((a, b) => a.date.localeCompare(b.date))[0];
     const rows = poolRows.filter((row) => row.pool === first.pool);
     const dates = rows.map((row) => row.date).sort();
-    return `${first.poolName ?? first.pool} ${peopleDateSpan(dates[0], dates.at(-1)!)}超载 ${amount(Math.max(...rows.map((row) => row.shortage)))} 人`;
+    return `${first.poolName ?? first.pool} ${peopleDateSpan(dates[0], dates.at(-1)!)}超出 ${amount(Math.max(...rows.map((row) => row.shortage)))} 人的工作量`;
   }
   const persons = new Map<string, Set<string>>();
   for (const row of impact.newOverloads) {
@@ -96,7 +96,7 @@ export function poolReceiptMetric(impact: PoolImpactLike | undefined, { item, tr
     persons.set(key, (persons.get(key) ?? new Set()).add(row.date));
   }
   const [person, days] = persons.entries().next().value ?? [];
-  if (person) return persons.size > 1 ? `${person} 等 ${persons.size} 人超载` : `${person}有 ${days!.size} 天超载`;
+  if (person) return persons.size > 1 ? `${person} 等 ${persons.size} 人排多了` : `${person}有 ${days!.size} 天超出`;
 }
 
 /** 写入回执的数：第二版的影响（按池，带 newDelays）按池取，第一版的照旧。 */

@@ -140,9 +140,9 @@ export function percentValue(value: unknown, label = '比例'): number {
 export function formatTrial(body: Body, view: View) {
   const dev = object(body.dev, '开发估算');
   const qa = body.test == null ? { people: 0, daysEach: 0 } : object(body.test, '测试估算');
-  const itemId = textValue(body.itemId, '事务编号');
+  const itemId = textValue(body.itemId, '需求编号');
   const current = itemId ? view.state.items.get(itemId)?.value : undefined;
-  if (itemId && !current) return missing(`事务 ${itemId} 不存在`);
+  if (itemId && !current) return missing(`需求 ${itemId} 不存在`);
   for (const key of ['cloud', 'useBuffer', 'variants'] as const) {
     if (body[key] != null && typeof body[key] !== 'boolean') return badRequest(`${key} 必须是布尔值`);
   }
@@ -168,7 +168,7 @@ export function formatTrial(body: Body, view: View) {
     const id = itemId ?? '试算';
     const sourceRef = { seq: view.state.version + 1 };
     const draft: Item = {
-      id, name: input.name ?? '试算', type: '需求', proposer: '',
+      id, name: input.name ?? '未命名结果', type: '需求', proposer: '',
       ...current, status: '已接纳', startDate: result.start, remainingAsOf: undefined,
       devPeople: input.dev.people, devDaysEach: input.dev.daysEach, devNames: [],
       testPeople: input.test.people, testDaysEach: input.test.daysEach, testNames: [],
@@ -407,7 +407,7 @@ async function dispatch(ctx: RequestContext, options: AppOptions): Promise<Body 
         ({ ...value, perDay: Math.ceil(value.personDays / Math.max(1, view.calendar.workdays.between(value.from, value.to).length)) })) };
     }
     const item = view.state.items.get(id)?.value;
-    if (!item) return missing(`事务 ${id} 不存在`);
+    if (!item) return missing(`需求 ${id} 不存在`);
     if (!action) return { ...item, forecast: view.capacity.forecasts.get(id) };
     if (action === 'history') return {
       entries: await store.listEntries({ target: { type: 'item', id }, untilTime: `${view.today}T23:59:59+08:00` }),
@@ -492,7 +492,7 @@ export function createApplication(options: AppOptions) {
     const first = entries[0];
     const item = first && after.state.items.get(first.target.id)?.value;
     const verbs: Partial<Record<NonNullable<typeof first>['kind'], string>> = {
-      'item.accept': '接纳了', 'item.create': '提出了', 'item.update': '修改了', 'remaining.update': '更新了剩余天数',
+      'item.accept': '确认了排期', 'item.create': '提出了', 'item.update': '修改了', 'remaining.update': '更新了剩余天数',
       'acceptance.pass': '登记了验收通过', 'item.status': '改了状态', 'train.boarding': '记录了上车结论',
     };
     const text = batch ? `${actor.name}导入了 Excel` : first && item && verbs[first.kind]

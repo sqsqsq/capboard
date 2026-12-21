@@ -130,10 +130,10 @@ test('F-51 / H-30 宽屏、窄屏和键盘', async (t) => {
   // 按池分组，顺序同池管理；“不占池”一组在最后
   assert.deepEqual(groups.map(({ id }) => id), [...pools.filter((pool: any) => !pool.pending).map(({ id }: any) => id), 'none']);
   const last = groups.at(-1)!;
-  assert.equal(last.head, `${last.cards.length} 人 · 不算产能`);
+  assert.equal(last.head, `${last.cards.length} 人 · 不算进组里人手`);
   const devPool = groups[0];
   assert.equal(devPool.name, '开发甲组');
-  assert.equal(devPool.head, `按成员 · ${devPool.cards.length} 人 · 组长 开发组长甲`);
+  assert.equal(devPool.head, `按名单算 · ${devPool.cards.length} 人 · 组长 开发组长甲`);
   // 每组是一个带组名的列表；按钮名称带人名
   assert.equal(devPool.label, `开发甲组，${devPool.cards.length} 人`);
   const five = devPool.cards.find(({ name }) => name === '开发 5')!;
@@ -154,7 +154,7 @@ test('F-51 / H-30 宽屏、窄屏和键盘', async (t) => {
   if (source.skip) return;
   // P3 第 16 条：加人、加请假借调、加并行任务并排放在名单顶上
   const top = readFileSync(join(web, 'index.tsx'), 'utf8').split('function V2Roster(')[1].split('\nfunction ')[0];
-  assert.match(top, /<div class="roster-tools"><input type="search" placeholder="按姓名或工号找"[\s\S]*>加人<\/LevelButton>[\s\S]*>加请假借调<\/LevelButton>[\s\S]*>加并行任务<\/LevelButton><\/span><\/div>/);
+  assert.match(top, /<div class="roster-tools"><input type="search" placeholder="按姓名或工号找"[\s\S]*>加人<\/LevelButton>[\s\S]*>加请假借调<\/LevelButton>[\s\S]*>加需求外的工作<\/LevelButton><\/span><\/div>/);
   // 卡片是 ul.cards 里的 li，按钮是真按钮（Tab 依次聚焦）；宽不到 600 一列
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   assert.match(tsx, /<ul class="cards" aria-label=\{group\.label\}>/);
@@ -233,8 +233,8 @@ test('F-55 / A-22 2 级看到的块头和等级', async (t) => {
   const roles = 'SE 组长、测试经理、测试组长、开发经理、开发组长';
   // 日历参数、池管理、名单的块头
   assert.equal(heads.calendar(table, 2, true), `改测试和修问题的人天要 3 级：${roles}（${three}）；改发布计划要 4 级。你现在 2 级。`);
-  assert.equal(heads.pools(table, 2, true), `建池、改池、填人数档、指定组长要 3 级：${roles}（${three}）。你现在 2 级。`);
-  assert.equal(heads.roster(table, 2, true), `改人员、请假借调、并行任务要 3 级：${roles}（${three}）；改工具角色、改已有人员的工号要 5 级：管理员（配置给的，名单里有 管理员甲）。你现在 2 级。`);
+  assert.equal(heads.pools(table, 2, true), `建组、改组、填人数档、指定组长要 3 级：${roles}（${three}）。你现在 2 级。`);
+  assert.equal(heads.roster(table, 2, true), `改人员、请假借调、需求外的工作要 3 级：${roles}（${three}）；改工具角色、改已有人员的工号要 5 级：管理员（配置给的，名单里有 管理员甲）。你现在 2 级。`);
   assert.equal(heads.calendar(table, 3, true), '', '3 级看得到入口，不写块头');
   assert.equal(heads.releasePlan(table, 3, true), `发布计划要 4 级：开发经理、开发组长（${table.levels[4].holders.text}）。你现在 3 级，这几格只能看。`);
   assert.equal(heads.roleLevels(table, 2, true), '改对应表要 5 级：管理员（配置给的，名单里有 管理员甲）。你现在 2 级。');

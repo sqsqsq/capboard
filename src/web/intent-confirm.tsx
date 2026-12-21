@@ -70,8 +70,8 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
       // 回执只写这一段（5.31 节），不接页面顶部的影响表；链接到这个池的人力（原型“看开发甲组的人力 →”）
       const text = row.confirmed
         ? focusReceipt({ item, row, pool: pool?.name, placed: spot, cells: block?.cells ?? [], names, leader })
-        : `已改${spaced(item.name, '的')}${row.phase}意向：${[pool?.name ?? '池未定', row.people && `${row.people} 人`, !followed && row.personDays && `${amount(row.personDays)} 人天`].filter(Boolean).join(' · ')}，照旧不占人。`;
-      active.refresh(pool ? { text, href: `#people?${new URLSearchParams({ ...train ? { train } : {}, pool: pool.id })}`, destination: `看${spaced(pool.name, '的人力')}` }
+        : `已改${spaced(item.name, '的')}${row.phase}：${[pool?.name ?? '还没定组', row.people && `${row.people} 人`, !followed && row.personDays && `${amount(row.personDays)} 人天`].filter(Boolean).join(' · ')}，还没分配，不占人。`;
+      active.refresh(pool ? { text, href: `#people?${new URLSearchParams({ ...train ? { train } : {}, pool: pool.id })}`, destination: `看${spaced(pool.name, '的人手')}` }
         : { text, href: `#items/${encodeURIComponent(item.id)}`, destination: '看需求' });
     } catch (failure) {
       // 撞上别人先改（5.31 节）：换成新值，你切的“确认”留着，再看一遍
@@ -85,14 +85,14 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
   };
   return <div class="cal-drawer intent-drawer">
     <h2>{focusTitle(item, row)}</h2>
-    <p class="lead num">{pool?.name ?? '池未定'} · 意向</p>
+    <p class="lead num">{pool?.name ?? '还没定组'} · 等分配</p>
     {error && <div class="err-box" role="alert">{readable(error)}</div>}
     {(() => { const line = focusHint(item, pool?.name); return <div class="intent-hint"><b>{line.slice(0, line.indexOf('。') + 1)}</b>{line.slice(line.indexOf('。') + 1)}</div>; })()}
-    <div class="field"><label for="ic-pool">池</label>
+    <div class="field"><label for="ic-pool">组</label>
       <select id="ic-pool" value={pool ? row.pool : ''} onChange={(event) => { const next = options.find((entry) => entry.id === event.currentTarget.value);
         update({ pool: next?.id, side: next?.side ?? row.side, named: [], owner: null }); }}>
-        {!pool && <option value="">先选池</option>}{options.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
-      {!pool && <div class="hint">还没定池：先选池，再填人数{followed ? '' : '和人天'}。</div>}</div>
+        {!pool && <option value="">先选组</option>}{options.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+      {!pool && <div class="hint">还没定组：先选组，再填人数{followed ? '' : '和人天'}。</div>}</div>
     <div class="two">
       <div class="field"><label for="ic-people">人数 × 比例</label>
         <span class="xp num"><input id="ic-people" aria-label="人数" type="number" min="1" value={row.people ?? ''} onInput={(event) => update({ people: event.currentTarget.valueAsNumber || null })}/>
@@ -112,20 +112,20 @@ export function IntentConfirmDrawer({ env, item, focus }: { env: Env; item: Data
       <div class="hint">{seatHint(row.people)}</div></div>}
     {!followed && <div class="field"><label for="ic-owner">负责人</label>
       <select id="ic-owner" value={row.owner ?? ''} onChange={(event) => update({ owner: event.currentTarget.value || null })}>
-        <option value="">{row.named?.length ? `不填（${names(row.named[0])}）` : `不填（${leader ? `${leader}，` : ''}池的组长）`}</option>
+        <option value="">{row.named?.length ? `不填（${names(row.named[0])}）` : `不填（${leader ? `${leader}，` : ''}组长）`}</option>
         {(row.named ?? []).map((id: string) => <option key={id} value={id}>{names(id)}</option>)}</select>
       <div class="hint">{ownerHint}</div></div>}
     <div class="field"><label>记成</label>
-      <span class="seg"><button type="button" class={row.confirmed ? 'on' : ''} aria-pressed={!!row.confirmed} onClick={() => update({ confirmed: true })}>确认</button>
-        <button type="button" class={row.confirmed ? '' : 'on'} aria-pressed={!row.confirmed} onClick={() => update({ confirmed: false })}>意向</button></span>
-      <div class="hint">选“意向”就照旧不占人，只改上面的数。</div></div>
+      <span class="seg"><button type="button" class={row.confirmed ? 'on' : ''} aria-pressed={!!row.confirmed} onClick={() => update({ confirmed: true })}>分配</button>
+        <button type="button" class={row.confirmed ? '' : 'on'} aria-pressed={!row.confirmed} onClick={() => update({ confirmed: false })}>等分配</button></span>
+      <div class="hint">选“等分配”就照旧不占人，只改上面的数。</div></div>
     {moving && <div class="field"><label for="ic-reason">原因（必填：预计班次会变）</label><input id="ic-reason" value={reason} onInput={(event) => setReason(event.currentTarget.value)}/></div>}
     {problem && <p class="bad num">{readable(problem.message)}</p>}
-    {row.confirmed && <div class="pv num"><div class="pv-h">确认以后</div>
+    {row.confirmed && <div class="pv num"><div class="pv-h">分配以后</div>
       <ul>{focusPreview({ item, row, cells: block?.cells ?? [], names, leader, pool: pool?.name, placed: spot, impact: preview?.impact, capacity: capacity.value,
         viewer: env.actor?.id, waitingOn: opened.owner ?? options.find((entry) => entry.id === opened.poolId)?.leader }).map((line) => <li key={line}>{line}</li>)}</ul>
       {preview && <><div class="pv-h">{notice.head}</div>{notice.lines.length > 0 && <ul>{notice.lines.map((line) => <li key={line}>{line}</li>)}</ul>}</>}</div>}
     <div class="toolbar drawer-footer"><button type="button" onClick={() => env.drawer(null)}>取消</button>
-      {canLevel(env, 3) && <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => env.runLevel(3, (active) => void save(active))}>{row.confirmed ? '确认' : '保存意向'}</button>}</div>
+      {canLevel(env, 3) && <button type="button" class="primary" disabled={busy} aria-busy={busy} onClick={() => env.runLevel(3, (active) => void save(active))}>{row.confirmed ? '分配' : '保存任务'}</button>}</div>
   </div>;
 }

@@ -1198,6 +1198,12 @@ select.on { border-color: var(--warn); background: #fdf3e1; }
   .q .acts { justify-content: flex-start; }
 }
 .v12-home .home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.v12-home > .sec:first-child > .sec-h { font-size: 22px; font-weight: 700; color: var(--ink); }
+.days .group-row-name { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; text-align: left; }
+.group-row-name b, .group-row-name .sub, .group-row-tail b { display: block; }
+.group-row-name .sub { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.group-row-name .sub, .group-row-tail { font-size: 12px; }
+.group-row-tail b { font-weight: 500; color: var(--ink); }
 .v12-home .home-card { display: flex; flex-direction: column; padding: 16px 18px; min-width: 0; }
 .v12-home .home-card:has(.home-product-rows) { grid-column: 1 / -1; }
 .v12-home .home-card h3 { margin: 0; font-size: 15px; line-height: 1.4; }

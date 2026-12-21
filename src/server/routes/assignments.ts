@@ -420,7 +420,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
   const body = await readJson(ctx.request);
   const insert = id === 'yield' ? textValue(body.insertItemId, '插队需求') : undefined;
   const yielding = id === 'yield' ? textValue(body.yieldItemId, '让路需求') : undefined;
-  const revoke = savedTrials ? textValue(body.trialId ?? action, '保存的试算编号') : undefined;
+  const revoke = savedTrials ? textValue(body.trialId ?? action, '保存的结果编号') : undefined;
   const targets = id === 'order' ? [{ type: 'queue', id: 'order' }] : insert && yielding ? [itemTarget(insert), itemTarget(yielding)]
     : revoke ? [{ type: 'trial', id: revoke }] : undefined;
   const saved = await ctx.writer<Body>({
@@ -428,7 +428,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
     prepare(view) {
       if (id === 'order') {
         requirePermission(actor, 'queue', '调排队顺序');
-        const ids = list(body.ids, '待接纳需求') ?? [];
+        const ids = list(body.ids, '等确认排期的需求') ?? [];
         const queue = readyQueue(view);
         if (ids.length !== queue.length || queue.some((item) => !ids.includes(item.id))) invalid('排队顺序必须包含当前所有等确认排期的需求');
         return { result: { ids }, drafts: [{ kind: 'queue.reorder', target: { type: 'queue', id: 'order' }, payload: { ids }, reason: reasonText(body) }] };
@@ -458,7 +458,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
       }
       if (bufferUse) {
         requirePermission(actor, 'buffer', '动用预留人手');
-        const poolId = textValue(body.poolId ?? body.pool, '人力池');
+        const poolId = textValue(body.poolId ?? body.pool, '组');
         const from = dateValue(body.from, '开始日');
         const to = dateValue(body.to, '结束日');
         const people = personDaysValue(body.people, '动用人数') / 100;
@@ -481,7 +481,7 @@ async function pooledWorkflow(ctx: RequestContext): Promise<Body | undefined> {
       const result = previewTrial(view, body).result;
       const itemId = textValue(body.itemId, '需求编号');
       const trialId = `TR-${String(view.state.version + 1).padStart(4, '0')}`;
-      const name = itemId ? itemAt(view, itemId).name : textValue(body.name, '试算名称');
+      const name = itemId ? itemAt(view, itemId).name : textValue(body.name, '保存结果的名称');
       return { result: { trialId, trial: result, name }, drafts: [{ kind: 'trial.save',
         target: { type: itemId ? 'item' : 'trial', id: itemId ?? trialId }, payload: { trialId, name, result, input: body }, reason: reasonText(body) }] };
     },

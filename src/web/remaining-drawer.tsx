@@ -81,7 +81,7 @@ export function RemainingDrawer({ env, row: opened, item }: { env: Env; row: Dat
     <div class="two">
       <div class="field"><label for="rem-date">更新日期</label>
         <input id="rem-date" type="date" value={date} min={row.actualStart} max={env.today} onInput={(event) => { if (event.currentTarget.value) setDate(event.currentTarget.value); }}/>
-        <div class="hint">记的是哪天收工时还剩几天。不能晚于今天。</div></div>
+        <div class="hint">记的是哪天收工时还要几天。不能晚于今天。</div></div>
       <div class="field"><label for="rem-n">剩余天数</label>
         <input id="rem-n" type="number" min="0" step="1" class={value !== String(prefill.prefill) ? 'on' : undefined} value={value}
           onInput={(event) => { setValue(event.currentTarget.value); setTouched(true); }}/>

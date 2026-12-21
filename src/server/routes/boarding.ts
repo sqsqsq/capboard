@@ -106,7 +106,7 @@ export async function boardingRoute(ctx: RequestContext): Promise<Body | undefin
   const actor = requireIdentity(ctx);
   requirePermission(actor, 'boarding', action === 'report' ? '补填发布报告' : '封版检查');
   const body = await readJson(ctx.request);
-  const itemId = action === 'boarding' ? textValue(body.itemId, '事务编号') : undefined;
+  const itemId = action === 'boarding' ? textValue(body.itemId, '需求编号') : undefined;
   if (action === 'boarding' && !itemId) return badRequest('请填写需求编号');
   const target = itemId ? { type: 'item', id: itemId } : { type: 'report', id };
   const result = await ctx.writer<Body>({

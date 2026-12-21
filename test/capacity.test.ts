@@ -240,7 +240,7 @@ for (const [id, people, daysEach, earliestStart, start, devEnd, wait, testStart,
     assert.ok(result.feasible);
     assert.deepEqual([result.start, result.dev.to, result.testWait, result.test.from, result.finish, result.train],
       [start, devEnd, wait, testStart, finish, train]);
-    if (id === 'K-03') assert.ok(result.reasons.some((reason) => reason.includes('3 月 16～18 日测试池空闲 0 人（27.03 全量测试占 3 人）')));
+    if (id === 'K-03') assert.ok(result.reasons.some((reason) => reason.includes('3 月 16～18 日测试还可安排 0 人（27.03 全量测试占 3 人）')));
   });
 }
 
@@ -254,7 +254,7 @@ test('K-10 余量、最晚开工、“如果”四行和生成答复', async () 
   assert.deepEqual(variants.map((item) => 'finish' in item ? item.finish : null), [
     '2027-03-23', '2027-03-23', '2027-03-23', '2027-03-29',
   ]);
-  assert.equal(trialReply(routeCase, result, variants), '15 人天的新事务：预计赶上 27.03，3 月 25 日上线。前提：3 月 4 日开工，开发 3 人、测试 1 人按时到位，估算不变。这一班没有余量，晚一天开工或只抽得出 2 人，就改上 27.04，4 月 23 日上线。以上是试算，版本经理接纳后才算承诺。');
+  assert.equal(trialReply(routeCase, result, variants), '15 人天的新事务：预计赶上 27.03，3 月 25 日上线。前提：3 月 4 日开工，开发 3 人、测试 1 人按时到位，估算不变。这一班没有余量，晚一天开工或只抽得出 2 人，就改上 27.04，4 月 23 日上线。这是按现有安排算出的结果，确认排期后才算承诺。');
 });
 
 test('K-11 / K-12 前一项已接纳的待定席位参与后续试算', async () => {

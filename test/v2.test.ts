@@ -29,11 +29,12 @@ import { advanceD1ToMarch9 } from './support/d1-dates.ts';
 import baseline0304 from './fixtures/v110-0304.json' with { type: 'json' };
 import baseline0309 from './fixtures/v110-0309.json' with { type: 'json' };
 import { swapApi, swapData, task, personId, leader } from './support/swap.ts';
-import { homeCards } from '../src/web/cards.ts';
-import { canSwap, candidates, swapPayload, swapPreviewLines, swapReceipt, swapSupports } from '../src/web/swap-view.ts';
+import { homeCards, homeCardTitle } from '../src/web/cards.ts';
+import { canSwap, candidates, previewSwap, selectedSwapSupports, swapNeedsReason, swapPayload, swapPreviewLines, swapReceipt, swapSupports } from '../src/web/swap-view.ts';
 import { myGroups, navigationFor } from '../src/web/navigation.ts';
-import { boardConclusion, queueConclusion, myGroupConclusion, rosterConclusion, poolsConclusion, calendarConclusion } from '../src/web/page-conclusions.ts';
+import { auditConclusion, boardConclusion, capacityConclusion, calendarConclusion, importConclusion, myGroupConclusion, myTaskConclusion, poolsConclusion, queueConclusion, roleLevelsConclusion, rosterConclusion } from '../src/web/page-conclusions.ts';
 import { rowFields } from '../src/web/intent-view.ts';
+import { whatLines } from '../src/web/audit-view.ts';
 import { oldWordMatches, withoutUserText } from './support/plain-language.ts';
 
 async function instance(t: TestContext, demo = true, initialDate = '2027-03-04') {
@@ -154,8 +155,45 @@ test('F-67 / V-27 仍然安排要原因，换下的人不收超额安排通知',
   assert.match(old.title, /^需求 K 的开发换给开发 1 了，你不用再做/);
   assert.ok(next.kinds.includes('forced'));
   assert.match(next.body, /需求 K 的开发安排给你了（超额安排）/);
+  const audit = await api.get(`/audit?target=${encodeURIComponent('item:SW-0013')}`);
+  const forced = audit.rows.find((row: any) => row.kind === 'assign.force');
+  assert.ok(forced);
+  const lines = whatLines(forced);
+  assert.ok(lines.includes('超额安排，原因：只有他熟'));
+  assert.ok(lines.some((line) => /指定的人：开发 6 → 开发 1/.test(line)));
+  assert.deepEqual(oldWordMatches(lines.join('\n')), []);
+  assert.deepEqual(oldWordMatches(saved.notices.map((note: any) => `${note.title}\n${note.body ?? ''}`).join('\n')), []);
   const cap = await api.get('/capacity?from=2027-03-09&to=2027-03-12&level=person');
   assert.deepEqual(cap.days.map((day: any) => [dailyPct(day, '开发 6'), dailyPct(day, '开发 1')]), Array(4).fill([100, 120]));
+});
+
+test('F-63 / H-58 写入失败的句子使用新叫法', async (t) => {
+  const env = await instance(t);
+  const api = swapApi(env);
+  const version = await env.store.currentVersion();
+  const manager = '开发经理乙';
+  const cases: [string, object][] = [
+    ['/items/SW-0006/reject', {}],
+    ['/items/SW-0001/assignments', { assignments: [replacePerson('SW-0001-1', '小王')] }],
+    ['/pools', { name: '开发甲组', category: '开发', side: '端侧', source: '按成员' }],
+    ['/pool/leaves', { person: '产品甲', from: '2027-03-04', to: '2027-03-05', note: '请假' }],
+    ['/pool/parallel', { type: '未知', poolId: 'P-001', from: '2027-03-04', to: '2027-03-05', personDays: 1 }],
+    ['/queue/order', { ids: [] }],
+    ['/trains/27.03/boarding', { itemId: 'SW-0003', boarded: true }],
+    ['/corrections', { target: { type: 'assignment', id: 'SW-0001-1' }, date: '2027-03-04', fields: { actualStart: '2027-03-04' }, reason: '核对' }],
+  ];
+  for (const [path, body] of cases) {
+    const result = await api.post(path, body, manager, 422);
+    assert.deepEqual(oldWordMatches(result.error.message), [], `${path} ${result.error.message}`);
+  }
+  assert.equal(await env.store.currentVersion(), version);
+  const changed = await env.call('/items/SW-0006', 'PATCH', { baseVersion: version, dependency: '新依赖' }, '产品甲');
+  assert.equal(changed.status, 200);
+  const stale = await env.call('/items/SW-0006', 'PATCH', { baseVersion: version, dependency: '过期输入' }, '产品甲');
+  assert.equal(stale.status, 409);
+  const error = (await stale.json()).error;
+  assert.deepEqual(oldWordMatches(error.message), []);
+  assert.deepEqual(oldWordMatches(error.details.conflicts.map((row: any) => row.text).join('\n')), []);
 });
 
 test('F-67 / V-28 已分配的配合测试仅在明确提交时换人', async (t) => {
@@ -469,7 +507,8 @@ async function homeOf(env: Awaited<ReturnType<typeof instance>>, user: string) {
   ]);
   const actor = session.person ?? people.people.find((person: any) => person.name === user);
   const queue = actor.roles.includes('开发经理') ? await get('/queue') : undefined;
-  const personCapacity = await get(`/capacity?level=person&from=${capacity.asOf.today}&to=${load.days.at(-1)}`);
+  const testDays = capacity.trains.filter((train: any) => train.fullTestDays.some((date: string) => load.days.includes(date))).flatMap((train: any) => train.fullTestDays);
+  const personCapacity = await get(`/capacity?level=person&from=${capacity.asOf.today}&to=${[...testDays, ...load.days].sort().at(-1)}`);
   return homeCards({ actor, roles: actor.roles, level: session.level ?? actor.level, people: people.people, items: board.items,
     mine: mine.assignments, pools: capacity.pools, today: capacity.asOf.today, queue, capacity, load, overview, readiness, permissions, personCapacity,
     workdays: calculateCalendar(calendar.config, new Map()).workdays.days });
@@ -532,6 +571,27 @@ test('F-64 / H-60 产品首页我的需求', async (t) => {
   assert.equal(home.watch[0].rows?.length, 6);
   assert.equal(home.watch[0].rows?.[0].name, '需求 F');
   assert.equal(home.links.length, 3);
+  const name = '一个很长的需求名字用于验证首页标题里的需求名称被截短';
+  const title = homeCardTitle(`正在做${name}的开发，预计 3 月 5 日做完`, [{ name }]);
+  assert.ok(title.replaceAll(' ', '').length <= 25);
+  assert.match(title, /^正在做.+…的开发，预计 3 月 5 日做完$/);
+});
+
+test('F-64 / H-66 / H-67 / H-68 全量测试日和组长、经理关注卡', async (t) => {
+  const env = await instance(t);
+  const leader = await homeOf(env, '测试组长甲');
+  const full = leader.watch.find((card) => card.key === 'full-test-27.03');
+  assert.equal(full?.title, '27.03 全量测试 3 月 16～18 日，不能挪');
+  assert.equal(full?.body, '测试这 3 天每天 3 人，共 9 人天。');
+  assert.equal(leader.watch.find((card) => card.key === 'free')?.body, '接下来 10 个工作日，不算 27.03 全量测试的日子。测试 3 月 8～10 日最紧。');
+  const manager = await homeOf(env, '开发经理甲');
+  assert.equal(manager.watch.find((card) => card.key === 'manager-overload')?.body, '配置 E 60%、需求 F 50% 叠在一起。需求 F 是接入组长甲超额安排的。');
+  const testManager = await homeOf(env, '测试经理甲');
+  assert.equal(testManager.watch.some((card) => card.key.startsWith('full-test-short-')), false);
+  await swapApi(env).post('/pool/leaves', { person: '测试 3', from: '2027-03-16', to: '2027-03-18', note: '请假' });
+  const shortage = (await homeOf(env, '测试经理甲')).watch.find((card) => card.key === 'full-test-short-27.03');
+  assert.equal(shortage?.title, '27.03 全量测试 3 月 16～18 日人手不够');
+  assert.match(shortage?.body ?? '', /^每天要 3 人，只到 2 人：测试 3/);
 });
 
 test('F-64 / V-23 排多了的卡默认打开需求 K', async (t) => {
@@ -584,9 +644,33 @@ test('F-67 / H-76 / V-26 候选人顺序、预览四行、剩余天数和回执'
   assert.deepEqual(swapReceipt(item, row, old, next, preview, cap, '2027-03-09', days), {
     text: '已把需求 K 的开发从开发 6 换成开发 7，3 月 9 日起。开发 6 这几天 120% → 100%。', notice: '通知了 2 人',
   });
+  const plusOne = await api.post('/items/SW-0013/assignments?preview=true', swapPayload(row, old.id, next.id, [], 4));
+  assert.match(swapPreviewLines(cap, old, next, row, plusOne, '2027-03-09', days).lines[1], /开发 7：3 月 9～15 日每天 0% → 20%/);
   const extended = await api.post('/items/SW-0013/assignments?preview=true', swapPayload(row, old.id, next.id, [], 5));
   assert.ok(extended.impact.itemTrains.some((change: any) => change.item === item.id));
+  assert.equal(swapNeedsReason({ value: extended }, item.id), true);
+  assert.equal(swapNeedsReason({ value: preview }, item.id), false);
   assert.equal(canSwap(await api.row('SW-0008-1'), pools.find((one: any) => one.id === 'P-007')), false);
+});
+
+test('F-67 / V-27 / H-76 先预览普通换人，再判断能否仍然安排', async () => {
+  const path = '/items/item/assignments';
+  const body = { assignments: [{ id: 'row', named: ['new'] }] };
+  const calls: string[] = [];
+  const conflict = { status: 422, message: '人手不够' };
+  const send = async (url: string, payload: object) => {
+    calls.push(url);
+    assert.deepEqual(payload, body);
+    if (!url.includes('/force')) throw conflict;
+    return { trial: {} };
+  };
+  const forced = await previewSwap(send, path, body);
+  assert.deepEqual(calls, [`${path}?preview=true`, `${path}/force?preview=true`]);
+  assert.ok(forced.force);
+  assert.ok(swapNeedsReason(forced, 'item'));
+  calls.length = 0;
+  await assert.rejects(previewSwap(async (url, payload) => { await send(url, payload); throw { status: 422 }; }, path, body), (failure) => failure === conflict);
+  assert.deepEqual(calls, [`${path}?preview=true`, `${path}/force?preview=true`]);
 });
 
 test('F-67 / V-28 / H-76 配合测试只随明确选中的人换', async (t) => {
@@ -600,10 +684,15 @@ test('F-67 / V-28 / H-76 配合测试只随明确选中的人换', async (t) => 
   assert.deepEqual(body.assignments[1].named, ['开发 1', '开发 7', '开发 3'].map(personId));
   assert.ok(!Object.hasOwn(body.assignments[1], 'owner'));
   assert.equal(swapSupports(item, row, personId('开发 2'), personId('开发 3')).length, 0);
+  const supports = [...support, { ...support[0], id: 'other', named: [personId('开发 2'), personId('开发 7')] }];
+  assert.deepEqual(selectedSwapSupports(supports, personId('开发 8'), undefined), []);
+  assert.deepEqual(selectedSwapSupports(supports, personId('开发 7'), undefined).map((row) => row.id), [support[0].id]);
+  assert.deepEqual(selectedSwapSupports(supports, personId('开发 8'), ['other']).map((row) => row.id), ['other']);
 });
 
 test('F-66 / H-74 / H-59 需求、排序会和各组的第一句', async (t) => {
-  const api = swapApi(await instance(t));
+  const env = await instance(t);
+  const api = swapApi(env);
   const [board, queue, overview, pools, roster, calendar, load] = await Promise.all(['/board?types=需求,专项,穿刺', '/queue', '/overview', '/pools', '/pool', '/calendar', '/capacity/load?days=10'].map(api.get));
   const context = { trains: overview.trains, today: '2027-03-04' };
   assert.equal(boardConclusion(board.items, context).text, '共 6 条需求：1 条等确认排期，1 条还没排完，1 条有风险。另有专项、穿刺 1 条。');
@@ -612,10 +701,24 @@ test('F-66 / H-74 / H-59 需求、排序会和各组的第一句', async (t) => 
   assert.equal(conclusion.text, '1 条等确认排期，1 条需求还有 3 个任务等分配。');
   assert.equal(conclusion.tasks.length, 3);
   const cap = await api.get(`/capacity?from=2027-03-04&to=${load.days.at(-1)}`);
+  assert.equal(capacityConclusion(cap, load, '接下来 10 个工作日'), '接下来 10 个工作日，接入组 3 月 4～9 日每天超出 0.1 人的工作量，其他组够。');
   assert.equal(myGroupConclusion(pools.pools.filter((pool: any) => pool.name === '开发甲组'), cap, 1, load.days), '接下来 10 个工作日，开发甲组没有超出，每天还可安排 3 人的工作量；1 个任务等分配。');
   assert.equal(poolsConclusion(pools.pools), '6 个组有人手，都有组长。');
   assert.equal(rosterConclusion(roster.people, pools.pools, [], roster.leaves, '2027-03-04'), '28 人，6 个组有人手。');
   assert.equal(calendarConclusion(2027, calendar.confirmations), '2027 年度：发布计划、测试和修问题的人天都还没确认。');
+  const mineResponse = await env.call('/me/assignments', 'GET', undefined, '开发 5');
+  assert.equal(mineResponse.status, 200);
+  const mine = (await mineResponse.json()).assignments;
+  assert.equal(myTaskConclusion(mine, board.items, personId('开发 5'), '2027-03-04'), '你手里有 2 个任务：1 个在做，1 个还没开始。');
+  assert.equal(myTaskConclusion(mine, board.items, personId('开发 5'), '2027-03-05'), '你手里有 2 个任务：1 个在做，1 个还没开始。1 个今天该开始或该完成。');
+  assert.equal(myTaskConclusion([], board.items, personId('开发 2'), '2027-03-04'), '你手里有 2 个任务：1 个在做，1 个还没开始。');
+  const [imports, table, audit] = await Promise.all(['/imports', '/permissions', '/audit'].map(api.get));
+  assert.match(importConclusion(imports.imports[0]), /^上次导入 .+，.+导的，(?:没有问题|\d+ 条提醒)。$/);
+  assert.equal(roleLevelsConclusion(table.roleLevels, 5), '用的是默认的对应表。你现在 5 级。');
+  const auditLine = auditConclusion(audit, false);
+  assert.ok(auditLine.prefix.startsWith(`共 ${audit.total} 条改动，最近一次 `));
+  assert.ok(auditLine.prefix.includes(audit.rows[0].byName));
+  assert.equal(auditConclusion(audit, true).prefix, `筛出 ${audit.total} 条。`);
 });
 
 test('F-64 / H-78 请假撞上配合测试只能改分配', async (t) => {
@@ -1504,7 +1607,7 @@ test('L5 / E-25 老工作直接登记；启动补跑按承接通知且当天不�
   await run(true);
   const reminders = (await store.listNotifications('姓名:开发 7')).filter(({ kind, title }) => kind === 'overdue' && title.includes(input.name));
   assert.equal(reminders.length, 1);
-  assert.match(reminders[0].body, /请点完成，或改剩余天数$/);
+  assert.match(reminders[0].body, /请点完成，或更新剩余天数$/);
 });
 
 test('A-05 / X-03 / X-10 开始日期锁定，可更正和重冻；更新与原预计一致时无影响', async (t) => {

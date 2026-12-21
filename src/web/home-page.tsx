@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import type { emptyCard, maintainRows, newcomerBlock, readinessView, ReadyAction, ReadyItem } from './home-view.ts';
+import type { emptyCard, readinessView, ReadyAction, ReadyItem } from './home-view.ts';
 
 type Ready = NonNullable<ReturnType<typeof readinessView>>;
 
@@ -39,18 +39,6 @@ export function ReadinessBlock({ view, onAction }: { view: Ready; onAction: (act
     {!view.collapsed && <div class="faint ready-note">{view.roleLine}<a class="link" href="#settings/levels">看一下角色和等级 →</a></div>}</>;
 }
 
-/** 交给你维护的（3 级、4 级，清单没收起时）。 */
-export function MaintainBlock({ view }: { view: NonNullable<ReturnType<typeof maintainRows>> }) {
-  return <section class="sec"><div class="sec-h"><span>交给你维护的</span><a class="link" href="#settings/levels">每级能做什么 →</a></div>
-    <div class="list">{view.rows.map((row) => <div key={row.title} class="row"><div><div class="title">{row.title}</div><div class="sub">{row.sub}</div></div>
-      <div class="acts"><a class="button sm" href={row.href}>{row.label}</a></div></div>)}</div>
-    {view.note && <div class="sec-note">{view.note}</div>}</section>;
-}
-
-/** 新人首页最上面那一块（等着纳入的时候）。 */
-export function NewcomerBlock({ view }: { view: NonNullable<ReturnType<typeof newcomerBlock>> }) {
-  return <section class="sec"><div class="card me-blk"><div class="title">{view.title}</div><div class="sub">{view.sub}</div></div></section>;
-}
 
 /** 一个池都没有、只有待确认池时的当前班次卡：日子照样写，标来源和确认状态，还剩的位置写“还没有池”。 */
 export function EmptyTrainCard({ view, title }: { view: NonNullable<ReturnType<typeof emptyCard>>; title: ComponentChildren }) {
@@ -59,8 +47,8 @@ export function EmptyTrainCard({ view, title }: { view: NonNullable<ReturnType<t
     <div class="kc num"><div class="kc-row" style={{ '--cols': '1.35fr 3fr' }}>
       <div><div class="lb">班次</div><div class="vl">{view.train}</div>{view.dates && <div class="mt">{view.dates}</div>}
         <div class="mt"><span class="src">{view.source}</span> <span class={view.confirmed ? 'cf yes' : 'cf no'}>{view.confirmed ? '已确认' : '未确认'}</span></div></div>
-      <div><div class="lb">SE、开发、测试还剩</div><div class="vl faint">{view.value}</div>{view.lines.map((line) => <div key={line} class="mt">{line}</div>)}
-        {view.buttons && <div class="toolbar"><a class="button sm" href="#settings/pools">建池</a><a class="button sm" href="#settings/transfer">导入人员表</a></div>}</div>
+      <div><div class="lb">SE、开发、测试还可安排</div><div class="vl faint">{view.value}</div>{view.lines.map((line) => <div key={line} class="mt">{line}</div>)}
+        {view.buttons && <div class="toolbar"><a class="button sm" href="#settings/pools">建组</a><a class="button sm" href="#settings/transfer">导入人员表</a></div>}</div>
     </div>
-    <div class="kc-foot"><span class="l">{view.foot}</span><span class="r"><a class="link" href="#people">看人力 →</a></span></div></div></section>;
+    <div class="kc-foot"><span class="l">{view.foot}</span><span class="r"><a class="link" href="#people">看各组人手 →</a></span></div></div></section>;
 }

@@ -60,7 +60,7 @@
 
 依据：说明书 5.10、5.12、5.27、5.29、5.30 节，7.7 节，8.2 节“1.2.0 的接口”，13.11 节 H-58；D-185；本变更 http-api 的“1.2.0 的接口”，change-impact-and-notification 的“1.2.0 的通知用语”，trial-and-acceptance 的“依据不完整的写法”。
 
-- [ ] 2.1 403 和权限表的字
+- [x] 2.1 403 和权限表的字
   - 文件：`src/server/permissions.ts` 的 `requirePermission`、`actionNames`、`ownMeans`、`levelNames`、`levelCan`；网页 `roster-view.ts` 的 `levelCanRows`（取的是同一份）。
   - 核对（现状）：`levelNames` 第 3 级是“接纳分配”；`actionNames` 有“接纳、退回、仅跟踪、取消，承诺班次，分配和硬派”“建池、改池，维护人员”“封版检查、补填发车报告”；403 有后缀“可以在接纳框里试算、保存试算，请 3 级以上的人在排序会上接纳”。
   - 做法：3 级改“排期分配”；动作名和每级能做的，照 5.27 节的 1.2.0 引用块和对照表换；403 照 5.27 节的例子写“换人要 3 级：开发组长（名单里有开发组长甲）。你现在 2 级。”这一类。`code`、`details.holders` 不动。换人用的动作还是 `accept`，句子里的动作名按这次做的事写：只动了 `named`、`owner` 的写“换人”，其余写“分配”。
@@ -68,7 +68,7 @@
   - 测试：改 `test/permissions.test.ts` 里写死的字；新测试“F-63 / H-58 403 的句子没有旧说法”：每个动作造一次 403，过一遍词表。改之前有“接纳”“建池”，失败。
   - 功能：F-63。
 
-- [ ] 2.2 422、409 和排不下的句子
+- [x] 2.2 422、409 和排不下的句子
   - 文件：`src/server/routes/` 下 `assignments.ts`、`items.ts`、`queue.ts`、`pool.ts`、`work-pools.ts`、`boarding.ts`、`intake.ts`、`join.ts`、`corrections.ts`；`src/core/assignment-trial.ts`；`src/server/http.ts`。
   - 核对（现状）：`assignments.ts` 有 30 多处“承接”；`assignment-trial.ts` 里“{日子} {组}只剩 0.4 人，要 0.5 人”“{日子} {人}只剩 0%，要 20%”“前置承接未排定”“人力不够：……”，日子写成 `2027-03-09`。
   - 做法：
@@ -79,7 +79,7 @@
   - 测试：改已有断言里的字；新测试“F-63 / H-58 422 和 409 的句子没有旧说法”：每个路由各造几种，过词表。改之前失败。
   - 功能：F-63。
 
-- [ ] 2.3 人手变化的句子
+- [x] 2.3 人手变化的句子
   - 文件：`src/core/wording.ts` 的 `leftNow`、`leftChange`、`poolLeftLines`、`overloadSpans`、`ownIntakeText`；用到它们的 `src/core/audit.ts`、`src/web/remaining-view.ts`、`roster-view.ts`、`intent-view.ts`、`calendar-view.ts`、`receipt-metric.ts`。
   - 核对（现状）：“还剩 3 → 2 人”“超载 1 人”“测试 4 月 12～14 日每天超载 1 人”。
   - 做法：“还剩 3 → 2 人”写“还可安排 3 → 2 人”；“超载 1 人”写“超出 1 人”；一段日子的写“测试 4 月 12～14 日每天超出 1 人的工作量”，人的写“开发 6 在 3 月 9～12 日已排 120%，超出 20%”；`ownIntakeText` 写“你还没分到组，要别人办理，可以找 {人}。”合并、分段、舍入的算法不动。
@@ -87,7 +87,7 @@
   - 测试：改 `test/audit.test.ts`、`web-remaining.test.ts`、`web-roster.test.ts` 等写死的字，数不动。
   - 功能：F-63。
 
-- [ ] 2.4 改动记录的说明句
+- [x] 2.4 改动记录的说明句
   - 文件：`src/core/audit.ts` 的 `labels`、`overloadLines`、`effectItems`、`describe`；`src/web/audit-view.ts` 的 `whatLines`、`kindName`。
   - 核对（现状）：字段名表里有“所在池”“指定的人”“截止侧”“前置”；`assign.force` 写“硬派”；说明句是读的时候拼的，不存库。
   - 做法：字段名和动作名换字，枚举值过 `shown`；`assign.force` 写“超额安排，原因：{原因}”；`named` 变了的写“指定的人：开发 6 → 开发 7”。人写的原因照原文。库里的记录不动，老记录也按新叫法显示。
@@ -95,7 +95,7 @@
   - 测试：改 `test/audit.test.ts` 的字；新测试“F-63 / H-58 每一种记录的说明句没有旧说法”：D1 加几种写入，把 `GET /audit` 的说明句拼起来过词表。改之前失败。
   - 功能：F-63、F-67。
 
-- [ ] 2.5 通知的标题和正文；分配、换人通知换上的和换下的人
+- [x] 2.5 通知的标题和正文；分配、换人通知换上的和换下的人
   - 文件：`src/server/notifications.ts` 的 `planNotices`、`overloadCause`、`intakeNotices`、`joinNotices`。
   - 核对（现状）：“{需求}的开发承接已安排”“……已硬派”“已接纳，承诺 27.03”“仅跟踪”“预计延期”“待上车”“开发 5 3 月 8 日超载：……”“等着纳入……”“你已纳入……”。`overloadCause` 按 `cause` 的值判断，值不动。`planNotices` 里 `item.accept`、`assign.save`、`assign.force` 那一段（第 120～127 行）对改了的已确认承接只取 `ownerOf(after, row)`；改之前的承接在 `before.state.items` 里（上面的 `old`）；`informational` 已经有 `assign-changed`、`forced`，操作的人自己不发。
   - 做法：
@@ -117,7 +117,7 @@
   - 测试：改 `test/notifications.test.ts` 写死的字；新测试“F-63 / H-58 每一种通知没有旧说法”：每个 `kind` 触发一次，标题、正文过词表；断言 `kind` 的集合和 1.1.0 一样。“F-67 / H-76 换人通知换上的和换下的”：正好开发 7、开发 6 两人，标题整句断言；“F-67 / V-28 配合测试一起换，一人一句”：开发 1、开发 7、开发 2，没有开发 3；“F-67 / V-27 仍然安排”：开发 1 的 `kinds` 有 `forced`，开发 6 是 `assign-changed`、没有 `forced`（放开 `named` 在 3.2，这三条到第 3 组一起补也行）；“F-67 / H-79 只换负责人”：开发 2、开发 1 各一条，整句断言，都是 `assign-changed`，没有开发 3；“F-67 同一个阶段有几段的写组名”：需求 C 的云组开发分给云开发 2；“F-67 只是减人”“F-67 第一次分配，指定的人都收到”。改之前只有负责人收到，失败。
   - 功能：F-63、F-67。
 
-- [ ] 2.6 准备清单和其他给人看的句子
+- [x] 2.6 准备清单和其他给人看的句子
   - 文件：`src/core/readiness.ts`；`src/core/intake.ts`、`calendar-confirm.ts` 里给人看的句子；`src/core/pool-impact.ts`；`src/io/diff.ts` 只看导入页自己的话。
   - 核对（现状）：`readiness.ts` 有 16 处“池”；`diff.ts` 的问题清单用模板的词。
   - 做法：准备清单各项的标题、现状按 5.24 节换字；导入的问题清单照旧（对照表“哪里不改”），导入页自己的说明、按钮换字。
@@ -176,7 +176,7 @@
 
 依据：说明书 5.12 节，13.11 节 H-56～H-59；D-185；本变更 web-shell 的“界面用语”“能不能赶上怎么写”“第二版的标记和颜色”“全站规矩”，trial-and-acceptance 的“依据不完整的写法”。
 
-- [ ] 4.1 能不能赶上只写一处
+- [x] 4.1 能不能赶上只写一处
   - 文件：`src/web/v2-view.ts`：新加一个函数（如 `reach(item, context)`）；改 `forecastWords`、`trainCard`、`summaryCard`、`delayLine`、`productRow`、`rideSummary`、`ridePage`、`boardCard`、`itemDetail`、`conclusionCells`、`trialBlock`、`queueRow` 里各自判断的地方。
   - 核对（现状）：`forecastWords` 的 `kind` 有 floor、intents、lateFloor、delayed、outside、ok、early、none；`trainCard` 自己数“能上 N、延期 N、依据不完整 N”；`boardCard`、`productRow` 又各判一遍 `delayed`、`incomplete`、`overloaded`。
   - 做法：
@@ -190,7 +190,7 @@
   - 测试：新测试“F-63 / H-59 能不能赶上各种情形”逐条断言整句，含 3 月 15、16 日只有一条没分配的、云侧没做完的；“F-63 / H-59 各页写的一样”：D1 五条需求，在 `productRow`、`boardCard`、`itemDetail`、`ridePage` 里取出来的那半句相同。改之前是“能上 27.03”“预计至少 27.03”，失败。
   - 功能：F-63。
 
-- [ ] 4.2 状态、标记、来源、截止侧过对照函数
+- [x] 4.2 状态、标记、来源、截止侧过对照函数
   - 文件：`src/web/index.tsx`（`V2Board`、`V2Item`、`V2AssignDrawer`、`V2AssignmentExecution`、`V2PoolEditor`、`V2PoolSettings`、`V2TrainRide`、`JoinRequests`）；`v2-view.ts` 的 `statusTone`、`todoRows`、`boardCard`、`unassignedSub`、`trainStage`、`poolSource`；`accounts.ts`；`roster-view.ts`；`boardFilters` 的选项。
   - 核对（现状）：枚举值直接显示；看板列名写死 8 个枚举；`statusTone(item.status)` 按值判断颜色。
   - 做法：显示的地方套 `shown`、`shownMark`；判断、筛选参数、`key` 照旧用原值。看板列名：等确认排期、等分配、等设计、等开发、等测试等，和说明书 5.14 节对应。
@@ -198,7 +198,7 @@
   - 测试：改 `test/web-v2.test.ts`、`web-accounts.test.ts` 里写死的字；新测试“F-63 / H-58 接口的值没有换”：`GET /items`、`GET /board`、`GET /pools` 的枚举值集合和 1.1.0 一样。
   - 功能：F-63。
 
-- [ ] 4.3 各页、各抽屉的字
+- [x] 4.3 各页、各抽屉的字
   - 文件：`src/web/index.tsx` 全部第二版组件；`home-view.ts`、`v2-view.ts`、`intent-view.ts`、`intent-confirm.tsx`、`remaining-view.ts`、`remaining-drawer.tsx`、`roster-view.ts`、`calendar-view.ts`、`calendar-page.tsx`、`audit-view.ts`、`history.tsx`、`accounts.ts`、`join-parts.tsx`、`intake-drawer.tsx`、`item-intent.tsx`、`import-view.ts`、`import-placements.tsx`、`receipt-metric.ts`、`receipt-caption.ts`、`feedback.tsx`、`train-bar.tsx`。
   - 核对（现状）：“池”在 `index.tsx` 有 70 多处，“接纳”60 多处，“事务”“试算”各 30 多处，一部分在走不到的第一版页面里。
   - 做法：一个文件一个文件改，对着 5.12 节两张表；改完那个文件从 1.4 的临时清单里删掉。这几处最容易漏：按钮、`aria-label`、`placeholder`、`data-help`、各页的标题和页签名（`App` 里 `title`、`PageTabs`，多数取自 `nav`）、空状态、错误提示、下拉框的选项、设置页的说明。
@@ -221,7 +221,7 @@
 
 依据：说明书 5.11 节“1.2.0 的首页”，5.24、5.25、5.31 节的 1.2.0 引用块，13.11 节 H-60～H-71、H-77；D-186；本变更 web-shell 的“首页按角色”“统一账号模式的首页”“准备清单”，train-overview 的两条。
 
-- [ ] 5.1 取卡的函数
+- [x] 5.1 取卡的函数
   - 文件：新文件 `src/web/cards.ts`；`v2-view.ts` 的 `todoRows`、`homeLayout`、`showsMine`、`mineRows`、`productRow`、`overloadRow`；`home-view.ts` 的 `readinessView`、`todoHead`、`maintainRows`、`intakeRows`、`newcomerBlock`、`assignFinder`；`accounts.ts` 的 `joinTodo`、`homeJoin`。
   - 核对（现状）：`V2Home` 里分别拼 `todo`、`ready`、`maintain`、`mineBlock`、`productBlock`，主按钮用 `primaryUsed` 分一个；`todoRows` 按角色给行，含“N 条需求等分配”“长期超载”。
   - 做法：一个纯函数 `homeCards(input)`，输入：角色、等级、我是谁、名单、`/board?types=需求,专项,穿刺`（参与的任务从这里挑，专项、穿刺也要）、`/queue`、`/capacity`、`/capacity/load?days=10`、`/capacity?level=person`、`/me/assignments`、`/overview`、`/readiness`、`/permissions`、`/intake`、`/join`、今天；输出 `{ today: Card[], watch: Card[], links: Link[] }`，`Card` 有 `key`、`title`、`body`、主动作、次动作、`href`。
@@ -237,7 +237,7 @@
   - 测试：新测试 `test/home-cards.test.ts`，一条用例一条测试，用 D1 起服务取真的返回再算；标题、正文整句断言。“F-64 / H-77 参与的人的首页”：开发 2、开发 3 的空块写的是“……手里的活见下面。”，断言不是“今天没有要你做的事。”，需要关注正好两张；测试 1、测试 2、开发 7 照旧写原来那句。“F-64 / H-61 配合测试进行中”：3 月 5 日点完成、3 月 8 日测试点开始，3 月 9 日开发 5 的需要关注正好这一张，空块写“……手里的活见下面。”；测试 2 在 3 月 10 日点完成，3 月 11 日今天要做正好一张“需求 B 的配合测试做完了，实际人天等你确认”，正文写 3 人天。改之前没有这个函数，失败。
   - 功能：F-64。
 
-- [ ] 5.2 今天要做的卡
+- [x] 5.2 今天要做的卡
   - 文件：`src/web/cards.ts`；动作打开的抽屉在 `index.tsx`（`IntentConfirmDrawer`、`V2AssignmentExecution`、剩余天数抽屉、`JoinDecision`、`IntakeDrawer`）。
   - 核对（现状）：“确认”走 `IntentConfirmDrawer`；开始、完成在 `MineList`；封版检查、确认发布在班次页。
   - 做法：15 种卡照 5.11 节“每张卡怎么写”的表，一种一个小函数。要点：
@@ -251,7 +251,7 @@
   - 测试：同 5.1；另加“F-64 / V-23 排多了的卡默认打开需求 K”：换人的数据里 `pickSwap` 返回需求 K（20% 正好等于超出的 20%）；“F-64 / H-78 请假撞上配合测试”：开发 5 登记 3 月 8～9 日请假，开发组长甲第二张卡的标题、正文、按钮整句断言，没有“换人”。
   - 功能：F-64、F-67。
 
-- [ ] 5.3 需要关注的卡和常用入口
+- [x] 5.3 需要关注的卡和常用入口
   - 文件：`src/web/cards.ts`；`v2-view.ts` 的 `afterLine`、`followLine`（可以提前开始、挤到谁的写法）。
   - 做法：
     - 当前班次卡（开发经理、测试经理、各组长、没选身份的）：标题是班次页的第一句（8.3 用同一个函数），正文写封版日、还有几个工作日、发布日，链接“看 27.03”。不画三栏大数字、卡脚。
@@ -266,7 +266,7 @@
   - 测试：同 5.1；另加“F-64 参与的任务等负责人点开始”：造一条开发 2 参与、到了计划开始日没点开始的，断言标题，不出现“可以提前开始”。
   - 功能：F-64。
 
-- [ ] 5.4 首页组件换成画卡
+- [x] 5.4 首页组件换成画卡
   - 文件：`src/web/index.tsx` 的 `V2Home`；`src/web/home-page.tsx`（`ReadinessBlock` 留着给抽屉用，`EmptyTrainCard`、`MaintainBlock`、`NewcomerBlock` 首页不用了就删）；`src/web/style.css`。
   - 核对（现状）：`V2Home` 约 120 行，块的次序写在 `blocks`；`receipt="todo"`、`receipt="mine"` 定回执放哪。
   - 做法：三块照原型 `v12-home.html`；卡的动作按 `action.kind` 打开现有的抽屉，等级不够的用 `env.runLevel`；回执留在那一块下面（“今天要做”下面）；保存以后重新取数、重新算卡，办完的不再出，还有超出的照样在；“打开清单”在右侧抽屉里放 `ReadinessBlock`，办完一项抽屉不关、清单当场更新。没选身份、没登录、还没加入的照 5.11 节。
@@ -274,7 +274,7 @@
   - 测试：改 `test/web-home.test.ts`、`test/readiness.test.ts` 里首页块的断言，数不动；`web-home.test.ts` 第 151、327 行直接切 `index.tsx` 源码断言，跟着换成新的写法。
   - 功能：F-64。
 
-- [ ] 5.5 排序会顶部的当前班次卡接过首页那几样
+- [x] 5.5 排序会顶部的当前班次卡接过首页那几样
   - 文件：`src/web/index.tsx` 的 `V2Queue`、`V2TrainCard`；`v2-view.ts` 的 `trainCard`、`summaryCard`；`home-view.ts` 的 `cardFoot`、`emptyCard`。
   - 核对（现状）：`V2Queue` 里 `V2TrainCard … summary` 没传 `readiness`，所以“从 1.0.0 升级来的”卡脚不出；`summary` 为假的三栏版只有首页用。
   - 做法：传 `readiness`；空和零、不发车的班、来源和确认的卡脚都在这一张上看；三栏版没人用了就删；卡脚左边写“需求 3 条 [预计赶得上 1] [有风险 1] [还没排完 1]”，数用 4.1 的函数；右边“看 27.03 的各组人手 →”。
@@ -294,7 +294,7 @@
   - 测试：新测试“F-65 / H-72 导航”：十个角色、开发经理乙、没选身份、没有生效角色的，断言 `shown`、`more`；“F-65 / H-72 旧地址照样能开”：断言每个旧地址落到哪一页。改之前六项人人一样，失败。
   - 功能：F-65。
 
-- [ ] 6.2 我的任务
+- [x] 6.2 我的任务
   - 文件：`src/web/index.tsx` 的 `V2Mine`、`MineList`、身份菜单里“我的承接”那一行；`v2-view.ts` 的 `mineRow`、`mineRows`、`mineSeal`。
   - 核对（现状）：`V2Mine` 有 `drawer`、`primary` 两个参数；`GET /me/assignments` 已经带做完的，但只回我是负责人的；`mineRow` 配合测试的下一行写死“跟……测……，测试结束后自动结束，不用单独点”。
   - 做法：`#my-tasks` 画整页：第一句（8.1）、一行一条，行的写法、按钮、次序不变，第一个能点的是主按钮；下面“我参与的”：5.1 的 `joined`，还是用 `mineRow` 画，没有按钮和“更多 ▾”，下一行末尾接“负责人 {人}”，一条都没有不出小标题；最下面“已完成 {N} 条 ▾”，点开列最近 20 条，按完成日从新到旧，只列我负责的。配合测试的下一行改成“{测试的人}测的时候，你跟着改问题；测试做完自动结束，不用点。”，和首页的卡用同一句。去掉 `drawer` 参数；身份菜单点了到这一页。一条都没有的写“你手里没有任务。”和“组长分配给你以后，会列在这里。”
@@ -310,7 +310,7 @@
   - 测试：新测试“F-65 / H-73 我的组打开哪几个组”：开发组长甲、测试组长甲、开发 5、产品甲四种。改之前没有这个地址，失败。
   - 功能：F-65。
 
-- [ ] 6.4 各组人手合成一张表
+- [x] 6.4 各组人手合成一张表
   - 文件：`src/web/index.tsx` 的 `V2CapacityBody`、`PoolDetail`；`v2-view.ts` 的 `peopleView`、`longTermBlock`、`poolSources`；`style.css`。
   - 核对（现状）：柱图、组表、“负载”三段各列一遍组；待确认池当成一个组画一行；`peopleView` 一个函数出三段的数据。
   - 做法：照原型 `v12-people.html`：一组一行，行里有柱图和还可安排多少，点开看到人和格子；班次条、选日子、看以前每天的快照照旧。待确认池不画成一行，表下面写“还没定组的任务 {N} 条”（待确认池里的和没选组的，配合测试不算；D1 是 3 条）。行上只标“超出”，格子下面写是哪几条叠在一起。数都取现有的，MUST NOT 重算。“经常排多”照旧在这一页下面。
@@ -322,7 +322,7 @@
 
 依据：说明书 5.34、5.16 节，13.11 节 V-23～V-30、A-24、H-76；D-187；本变更 assignments 的“任务换人”“分配”。
 
-- [ ] 7.1 换人抽屉和四个入口
+- [x] 7.1 换人抽屉和四个入口
   - 文件：新文件 `src/web/swap-view.ts`（取字、排候选人）、`src/web/swap-drawer.tsx`；`index.tsx` 的 `V2Item`（任务行）、`PoolDetail`（人那一行）、`V2AssignDrawer`（“指定的人”旁边）；5.2 的卡。
   - 核对（现状）：没有；剩余天数抽屉 `remaining-drawer.tsx` 是现成的样子（填 → 预览 → 保存 → 回执）。
   - 做法：照 5.34 节“换人抽屉”的表和原型 `v12-people.html`（`?swap=k`），从上到下：
@@ -336,7 +336,7 @@
   - 测试：新测试 `test/web-swap.test.ts`：“F-67 / H-76 换成谁的次序”（开发 7、开发 8、开发 1～5，默认开发 7）；“F-67 / H-76 勾了配合测试，名单跟着变”（开发 7 在 3 月 22 日请假）；“F-67 / V-28 配合测试问哪几条”：一条、几条、一条都没有、新的人已经在里面、有 `supportFor` 的五种，V-28 ④ 不问；“F-67 / A-24 2 级看不到换人”；“F-67 / V-29 按人数算的组没有换人”；“F-67 / V-30 别的组的人那一句”。改之前没有，失败。
   - 功能：F-67。
 
-- [ ] 7.2 预览、原因、保存、回执
+- [x] 7.2 预览、原因、保存、回执
   - 文件：`src/web/swap-view.ts`、`swap-drawer.tsx`；`src/web/v2-view.ts` 的 `noticeBlock` 一类现成的通知预览（在 `roster-view.ts`、`calendar-view.ts`）。
   - 做法：
     - 每改一次就 `POST /items/{编号}/assignments` 带 `preview=true`；不用 `/trials`。返回 422 的，再发一次 `/assignments/force` 带 `preview=true`（预览不用原因）：它通过，日子、数、通知、超出都用它的，出“仍然安排（会超出）”；它也不通过，写第一次返回的那句，没有“仍然安排”。不按句子里的字判断。
@@ -360,7 +360,7 @@
 
 依据：说明书 5.33 节，13.11 节 H-74、H-75；D-186；本变更 web-shell 的“每页第一句”“四种页面模式和去重”。
 
-- [ ] 8.1 第一句；排序会“等分配的”换来源
+- [x] 8.1 第一句；排序会“等分配的”换来源
   - 文件：`src/web/v2-view.ts`（或 `cards.ts`）一页一个函数；`index.tsx` 各页标题下面；`calendar-page.tsx`、`history.tsx`、`Imports`、`V2PoolSettings`、`RoleLevelsPage`、`AuditPage`。
   - 核对（现状）：各页标题下是“这一页是干什么的”（`class="kicker"`）；班次页、人力页有自己的结论行。
   - 做法：照 5.33 节“每页第一句”的表，一页一句，22 号字；原来那句说明去掉。句子里的组名、需求名是链接；需求列表的条数点了按它筛选。数取这一页本来就取的接口；改动记录取 `GET /audit` 的 `total` 和第一行。没有数据的照 5.30 节。首页不另写（“今天要做 · N”就是）。
@@ -370,7 +370,7 @@
   - 测试：新测试“F-66 / H-74 每页第一句”：13 页各一条（首页不另写），D1、3 月 4 日，整句断言（导入和导出、改动记录带时间，断言写法）；“F-66 / H-74 排序会等分配的”：D1 有需求 C 的三行，都有“分配”；“F-66 / H-59 需求列表第一句”：只剩配置 E 时是“共 1 条需求。”。改之前失败。
   - 功能：F-66。
 
-- [ ] 8.2 同一个原因一页只写一次
+- [x] 8.2 同一个原因一页只写一次
   - 文件：`src/web/index.tsx` 的 `V2Board`、`V2Item`、`V2TrainRide`、`V2Queue`、`V2Roster`、`CalendarPage`、`Imports`、`V2PoolSettings`、`RoleLevelsPage`、`AuditPage`；`v2-view.ts` 的 `boardCard`、`itemDetail`、`itemRedBar`、`rideSummary`、`ridePage`、`queueWork`。
   - 核对（现状）：需求详情的第一句、琥珀条、“预计”一格、红条各写一遍原因；班次页的结论行、概况、组头各数一遍；看板卡片的“1/4 组”和琥珀标签说同一件事。
   - 做法：照 5.33 节“哪些重复的去掉”逐行改。去掉的只是重说的话，数和入口都不减；`itemRedBar` 只在第一句没说到超出时出。表里没写到的重复，按规矩 ③ 办，改了什么写进提交信息。
@@ -378,14 +378,14 @@
   - 测试：新测试“F-66 / H-75 同一个原因一页只写一次”：需求 C、需求 F 的详情，27.03 的班次页，把看得见的字拼起来，“接入组 3 月 4～9 日”只出现一次，“开发还没定人”只出现一次。改之前出现两三次，失败。
   - 功能：F-66。
 
-- [ ] 8.3 班次页的第一句和首页那张卡用同一个函数
+- [x] 8.3 班次页的第一句和首页那张卡用同一个函数
   - 文件：`v2-view.ts` 的 `rideSummary`、`awaitingLine`；`cards.ts`。
   - 做法：“27.03 预计赶得上 1 条，有风险 1 条”只写一个函数，首页的当前班次卡、班次页都调它；按承诺这一班的需求数，用 4.1 的结果。27.02 那样没有需求的写“27.02 还没有承诺的需求”，过了发布日没填的班次页照旧标“等确认发布”。
   - 验收：H-74 的班次两条；H-68 的 27.02。
   - 测试：断言两处的字相同。
   - 功能：F-64、F-66。
 
-- [ ] 8.4 抽屉只露用得上的格子
+- [x] 8.4 抽屉只露用得上的格子
   - 文件：`src/web/intent-view.ts` 的 `rowFields`、`focusTitle`、`focusHint`；`index.tsx` 的 `V2AssignDrawer`（一行的 `more`）、`V2PersonDrawer`、`V2CardForm`。
   - 核对（现状）：`rowFields(phase, focus)` 已经管一部分；`more` 里截止侧、最早开始、前置一股脑都在。
   - 做法：照 5.33 节规矩 ①：按人数算的组没有“指定的人”，已开始的没有手工计划开始日，配合测试没有“赶哪个封版”；其余进“更多条件”，默认收起，改过的收着时写“改过：{哪几格}”。
@@ -397,7 +397,7 @@
 
 依据：说明书 13.1、13.11 节，第 14 章，10.8 节；D-184、D-188；本变更 ops-cli-and-deploy 的“存量实例升级到 1.2.0”。
 
-- [ ] 9.1 验收脚本的两个数和临时清单清空
+- [x] 9.1 验收脚本的两个数和临时清单清空
   - 文件：`scripts/check-acceptance.mjs`；`test/support/plain-words.ts`。
   - 核对（现状）：`expectedCount = 231`，有效 220。
   - 做法：改成 268、257，取消的集合不变。1.4 的临时清单删干净，只剩白名单；每一项的理由是五种之一。
@@ -419,13 +419,13 @@
   - 测试：新测试“F-67 / O-18 换到 1.2.0 不动库”。
   - 功能：F-67。
 
-- [ ] 9.4 《发布说明》1.2.0 一节和打包演练
+- [x] 9.4 《发布说明》1.2.0 一节和打包演练
   - 文件：`docs/输出/发布说明.md`。
   - 做法：只改三处：“状态”“日期”“已知问题”（发现新的写上，写清现象、影响、怎么办）。然后工作区干净时跑 `npm run release`，看 `release/capboard-1.2.0/`、`.tar.gz`、`SHA256SUMS`；`release/` 不提交。
   - 验收：打包成功；解开以后 `selfcheck` 第一行是 1.2.0。
   - 功能：—。
 
-- [ ] 9.5 全部检查和按原型核对
+- [x] 9.5 全部检查和按原型核对
   - 做法：依次跑 `npm test`、`npm run typecheck`、`npm run check:acceptance`、`npx openspec validate readable-1-2-0 --strict`、`npm run build`。起一个 D1 实例（今天 3 月 4 日），十个角色各把每一页点一遍，和 `v12-home.html`、`v12-people.html`、`v12-item.html` 对布局；同时在浏览器里取每页看得见的字，用 1.4 的词表再查一遍（组件里写死的字单元测试看不到，靠 H-57 和这一遍）；窄屏只核对首页和名单（390 宽）。和原型不一样的、说明书没写清的，列给架构师。
   - 验收：全部通过；H-72～H-79 的页面部分。
   - 功能：全部。

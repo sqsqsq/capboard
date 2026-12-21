@@ -37,7 +37,7 @@ function savedOverlay(view: View) {
         span: row.span as Assignment['span'], planned: { from: placement.from, to: placement.to } }];
     });
     if (!rows.length) continue;
-    const title = name ?? '未命名试算';
+    const title = name ?? '未命名结果';
     items.set(trialId, { value: { id: trialId, name: title, status: '已接纳', decision: '已接纳', proposer: entry.byName,
       withTrain: false, type: '需求', assignments: rows }, sourceRef: { seq: entry.seq }, fieldSources: {} });
     trials.push({ id: trialId, name: title, assignments: rows });

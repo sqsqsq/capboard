@@ -8,10 +8,11 @@ import { SQLiteStore } from '../src/data/sqlite-store.ts';
 import { createClock } from '../src/server/clock.ts';
 import { createApplication } from '../src/server/http.ts';
 import { demoData } from '../src/server/ops/demo.ts';
-import { holders, minimum, ownMinimum } from '../src/server/permissions.ts';
+import { holders, minimum, ownMinimum, requirePermission, type Action } from '../src/server/permissions.ts';
 import { config, d1Entries } from './support/d1.ts';
 import { peopleWorkbook, startAccounts } from './support/accounts.ts';
 import { levelCanRows, ownOtherRows } from '../src/web/roster-view.ts';
+import { oldWordMatches } from './support/plain-language.ts';
 
 test('F-63 / H-58 403 的句子和权限表使用新叫法', async (t) => {
   const { call } = await pickD1(t);
@@ -21,7 +22,17 @@ test('F-63 / H-58 403 的句子和权限表使用新叫法', async (t) => {
   assert.equal(denied.body.error.details.required, 3);
   const table = (await call('/permissions')).body;
   assert.equal(table.levels[3].name, '排期分配');
-  for (const row of table.actions) assert.doesNotMatch(row.name, /接纳|承接|池|试算|硬派|缓冲|事务|并行任务/);
+  const actor: Person = { id: 'none', name: '未授权的人', pool: '不占池', roles: [] };
+  for (const row of table.actions) {
+    assert.deepEqual(oldWordMatches(row.name), []);
+    const contexts = row.own == null ? [false] : [true, false];
+    for (const own of contexts) assert.throws(() => requirePermission(actor, row.action as Action, row.name, { own }), (error: any) => {
+      assert.equal(error.status, 403);
+      assert.equal(error.details.required, own ? row.own : row.other ?? row.minimum);
+      assert.deepEqual(oldWordMatches(error.message), []);
+      return true;
+    });
+  }
 });
 
 const path = (id: string) => `/pool/people/${encodeURIComponent(id)}`;
@@ -105,7 +116,7 @@ test('F-55 / A-14 权限表逐项一致', async (t) => {
   assert.deepEqual(rows.map(({ level, tag, me }) => [level, tag, me]), [[0, '', false], [1, '自己的', false], [2, '自己的', false], [3, '别人的', false], [4, '别人的', true], [5, '别人的', false]]);
   assert.equal(rows[5].roles, '管理员（配置）');
   // 5 级那一行补在哪做（原型 v11-levels.html，页面对照 P4 第 22 条）
-  assert.match(rows[5].can, /完成日（在需求详情的承接行上）。$/);
+  assert.match(rows[5].can, /完成日（在需求详情的任务行上）。$/);
 });
 
 test('F-55 / A-15 ③ 旧接口 404 且 reachable 为 false', async (t) => {

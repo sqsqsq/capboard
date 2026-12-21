@@ -107,7 +107,7 @@ export function validateItem(item: Item, view: View, priorId?: string): void {
 function checkFields(actor: Person, item: Item, changed: Body): void {
   const byRole: [readonly string[], Action, string][] = [
     [requestFields, 'request', '改需求卡'], [devFields, 'devEstimate', '填开发估算'],
-    [testFields, 'testEstimate', '填测试估算'], [teamFields, 'manageItem', '修改事务安排'],
+    [testFields, 'testEstimate', '填测试估算'], [teamFields, 'manageItem', '修改需求安排'],
     [['devNames'], 'devNames', '改开发人员'], [['testNames'], 'testNames', '改测试人员'],
   ];
   for (const [fields, permission, label] of byRole) {
@@ -118,7 +118,7 @@ function checkFields(actor: Person, item: Item, changed: Body): void {
 function startLocked(item: Item, changed: Body): void {
   if (Object.hasOwn(changed, 'startDate') && changed.startDate !== item.startDate
     && ['进行中', '已完成', '已取消'].includes(item.status) && item.startDate) {
-    invalid(`${item.name}已是${item.status}，开工日期 ${item.startDate} 不能再改。要反映进度变化请改剩余天数，录错了请管理员更正`);
+    invalid(`${item.name}已是${item.status}，开工日期 ${item.startDate} 不能再改。要反映进度变化请更新剩余天数，录错了请管理员更正`);
   }
 }
 

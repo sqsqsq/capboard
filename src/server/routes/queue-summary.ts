@@ -90,10 +90,10 @@ export async function queueSummary(view: View, store: StoreProvider) {
   const conclusions = (await Promise.all(today.map(async (entry): Promise<string | undefined> => {
     const { kind, payload, reason, target: { id } } = entry;
     if (kind === 'item.reject' || kind === 'item.status' && Array.isArray(payload.status) && payload.status[1] === '退回') {
-      return `${itemName(id)}：退回${reason ? `，${reason}` : ''}`;
+      return `${itemName(id)}：退回产品补充${reason ? `，${reason}` : ''}`;
     }
     if (kind === 'buffer.use') {
-      return `动用缓冲：${view.state.pools.get(String(payload.poolId))?.value.name ?? payload.pool ?? '开发'} ${dateRange(String(payload.from), String(payload.to))} ${payload.people} 人${reason ? `，${reason}` : ''}`;
+      return `动用预留人手：${view.state.pools.get(String(payload.poolId))?.value.name ?? payload.pool ?? '开发'} ${dateRange(String(payload.from), String(payload.to))} ${payload.people} 人${reason ? `，${reason}` : ''}`;
     }
     if (kind !== 'item.accept') return undefined;
     let history = histories.get(id);
@@ -102,8 +102,8 @@ export async function queueSummary(view: View, store: StoreProvider) {
       histories.set(id, history);
     }
     const previous = replay((await history).filter((old) => old.seq < entry.seq)).items.get(id)?.value;
-    const label = payload.insertItemId ? '让路' : previous?.decision === '已接纳' || previous?.status === '已接纳' ? '重新接纳' : '接纳';
-    const oldTrain = label !== '接纳' ? previous?.committedTrain : undefined;
+    const label = payload.insertItemId ? '让路' : previous?.decision === '已接纳' || previous?.status === '已接纳' ? '重新确认排期' : '确认排期';
+    const oldTrain = label !== '确认排期' ? previous?.committedTrain : undefined;
     const fields = readChanges(payload);
     const nextTrain = Object.hasOwn(fields, 'committedTrain') ? fields.committedTrain : previous?.committedTrain;
     const promise = oldTrain && oldTrain !== nextTrain ? `${oldTrain} → ${nextTrain ?? '不随火车'}` : nextTrain;

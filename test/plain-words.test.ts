@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { allowedOldWords, firstVersionAllowlist, scanProject, scanSource } from './support/plain-words.ts';
 
 test('F-68 / H-57 源码里的旧说法须逐处说明', () => {
-  // 实施期间的临时清单。完成用语改写后删除，改用正式的逐项白名单。
-  const pending = JSON.parse(readFileSync(join(process.cwd(), 'test/support/plain-words-pending.json'), 'utf8')) as string[];
-  const known = [...pending, ...allowedOldWords.map(({ location }) => location), ...firstVersionAllowlist.map(({ location }) => location)];
+  const known = [...allowedOldWords.map(({ location }) => location), ...firstVersionAllowlist.map(({ location }) => location)];
   const actual = scanProject();
   assert.deepEqual(actual.filter((entry) => !known.includes(entry)), [], '新增的旧说法');
   assert.deepEqual(known.filter((entry) => !actual.includes(entry)), [], '已消除的旧说法应从清单删除');
+  assert.equal(new Set(known).size, known.length, '白名单无重复项');
 });
 
 test('F-68 / H-57 能抓到字面量，注释不算', () => {

@@ -8,5 +8,5 @@ export function ImportPlacements({ result }: { result: Data }) {
   if (!result.hasPeopleSheet) return null;
   const rows = placementRows(result);
   return <><p>{keptNote}</p>
-    {rows.length > 0 && <><h3>每个人落到哪个池</h3><Table headings={['人', '现在的池', '导入以后的池']} rows={rows}/></>}</>;
+    {rows.length > 0 && <><h3>每个人分到哪个组</h3><Table headings={['人', '现在的组', '导入以后的组']} rows={rows}/></>}</>;
 }

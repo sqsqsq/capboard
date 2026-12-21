@@ -670,7 +670,7 @@ test('F-56 / C-18 / Codex-6 确认抽屉列分摊，冲突时标出变了的分�
   assert.deepEqual([full.key, full.lines, full.set, changed.includes(`27.04:${full.key}`)],
     ['fullTestShares', [`分摊：${poolName('P-002')} 7、测试二组 5，比填的总数多 ${12 - total} 人天`, '测试组长甲 3 月 4 日指定'], true, true]);
   assert.deepEqual([dev.key, dev.lines, dev.set, changed.includes(`27.04:${dev.key}`)], ['devFixShares', [], false, false]);
-  assert.match(confirmConflictText(conflicts, poolName), new RegExp(`把 27\\.04 的全量测试分摊改成了 ${poolName('P-002')} 7、测试二组 5`));
+  assert.match(confirmConflictText(conflicts, poolName), new RegExp(`把 27\\.04 的各测试组分担的全量测试改成了 ${poolName('P-002')} 7、测试二组 5`));
   // 提交前再打开：抽屉里就是新的分摊；确认记下的也是它
   const preview = await ok('/calendar/confirm?preview=true', '测试经理甲', 'POST', confirm('test'));
   assert.deepEqual(preview.values['27.04'].fullTestShares.value, { 'P-002': 700, 'P-008': 500 });

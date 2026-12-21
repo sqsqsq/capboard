@@ -13,7 +13,7 @@ export const groupOf = (field: string): ConfirmGroup | undefined =>
   groupFields.plan.includes(field) ? 'plan' : groupFields.test.includes(field) ? 'test' : undefined;
 export const fieldNames: Record<string, string> = {
   releaseDate: '发布日', crowdDays: '众测天数', cloudAheadDays: '云侧提前天数', depart: '是否发车', fullTestDays: '全量测试天数',
-  fullTestPersonDays: '全量测试人天', fullTestShares: '全量测试分摊', devFixPersonDays: '开发修问题人天', devFixShares: '开发修问题分摊', note: '备注',
+  fullTestPersonDays: '全量测试人天', fullTestShares: '各测试组分担的全量测试', devFixPersonDays: '开发修问题人天', devFixShares: '开发修问题分摊', note: '备注',
 };
 
 /** 班次年度：班次号的前两位，27.04 → 2027（7.20 节）。不是“年.月”的班次不属于任何年度。 */

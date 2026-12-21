@@ -116,17 +116,17 @@ export function intentRows(actor: Data, items: Data[], roles: readonly string[] 
       const facts = [placed && pool(row)!.name, row.people && `${row.people} 人`, row.phase === '配合测试' ? '跟测试的日子走' : row.personDays != null && `${amount(row.personDays)} 人天`];
       // 不到 3 级：照列，“确认”灰掉，旁边写找谁；池的组长够级就找组长（自己是组长的不算），不然从第 2 档起先列这一类池的经理（5.31、5.26 节）
       const leader = pool(row)?.leader;
-      const gate = short ? `确认承接要 3 级，可以找 ${finder(pool(row)?.category ?? (row.phase === '测试' ? '测试' : '开发'), leader === actor.id ? undefined : leader)}` : undefined;
+      const gate = short ? `分配要 3 级，可以找 ${finder(pool(row)?.category ?? (row.phase === '测试' ? '测试' : '开发'), leader === actor.id ? undefined : leader)}` : undefined;
       const lead = facts.filter(Boolean).join(' · ');
-      return { key: `confirm:${row.id}`, title: `${spaced(item.name, '的')}${row.phase}：意向，${placed ? '' : '还没定池，'}等你确认`,
-        sub: `${lead ? `${lead}。` : ''}${intentRule}。`, label: '确认', assign: item.id, confirm: row.id, gate } as TodoRow;
+      return { key: `confirm:${row.id}`, title: `${spaced(item.name, '的')}${row.phase}还没定${placed ? '人' : '组'}`,
+        sub: `${lead ? `${lead}。` : ''}${intentRule}。`, label: '分配', assign: item.id, confirm: row.id, gate } as TodoRow;
     }));
 }
 
 /** 意向行下面那句：“只列你名下的：负责人是你，或者一个人都没指定、池是你当组长的{池}。” */
 export function intentNote(actor: Data, pools: Data[]): string {
   const led = pools.filter((pool) => pool.leader === actor.id && !pool.pending).map((pool) => pool.name);
-  return `只列你名下的：负责人是你${led.length ? `，或者一个人都没指定、池是你当组长的${list(led)}` : ''}。`;
+  return `只列你名下的：负责人是你${led.length ? `，或者一个人都没指定，你是${list(led)}的组长` : ''}。`;
 }
 
 /** 需求详情承接行的状态：等你确认、等{组长}确认；池未定的“确认时选池”。 */
@@ -154,7 +154,7 @@ export const focusTitle = (item: Data, row: Data) => `分配 · ${spaced(item.na
 export const focusHint = (item: Data, pool?: string) => `${intentRule}：现在它不占${pool ? `${pool}的人` : '人'}，也不算进${spaced(lead(item.name), '的预计')}。`;
 
 /** 确认承接抽屉“指定的人”“负责人”下面的小字（5.31 节）。 */
-export const seatHint = (people?: number | null) => `只列这几天空着的。不选也行：先占 ${people ?? 0} 个待定席位，以后再派人。`;
+export const seatHint = (people?: number | null) => `只列这几天空着的。不选也行：先按 ${people ?? 0} 人安排，以后再派人。`;
 export const ownerHint = '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，由组长负责。';
 
 /** “最早开始”下面那句（原型）：“设计 3 月 8 日做完，开发从 3 月 9 日起。”前面已确认、排上了的段里取最晚做完的；
@@ -162,7 +162,7 @@ export const ownerHint = '负责人要在指定的人里；不填就是指定的
 export function startHint(row: Data, rows: Data[], before: string[], start?: string, earliest?: string): string {
   const done = rows.filter((one) => before.includes(one.id) && one.confirmed && one.forecast?.to).sort((a, b) => a.forecast.to.localeCompare(b.forecast.to)).at(-1);
   if (done) return `${done.phase} ${day(done.forecast.to)}做完${start ? `，${row.phase}从 ${day(start)}起` : ''}。`;
-  return earliest ? `需求卡上写 ${day(earliest)}起可开工${start ? `，试算从 ${day(start)}起` : ''}。` : '';
+  return earliest ? `需求卡上写 ${day(earliest)}起可开工${start ? `，算出来从 ${day(start)}起` : ''}。` : '';
 }
 
 /** 确认承接撞上 409（5.31 节）：“没确认上：你打开以后，开发经理乙 10:12 把这段意向改成了 3 人、15 人天。下面已换成新值，看一遍再确认。” */
@@ -195,7 +195,7 @@ export function focusPreview({ item, row, cells, names, leader, pool, placed, im
   const named = (row.named ?? []).map(names);
   // 指定的人少于人数的，另几人先占待定席位（原型“开发 6、开发 7 和 1 个待定席位”）
   const seats = Math.max(0, Math.ceil(row.people ?? 0) - named.length);
-  const who = named.length ? `（${seats ? `${list(named)} 和 ${seats} 个待定席位` : spaced(list(named), named.length > 1 ? '各一人' : '一人')}${owner ? `，${spaced(owner, '负责')}` : ''}）` : '';
+  const who = named.length ? `（${seats ? `${list(named)} 和待定 ${seats} 人` : spaced(list(named), named.length > 1 ? '各一人' : '一人')}${owner ? `，${spaced(owner, '负责')}` : ''}）` : '';
   // 下一班不变、类别合计（原型“27.04 不变（4 人）。开发合计 7.4 → 5.4 人。”）
   const key = row.phase === '设计' ? 'se' : row.phase === '测试' ? 'test' : 'dev';
   const changed = (train: Data) => train.pools?.some((one: Data) => one.pool === row.pool && one.people?.[0] !== one.people?.[1]);

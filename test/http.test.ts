@@ -215,7 +215,7 @@ test('F-13 接纳推送数据版本和操作人，另一客户端在五秒内收
     assert.equal(saved.status, 200);
     const pushed = new TextDecoder().decode((await reader.read()).value);
     assert.match(pushed, /"dataVersion":35/);
-    assert.match(pushed, /版本经理甲接纳了 15 人天的新事务/);
+    assert.match(pushed, /版本经理甲确认了排期 15 人天的新事务/);
   } finally { await reader.cancel(); }
 });
 
@@ -228,7 +228,7 @@ test('E-25 老需求到期未验收发专用提醒，负责组为空时只发版
   const notifier = createNotifier(store, clock);
   await dailyTasks(clock, createViewReader(store, config, clock), notifier, () => {}, () => '', () => {})(true);
   const note = (await store.listNotifications('姓名:版本经理甲')).find((row) => row.kind === 'overdue' && row.title.includes('老需求 C'));
-  assert.match(note?.body ?? '', /请改剩余天数、登记验收通过，或把状态改成已完成$/);
+  assert.match(note?.body ?? '', /请更新剩余天数、登记验收通过，或把状态改成已完成$/);
   for (const person of ['开发组长甲', '测试经理甲']) {
     assert.ok(!(await store.listNotifications(`姓名:${person}`)).some((row) => row.title.includes('老需求 C') && row.kind === 'overdue'));
   }
@@ -296,7 +296,7 @@ test('5.5 / K-02 无身份试算，返回结果、四个变体、接纳影响和
   assert.equal(result.body.result.train, '27.03');
   assert.equal(result.body.variants.length, 4);
   assert.deepEqual(result.body.ifAccepted.trains.map(personDayChange), [{ train: '27.03', devFree: [27, 3], testFree: [21, 18] }]);
-  assert.match(result.body.reply, /版本经理接纳后才算承诺/);
+  assert.match(result.body.reply, /确认排期后才算承诺/);
   assert.equal(result.body.asOf.lastImportAt, '2027-03-03T18:30:00+08:00');
   assert.equal(await store.currentVersion(), 34);
 });
@@ -658,7 +658,7 @@ test('U-04 / 9.6 动用缓冲只少扣选择日期的对应人数', async (t) =>
   assert.equal((await call('/buffer/use', 'POST', { ...params, reason: '优先事项' }, '版本经理甲')).status, 200);
   const data = await call('/people-view?pool=%E5%BC%80%E5%8F%91&from=2027-03-04&to=2027-03-05');
   assert.deepEqual(data.body.days.map((day: { parallel: number }) => day.parallel), [3, 5]);
-  assert.deepEqual((await call('/queue')).body.conclusions, ['动用缓冲：开发 3 月 4 日 2 人，优先事项']);
+  assert.deepEqual((await call('/queue')).body.conclusions, ['动用预留人手：开发 3 月 4 日 2 人，优先事项']);
 });
 
 const matrix: Record<Action, number | [number, number]> = {
@@ -715,16 +715,16 @@ test('D-96 L2 b4 变更和本次结论来自写入，按顺序且不同身份一
     sources: [{ date: '2027-03-04', by: manager, reason, seq: 42 }],
   }]);
   assert.deepEqual(queue.conclusions, [
-    '15 人天的新事务：接纳，承诺 27.03，前提见答复',
-    '急需求：退回，缺验收标准',
-    '急需求：接纳，承诺 27.03',
+    '15 人天的新事务：确认排期，承诺 27.03，前提见答复',
+    '急需求：退回产品补充，缺验收标准',
+    '急需求：确认排期，承诺 27.03',
     '15 人天的新事务：让路，承诺 27.03 → 27.04',
   ]);
   const other = (await call('/queue', 'GET', undefined, '产品甲')).body;
   assert.deepEqual([other.changes, other.conclusions], [queue.changes, queue.conclusions]);
   const next = await call('/items/SW-0006/accept', 'POST', { baseVersion: 42, committedTrain: '27.05', reason: '晚一班' }, manager);
   assert.equal(next.status, 200);
-  assert.equal((await call('/queue')).body.conclusions.at(-1), '15 人天的新事务：重新接纳，承诺 27.04 → 27.05');
+  assert.equal((await call('/queue')).body.conclusions.at(-1), '15 人天的新事务：重新确认排期，承诺 27.04 → 27.05');
 });
 
 test('D-96 只查七个日历日，累计变更、排除回原值、记录导入和云侧来源', async (t) => {

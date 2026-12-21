@@ -48,7 +48,7 @@ export async function calendarMutation(ctx: RequestContext, config: CalendarConf
         if (values[key] == null) continue;
         for (const poolId of Object.keys(values[key] as object)) {
           const pool = view.state.pools.get(poolId)?.value;
-          if (pool?.category !== category || pool.pending) invalid('请选有产能的同类池填写分摊');
+          if (pool?.category !== category || pool.pending) invalid('请选有可投入人手的同类组填写分摊');
         }
       }
       const params = new Map(view.state.trainParams);

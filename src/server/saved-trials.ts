@@ -21,7 +21,7 @@ export function withSavedTrials(view: View) {
     const devDays = trial.dev.from && trial.dev.to ? view.calendar.workdays.between(trial.dev.from, trial.dev.to).length : 0;
     const testDays = trial.test.from && trial.test.to ? view.calendar.workdays.between(trial.test.from, trial.test.to).length : 0;
     const value: Item = {
-      id: trialId, name: savedTrialName(view, entry) ?? '未命名试算', type: '需求', status: '已接纳',
+      id: trialId, name: savedTrialName(view, entry) ?? '未命名结果', type: '需求', status: '已接纳',
       proposer: entry.byName, startDate: trial.start, committedTrain: trial.train,
       devPeople: trial.dev.people, devDaysEach: devDays, testPeople: trial.test.people, testDaysEach: testDays,
       plannedTestStart: trial.testWait ? trial.test.from ?? undefined : undefined,

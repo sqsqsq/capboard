@@ -12,6 +12,19 @@ type Input = { actor?: Data; roles: string[]; level: number; people: Data[]; ite
 
 const url = (item: string) => `#items/${encodeURIComponent(item)}`;
 const taskName = (row: Data) => spaced(row.itemName, `的${row.phase}`);
+export function homeCardTitle(title: string, items: Data[]): string {
+  if (title.replaceAll(' ', '').length <= 25) return title;
+  const name = items.map((item) => item.name as string).filter((name) => title.includes(name)).sort((a, b) => b.length - a.length)[0];
+  if (!name) return title;
+  const room = 24 - title.replace(name, '').replaceAll(' ', '').length;
+  if (room < 1) return title;
+  let shortened = '';
+  for (const char of name) {
+    if (shortened.replaceAll(' ', '').length >= room) break;
+    shortened += char;
+  }
+  return title.replace(name, `${shortened.trimEnd()}…`);
+}
 const groupText = (row: Data) => `${row.poolName ?? '还没定组'} · 每天 ${row.pct}%`;
 const live = (row: Data) => row.confirmed && !row.cancelledOn && !row.forecast?.finished;
 const sorted = (rows: Data[], key: 'from' | 'planEnd') => [...rows].sort((a, b) => (a.forecast?.[key] ?? '').localeCompare(b.forecast?.[key] ?? '') || a.id.localeCompare(b.id));
@@ -111,7 +124,7 @@ function overloadedCard(incidents: Data[], input: Input, rows: Data[], self = fa
   }
   const forced = affected.filter((row) => row.forced).map((row) => `${row.itemName} 是${row.forcedBy ? input.people.find((person) => person.id === row.forcedBy)?.name ?? row.forcedBy : '组长'}超额安排的。`).join('');
   return { key: `pool-${issue.pool}`, title: `${onDays(group?.name ?? issue.poolName, dates)}每天超出 ${people(shortage)} 人的工作量`,
-    body: `${sources ? `${sources} 叠在一起。` : ''}${forced}${group?.source === '按人数' && !self ? `${group.name}按人数算，没有指定的人，不能换人。` : ''}`,
+    body: `${sources ? `${sources} 叠在一起。` : ''}${forced}${group?.source === '按人数' && !self && !input.roles.includes('开发经理') ? `${group.name}按人数算，没有指定的人，不能换人。` : ''}`,
     href, primary: { label: '看本组安排', href: input.roles.includes('测试经理') ? href : '#my-group' }, link: '看各组人手' };
 }
 
@@ -150,15 +163,19 @@ export function homeCards(input: Input) {
     add(waitingCard(row), 3, `分配要 3 级，可以找 ${finder(group?.category ?? '测试', group?.leader === me && level < 3 ? undefined : group?.leader)}。`);
   }
   const incidents: Data[] = (load?.overloads ?? []).filter((row: Data) => load?.days?.includes(row.date) && row.date >= today);
+  const assignmentGate = (poolId: string) => {
+    const group = pools.find((pool) => pool.id === poolId);
+    return `分配要 3 级，可以找 ${finder(group?.category ?? '开发', group?.leader === me ? undefined : group?.leader)}。`;
+  };
   const personGroups = new Map<string, Data[]>(), poolGroups = new Map<string, Data[]>();
   for (const issue of incidents) {
     const target = issue.person ? personGroups : poolGroups;
     const id = issue.person ?? issue.pool;
     target.set(id, [...target.get(id) ?? [], issue]);
   }
-  for (const group of personGroups.values()) if (managed.has(group[0].pool)) add(overloadedCard(group, input, all), 3);
+  for (const group of personGroups.values()) if (managed.has(group[0].pool)) add(overloadedCard(group, input, all), 3, assignmentGate(group[0].pool));
   const personPools = new Set([...personGroups.values()].flat().map((row) => row.pool));
-  for (const [id, group] of poolGroups) if (managed.has(id) && !personPools.has(id)) add(overloadedCard(group, input, all), 3);
+  for (const [id, group] of poolGroups) if (managed.has(id) && !personPools.has(id)) add(overloadedCard(group, input, all), 3, assignmentGate(id));
   for (const row of all.filter((row) => ownIds.has(row.poolId) && row.forecast?.overdue && row.owner !== me)) add({ key: `overdue-${row.id}`,
     title: `${taskName(row)}过了预计完成日`, body: `计划 ${day(row.forecast.planEnd)}做完，${spaced(row.ownerName ?? '负责人', '还没点完成')}。`,
     primary: { label: '看任务', href: url(row.itemId) } }, 3);
@@ -206,32 +223,63 @@ export function homeCards(input: Input) {
       : early ? `${taskName(row)}可以提前开始` : `接下来：${onDays(taskName(row), day(row.forecast.from))}开始`;
     const pre = previous.filter((entry) => !entry.forecast?.finished);
     const extra = row.phase === '配合测试' ? cotestLine(row, siblings) : pre.length ? `要先等${[...new Set(pre.map((entry) => entry.phase))].join('、')}做完（${day(pre.map((entry) => entry.forecast?.to).filter(Boolean).sort().at(-1))}）。` : '';
-    watch.push({ key: `next-${row.id}`, title, body: early ? `计划 ${day(row.forecast.from)}开始，要先做完的都做完了。` : `${groupText(row)} · 到 ${day(row.forecast.to)}。${extra}`, href: '#my-tasks', link: '看我的任务', more: index === 2 ? Math.max(0, upcoming.length - 3) : undefined });
+    const active = involved.filter((entry) => entry.id !== row.id && live(entry) && entry.actualStart && entry.forecast?.days?.includes(today));
+    const earlyBody = `计划 ${day(row.forecast.from)}开始，要先做完的都做完了。${active.length ? `你今天手里还有${active.map((entry) => `${entry.itemName}（${entry.pct}%）`).join('、')}，提前开始会叠在一起。` : '你今天手里没有别的事。'}`;
+    watch.push({ key: `next-${row.id}`, title, body: early ? earlyBody : `${groupText(row)} · 到 ${day(row.forecast.to)}。${extra}`, href: '#my-tasks', link: '看我的任务', more: index === 2 ? Math.max(0, upcoming.length - 3) : undefined });
   });
   for (const row of mine.filter((row) => row.phase === '设计' && live(row))) {
     const devs = all.filter((entry) => entry.itemId === row.itemId && entry.phase === '开发' && !entry.actualStart && !entry.cancelledOn);
     if (devs.length) watch.push({ key: `design-${row.id}`, title: `${devs.length} 个开发任务在等你的设计`, body: `${row.itemName}：${devs.map((one) => one.poolName).join('、')}的开发。你的设计预计 ${day(row.forecast.planEnd)}做完。`, href: url(row.itemId), link: `看${row.itemName}` });
   }
+  const fullTests = (capacity?.trains ?? []).filter((train: Data) => train.fullTestDays?.some((date: string) => load?.days?.includes(date)));
+  const skipped = new Set(fullTests.flatMap((train: Data) => train.fullTestDays));
   const freeGroups = ownedPools.filter((pool) => !poolGroups.has(pool.id) && !personPools.has(pool.id)).flatMap((pool) => {
     const dates = (input.personCapacity?.days ?? capacity?.days ?? []).filter((row: Data) => load?.days?.includes(row.date)
-      && !(pool.category === '测试' && dated?.fullTestDays?.includes(row.date)));
+      && !(pool.category === '测试' && skipped.has(row.date)));
     const values = dates.map((row: Data) => row.pools[pool.id]?.remaining ?? null);
     const valid = values.filter((value: number | null): value is number => value != null);
-    return valid.length ? [{ pool, minimum: Math.min(...valid), note: tightest(values, dates.map((row: Data) => row.date)) }] : [];
+    return valid.length ? [{ pool, minimum: Math.min(...valid), note: tightest(values, dates.map((row: Data) => row.date)), varied: valid.some((value: number) => value !== valid[0]) }] : [];
   });
-  if (freeGroups.length) watch.push({ key: 'free', title: freeGroups.length === 1 ? `${freeGroups[0].pool.name}每天还可安排 ${people(freeGroups[0].minimum)} 人的工作量` : freeGroups.map(({ pool, minimum }) => `${pool.name}每天还可安排 ${people(minimum)} 人`).join('，'),
-    body: `接下来 10 个工作日，${freeGroups.map(({ pool, note }) => `${freeGroups.length > 1 ? `${pool.name} ` : ''}${note || '每天一样'}`).join('；')}。`, href: '#my-group', link: '看我的组' });
-  if (dated?.fullTestDays?.length && ownedPools.some((pool) => pool.category === '测试')) {
-    const full = dated.fullTestDays.filter((date: string) => load?.days?.includes(date));
-    const shares = capacity?.shared?.find((one: Data) => one.train === current)?.test;
-    if (full.length) watch.push({ key: 'full-test', title: `${current} 全量测试 ${daySpan(full[0], full.at(-1))}，不能挪`, body: ownedPools.filter((pool) => pool.category === '测试').map((pool) => `${pool.name}这 ${full.length} 天${shares ? `，共 ${shares[pool.id] ?? 0} 人天` : ''}。`).join(''), href: '#my-group', link: '看我的组' });
+  const freeNotes = freeGroups.filter(({ varied }) => varied).map(({ pool, note }) => `${freeGroups.length > 1 ? `${pool.name} ` : ''}${note}`);
+  const skipNote = fullTests.length && freeGroups.some(({ pool }) => pool.category === '测试') ? `，不算 ${fullTests.map((train: Data) => train.train).join('、')} 全量测试的日子` : '';
+  if (freeGroups.length) watch.push({ key: 'free', title: freeGroups.length === 1 ? `${freeGroups[0].pool.name}每天还可安排 ${people(freeGroups[0].minimum)} 人的工作量` : freeGroups.map(({ pool, minimum }, index) => `${pool.name}${index === 0 ? '每天还可安排' : ''} ${people(minimum)} 人`).join('，'),
+    body: `接下来 10 个工作日${skipNote}${skipNote ? '。' : freeNotes.length ? '，' : ''}${freeNotes.length ? `${freeNotes.join('；')}。` : skipNote ? '' : '每天一样。'}`, href: '#my-group', link: '看我的组' });
+  for (const train of fullTests) {
+    const full: string[] = train.fullTestDays;
+    const totals = capacity?.shared?.find((one: Data) => one.train === train.train && one.category === '测试')?.totals ?? {};
+    const groups = ownedPools.filter((pool) => pool.category === '测试' && totals[pool.id] > 0);
+    if (groups.length) watch.push({ key: `full-test-${train.train}`, title: `${train.train} 全量测试 ${daySpan(full[0], full.at(-1))}，不能挪`,
+      body: groups.map((pool) => `${pool.name}这 ${full.length} 天每天 ${people(totals[pool.id] / 100 / full.length)} 人，共 ${people(totals[pool.id] / 100)} 人天。`).join(''), href: '#my-group', link: '看我的组' });
+    if (!roles.includes('测试经理')) continue;
+    const days: Data[] = (input.personCapacity?.days ?? []).filter((date: Data) => full.includes(date.date));
+    const shortages = days.flatMap((date: Data) => Object.keys(totals).flatMap((id) => {
+      const need = (date.sources?.[id]?.find((source: Data) => source.id === `${train.train}-全量测试`)?.amount ?? 0) / 100;
+      const arrived = date.pools?.[id]?.capacity ?? 0;
+      return arrived < need ? [{ date: date.date, id, need, arrived, persons: date.persons }] : [];
+    }));
+    if (shortages.length) {
+      const dates = [...new Set<string>(shortages.map((one) => one.date))];
+      const ids = [...new Set(shortages.map((one) => one.id))];
+      const notes = ids.map((id) => {
+        const missing = shortages.filter((one) => one.id === id);
+        const absent = roster.filter((person) => person.poolId === id).flatMap((person) => {
+          const away = missing.filter((one) => one.persons?.[person.id]?.unavailable).length;
+          return away ? [`${person.name} 那 ${away} 天请假`] : [];
+        });
+        const need = Math.max(...missing.map((one) => one.need)), arrived = Math.min(...missing.map((one) => one.arrived));
+        return `${ids.length > 1 ? `${pools.find((pool) => pool.id === id)?.name}：` : ''}每天要 ${people(need)} 人，只到 ${people(arrived)} 人${absent.length ? `：${absent.join('、')}` : ''}。`;
+      });
+      watch.push({ key: `full-test-short-${train.train}`, title: `${train.train} 全量测试 ${daySpan(dates[0], dates.at(-1))}人手不够`,
+        body: notes.join(''), href: '#people', link: '看各组人手' });
+    }
   }
   if (roles.includes('测试经理') && current) {
     const tests = items.filter((item) => item.committedTrain === current || item.train === current).flatMap((item) => (item.assignments ?? []).filter((row: Data) => row.phase === '测试' && !row.forecast?.finished).map((row: Data) => ({ item, row })));
     if (tests.length) watch.push({ key: 'tests', title: `${current} 有 ${new Set(tests.map(({ item }) => item.id)).size} 条需求测试没做完`, body: tests.map(({ item, row }) => `${item.name}：${row.confirmed ? `${row.names?.join('、') || row.poolName}，${daySpan(row.forecast?.from, row.forecast?.to)}` : `测试还没定${row.poolId && !pools.find((pool) => pool.id === row.poolId)?.pending ? '人' : '组'}`}`).join('；') + '。', href: '#items', link: '看需求' });
   }
   if (isManager) {
-    const late = items.filter((item) => reach(item, context).kind === 'late');
+    const nextTrain = trains.find((train) => current && train.train > current && train.depart !== false)?.train;
+    const late = items.filter((item) => [current, nextTrain].includes(item.committedTrain) && item.committedTrain && reach(item, context).kind === 'late');
     if (late.length) watch.push({ key: 'late', title: late.length === 1 ? spaced(late[0].name, '预计赶不上') : `${late.length} 条需求预计赶不上`, body: late.map((item) => `${item.name}：${reach(item, context).short}`).join('；'), href: '#items', link: '看需求' });
     const overs = [...poolGroups.values()].map((rows) => overloadedCard(rows, input, all));
     if (overs.length) watch.push({ key: 'manager-overload', title: overs.length === 1 ? overs[0].title : `${overs.length} 个组有几天超出`, body: overs.map((card) => overs.length === 1 ? card.body : card.title).join('；'), href: '#people', link: '看各组人手' });
@@ -239,14 +287,23 @@ export function homeCards(input: Input) {
   if (roles.includes('产品')) {
     const own = requested.filter((item) => item.type === '需求');
     const scored = own.map((item) => ({ item, conclusion: reach(item, { ...context, overload: overloadTip(item, input.personCapacity?.overloads, input.personCapacity?.windows) }) }));
-    const order = (result: string | undefined) => result === 'late' ? 0 : result === 'risk' ? 1 : 2;
-    const rows = scored.sort((a, b) => order(a.conclusion.kind) - order(b.conclusion.kind)).slice(0, 6).map(({ item, conclusion }) => {
+    const order = (entry: typeof scored[number]) => entry.conclusion.kind === 'late' ? 0 : entry.conclusion.kind === 'risk' ? 1 : expectedComparison(entry.item, trains)?.startsWith('比期望晚') ? 2 : 3;
+    const stages = ['待接纳', '待分配', '待设计', '设计中', '待开发', '开发中', '待测试', '测试中', '待上车', '待发布', '已发布'];
+    const stage = (item: Data) => stages.includes(item.status) ? stages.indexOf(item.status) : stages.length;
+    const reasons = new Map<string, string>();
+    const rows = scored.sort((a, b) => order(a) - order(b) || stage(a.item) - stage(b.item)).slice(0, 6).map(({ item, conclusion }) => {
       const train = trains.find((one) => one.train === item.train);
       const expected = expectedComparison(item, trains);
-      const text = item.decision === '待接纳' ? '确认排期时定。还没定哪个组做' : item.withTrain === false ? `不随火车${item.finish ? `，${day(item.finish)}做完` : ''}`
+      let text = item.decision === '待接纳' ? '确认排期时定。还没定哪个组做' : item.withTrain === false ? conclusion.text
         : conclusion.kind === 'ok' && train?.release ? `${day(train.release)}发布，${conclusion.text}`
         : conclusion.kind === 'risk' && train?.release ? `有风险：${day(train.release)}发布（${item.train}）。${conclusion.short.split('，').slice(1).join('，')}`
         : conclusion.kind === 'open' && train?.release ? conclusion.short.replace(`最早 ${item.train}`, `最早 ${day(train.release)}发布（${item.train}）`) : conclusion.text;
+      const reason = conclusion.kind === 'risk' ? conclusion.short.split('，').slice(1).join('，') : conclusion.short.match(/，([^，]+)，可能更晚$/)?.[1];
+      if (reason && text.includes(reason)) {
+        const previous = reasons.get(reason);
+        if (previous) text = text.replace(reason, `原因同${previous}`);
+        else reasons.set(reason, item.name);
+      }
       return { id: item.id, name: item.name, status: shown(item.status), text: text || shown(item.status), expected };
     });
     watch.unshift({ key: 'product', title: `我提的需求 · ${own.length} 条`, rows, more: Math.max(0, own.length - 6), href: '#items', note: own.every((item) => !item.expectedRelease) ? `${own.length} 条都没填期望日期，不比早晚。` : undefined });

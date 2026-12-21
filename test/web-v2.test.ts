@@ -106,13 +106,13 @@ test('F-43 / K-02 首页要你处理的：开发经理两行，接入组长一�
     const [board, queue, load] = await Promise.all([get('/board?types=需求,专项,穿刺', name), get('/queue', name), get('/capacity/load?days=10', name)]);
     return todoRows({ roles: actor.roles, actor, pools: capacity.pools, items: board.items, queue, load });
   };
-  const overload = '接入组未来 10 个工作日会超载｜3 月 4～9 日每天超载 0.1 人：配置 E 60%、需求 F 50% 叠在一起，需求 F 是接入组长甲硬派的';
+  const overload = '接入组未来 10 个工作日有超出｜3 月 4～9 日每天超出 0.1 人的工作量：配置 E 60%、需求 F 50% 叠在一起，需求 F 是接入组长甲超额安排的';
   assert.deepEqual((await rows('开发经理乙'))!.rows.map((row) => `${row.title}｜${row.sub}`), [
-    '15 人天的新事务等你接纳｜产品甲提 · 还没定哪个组接，接纳时选池', overload]);
+    '15 人天的新事务等确认排期｜产品甲提 · 还没定哪个组做，确认排期时选组', overload]);
   assert.deepEqual((await rows('接入组长甲'))!.rows.map((row) => `${row.title}｜${row.sub}`), [overload]);
   const product = (await rows('产品甲'))!;
   assert.deepEqual(product.rows, []);
-  assert.equal(product.empty, '没有。你提的需求要延期、超期或被退回时，会出现在这里。');
+  assert.equal(product.empty, '没有。你提的需求预计赶不上、超期或退回产品补充时，会出现在这里。');
   // 1.1.0（5.11 节“D1 下各角色的首页”表下，5.24 节）：D1 没有确认记录，3 级以上的人都有准备清单，放在原有的待办行后面，N 不数清单
   const ready = async (name: string) => readinessView(await get('/readiness', name), { primary: !(await rows(name))?.rows.length, pools: capacity.pools })!;
   const keys = (view: Awaited<ReturnType<typeof ready>>) => view.groups.flatMap((group) => group.items).map((item) => item.key);
@@ -166,7 +166,7 @@ test('F-40 我的承接：一行两行字，配合测试不出按钮', async (t)
     ['需求 B · 配合测试', '测试 2 测的时候，你跟着改问题；测试做完自动结束，不用点。', '还没开始', undefined]]);
   const [se, tester] = await Promise.all([get('/me/assignments', 'SE 1'), get('/me/assignments', '测试 1')]);
   const seRow = mineRows(se.assignments, board.items)[0].view;
-  assert.equal(seRow.key.sub, '还剩 3 天', '1.1.0 起写天，按计划推算（2026-12-17 架构师补定，原为“还剩 3 人天”）');
+  assert.equal(seRow.key.sub, '还要 3 天', '1.1.0 起写天，按计划推算（2026-12-17 架构师补定，原为“还剩 3 人天”）');
   assert.equal(seRow.action, 'finish');
   const testRow = mineRows(tester.assignments, board.items)[0].view;
   assert.deepEqual(testRow.key, { main: '计划 4 月 9 日做完', sub: '3 月 19 日开始' });
@@ -243,7 +243,7 @@ test('F-61 / H-55 快速切页：晚回来的旧请求不写进新页面', sourc
 test('F-34 设置页副标题、表格“池”一列不折行（1.1.0 页面复查）', source, () => {
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   // 副标题照原型 v11 设置页
-  assert.ok(tsx.includes("pooled ? '导入和导出、日历参数、池管理、角色和等级、改动记录都在这里。'"));
+  assert.ok(!tsx.includes('导入和导出、日历参数、池管理、角色和等级、改动记录都在这里。'), '1.2.0 各页标题下使用自己的结论');
   // 人力页月度数字表在 390 宽时池名一字一行：“池”这一列和数一样不折行，窄了表格容器横向滚
   assert.match(tsx, /\|\^池\$\/\.test\(heading\)/);
 });
@@ -276,7 +276,7 @@ test('F-08 / F-42 班次条块上的状态：班次页数上车，人力页看�
   const { trains, items, details } = await rideData(get);
   assert.equal(currentTrain(trains, '2027-03-04'), '27.03');
   assert.deepEqual(rideBar(trains, details, {}, items, '2027-03-04').slice(0, 6).map(blockText), [
-    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 15 日封版 待确认发车 warn', '27.03 3 月 15 日封版 2 条 · 有风险 1 warn 当前',
+    '27.01 1 月 13 日封版 不发车 点不了', '27.02 2 月 15 日封版 等确认发布 warn', '27.03 3 月 15 日封版 2 条 · 有风险 1 warn 当前',
     '27.04 4 月 13 日封版 2 条 · 1 条还没排完 warn', '27.05 5 月 13 日封版 没有需求', '27.06 6 月 15 日封版 没有需求']);
   assert.equal(rideBar(trains, details, {}, items, '2027-03-04').at(-1)!.train, '27.12');
   const capacity = await get('/capacity');
@@ -311,7 +311,9 @@ test('F-08 / K-07 / V-21 班次概况、上车一块按上车分组，27.03、27
   assert.deepEqual(marchRows.find((row) => row.name === '需求 B')?.done, { text: '3 月 10 日', sub: '离封版 3 个工作日', subTone: undefined });
   assert.equal(marchRows.find((row) => row.name === '需求 F')?.done.text, '3 月 9 日');
   assert.equal(marchRows.find((row) => row.name === '需求 F')?.done.sub, '离封版 4 个工作日');
-  assert.equal(marchRows.find((row) => row.name === '需求 F')?.over, '接入组 3 月 4～9 日每天超出 0.1 人的工作量');
+  const f = marchRows.find((row) => row.name === '需求 F')!;
+  assert.equal(f.over, undefined, '原因已经写在结论中');
+  assert.match(f.board.text, /接入组 3 月 4～9 日每天超出 0\.1 人的工作量/);
   const april = await page('27.04');
   assert.equal(overview(april)![2], '需求 2 条｜1 条还没排完(warn)｜预计赶得上 1 条');
   assert.deepEqual(rows(april).map((group) => group[0]), ['还没排完 · 1', '预计赶得上 · 1']);
@@ -331,7 +333,7 @@ test('F-08 班次页需求多的时候：有问题的组在前，没问题的组
   assert.equal(overview(view)![2], '需求 40 条｜2 条预计赶不上(bad)｜预计赶得上 35 条 · 还没排完 3 条');
   assert.deepEqual(view.groups.map((group) => [group.title, group.rows.length, group.folded, group.more]), [['预计赶不上', 2, false, 0], ['还没排完', 3, false, 0], ['预计赶得上', 35, true, 25]]);
   assert.deepEqual(view.groups[0].rows[0].board, { text: '预计赶不上：承诺 27.03，预计 27.04', tone: 'bad', sub: '' });
-  assert.deepEqual(foldGroups([{ title: '能上', rows: view.groups[2].rows.slice(0, 10) }, { title: '延期', rows: [] }]).map((group) => [group.title, group.folded]), [['能上', false]]);
+  assert.deepEqual(foldGroups([{ title: '预计赶得上', rows: view.groups[2].rows.slice(0, 10) }, { title: '预计赶不上', rows: [] }]).map((group) => [group.title, group.folded]), [['预计赶得上', false]]);
 });
 
 test('F-14 / F-47 封版检查在上车一块里做：3 月 15 日需求 F 已记上车', async (t) => {
@@ -353,7 +355,7 @@ test('F-14 / F-47 封版检查在上车一块里做：3 月 15 日需求 F 已�
   assert.deepEqual([next.overview, partsText(next.date), partsText(next.conclusion)], [undefined, '3 月 15 日（周一）封版 · 3 月 25 日发布 · 已封版', '已记上车 1 条，还有 1 条没定。']);
   assert.equal(view.title, '封版检查 · 还有 1 条没定');
   assert.deepEqual(view.groups.map((group) => [`${group.title} · ${group.rows.length}`, ...group.rows.map((row) => `${row.name}｜${row.now}｜${row.done.sub}｜${row.board.text} ${row.board.sub ?? ''}${row.decide ? '｜要定' : ''}`)]), [
-    ['还没定 · 1', '需求 B｜端侧 · 3 月 15 日封版｜测试 2 3/8～3/10｜待上车 ｜要定'],
+    ['还没定 · 1', '需求 B｜端侧 · 3 月 15 日封版｜测试 2 3/8～3/10｜等封版 ｜要定'],
     ['已上车 · 1', '需求 F｜端侧 · 3 月 15 日封版｜不测试｜✓ 已上车 开发经理乙 3 月 15 日 10:05 记'],
     ['没承诺本班 · 1', '需求 C｜端侧 3 月 15 日、云侧 3 月 9 日封版｜还有 3 个任务没分配｜没承诺本班，不用定 承诺 27.04']]);
   assert.equal(page(false).title, '上车 · 3 条');
@@ -410,7 +412,7 @@ test('F-42 / K-01 / K-07 / K-08 人力页的池展开：变化点、容量条、
   assert.ok(se.lines.some((line) => line.tail === '只投入 50%'));
   const tester = march.detail('P-002');
   assert.deepEqual([tester.change, tester.bar.tip, tester.counts.join(' ')], ['3 月 11 日起 3 人：测试 2 测完需求 B', '已占 3 / 共 24 · 空 21 人天', '3 3 2 2 2 3 3 3']);
-  assert.deepEqual(march.pending, ['开发（待确认池）有 2 条意向等认领：15 人天的新事务的开发、配合测试。', '测试（待确认池）有 1 条意向等认领：15 人天的新事务的测试。']);
+  assert.deepEqual(march.pending, ['开发还没定组的任务 2 条：15 人天的新事务的开发、配合测试。', '测试还没定组的任务 1 条：15 人天的新事务的测试。']);
   const spare = async () => Promise.all(['27.04', '27.05'].map(async (train) => { const later = await view(train); return [later.detail('P-001').bar.remaining, later.detail('P-002').bar.remaining]; }));
   assert.deepEqual(await spare(), [[86, 36], [140, 51]]);
   await get('/items/SW-0006/accept', '开发经理乙', acceptK02);
@@ -441,7 +443,7 @@ test('F-35 / V-01 需求看板的卡片：四层的字', async (t) => {
   const f = card('需求 F');
   assert.deepEqual([f.marks, f.lines, f.train.text, f.groups], [[],
     ['开发 · 接入组 · 50% · 3/4～3/9 · 超额安排'], '有风险：预计赶得上 27.03，接入组 3 月 4～9 日每天超出 0.1 人的工作量', '已分配 1/1 个任务']);
-  assert.deepEqual([card('配置 E').lines, card('配置 E').train.text, card('配置 E').marks[0].tip], [['开发 · 接入组 · 60% · 3/4～3/10'], '不随火车', '接入组 3 月 4～9 日每天超出 0.1 人的工作量']);
+  assert.deepEqual([card('配置 E').lines, card('配置 E').train.text, card('配置 E').marks[0].tip], [['开发 · 接入组 · 60% · 3/4～3/10'], '不随火车，预计 3 月 10 日做完', '接入组 3 月 4～9 日每天超出 0.1 人的工作量']);
 });
 
 const cellsText = (cells: { label: string; value: string; unit?: string; tone?: string; sub: string; subTone?: string }[]) => cells.map((cell) => `${cell.label}｜${cell.value}${cell.unit ? ' ' + cell.unit : ''}${cell.tone ? `(${cell.tone})` : ''}｜${cell.sub}${cell.subTone ? `(${cell.subTone})` : ''}`);
@@ -455,16 +457,19 @@ test('F-35 / V-21 结论卡、红条：需求 B、需求 F、配置 E（D-164 �
     const { item, history } = await get(`/items/${id}`);
     const view = itemDetail(item, history, [], options);
     const red = board.items.find((row: any) => row.id === id).overloaded ? itemRedBar(item, wide.overloads, wide.windows, board.items) : undefined;
-    return [view.verdict, view.tone, view.tag, ...cellsText(view.cells), view.gap, red?.text ?? '', red?.href ?? ''];
+    return [view.verdict, view.tone, view.tag, ...cellsText(view.cells), ...cellsText([view.assigned]), view.gap, red?.text ?? '', red?.href ?? ''];
   };
   // 1.1.0 页面对照（12.5）：“已分配 N / M 条”改“已确认 N / M 段”
-  assert.deepEqual(await look('SW-0003'), ['预计赶得上 27.03，3 月 25 日发布', 'ok', '', '做完｜3 月 10 日｜离 27.03 封版 3 个工作日', '已分配｜2 / 2 个｜开发 5、测试 2', '', '', '']);
+  assert.deepEqual(await look('SW-0003'), ['预计赶得上 27.03，3 月 25 日发布', 'ok', '', '承诺｜27.03｜确认排期时定的', '预计｜27.03｜3 月 25 日发布',
+    '做完｜3 月 10 日｜离 27.03 封版 3 个工作日', '期望日期｜没填(faint)｜不比早晚', '已分配｜2 / 2 个｜开发 5、测试 2', '', '', '']);
   const f = '接入组 3 月 4～9 日每天超出 0.1 人的工作量：配置 E 60%、需求 F 50% 叠在一起（需求 F 是超额安排的）';
-  const [fv, , , , , , , href] = await look('SW-0009');
-  assert.deepEqual(await look('SW-0009'), ['有风险：预计赶得上 27.03，有几天人手排多了，3 月 25 日发布', 'warn', '', '做完｜3 月 9 日｜离 27.03 封版 4 个工作日', '已分配｜1 / 1 个｜接入组 50%，接入组长甲超额安排', '', f, href]);
+  const fView = await look('SW-0009');
+  const fv = fView[0], href = fView.at(-1);
+  assert.deepEqual(fView, ['有风险：预计赶得上 27.03，有几天人手排多了，3 月 25 日发布', 'warn', '', '承诺｜27.03｜接入组长甲 3 月 4 日确认排期时定的', '预计｜27.03｜3 月 25 日发布',
+    '做完｜3 月 9 日｜离 27.03 封版 4 个工作日', '期望日期｜没填(faint)｜不比早晚', '已分配｜1 / 1 个｜接入组 50%，接入组长甲超额安排', '', f, href]);
   assert.equal(href, '#people?train=27.03&pool=P-007');
   const e = board.items.find((row: any) => row.name === '配置 E').id;
-  assert.deepEqual(await look(e), ['不随火车，预计 3 月 10 日做完', '', '', '做完｜3 月 10 日｜', '已分配｜1 / 1 个｜接入组 60%', '', f, href]);
+  assert.deepEqual(await look(e), ['不随火车，预计 3 月 10 日做完', '', '', '承诺｜没有(faint)｜不随火车', '做完｜3 月 10 日｜不赶封版', '期望日期｜没填(faint)｜不比早晚', '已分配｜1 / 1 个｜接入组 60%', '', f, href]);
   clean([fv, f]);
 });
 
@@ -488,9 +493,25 @@ test('F-35 / H-13 延期原因：需求 F 27.03 记了本班未上车，预计�
   assert.deepEqual([missed.payload.train, missed.payload.committedTrain, missed.payload.nextTrain], ['27.03', '27.03', '27.04']);
   const view = itemDetail(item, history, [], { trains: seal.trains, workdays: seal.workdays });
   assert.deepEqual([view.verdict, view.tone], ['预计赶不上：承诺 27.03，预计 27.04', 'bad']);
-  assert.equal(cellsText(view.cells)[1], '预计｜27.04(bad)｜');
+  assert.equal(cellsText(view.cells)[1], '预计｜27.04(bad)｜4 月 23 日发布');
   // 变更记录里记上车结论的写法（同延期原因）。
   assert.match(view.history[0].text, / 开发经理乙 记了 27\.03 本班未上车：接入组配置没合入；下一候选 27\.04$/);
+});
+
+test('F-66 / H-75 同一个原因在需求详情和班次页各写一次', async (t) => {
+  const get = await d1(t);
+  const { items, details, train, trains, workdays } = await rideData(get);
+  const capacity = await get('/capacity?level=person');
+  for (const [id, reason] of [['SW-0007', '开发还没定人'], ['SW-0009', '接入组 3 月 4～9 日']]) {
+    const { item, history } = await get(`/items/${id}`);
+    const red = itemRedBar(item, capacity.overloads, capacity.windows, items);
+    const view = itemDetail(item, history, itemDates(item, trains, '2027-03-04'), { trains, today: '2027-03-04', workdays, overload: red?.text });
+    const visible = [view.verdict, view.gap, ...cellsText(view.cells), ...view.lines.flatMap((line) => [line.title, line.sub, line.status]), red && !view.verdict.includes(red.text) ? red.text : ''].join('\n');
+    assert.equal(visible.split(reason).length - 1, 1, visible);
+  }
+  const view = ridePage({ train: train('27.03'), detail: details['27.03'], items, pools: capacity.pools, today: '2027-03-04', workdays, overloads: capacity.overloads, windows: capacity.windows, trains });
+  const visible = [partsText(view.conclusion), ...view.groups.flatMap((group) => group.rows.flatMap((row) => [row.board.text, row.board.sub, row.over]))].join('\n');
+  assert.equal(visible.split('接入组 3 月 4～9 日').length - 1, 1, visible);
 });
 
 test('F-35 / F-40 / V-01 / V-21 需求 C 的需求详情：结论卡、琥珀条、格子、承接、这条需求、变更记录', async (t) => {
@@ -504,7 +525,8 @@ test('F-35 / F-40 / V-01 / V-21 需求 C 的需求详情：结论卡、琥珀条
   assert.equal(view.verdict, '还没排完：最早 27.03，开发还没定人、测试还没定组，可能更晚');
   // F-35 / V-21 结论卡：标签、小号卡三格、琥珀条（D-164 ③）。
   assert.equal(view.tag, '');
-  assert.deepEqual(cellsText(view.cells), ['承诺｜27.04｜排序会确认排期时定的', '预计｜最早 27.03(warn)｜', '已分配｜1 / 4 个｜SE 1 设计，3 月 8 日做完']);
+  assert.deepEqual(cellsText(view.cells), ['承诺｜27.04｜开发经理乙 3 月 4 日确认排期时定的', '预计｜27.03(warn)｜最早', '已排到｜3 月 8 日｜', '期望日期｜没填(faint)｜不比早晚']);
+  assert.deepEqual(cellsText([view.assigned]), ['已分配｜1 / 4 个｜SE 1 设计，3 月 8 日做完']);
   // 1.1.0 改（5.31 节，W-66）：琥珀条写“意向：{池}的{阶段}……意向不算数……”，承接行写“等{组长}确认”“确认时选池”
   assert.equal(view.gap, '还没分配，不占人。');
   assert.deepEqual(view.grid.map((row) => [row.name, row.tail, row.cells.map((cell) => cell.fill > 0 ? 't' : cell.fill < 0 ? 'i' : 'f').join('')]), [
@@ -517,9 +539,9 @@ test('F-35 / F-40 / V-01 / V-21 需求 C 的需求详情：结论卡、琥珀条
     ['开发甲组｜开发 6、7，3/9～3/15', '云组｜等分配', '测试｜还没定组', '配合测试｜等分配 2 人']);
   assert.deepEqual(view.lines.map((line) => [line.title, line.sub, line.status, line.action]), [
     ['设计 · SE 组 · SE 1', '1 人 × 100% · 3 人天 · 3 月 4～8 日 · 3 月 4 日开始', '进行中', 'finish'],
-    ['开发 · 开发甲组', '2 人 · 10 人天 · 还没排日子', '等开发组长甲分配', ''],
-    ['开发 · 云组', '人数和人天没写 · 还没排日子', '等组长乙分配', ''],
-    ['测试 · 还没定组', '人数和人天没写', '还没定组', '']]);
+    ['开发 · 开发甲组', '2 人 · 10 人天。还没分配，不占人。', '等开发组长甲分配', ''],
+    ['开发 · 云组', '人数和人天没写。还没分配，不占人。', '等组长乙分配', ''],
+    ['测试 · 还没定组', '人数和人天没写。还没分配，不占人。', '还没定组', '']]);
   assert.equal(view.card, '普通 · 3 月 4 日起可开工 · 随火车发布 · 估 20 人天');
   assert.equal(view.commitment, '27.04 · 开发经理乙 3 月 4 日 09:22 确认排期时定');
   assert.deepEqual([view.history.length, view.history[0].text], [3, '3 月 4 日 09:23 SE 1 点了开始设计']);
@@ -569,8 +591,8 @@ test('F-42 人力页：结论、每天还剩几人、池表、负载、展开开
   const [capacity, board] = await Promise.all([get('/capacity?level=person', '开发经理乙'), get('/board?types=需求,专项,穿刺', '开发经理乙')]);
   const load = await get(`/capacity/load?from=${capacity.from}&to=${capacity.to}`, '开发经理乙');
   const view = peopleView(capacity, load, board.items, '27.03 窗口', '2027-03-04', '2027-03-15');
-  assert.equal(view.lead + view.bad, '接入组最紧：3 月 4～9 日每天超载 0.1 人');
-  assert.equal(view.summary, '27.03 窗口每天至少还剩 SE 1.5、开发 7.4、测试 4 人。');
+  assert.equal(view.lead + view.bad, '接入组 3 月 4～9 日每天超出 0.1 人的工作量');
+  assert.equal(view.summary, '27.03 窗口每天还可安排 SE 1.5、开发 7.4、测试 4 人。');
   assert.deepEqual(view.head.slice(0, 2), ['3/4 今天', '3/5']);
   assert.equal(view.head.at(-1), '3/15 封版');
   assert.deepEqual(view.chart.map((row) => [row.name, row.values, row.tail]), [
@@ -583,15 +605,15 @@ test('F-42 人力页：结论、每天还剩几人、池表、负载、展开开
     ['测试', 2, '3/8～3/10', ''], ['测试二组', 2, '都空着', '']]);
   assert.equal(view.table[1].pools.find((row) => row.name === '接入组')!.sub, '按人数算 2 人 × 50% · 组长 接入组长甲');
   assert.equal(view.table[0].pools[0].sub, '按名单算 3 人 · 组长 SE 组长甲');
-  assert.equal(view.table[1].tip, '产能 108 · 已占 42 · 剩余 66 人天 · 每天至少还剩 7.4 人');
-  assert.equal(view.table[1].pools[1].tip, '每天产能 8 人 · 产能 64 · 已占 37 · 剩余 27 人天');
+  assert.equal(view.table[1].tip, '可投入 108 · 已占 42 · 剩余 66 人天 · 每天还可安排 7.4 人');
+  assert.equal(view.table[1].pools[1].tip, '每天可投入 8 人 · 可投入 64 · 已占 37 · 剩余 27 人天');
   assert.deepEqual(view.loads.rows.map((row) => [row.name, row.load, row.amount]), [
     ['接入组', '62.5%', '5 / 8 人天'], ['开发甲组', '57.8%', '37 / 64 人天'], ['SE 组', '15%', '3 / 20 人天'], ['测试', '12.5%', '3 / 24 人天'], ['云组、测试二组', '0%', '']]);
   assert.deepEqual(view.loads.people, []);
   assert.deepEqual(view.bars('P-001').map((row) => [row.name, row.segments.map((bar) => `${bar.from}+${bar.span} ${bar.text}`), row.tail]), [
     ['开发 1～3', ['0+8 大需求 A · 100%'], '到 3/18'], ['开发 4', ['0+8 年度专项 · 100%'], '到 12/31'],
     ['开发 5', ['0+2 需求 B 开发', '2+3 需求 B 配合测试'], '3/11 起空'], ['开发 6～8', [], '']]);
-  assert.equal(partsText(view.verdict), '接入组最紧：3 月 4～9 日每天超载 0.1 人');
+  assert.equal(partsText(view.verdict), '接入组 3 月 4～9 日每天超出 0.1 人的工作量');
   assert.equal(view.open, 'P-007');
   const [{ people: roster }, all] = await Promise.all([get('/people'), get('/capacity')]);
   const team = teamLine(roster, all.pools);
@@ -602,11 +624,11 @@ test('F-42 人力页：结论、每天还剩几人、池表、负载、展开开
   assert.equal(windowLine(all.windows, '27.03'), '3 月 4～15 日（从今天算到封版）');
   assert.equal(windowLine(all.windows, '27.04'), '3 月 16 日～4 月 13 日（27.03 封版第二天到 27.04 封版）');
   assert.equal(laterNote('27.03', '27.03'), '');
-  assert.equal(laterNote('27.04', '27.03'), '以后的班还会排进新的事，还剩的人数只是上限。');
+  assert.equal(laterNote('27.04', '27.03'), '以后的班还会排进新的事，可安排的人手只是上限。');
   const april = await get('/capacity?train=27.04&level=person', '开发经理乙');
   const enough = peopleView(april, undefined, board.items, '27.04 窗口', '2027-03-04', '2027-04-13');
-  assert.deepEqual([partsText(enough.verdict), enough.summary, enough.chartNote, enough.open], ['人手够：没有池超载，也没有排满的日子',
-    '27.04 窗口每天至少还剩 SE 2.5、开发 9.5、测试 4 人。', '3 月 16～18 日是 27.03 的全量测试，测试全员在测。', undefined]);
+  assert.deepEqual([partsText(enough.verdict), enough.summary, enough.chartNote, enough.open], ['人手够：没有组排多，也没有排满的日子',
+    '27.04 窗口每天还可安排 SE 2.5、开发 9.5、测试 4 人。', '3 月 16～18 日是 27.03 的全量测试，测试全员在测。', undefined]);
   assert.equal(enough.table[2].pools[0].skip, '不算 3 月 16～18 日的全量测试');
   await get('/items/SW-0006/accept', '开发经理乙', acceptK02);
   const full = await get('/capacity?train=27.03&level=person', '开发经理乙');
@@ -650,29 +672,29 @@ test('F-42 / V-20 算式 / 下一天：池按来源顺序减，类别列各池�
   const { march, april, id, at } = await why(get);
   const v = march.view;
   const text = (row: { text: string; next: string } | undefined) => [row?.text, row?.next];
-  assert.deepEqual(text(at(v, id('接入组'), '2027-03-04')), ['3 月 4 日 · 接入组　满额 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超载 0.1 人', '']);
+  assert.deepEqual(text(at(v, id('接入组'), '2027-03-04')), ['3 月 4 日 · 接入组　每天可投入 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超出 0.1 人的工作量', '']);
   assert.equal(at(v, id('接入组'), '2027-03-04').result.tone, 'bad');
-  assert.deepEqual(text(at(v, id('接入组'), '2027-03-05')), ['3 月 5 日 · 接入组　满额 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超载 0.1 人', '']);
-  assert.equal(at(v, id('接入组'), '2027-03-09').next, '需求 F 3 月 9 日做完，3 月 10 日起还剩 0.4 人。');
+  assert.deepEqual(text(at(v, id('接入组'), '2027-03-05')), ['3 月 5 日 · 接入组　每天可投入 1 − 配置 E 0.6 − 需求 F 0.5 ＝ 超出 0.1 人的工作量', '']);
+  assert.equal(at(v, id('接入组'), '2027-03-09').next, '需求 F 在 3 月 9 日做完，3 月 10 日起还可安排 0.4 人。');
   const dev = at(v, 'cat:开发', '2027-03-04');
-  assert.equal(dev.text, '3 月 4 日 · 开发　满额 13.5 − 已占 6.1 ＝ 还剩 7.4 人');
+  assert.equal(dev.text, '3 月 4 日 · 开发　每天可投入 13.5 − 已占 6.1 ＝ 还可安排 7.4 人');
   assert.deepEqual(dev.pools!.map((row) => `${row.name} ${people(row.value)}`), ['开发甲组 3', '云组 4.5', '接入组 −0.1']);
-  assert.equal(at(v, id('开发甲组'), '2027-03-04').text, '3 月 4 日 · 开发甲组　满额 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还剩 3 人');
-  assert.deepEqual(text(at(v, id('开发甲组'), '2027-03-10')), ['3 月 10 日 · 开发甲组　满额 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还剩 3 人', '需求 B 3 月 10 日做完，3 月 11 日起还剩 4 人。']);
+  assert.equal(at(v, id('开发甲组'), '2027-03-04').text, '3 月 4 日 · 开发甲组　每天可投入 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还可安排 3 人');
+  assert.deepEqual(text(at(v, id('开发甲组'), '2027-03-10')), ['3 月 10 日 · 开发甲组　每天可投入 8 − 大需求 A 3 − 年度专项 1 − 需求 B 1 ＝ 还可安排 3 人', '需求 B 在 3 月 10 日做完，3 月 11 日起还可安排 4 人。']);
   // 需求 B 从开发换成配合测试：同一条需求换段，不写。
   assert.equal(at(v, id('开发甲组'), '2027-03-05').next, '');
-  assert.deepEqual(text(at(v, id('测试'), '2027-03-05')), ['3 月 5 日 · 测试　满额 3，这天没人占 ＝ 还剩 3 人', '需求 B 3 月 8 日开始，3 月 8 日起还剩 2 人。']);
-  assert.equal(at(v, id('测试'), '2027-03-10').next, '需求 B 3 月 10 日做完，3 月 11 日起还剩 3 人。');
+  assert.deepEqual(text(at(v, id('测试'), '2027-03-05')), ['3 月 5 日 · 测试　每天可投入 3，这天没人占 ＝ 还可安排 3 人', '需求 B 在 3 月 8 日开始，3 月 8 日起还可安排 2 人。']);
+  assert.equal(at(v, id('测试'), '2027-03-10').next, '需求 B 在 3 月 10 日做完，3 月 11 日起还可安排 3 人。');
   // 窗口最后一天不写下一天。
   assert.equal(at(v, id('接入组'), '2027-03-15').next, '');
   // 27.04 测试 3 月 16 日：全量测试没有 itemId，按来源单列；3 月 17 日还是 0，不写。
-  assert.deepEqual(text(at(april.view, id('测试'), '2027-03-16')), ['3 月 16 日 · 测试　满额 3 − 27.03 全量测试 3 ＝ 还剩 0 人', '']);
+  assert.deepEqual(text(at(april.view, id('测试'), '2027-03-16')), ['3 月 16 日 · 测试　每天可投入 3 − 27.03 全量测试 3 ＝ 还可安排 0 人', '']);
   // 手造：同一天一条做完、一条开始。
   const day1 = { date: '2027-03-04', pools: { X: { capacity: 2, remaining: 1 } }, sources: { X: [{ id: 'a', itemId: 'I1', name: '需求 A · 开发', amount: 100 }] } };
   const day2 = { date: '2027-03-05', pools: { X: { capacity: 2, remaining: 0.5 } }, sources: { X: [{ id: 'b', itemId: 'I2', name: '需求 B · 开发', amount: 150 }] } };
   const made = peopleView({ days: [day1, day2], pools: [{ id: 'X', name: '甲池', category: '开发' }], people: [], poolTotals: {}, categories: {}, trains: [], overloads: [] },
     undefined, [], '自定义', '2027-03-04', undefined, ['2027-03-04', '2027-03-05']);
-  assert.equal(made.formula('X', 0)!.next, '需求 A 3 月 4 日做完，需求 B 3 月 5 日开始，3 月 5 日起还剩 0.5 人。');
+  assert.equal(made.formula('X', 0)!.next, '需求 A 在 3 月 4 日做完，需求 B 在 3 月 5 日开始，3 月 5 日起还可安排 0.5 人。');
   clean([dev.text]);
 });
 
@@ -819,7 +841,7 @@ test('F-35 / V-22 回看板：筛选和地址来回转一致；承诺班次只�
 test('F-13 / V-19 / V-20 / V-22 页面上写死的几句：照 13.8 节的字', source, () => {
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   for (const text of ['我的任务', '需要关注', '点任一格，看那一天怎么算出来的；Esc 清掉。', '还没定组的任务',
-    '没有等分配的任务。', '填预计总人天。哪个组接、投入几个人，接纳时或之后再定。', '一句话说清楚要什么', '依赖哪个团队、哪件事', '不填就是今天', '数字是还剩几人'])
+    '没有等分配的任务。', '填预计总人天。哪个组做、投入几个人，确认排期时或之后再定。', '一句话说清楚要什么', '依赖哪个团队、哪件事', '不填就是今天', '数字是还可安排几人'])
     assert.ok(tsx.includes(text), text);
 });
 
@@ -893,7 +915,7 @@ test('H-12 班次条上每块第二行一律写封版日，两页一样', async 
   const capacity = await get('/capacity');
   const block = (list: BarBlock[], id: string) => list.find((row) => row.train === id)!;
   for (const list of [rideBar(trains, details, {}, items, '2027-03-04'), peopleBar(trains, capacity, {}, '2027-03-04')]) assert.equal(block(list, '27.02').date, '2 月 15 日封版');
-  assert.equal(partsText(block(rideBar(trains, details, {}, items, '2027-03-04'), '27.02').status), '待确认发车');
+  assert.equal(partsText(block(rideBar(trains, details, {}, items, '2027-03-04'), '27.02').status), '等确认发布');
   // H-12 ⑤⑥：27.03 实际 3 月 26 日或 3 月 25 日发布，条上照旧写封版日，日子一行写实际发布日。
   for (const releasedOn of ['2027-03-26', '2027-03-25']) {
     const detail = { ...details['27.03'], boarding: [], releasedOn };
@@ -1017,8 +1039,8 @@ test('H-13 / H-17 已发车的班按承诺班次分组：27.03 承诺以后的�
 test('H-16 全量测试日的窗口（D-161）：自定义 3 月 16～18 日不出错，测试不写人数、池表留空，超载照算', async (t) => {
   const { get, onDate } = await live(t);
   const { view } = await peopleAt(get, '2027-03-16', '2027-03-18', '3 月 16～18 日', '2027-03-04');
-  assert.equal(partsText(view.verdict), '人手够：没有池超载，也没有排满的日子');
-  assert.equal(view.summary, '3 月 16～18 日每天至少还剩 SE 2.5、开发 9.5 人；测试这几天都是 27.03 的全量测试，不算。');
+  assert.equal(partsText(view.verdict), '人手够：没有组排多，也没有排满的日子');
+  assert.equal(view.summary, '3 月 16～18 日每天还可安排 SE 2.5、开发 9.5 人；测试这几天都是 27.03 的全量测试，不算。');
   assert.doesNotMatch(view.summary, /测试 0|—/);
   assert.deepEqual(view.chart.find((row) => row.name === '测试')!.values, [2, 2, 2]);
   assert.equal(view.chartNote, '3 月 16～18 日是 27.03 的全量测试，测试全员在测。');
@@ -1050,7 +1072,7 @@ test('H-15 以前的班看快照：今天 3 月 26 日选 27.03；D1 选 27.02 �
   const window = pastWindow(overview.trains, '27.03', workdays, calendar.config.scheduleFrom)!;
   assert.equal(window.head, '2 月 16 日～3 月 15 日 · 已过去，数取每天的快照');
   const { view, capacity } = await peopleAt(get, window.from, window.to, '27.03 窗口', '2027-03-26', '2027-03-15');
-  assert.deepEqual([view.past, partsText(view.verdict), view.summary, view.earlier], [true, '接入组超载 8 天，最多 0.1 人', '这段时间开发用了 49%，测试 0%。', undefined]);
+  assert.deepEqual([view.past, partsText(view.verdict), view.summary, view.earlier], [true, '接入组超出 8 天，最多 0.1 人的工作量', '这段时间开发用了 49%，测试 0%。', undefined]);
   assert.equal(view.dates.length, 20);
   assert.deepEqual(view.chart.find((row) => row.name === '开发')!.values.slice(0, 12), [...Array(11).fill(null), 0]);   // 3 月 3 日以前的 11 天空着，3 月 3 日照实画
   assert.equal(view.chartNote, '3 月 3 日以前没有记录。');
@@ -1063,16 +1085,16 @@ test('H-15 以前的班看快照：今天 3 月 26 日选 27.03；D1 选 27.02 �
     ['配置 E 2027-03-04+8 60%', '需求 F 2027-03-04+8 50% · 超额安排']);
   assert.deepEqual(access.intents, []);
   assert.deepEqual(poolSources(capacity, 'P-007').map((row) => row.name), ['配置 E · 开发', '需求 F · 开发']);
-  assert.deepEqual(pastPeopleLine(view, '27.03'), { parts: [{ text: '这一班的日子里：' }, { text: '接入组' }, { text: '超载 8 天', tone: 'bad' }, { text: ' · 开发用了 49%、测试 0%' }], link: '看 27.03 的人力 →' });
-  assert.deepEqual(longTermBlock((await get('/capacity/load')).longTerm), { range: '最近 60 个工作日 · 已有记录 17 天', rows: [{ name: '接入组', kind: '池', days: '超载 16 天' }], empty: '' });
+  assert.deepEqual(pastPeopleLine(view, '27.03'), { parts: [{ text: '这一班的日子里：' }, { text: '接入组' }, { text: '超出 8 天', tone: 'bad' }, { text: ' · 开发用了 49%、测试 0%' }], link: '看 27.03 的各组人手 →' });
+  assert.deepEqual(longTermBlock((await get('/capacity/load')).longTerm), { range: '最近 60 个工作日 · 已有记录 17 天', rows: [{ name: '接入组', kind: '组', days: '超出 16 天' }], empty: '' });
 });
 
 test('F-42 / H-15 按日子看（D-160）：本月从 1 号算，今天以前和今天起两段；最近 60 天只有已过去一段', async (t) => {
   const { get, onDate } = await live(t);
   const month = (await peopleAt(get, '2027-03-01', '2027-03-31', '本月', '2027-03-04')).view;
   assert.equal(partsText(month.earlier!), '已过去（有记录的 1 个工作日）：有 1 天排满。');
-  assert.equal(partsText(month.verdict), '今天起，接入组最紧：3 月 4～9 日每天超载 0.1 人');
-  assert.equal(month.summary, '今天起每天至少还剩 SE 1.5、开发 7.4、测试 4 人。');
+  assert.equal(partsText(month.verdict), '今天起，接入组 3 月 4～9 日每天超出 0.1 人的工作量');
+  assert.equal(month.summary, '今天起每天还可安排 SE 1.5、开发 7.4、测试 4 人。');
   assert.equal(month.chartNote, '3 月 3 日以前没有记录。3 月 16～18 日是 27.03 的全量测试，测试全员在测。');
   assert.deepEqual([month.head[month.dates.indexOf('2027-03-04')], month.gone[month.dates.indexOf('2027-03-03')], month.gone[month.dates.indexOf('2027-03-04')]], ['3/4 今天', true, false]);
   assert.equal(poolRow(month, '测试').value, 2);
@@ -1080,9 +1102,9 @@ test('F-42 / H-15 按日子看（D-160）：本月从 1 号算，今天以前和
   assert.deepEqual([recent.past, partsText(recent.verdict), recent.summary], [true, '有 1 天排满', '这段时间开发用了 100%，测试 0%。']);
   onDate('2027-03-26');
   const later = await peopleAt(get, '2027-03-01', '2027-03-31', '本月', '2027-03-26');
-  assert.equal(partsText(later.view.earlier!), '已过去（有记录的 17 个工作日）：接入组超载 16 天，最多 0.1 人。');
-  assert.equal(partsText(later.view.verdict), '今天起，接入组最紧：3 月 26 日超载 0.1 人');
-  assert.equal(later.view.summary, '今天起每天至少还剩 SE 1.5、开发 7.4、测试 3 人。');
+  assert.equal(partsText(later.view.earlier!), '已过去（有记录的 17 个工作日）：接入组超出 16 天，最多 0.1 人的工作量。');
+  assert.equal(partsText(later.view.verdict), '今天起，接入组 3 月 26 日超出 0.1 人的工作量');
+  assert.equal(later.view.summary, '今天起每天还可安排 SE 1.5、开发 7.4、测试 3 人。');
   // H-15 ⑥ 的负载 SE 34%、开发 45.6%、测试 14.6% 是按类别相加的（SE 只有 SE 组一个池）。
   assert.deepEqual([later.view.loads.rows.find((row) => row.name === 'SE 组')!.load, later.view.use], ['34%', { dev: '45.6%', test: '14.6%' }]);
 });
@@ -1116,7 +1138,7 @@ test('H-09 长期超载一块：写入到 3 月 22 日以后小王一行（F-49�
   onDate('2027-03-10');
   await post('/assignments/SW-0008-1/finish', { baseVersion: 78 }, '接入组长甲');
   onDate('2027-03-22');
-  assert.deepEqual(longTermBlock((await get('/capacity/load')).longTerm)!.rows, [{ name: '小王', kind: '人', days: '超载 12 天' }]);
+  assert.deepEqual(longTermBlock((await get('/capacity/load')).longTerm)!.rows, [{ name: '小王', kind: '人', days: '超出 12 天' }]);
 });
 
 test('F-08 来源按那一天取写入（D-162）：今天以前的日子取那天结束以前最后一条，今天起取最新的', async (t) => {
@@ -1162,12 +1184,12 @@ test('F-08 / K-02 勾了“显示试算”，来源跟着叠加后的数，试�
   assert.equal(save.kind, 'trial.save');
   const bar = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').bar;
   const trialPart = bar.parts.find((part) => part.trial)!;
-  assert.match(trialPart.tip, /^15 人天的新事务（试算）：/);
+  assert.match(trialPart.tip, /^15 人天的新事务（保存的结果）：/);
   const whole = poolSources(overlay, 'P-001');
   assert.ok(whole.reduce((n, row) => n + row.personDays, 0) > poolSources(base, 'P-001').reduce((n, row) => n + row.personDays, 0));
   const part = poolSources(overlay, 'P-001', { only: trialPart.ids });
   assert.deepEqual(part.map((row) => [row.trial, row.personDays, sourceWrites(row, changes.entries, '2027-03-04')]),
-    [[true, trialPart.personDays, `第 ${save.seq} 条写入（保存试算）`]]);
+    [[true, trialPart.personDays, `第 ${save.seq} 条写入（保存这次结果）`]]);
   assert.ok(whole.filter((row) => !row.trial).every((row) => !row.name.startsWith('15 人天')));
 });
 
@@ -1227,11 +1249,11 @@ test('F-08 / K-02 并进“其他”的段里有试算，写“其他（含试�
   assert.equal(saved.status, 200);
   const [overlay, board] = await Promise.all([get('/capacity?train=27.03&level=person&overlay=true'), get('/board?types=需求,专项,穿刺')]);
   const other = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').bar.parts.at(-1)!;
-  assert.deepEqual([other.name, other.personDays, other.tip], ['其他（含试算）', 13, '其他（含试算）：13 人天']);
+  assert.deepEqual([other.name, other.personDays, other.tip], ['其他（含保存的结果）', 13, '其他（含保存的结果）：13 人天']);
   assert.deepEqual(poolSources(overlay, 'P-001', { only: other.ids }).filter((row) => row.trial).map((row) => row.personDays), [1]);
   // 没指定人员的试算单独一行，条上直接写“（试算）”，用试算样式（复检 3 第 5 条）。
   const loose = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').lines.at(-1)!;
-  assert.deepEqual(loose.segments.map((bar) => [bar.text, bar.trial]), [['（试算）1 人', true]]);
+  assert.deepEqual(loose.segments.map((bar) => [bar.text, bar.trial]), [['（保存的结果）1 人', true]]);
 });
 
 test('F-08 / F-42 地址兜底的提示只在兜底那一下出（D-162）：自己换班以后不再出，切回最后一班也不出', () => {
@@ -1355,15 +1377,15 @@ test('F-08 / K-02 试算标记按数据单独一块，需求名里带的“（�
   const line = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-05').detail('P-001').lines.find((row) => row.name === '开发 6')!;
   const bar = line.segments[0];
   assert.equal(bar.trial, true);
-  assert.deepEqual(bar.parts, [{ text: '支付灰度（试算）第二阶段' }, { text: '（试算）', mark: true }, { text: ' · 100%' }]);
-  assert.equal(bar.text, '支付灰度（试算）第二阶段（试算） · 100%');
+  assert.deepEqual(bar.parts, [{ text: '支付灰度（试算）第二阶段' }, { text: '（保存的结果）', mark: true }, { text: ' · 100%' }]);
+  assert.equal(bar.text, '支付灰度（试算）第二阶段（保存的结果） · 100%');
 });
 
 test('F-08 / K-02 选完“＋ 再加一个池”，焦点落到新行的“池”下拉（D-162，复检 6 第 1 条）', source, () => {
   // 网页源码：菜单项选完记下新行，渲染以后把焦点放到这一行的“池”下拉（键盘走法在页面上核）。
   const tsx = readFileSync(join(web, 'index.tsx'), 'utf8');
   assert.match(tsx, /onClick=\{\(event\) => \{ setFocusRow\(add\(phase\)\); event\.currentTarget\.closest\('details'\)\?\.removeAttribute\('open'\); \}\}/);
-  assert.match(tsx, /\.drawer \[data-row="\$\{focusRow\}"\] select\[aria-label="池"\]`\)\?\.focus\(\)/);
+  assert.match(tsx, /\.drawer \[data-row="\$\{focusRow\}"\] select\[aria-label="组"\]`\)\?\.focus\(\)/);
   assert.match(tsx, /<div key=\{key\} data-row=\{key\}/);
 });
 
@@ -1381,8 +1403,8 @@ test('F-08 / K-02 一段时间条只放一个试算标记（D-162，复检 7）�
   const bar = peopleView(overlay, undefined, board.items, '27.03 窗口', '2027-03-04', '2027-03-15').detail('P-001').lines.find((row) => row.name === '开发 7')!.segments[0];
   assert.equal(bar.trial, true);
   assert.equal(bar.parts!.filter((part) => part.mark).length, 1);
-  assert.deepEqual(bar.parts, [{ text: '（试算）', mark: true }, { text: '结算核对' }, { text: ' · 50%' }, { text: '、' }, { text: '消息核对' }, { text: ' · 50%' }]);
-  assert.equal(bar.tip, '开发 7 · 结算核对（试算） · 50%、消息核对（试算） · 50%');
+  assert.deepEqual(bar.parts, [{ text: '（保存的结果）', mark: true }, { text: '结算核对' }, { text: ' · 50%' }, { text: '、' }, { text: '消息核对' }, { text: ' · 50%' }]);
+  assert.equal(bar.tip, '开发 7 · 结算核对（保存的结果） · 50%、消息核对（保存的结果） · 50%');
   assert.deepEqual(segmentSources(overlay, 'P-001', bar.pick!).map((row) => `${row.name} ${row.personDays}${row.trial ? ' 试算' : ''}`), ['结算核对 · 开发 0.5 试算', '消息核对 · 开发 0.5 试算']);
 });
 
@@ -1407,10 +1429,10 @@ test('F-08 / K-02 正式占用和试算混在一段：正式的在前，“｜�
   const bar = peopleView(overlay, undefined, board.items, '3 月 4～5 日', '2027-03-04', '2027-03-05').detail('P-001').lines.find((row) => row.name === '开发 7')!.segments[0];
   // 混合段不是试算样式，整句从尾部截断；只有一个标记。
   assert.equal(bar.trial, undefined);
-  assert.equal(bar.text, '正式值班 · 50%｜（试算）结算核对 · 20%、消息核对 · 20%');
+  assert.equal(bar.text, '正式值班 · 50%｜（保存的结果）结算核对 · 20%、消息核对 · 20%');
   assert.equal(bar.parts!.filter((part) => part.mark).length, 1);
   // 悬停逐条列全，每条试算各带标记。
-  assert.equal(bar.tip, '开发 7 · 正式值班 · 50%、结算核对（试算） · 20%、消息核对（试算） · 20%');
+  assert.equal(bar.tip, '开发 7 · 正式值班 · 50%、结算核对（保存的结果） · 20%、消息核对（保存的结果） · 20%');
   assert.deepEqual(segmentSources(overlay, 'P-001', bar.pick!).map((row) => `${row.name} ${row.personDays}${row.trial ? ' 试算' : ''}`),
     ['正式值班 0.5', '结算核对 · 开发 0.2 试算', '消息核对 · 开发 0.2 试算']);
 });
@@ -1529,7 +1551,8 @@ test('F-41 / V-18 需求 R 两步：看板卡片、产品首页、班次页、�
   // 1.1.0 页面对照（12.5）：需求详情写“还有 N 段承接是意向”“已确认 N / M 段”
   assert.deepEqual([v.detail.verdict, v.detail.gap], ['还没排完：开发还没定人、测试还没定人', '还没分配，不占人。']);
   // F-35 / V-18 结论卡 ①。
-  assert.deepEqual(cellsText(v.detail.cells), ['承诺｜27.03｜排序会确认排期时定的', '预计｜—｜还没有已分配的任务', '已分配｜0 / 2 个｜配合测试不算，它跟着测试走']);
+  assert.deepEqual(cellsText(v.detail.cells), ['承诺｜27.03｜开发经理乙 3 月 4 日确认排期时定的', '预计｜—(warn)｜还没有已分配的任务', '期望日期｜没填(faint)｜不比早晚']);
+  assert.deepEqual(cellsText([v.detail.assigned]), ['已分配｜0 / 2 个｜配合测试不算，它跟着测试走']);
   clean([card, productRow(v.r), v.line('还没排完'), v.detail.verdict]);
   // ② 开发改成云组 1 × 100% · 5 人天 · 云侧，确认。
   const dev = v.r.assignments.find((row: any) => row.phase === '开发');
@@ -1550,7 +1573,8 @@ test('F-41 / V-18 需求 R 两步：看板卡片、产品首页、班次页、�
   assert.equal(overview(v.ride)![2], '需求 3 条｜1 条预计赶不上(bad)｜预计赶得上 1 条 · 有风险 1 条');
   assert.deepEqual([v.detail.verdict, v.detail.tone, v.detail.tag], ['预计赶不上：承诺 27.03，最早 27.04，测试还没定人，可能更晚', 'bad', '']);
   // F-35 / V-18 结论卡 ②、F-35 / V-18 延期原因：云组开发过了 27.03 云侧封版。
-  assert.deepEqual(cellsText(v.detail.cells), ['承诺｜27.03｜排序会确认排期时定的', '预计｜最早 27.04(bad)｜', '已分配｜1 / 2 个｜']);
+  assert.deepEqual(cellsText(v.detail.cells), ['承诺｜27.03｜开发经理乙 3 月 4 日确认排期时定的', '预计｜27.04(bad)｜最早', '已排到｜3 月 10 日｜离 27.04 云侧封版 19 个工作日', '期望日期｜没填(faint)｜不比早晚']);
+  assert.deepEqual(cellsText([v.detail.assigned]), ['已分配｜1 / 2 个｜']);
   assert.equal(v.detail.gap, '还没分配，不占人。');
   assert.deepEqual(promiseLine(v.r), { heading: '预计赶不上：承诺 27.03，最早 27.04，测试还没定人，可能更晚', bad: true, gap: '' });
   // 首页要你处理的：开发经理乙、产品甲；排序会“本周要处理”的预计延期一行（delayLine）。
@@ -1561,7 +1585,7 @@ test('F-41 / V-18 需求 R 两步：看板卡片、产品首页、班次页、�
     return todoRows({ roles: actor.roles, actor, pools: v.pools, items: board.items })!.rows;
   };
   const manager = (await todo('开发经理乙')).find((row) => row.key === 'delayed')!;
-  assert.deepEqual([manager.title, manager.sub], ['1 条预计延期', '需求 R 承诺 27.03，最早 27.04，测试还没定人，可能更晚']);
+  assert.deepEqual([manager.title, manager.sub], ['1 条预计赶不上', '需求 R 承诺 27.03，最早 27.04，测试还没定人，可能更晚']);
   const product = (await todo('产品甲')).find((row) => row.key === 'late:SW-0010')!;
   assert.ok(product.title.includes('最早 27.04'));
   assert.equal(delayLine(v.r), '需求 R 承诺 27.03，最早 27.04，测试还没定人，可能更晚');
@@ -1665,7 +1689,7 @@ test('F-08 / V-12 离封版：需求 J 云测最紧，班次页、需求详情�
   const view = itemDetail(item.item, item.history, itemDates(item.item, overview.trains, '2027-03-04'), { trains: seal.trains, workdays: seal.workdays });
   assert.deepEqual(view.seal, { text: '离 27.03 云侧封版 1 个工作日', bad: false });
   // F-35 / V-12 做完一格按截止侧写离封版。
-  assert.deepEqual([view.verdict, view.tone, cellsText(view.cells)[0]], ['预计赶得上 27.03，3 月 25 日发布', 'ok', '做完｜3 月 11 日｜离 27.03 云侧封版 1 个工作日']);
+  assert.deepEqual([view.verdict, view.tone, cellsText(view.cells)[2]], ['预计赶得上 27.03，3 月 25 日发布', 'ok', '做完｜3 月 11 日｜离 27.03 云侧封版 1 个工作日']);
   // 接纳以后，分配抽屉只把端测改成 2 人：最紧的是没在请求里的云测。
   const end = item.item.assignments.find((entry: any) => entry.phase === '测试' && entry.poolId === 'P-002');
   const request = [{ id: end.id, key: end.id, phase: '测试', pool: 'P-002', people: 2, pct: 100, personDays: 2, confirmed: true }];
@@ -1830,9 +1854,9 @@ test('F-40 / V-19 我的承接：右边单列做完日，配合测试的写法�
     `${view.title}｜${view.sub}｜${view.key.main}｜${view.key.sub}｜${view.status}`);
   // 页面对照（12.5，原型 v11-remaining）：记过剩余天数的写“还剩 2 天（3 月 3 日记）”，不折成人天；没记过的（SE 1）按计划推算写天（2026-12-17 架构师补定，原为“还剩 3 人天”）。
   // 没开工的行写跟在谁后面（不带日历时右列照旧写几号开始，带日历的写法见 F-57 / H-44）
-  assert.deepEqual(await rows('开发 5'), ['需求 B · 开发｜开发甲组 · 1 人 × 100% · 2 月 22 日开始｜计划 3 月 5 日做完｜还剩 2 天（3 月 3 日记）｜进行中',
+  assert.deepEqual(await rows('开发 5'), ['需求 B · 开发｜开发甲组 · 1 人 × 100% · 2 月 22 日开始｜计划 3 月 5 日做完｜还要 2 天（3 月 3 日记）｜进行中',
     '需求 B · 配合测试｜测试 2 测的时候，你跟着改问题；测试做完自动结束，不用点。｜3 月 8～10 日｜｜还没开始']);
-  assert.deepEqual(await rows('SE 1'), ['需求 C · 设计｜SE 组 · 1 人 × 100% · 3 月 4 日开始｜计划 3 月 8 日做完｜还剩 3 天｜进行中']);
+  assert.deepEqual(await rows('SE 1'), ['需求 C · 设计｜SE 组 · 1 人 × 100% · 3 月 4 日开始｜计划 3 月 8 日做完｜还要 3 天｜进行中']);
   assert.deepEqual(await rows('测试 1'), ['大需求 A · 测试｜测试 · 1 人 × 100% · 跟在开发后面：开发 1 等 3 人计划 3 月 18 日做完｜计划 4 月 9 日做完｜3 月 19 日开始｜未开始']);
   // 配合测试的日子到了：进行中。
   const co = (await get('/me/assignments', '开发 5')).assignments.find((row: any) => row.phase === '配合测试');
@@ -1893,6 +1917,16 @@ test('F-08 班次条变矮：选中的块高 76、班次号 20 号，日子和�
   assert.match(css, /\.tbar \.tb \{[^}]*width: 200px; height: 76px;/);
   assert.match(css, /\.tbar \.tb \.n \{[^}]*font-size: 20px;[^}]*\* 18px\)\)/);
   assert.match(css, /\.tbar \.tb \.d, \.tbar \.tb \.s \{ font-size: 12px;/);
+});
+
+test('F-65 / H-73 已完成任务只展开最近 20 条，完成日从新到旧', () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: `done-${i + 1}`, itemId: `item-${i + 1}`, itemName: `需求 ${i + 1}`, phase: '开发',
+    actualStart: `2027-03-${String(i + 1).padStart(2, '0')}`, actualFinish: `2027-03-${String(i + 1).padStart(2, '0')}`,
+    forecast: { finished: true, to: `2027-03-${String(i + 1).padStart(2, '0')}` } }));
+  const recent = mineRows(rows, [], '2027-03-26', { recent: true });
+  assert.equal(recent.length, 20);
+  assert.deepEqual(recent.map(({ row }) => row.id), Array.from({ length: 20 }, (_, i) => `done-${25 - i}`));
+  assert.equal(rows.length, 25);
 });
 
 test('F-08 / V-21 人力卡：D1 的 27.03、27.04 三格，最紧的日子或超载红字', async (t) => {

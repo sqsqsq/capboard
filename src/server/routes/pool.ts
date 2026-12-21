@@ -64,7 +64,7 @@ function personDraft(view: View, who: Person, body: Body, id: string | undefined
     else values.roles = [...now, ...kept];
   }
   const merged = { ...existing, ...values };
-  const poolId = textValue(merged.poolId, '所在池');
+  const poolId = textValue(merged.poolId, '所在组');
   const group = poolId ? view.state.pools.get(poolId)?.value : undefined;
   if (poolId && !group) return invalid('组不存在');
   const pool = group?.category ?? (view.pooled ? '不占池' : poolValue(merged.pool, true));
@@ -184,23 +184,23 @@ export async function poolRoute(ctx: RequestContext, soonLimit?: number): Promis
 
 /** 首页“要你处理的”里按工具角色给的几类（5.11 节）；组长那几类按“是不是某个池的组长”给，不随角色变（W-03）。 */
 const roleHome: Partial<Record<Role, string[]>> = {
-  开发经理: ['等你接纳的', '等分配的', '预计延期', '所有池的超载', '长期超载'],
-  测试经理: ['测试池和没定池的测试意向等你确认','测试池的超期', '测试池的超载'],
-  产品: ['你提的需求延期、超期、被退回', '我提的'],
-  开发: ['我的承接'], SE: ['我的承接'], 测试: ['我的承接'],
+  开发经理: ['等确认排期', '到期的封版检查', '等确认发布', '预计赶不上', '各组排多了', '当前班次'],
+  测试经理: ['还没定组的测试任务', '测试组排多了', '测试没做完的需求', '全量测试人手不够', '当前班次'],
+  产品: ['退回产品补充', '我提的需求'],
+  开发: ['我的任务'], SE: ['我的任务'], 测试: ['我的任务'],
 };
 /** 按 4 级以上发的通知（5.10 节“第二版的通知”，D-142；日历快到头 D-180）；超载有组长的发组长，没有组长的池才发 4 级以上。 */
 const levelFourKinds = ['item-new', 'card-changed', 'train-changed', 'delay', 'boarded', 'not-boarded', 'to-board', 'calendar-ending', 'overload'];
 /** 带条件的几种，roleDiff 的 `notes` 写明（2026-12-17 架构师定）；role-added 不列。 */
-const kindNotes: Record<string, string> = { intake: '等着纳入的人（3 级以上，按办理人顺序找到你时）', overload: '没有组长的池超载' };
+const kindNotes: Record<string, string> = { intake: '新加入、还没分组的人（3 级以上，按办理人顺序找到你时）', overload: '没有组长的组排多了' };
 
 /** 一个人按角色和等级拿到的首页块、通知种类；roleDiff 比改前改后两份。 */
 function reach(view: View, person: Person, rules: AccountRules | undefined) {
   const level = effectiveLevel(person, view.state.roleLevels, rules);
   const roles = effectiveRoles(person, rules);
   // “交给你维护的”只给 3、4 级（5.24 节，D-175 ⑤），准备清单收起以后就没有
-  const home = [...new Set([...roles.flatMap((role) => roleHome[role] ?? []), ...level >= 3 ? ['准备清单'] : [],
-    ...level === 3 || level === 4 ? ['交给你维护的（准备清单没做完时）'] : []])];
+  const leadsGroup = [...view.state.pools.values()].some(({ value }) => value.leader === person.id);
+  const home = [...new Set([...leadsGroup ? ['当前班次'] : [], ...roles.flatMap((role) => roleHome[role] ?? []), ...level >= 3 ? ['准备清单'] : []])];
   const kinds = [
     ...level >= 3 ? ['intake'] : [],
     ...level >= 4 ? levelFourKinds : [],

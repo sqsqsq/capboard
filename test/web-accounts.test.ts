@@ -42,7 +42,7 @@ test('F-01 / H-21 只申请高等级的回执；首页等批和被驳回', () =>
   const waiting = { account: { empNo: 'V202', name: '测试丙' }, person: null, level: 0, approveFromLevel: 3,
     request: { id: 'J-0001', status: '待批', pending: ['测试经理'], submittedAt: '2027-03-04T09:00:00+08:00' } };
   assert.deepEqual(homeJoin(waiting, false), { text: '你申请的测试经理等管理员批（3 月 4 日提交）', join: false, lines: [] });
-  assert.deepEqual(menuItems(waiting), { pending: '待批：测试经理 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
+  assert.deepEqual(menuItems(waiting), { pending: '等批：测试经理 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
   const rejected = { ...waiting, request: { ...waiting.request, status: '已驳回', reason: '开发经理按名单预置' } };
   const block = homeJoin(rejected, false);
   assert.equal(block.text, '你还没加入看板。加入以后才能提需求、点开始和完成；看各页不用加入。');
@@ -94,7 +94,7 @@ test('F-01 / H-23 申请角色框、回执和撤回', () => {
   assert.equal(joinReceipt({ granted: ['产品'], pending: [], sameName: null }, levels, true), '已加上：产品（1 级）。');
   const listed = { account: { empNo: 'V301' }, person: { name: '测试 1', roles: ['测试'], level: 2 }, level: 2, approveFromLevel: 3,
     request: { status: '待批', pending: ['测试组长'], submittedAt: '2027-03-04T10:00:00+08:00' } };
-  assert.deepEqual(menuItems(listed), { pending: '待批：测试组长 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
+  assert.deepEqual(menuItems(listed), { pending: '等批：测试组长 · 3 月 4 日提交', apply: false, withdraw: true, join: false });
 });
 
 test('F-01 / H-24 重名：框顶琥珀行、回执、待批的申请一行和三选一', () => {
@@ -161,15 +161,15 @@ test('F-01 / H-21 加入看板框“提交以后”（1.1.0 页面对照 P2 第 
   const intake = (tier: number | null, names: string[]) => ({ granted: ['开发'], pending: [], intake: { tier, handlers: names.map((name) => ({ name })) } });
   const second = (preview: object) => joinAfterLines({ ...base, roles: ['开发'], preview })[1];
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], pool: 'P-001', pools, preview: intake(1, ['开发组长甲']) }),
-    ['开发（2 级）马上生效。', '你先不占池，不算产能。开发甲组的组长开发组长甲会收到，由他把你纳入；名单里能办理入池的人也都看得到。']);
-  assert.equal(second(intake(2, ['甲', '乙', '丙', '丁'])), '你先不占池，不算产能。管理员以外能办理入池的 4 个人会收到（甲、乙、丙 等），谁先办都行。');
-  assert.equal(second(intake(2, ['V301', '乙'])), '你先不占池，不算产能。管理员以外能办理入池的 V301、乙会收到，谁先办都行。', '名字前后空格（W-75）');
-  assert.equal(second(intake(3, ['V900'])), '你先不占池，不算产能。现在只有管理员能办理入池：V900 会收到，由他把你纳入。', '第 3 档：不写“管理员以外”');
-  assert.equal(second(intake(null, [])), '你先不占池，不算产能。还没有能办理的人；管理员登录以后会看到。', '一个能办理的人都没有（5.25 节兜底）');
-  assert.equal(approveAfter({ pool: null }, intake(3, ['V900']))[0], '产生一条待纳入。他选了“不知道”：名单里能办理入池的人都看得到；现在只有管理员能办理入池，首页和通知给 V900。',
+    ['开发（2 级）马上生效。', '你暂时还没分组，不算进组里人手。开发甲组的组长开发组长甲会收到，由他把你分到组里；名单里能办理分组的人也都看得到。']);
+  assert.equal(second(intake(2, ['甲', '乙', '丙', '丁'])), '你暂时还没分组，不算进组里人手。管理员以外能办理分组的 4 个人会收到（甲、乙、丙 等），谁先办都行。');
+  assert.equal(second(intake(2, ['V301', '乙'])), '你暂时还没分组，不算进组里人手。管理员以外能办理分组的 V301、乙会收到，谁先办都行。', '名字前后空格（W-75）');
+  assert.equal(second(intake(3, ['V900'])), '你暂时还没分组，不算进组里人手。现在只有管理员能办理分组：V900 会收到，由他把你分到组里。', '第 3 档：不写“管理员以外”');
+  assert.equal(second(intake(null, [])), '你暂时还没分组，不算进组里人手。还没有能办理的人；管理员登录以后会看到。', '一个能办理的人都没有（5.25 节兜底）');
+  assert.equal(approveAfter({ pool: null }, intake(3, ['V900']))[0], '他新加入，还没分组。他选了“不知道”：名单里能办理分组的人都看得到；现在只有管理员能办理分组，首页和通知给 V900。',
     '审批抽屉同理：第 3 档不写“管理员以外”');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发', '开发组长'] }),
-    ['开发（2 级）马上生效。', '开发组长（4 级）等管理员批，批了会通知你；等批期间按已生效的角色算。', '你先不占池，不算产能。'], '预览没到时按门槛先写');
+    ['开发（2 级）马上生效。', '开发组长（4 级）等管理员批，批了会通知你；等批期间按已生效的角色算。', '你暂时还没分组，不算进组里人手。'], '预览没到时按门槛先写');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发组长'] }), ['开发组长（4 级）等管理员批，批了会通知你。'], '都要批的不写占池');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['测试'], apply: true }), ['测试（2 级）马上生效。'], '申请角色不写占池');
   assert.deepEqual(joinAfterLines({ ...base, roles: ['开发'], same: true }), ['整条等管理员确认是不是你，确认前什么都不生效。']);

@@ -132,7 +132,7 @@ export function convertV1(old: Snapshot, config: CalendarConfig, today: string, 
     const tests = assignments.filter(({ phase }) => phase === '测试').map(({ id }) => id);
     if (tests.length) for (const people of development) add({ ...people, phase: '配合测试', follows: tests, span: '全程', side: '不限',
       actualFinish: finishedOn, finished: finished || !!finishedOn || undefined });
-    if (cloud === '是' || cloudDoneDate) issues.push({ item: id, message: '请给云侧的工作加一条云侧池的承接' });
+    if (cloud === '是' || cloudDoneDate) issues.push({ item: id, message: '请给云侧的工作加一条云侧组的任务' });
     const result: Item = { ...card, id, status, decision, withTrain, closed: finished && !item.boardedTrain || undefined,
       totalPersonDays: (devPeople * devDaysEach + testPeople * testDaysEach) * 100, assignments };
     if (confirmed) {
@@ -181,7 +181,7 @@ export function convertV1(old: Snapshot, config: CalendarConfig, today: string, 
     const eligible = [...pools.values()].map(({ value: pool }) => pool).filter(({ category }) => category === value.pool);
     const weights = eligible.map((pool) => dates.reduce((sum, date) => sum + poolCap(pool, date, [...people.values()], leaves), 0));
     const hundredths = toHundredths(value.personDays);
-    if (hundredths === undefined) throw new Error(`并行任务 ${value.id} 的人天超过两位小数`);
+    if (hundredths === undefined) throw new Error(`需求外的工作 ${value.id} 的人天超过两位小数`);
     const candidates = weights.some(Boolean) ? eligible : [pendingPool(value.pool)];
     const proportions = weights.some(Boolean) ? weights : [1];
     const pieces = largestRemainder(hundredths, proportions);
@@ -210,12 +210,12 @@ export function convertV1(old: Snapshot, config: CalendarConfig, today: string, 
   for (const { value, sourceRef } of old.bufferUses) {
     const pool = value.pool ?? '开发';
     const people = toHundredths(value.people);
-    if (people === undefined) throw new Error(`动用缓冲 BU-${sourceRef.seq} 的人数超过两位小数`);
+    if (people === undefined) throw new Error(`动用预留人手 BU-${sourceRef.seq} 的人数超过两位小数`);
     for (const date of wd.between(value.from, value.to)) {
       const key = `${pool}:${date}`;
       const matching = buffers.get(key);
       if (!matching?.length) {
-        issues.push({ item: `BU-${sourceRef.seq}`, message: `${date} ${pool}没有缓冲，动用不产生扣减` });
+        issues.push({ item: `BU-${sourceRef.seq}`, message: `${date} ${pool}没有预留人手，动用不产生扣减` });
         continue;
       }
       const portions = new Map<string, number>();

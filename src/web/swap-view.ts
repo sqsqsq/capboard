@@ -21,6 +21,25 @@ export function swapPayload(row: Data, oldPerson: string, newPerson: string, sup
   return { assignments: [{ ...changed(row), ...(remaining == null ? {} : { remaining }) }, ...supports.map(changed)] };
 }
 
+export async function previewSwap(post: (path: string, body: Data) => Promise<Data>, path: string, body: Data) {
+  try {
+    return { value: await post(`${path}?preview=true`, body), force: false };
+  } catch (failure) {
+    if ((failure as Data).status !== 422) throw failure;
+    try { return { value: await post(`${path}/force?preview=true`, body), force: true }; }
+    catch (forced) { throw (forced as Data).status === 409 ? forced : failure; }
+  }
+}
+
+export function swapNeedsReason(preview: { force?: boolean; value?: Data } | undefined, item: string) {
+  return !!preview?.force || !!preview?.value?.impact?.itemTrains?.some((change: Data) => change.item === item);
+}
+
+export function selectedSwapSupports(supports: Data[], person: string | undefined, selected: string[] | undefined): Data[] {
+  const available = supports.filter((support) => !person || !support.named?.includes(person));
+  return available.filter((support) => selected == null ? available.length === 1 : selected.includes(support.id));
+}
+
 type Placement = { row: Data; dates: string[] };
 const pctAt = (day: Data, person: string) => day.persons?.[person]?.occ?.reduce((sum: number, row: Data) => sum + row.pct, 0) ?? 0;
 
@@ -31,11 +50,11 @@ export function projectedPct(day: Data, person: string, placements: Placement[])
   return retained + placements.filter(({ row, dates }) => row.named?.includes(person) && dates.includes(day.date)).reduce((sum, { row }) => sum + row.pct, 0);
 }
 
-export function candidates(row: Data, oldPerson: string, people: Data[], capacity: Data, dates: ReadonlyMap<string, string[]>, supports: Data[], today: string) {
+export function candidates(row: Data, oldPerson: string, people: Data[], capacity: Data, dates: ReadonlyMap<string, string[]>, supports: Data[], today: string, selected?: string[], carried: Placement[] = []) {
   return people.filter((person) => person.poolId === row.poolId && !row.named?.includes(person.id) && person.id !== oldPerson && (!person.leaveDate || person.leaveDate >= today)).map((person, index) => {
-    const edits = [row, ...supports.filter((support) => !support.named?.includes(person.id))];
-    const placements = edits.map((task) => ({ row: { ...task, named: task.named.map((id: string) => id === oldPerson ? person.id : id) }, dates: dates.get(task.id) ?? task.forecast?.days ?? [] }));
-    const when = new Set(placements.flatMap(({ dates }) => dates).filter((date) => date >= today));
+    const edits = [row, ...selectedSwapSupports(supports, person.id, selected)];
+    const placements = [...edits.map((task) => ({ row: { ...task, named: task.named.map((id: string) => id === oldPerson ? person.id : id) }, dates: dates.get(task.id) ?? task.forecast?.days ?? [] })), ...carried];
+    const when = new Set(placements.filter(({ row }) => row.named?.includes(person.id)).flatMap(({ dates }) => dates).filter((date) => date >= today));
     const free = [...when].map((date) => {
       const day = (capacity.days ?? []).find((one: Data) => one.date === date);
       if (!day) return -100;

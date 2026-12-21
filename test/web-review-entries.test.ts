@@ -96,7 +96,7 @@ test('F-56 / R-25 日历参数页和调整班次抽屉的几处写法', async (t
   assert.equal(adjustHint('crowdDays', calendar, row), '内置默认', '别的格子照旧写来源');
   // 测试卡：先写管哪几格，再写来源概况，“没确认时照样按这些数算”放最后（原型 v11-calendar.html）
   const card = confirmCard(calendar, 2027, 'test', { level: 3, permissions });
-  assert.deepEqual(card.notes, ['全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。', '没确认时照样按这些数算；班次、人力页上用到它的还剩和超载，标“按未确认的全量测试人天算”。']);
+  assert.deepEqual(card.notes, ['全量测试天数、全量测试人天和分摊、开发修问题人天和分摊。', '没确认时照样按这些数算；班次、各组人手上用到它的可安排人手和超出情况，标“按未确认的全量测试人天算”。']);
   if (!source.skip) {
     const page = read('calendar-page.tsx');
     assert.match(page, /<th>开发修问题人天<\/th><th><\/th><\/tr><\/thead>/, '表头最后一列不写“调整”');
@@ -166,7 +166,7 @@ test('F-55 / R-29 角色和等级表：“名单里有”空着的写“名单�
 });
 
 test('F-55 / R-30 几处小文案：409 不多空格，“0 级 只看”不折行', source, () => {
-  assert.match(read('intake-drawer.tsx'), /\{taken\}要改他的池、比例或入池日，去名单编辑他。/);
+  assert.match(read('intake-drawer.tsx'), /\{taken\}要改他的组、比例或进组日，去名单编辑他。/);
   assert.match(read('index.tsx'), /<span class="nowrap"><span class="lvtag">\{row\.level\} 级<\/span> \{row\.name\}/);
 });
 
@@ -175,8 +175,8 @@ test('F-54 / R-32 名单上自己那张卡不出“纳入”', () => {
   const intakes = people.map((person) => ({ person: { id: person.id }, pool: null }));
   const cards = (me?: string) => rosterGroups({ people, pools: [], intakes, today: '2027-03-04', level: 4, unified: true, me })
     .flatMap((group) => group.cards).map((card) => `${card.name}｜${card.buttons.map(({ label }) => label).join('、')}`);
-  assert.deepEqual(cards('V605'), ['经理丁｜编辑', '新同事戊｜编辑、纳入']);
-  assert.deepEqual(cards(), ['经理丁｜编辑、纳入', '新同事戊｜编辑、纳入']);
+  assert.deepEqual(cards('V605'), ['经理丁｜编辑', '新同事戊｜编辑、分到组']);
+  assert.deepEqual(cards(), ['经理丁｜编辑、分到组', '新同事戊｜编辑、分到组']);
   if (!source.skip) assert.match(read('index.tsx'), /rosterGroups\(\{[^}]*me: env\.actor\?\.id \}\)/);
 });
 
@@ -190,9 +190,9 @@ test('F-54 / H-35 名单上的“纳入”（页面）：能办理的人都看�
       .flatMap((group) => group.cards).find((card) => card.name === '新同事丙')!;
   };
   const leader = await cardOf('V401', 4);
-  assert.deepEqual(leader.buttons.map(({ label, aria }) => `${label}｜${aria}`), ['编辑｜编辑 新同事丙', '纳入｜纳入 新同事丙']);
-  assert.equal(leader.warn, '等着纳入 · 他选了开发甲组');
-  assert.ok((await cardOf('V301', 3)).buttons.some(({ label }) => label === '纳入'), '不是这个池的组长、3 级也看得到');
+  assert.deepEqual(leader.buttons.map(({ label, aria }) => `${label}｜${aria}`), ['编辑｜编辑 新同事丙', '分到组｜把 新同事丙 分到组']);
+  assert.equal(leader.warn, '新加入、还没分组 · 他选了开发甲组');
+  assert.ok((await cardOf('V301', 3)).buttons.some(({ label }) => label === '分到组'), '不是这个池的组长、3 级也看得到');
   const dev = (await call('/pool', 'V105')).body.people;
   const card = rosterGroups({ people: dev, pools: (await call('/pools', 'V105')).body.pools, today: '2027-03-04', level: 2, unified: true })
     .flatMap((group) => group.cards).find((one) => one.name === '新同事丙')!;

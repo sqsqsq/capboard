@@ -179,7 +179,7 @@ export function createTrialEngine(capacity: Capacity, calendar: CalendarResult, 
       if (last && last.free === view.free && last.sources === names && wd.next(last.last) === date) last.last = date;
       else groups.push({ first: date, last: date, free: view.free, sources: names });
     }
-    return groups.map((group) => `${prefix}${briefRange(group.first, group.last)}${pool}池空闲 ${group.free} 人${group.sources ? `（${group.sources}）` : ''}`);
+    return groups.map((group) => `${prefix}${briefRange(group.first, group.last)}${pool}还可安排 ${group.free} 人${group.sources ? `（${group.sources}）` : ''}`);
   }
 
   function bufferUsage(result: TrialSchedule): FeasibleTrial['bufferUses'] {
@@ -205,7 +205,7 @@ export function createTrialEngine(capacity: Capacity, calendar: CalendarResult, 
     if (bad.length) return { feasible: false, reasons: bad };
     for (const [pool, required] of [['开发', k], ['测试', m]] as const) {
       if (required > byPool[pool].length) {
-        return { feasible: false, reasons: [`${pool}池里只有 ${byPool[pool].length} 人`] };
+        return { feasible: false, reasons: [`${pool}组只有 ${byPool[pool].length} 人`] };
       }
     }
     const first = firstDay(input.earliestStart);
@@ -282,7 +282,7 @@ export function trialVariants(input: TrialInput, result: FeasibleTrial, capacity
 }
 
 export function trialReply(input: TrialInput, result: TrialResult, variants: ReturnType<typeof trialVariants>): string {
-  const name = input.name ?? '这条事务';
+  const name = input.name ?? '这条需求';
   const warning = dependencyWarning(input);
   if (!result.feasible) return `${name}：${result.reasons.join('；')}。${warning ? `${warning}。` : ''}`;
   const test = result.test.people ? `、测试 ${result.test.people} 人` : '';
@@ -295,5 +295,5 @@ export function trialReply(input: TrialInput, result: TrialResult, variants: Ret
     ? `依赖就绪日期不晚于 ${formatDate(result.latestStart)}。`
     : warning ? `${warning}。` : '';
   const train = result.release ? `预计赶上 ${result.train}，${formatDate(result.release)}上线` : OUTSIDE_CALENDAR;
-  return `${name}：${train}${result.cloudToCheck ? '（云侧另核）' : ''}。前提：${formatDate(result.start)}开工，开发 ${result.dev.people} 人${test}按时到位，估算不变。${condition}${shift}以上是试算，版本经理接纳后才算承诺。`;
+  return `${name}：${train}${result.cloudToCheck ? '（云侧另核）' : ''}。前提：${formatDate(result.start)}开工，开发 ${result.dev.people} 人${test}按时到位，估算不变。${condition}${shift}这是按现有安排算出的结果，确认排期后才算承诺。`;
 }

@@ -267,7 +267,7 @@ test('F-54 / H-37 同时办理和保持不占池', async (t) => {
   // 测试缺口：纳入抽屉 409 的原文用接口真返回的 conflicts 拼（原型 v11-join.html 的 err）
   const pools = (await call('/pools', 'V101')).body.pools;
   assert.match(intakeConflict({ status: 409, details: late.body.error.details }, '新同事丙', pools, 100)!,
-    /^没纳入上：你打开以后，开发经理乙 \d\d:\d\d 已经把新同事丙纳入了开发甲组（3 月 4 日起，可投入比例 100%）。这一条已经办完，从你的待办里去掉了。$/);
+    /^没保存上：你打开以后，开发经理乙 \d\d:\d\d 已经把新同事丙分到了开发甲组（3 月 4 日起，可投入比例 100%）。这一条已经办完，从你的待办里去掉了。$/);
   assert.deepEqual(((await call('/intake', 'V101')).body.intakes as any[]).map(({ person }) => person.id), ['V612'], '纳入以后从各人那里消失');
   assert.equal((await call('/session', 'V601')).body.intake, null);
   // 7.3（第 7 组补）：V601 收到 intake-done；所有收件人那条 intake 算已读，V612 的还没读
@@ -390,7 +390,7 @@ test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组�
   const picks = poolPicks(pools);
   assert.deepEqual(picks.map(({ name }) => name), ['开发甲组', '测试', 'SE 组', '云组', '接入组', '测试二组', '不知道']);
   assert.ok(!picks.some(({ name }) => /待确认/.test(name)));
-  assert.equal(poolPickHint, '由能办理的人把你纳入这个组。可投入比例、从哪天起算由他定，默认 100%、他办理那天起。');
+  assert.equal(poolPickHint, '由能办理的人把你分到这个组。可投入比例、从哪天起算由他定，默认 100%、他办理那天起。');
   const pick = picks.find(({ name }) => name === '开发甲组')!;
   const join = async (as: [string, string], roles: string[], pool?: string) => {
     const result = await call('/join', as, 'POST', { baseVersion: await version(), roles, ...pool ? { pool } : {} });
@@ -408,7 +408,7 @@ test('F-54 / H-35 加入框“我在哪个组”，审批抽屉“他选的组�
   };
   assert.equal(approveLead, '批是整条批；要少给，驳回让他重新申请。');
   assert.deepEqual([chosenPool(row('新同事甲'), pools), chosenPool(row('新同事乙'), pools)], ['开发甲组', '不知道']);
-  assert.equal((await after('新同事甲'))[0], '产生一条待纳入。他选了开发甲组：首页和通知给开发组长甲。');
-  assert.match((await after('新同事乙'))[0], /^产生一条待纳入。他选了“不知道”：名单里能办理入池的人都看得到；首页和通知给管理员以外能办理的 \d+ 个人（.+ 等）。$/);
-  assert.equal((await after('新同事丁'))[0], '不再产生待纳入：他加入时开发就生效了，那时已有一条。批了以后还是那一条。');
+  assert.equal((await after('新同事甲'))[0], '他新加入，还没分组。他选了开发甲组：首页和通知给开发组长甲。');
+  assert.match((await after('新同事乙'))[0], /^他新加入，还没分组。他选了“不知道”：名单里能办理分组的人都看得到；首页和通知给管理员以外能办理的 \d+ 个人（.+ 等）。$/);
+  assert.equal((await after('新同事丁'))[0], '他加入时开发就生效了，已有一条分组待办。批了以后还是那一条。');
 });

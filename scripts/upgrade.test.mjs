@@ -214,7 +214,7 @@ test('F-62 / O-16 / H-51 ③ 存量数据升级以后', { timeout: 60_000 }, asy
   const readiness = await v110.call('/readiness');
   assert.ok(readiness.upgradedAt);
   const { windows } = await v110.call('/capacity');
-  assert.equal(cardFoot(calendar, today, windows[0].train, readiness.upgradedAt), '从 1.0.0 升级来的：日历的数没变，只是都标成未确认，升级前后算出的还剩一样。');
+  assert.equal(cardFoot(calendar, today, windows[0].train, readiness.upgradedAt), '从 1.0.0 升级来的：日历的数没变，只是都标成未确认，升级前后算出的可安排人手一样。');
   await stop(v110.child, join(v110.data, 'capboard.db'));
   const now = inspect(join(v110.data, 'capboard.db'));
   assert.deepEqual(now.notifications, was.notifications, '不补发、不重发通知，已读未读不变');

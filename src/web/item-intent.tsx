@@ -18,17 +18,17 @@ export function ItemIntentHead({ env, item }: { env: Env; item: Data }) {
   const table = useResource('/permissions', env, true).value as Permissions | undefined;
   const me = env.actor?.level;
   if (!table || me === undefined || me >= 3 || !live(item) || !intentsOf(item.assignments ?? []).length) return null;
-  return <p class="perm">{intentHead(gateLine(table, [{ what: '确认承接', level: 3 }], me, unified(env.session)), item.assignments)}</p>;
+  return <p class="perm">{intentHead(gateLine(table, [{ what: '分配', level: 3 }], me, unified(env.session)), item.assignments)}</p>;
 }
 
 /** 行上的按钮：意向的“确认”（3 级）；已开工没做完的“改剩余天数”（本人 2 级，代改 3 级，D-170）。 */
 export function RowExtras({ env, row, item, ended }: { env: Env; row: Data; item: Data; ended: boolean }) {
   if (env.asOf || ended) return null;
   if (!row.confirmed) return live(item) && intentsOf([row]).length
-    ? <LevelButton env={env} level={3} action={(active) => active.drawer(<IntentConfirmDrawer env={active} item={item} focus={row.id}/>)}>确认</LevelButton> : null;
+    ? <LevelButton env={env} level={3} primary={row.owner === env.actor?.id} action={(active) => active.drawer(<IntentConfirmDrawer env={active} item={item} focus={row.id}/>)}>分配</LevelButton> : null;
   if (!row.actualStart || row.forecast?.finished || row.phase === '配合测试') return null;
   return <LevelButton env={env} level={env.actor?.id === row.owner || !env.actor ? 2 : 3}
-    action={(active) => active.drawer(<RemainingDrawer env={active} row={row} item={item}/>)}>改剩余天数</LevelButton>;
+    action={(active) => active.drawer(<RemainingDrawer env={active} row={row} item={item}/>)}>更新剩余天数</LevelButton>;
 }
 
 /** 没开工的承接（5.32 节，H-44）：自己名下的行下面写为什么没有“改剩余天数”。 */

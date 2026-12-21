@@ -64,11 +64,11 @@ test('F-57 / H-45 三段都是意向', async (t) => {
     return todoRows({ roles: actor.roles, actor, pools, items: board.items })!.rows.filter((row) => row.confirm);
   };
   assert.deepEqual((await home('开发组长甲')).map((row) => `${row.title}｜${row.sub}｜${row.label}`), [
-    '15 人天的新事务的开发：意向，等你确认｜开发甲组 · 3 人 · 15 人天。还没分配，不占人。｜确认',
-    '15 人天的新事务的配合测试：意向，等你确认｜开发甲组 · 3 人 · 跟测试的日子走。还没分配，不占人。｜确认',
-    '需求 C 的开发：意向，等你确认｜开发甲组 · 2 人 · 10 人天。还没分配，不占人。｜确认']);
-  assert.deepEqual((await home('测试组长甲')).map((row) => row.title), ['15 人天的新事务的测试：意向，等你确认']);
-  assert.equal(intentNote(people.find((person: { id: string }) => person.id === '姓名:开发组长甲'), pools), '只列你名下的：负责人是你，或者一个人都没指定、池是你当组长的开发甲组。');
+    '15 人天的新事务的开发还没定人｜开发甲组 · 3 人 · 15 人天。还没分配，不占人。｜分配',
+    '15 人天的新事务的配合测试还没定人｜开发甲组 · 3 人 · 跟测试的日子走。还没分配，不占人。｜分配',
+    '需求 C 的开发还没定人｜开发甲组 · 2 人 · 10 人天。还没分配，不占人。｜分配']);
+  assert.deepEqual((await home('测试组长甲')).map((row) => row.title), ['15 人天的新事务的测试还没定人']);
+  assert.equal(intentNote(people.find((person: { id: string }) => person.id === '姓名:开发组长甲'), pools), '只列你名下的：负责人是你，或者一个人都没指定，你是开发甲组的组长。');
   // 2 级的人看这条需求：承接行写“等{组长}确认”，块头写确认要 3 级
   const [{ item, history }, overview, permissions] = await Promise.all([get('/items/SW-0006', '开发 5'), get('/overview'), get('/permissions')]);
   const view = itemDetail(item, history, itemDates(item, overview.trains, '2027-03-04'), { me: '姓名:开发 5' });
@@ -100,8 +100,8 @@ test('F-57 / H-45 三段都是意向', async (t) => {
   const placed = { from: '2027-03-09', to: '2027-03-15' };
   assert.equal(focusPreview({ item: fresh, row: dev, cells: [], names, pool: '开发甲组', placed })[0], '这一段算数了：开发甲组 3 月 9～15 日每天占 2 人（开发 6、开发 7 各一人，开发 6 负责），10 人天。');
   assert.equal(focusPreview({ item: fresh, row: { ...dev, people: 3 }, cells: [], names, pool: '开发甲组', placed })[0],
-    '这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和 1 个待定席位，开发 6 负责），10 人天。');
-  assert.equal(seatHint(2), '只列这几天空着的。不选也行：先占 2 个待定席位，以后再派人。');
+    '这一段算数了：开发甲组 3 月 9～15 日每天占 3 人（开发 6、开发 7 和待定 1 人，开发 6 负责），10 人天。');
+  assert.equal(seatHint(2), '只列这几天空着的。不选也行：先按 2 人安排，以后再派人。');
   assert.equal(ownerHint, '负责人要在指定的人里；不填就是指定的第一个人；一个人都没指定的，由组长负责。');
   assert.equal(startHint(dev, [{ id: 'D-1', phase: '设计', confirmed: true, forecast: { to: '2027-03-08' } }], ['D-1'], '2027-03-09'), '设计 3 月 8 日做完，开发从 3 月 9 日起。');
   assert.equal(intentStatus({ poolId: 'P-001', poolName: '开发甲组', owner: '姓名:开发 7', ownerName: '开发 7' }), '等开发 7 分配');
