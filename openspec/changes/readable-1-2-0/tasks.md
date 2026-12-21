@@ -138,18 +138,20 @@
   - 功能：F-67。
 
 - [ ] 3.2 已开始的任务放开 `named`，没开始的换人不动日子，422 分开写
-  - 文件：`src/server/routes/assignments.ts` 的 `parseRows`、`evaluate`。
-  - 核对（现状）：第 91 行一句包三种情况；第 93 行负责人不在指定的人里；第 109～112 行已开始的比较字段列表里有 `named`，句子“{编号} 已开始，只能改人数、比例、剩余天数和负责人”；第 63 行做完了的。没送 `named` 的照原来的，送空数组的算没指定。`evaluate` 第 201 行只在不是仍然安排、`priorForecast.from >= view.today`、影响日子的几格都没改时才固定原日期，所以有三处缺陷（说明书 5.16 节 ②③④）。另一处（⑤）：`evaluate` 一开头就用改之前的数据算好占用（`base`），这次改的几条去掉了，后面几段还占着旧日子；做完日一往后就和自己人撞上。预览返回的 `trial.assignments` 也没有后面几段。
+  - 文件：`src/server/routes/assignments.ts` 的 `parseRows`、`evaluate`；`src/core/assignment-trial.ts` 的 `trialAssignments`（只加两个可选参数）。
+  - 核对（现状）：第 91 行一句包三种情况；第 93 行负责人不在指定的人里；第 109～112 行已开始的比较字段列表里有 `named`，句子“{编号} 已开始，只能改人数、比例、剩余天数和负责人”；第 63 行做完了的。没送 `named` 的照原来的，送空数组的算没指定。`evaluate` 第 201 行只在不是仍然安排、`priorForecast.from >= view.today`、影响日子的几格都没改时才固定原日期，所以有三处缺陷（说明书 5.16 节 ②③④）。另一处（⑤）：`evaluate` 一开头就用改之前的数据算好占用（`base`），这次改的几条去掉了，后面几段还占着旧日子；做完日一往后就和自己人撞上；一次交几行时，只换人的后一段被固定在旧日子上查，保存以后预测才把它推到前段后面，漏拦真冲突。预览返回的 `trial.assignments` 也没有后面几段。再一处（⑥）：`remaining` 记成 `planned.dates.length - 1`，默认今天是工作日；周末改的少一天。
   - 做法：
     - 从已开始的比较字段列表里去掉 `'named'`，别的都留着。
     - 三种情况各写各的，照 8.2 节的表：组按人数算又送了 `named`；指定的人不在任务所在的组（不在任何组的另一句）；指定的人比人数多。次序照表。
     - 只换人、没送 `owner`，原来的负责人又不在新的 `named` 里的：照现行规则 422（“负责人要在指定的人里”），网页会一起送 `owner`，服务端不替它猜。
     - 已开始的句子改成“{需求}的{阶段}已开始，只能换人，改人数、比例、剩余天数和负责人”。
-    - `evaluate` 里固定原日期的那一支：去掉 `!forced`，去掉 `priorForecast.from >= view.today`；`manualStart` 取 `workdays.atOrAfter(maxDate([priorForecast.from, view.today, calendar.scheduleFrom, item.earliestStart, item.dependencyReady]))`；`body.replan !== true` 和逐格比较（`scheduleFields`）保留。
-    - `adjustments` 里没开始的那一行：`manualStart` 有值、又早于排出来的开始日的，改成排出来的开始日。`planned`（首次计划）照旧不变。
-    - `evaluate` 的 `base` 挪到 `trialRows` 算完以后再算，用代进新日子的数据：已开始的行代 `remaining = 天数 - 1`、`remainingAsOf = 今天`，固定日期的行代新的 `manualStart`，后面几段由 `forecastsFor` 自己推。日子由试算去找的行（重新排的）照旧，不代。
-    - 分配接口返回的 `trial.assignments` 后面补上：同一条需求里已分配、没取消、不在这次试算结果里、`forecast.days` 前后不一样的行，给 `id`、`from`、`to`、`dates`，`candidates` 空数组。网页现有的几处都是按 `id` 找，不受影响。
-    - 别的都不动：`trialAssignments`、`forecastsFor`、`autoSupport`、`poolCapacity`、冻结。第 7 章的算法不改，这是把代码改回 D-116 本来的意思。
+    - 只换人的行（`body.replan !== true`、不是配合测试、`scheduleFields` 逐格没变、原来有 `priorForecast.from`）：去掉 `!forced` 和 `priorForecast.from >= view.today` 两个条件，不再借 `manualStart` 固定旧日子。原来有手工日的，`manualStart` 取 `workdays.atOrAfter(maxDate([row.manualStart, view.today, calendar.scheduleFrom, item.earliestStart, item.dependencyReady]))`；没有手工日的，记进 `fixed`，由试算接在前段后面。
+    - 没提交、日子跟着前段走的行（`carried`）：从 `pinned` 里挑已分配、没开始、没结束、没取消、没手工日的，前置（配合测试看 `follows`）里有这次提交的、删掉的或者已经挑出来的，一层一层挑到没有为止；前置用改前、改后两份行各算一次。它们从占用（`base`）里去掉，和提交的行一起交给 `trialAssignments`，不进 `adjustments`，`allRows` 照旧带上原来的行。
+    - `trialAssignments` 加两个可选参数 `fixed`、`carried`（编号的集合），不送的和原来一样。这两种行：起点多看一个 `row.trialStart`，不往后找空档，没空就写“人手不够”那一句；`check` 里一天一个组只有 `carried` 的不查，个人只查这次提交的行里指定的人；`carried` 的配合测试排不出日子的不报。
+    - `adjustments`：没开始的，`manualStart` 有值、又早于排出来的开始日的，改成排出来的开始日；`fixed` 的 `trialStart` 记 `maxDate([row.trialStart, 今天, scheduleFrom, earliestStart, dependencyReady])`，不记被前段推后的日子（前段再提前，它跟得回来）。`planned`（首次计划）照旧不变。
+    - 已开始的行：今天不是工作日的，天数 = `remaining`，不加 1；写回的 `remaining` 数排出来的日子里今天以后的有几天，不用 `length - 1`。
+    - 返回不用另外补行：`carried` 的行已经在试算结果里。网页现有的几处都是按 `id`、`key` 找，不受影响。
+    - 别的都不动：`forecastsFor`、`autoSupport`、`poolCapacity`、冻结。接纳、试算、依次试算、让路还是 `replan`，不走“只换人”那一支。第 7 章的规则不改，这是把代码改回 D-116 本来的意思。
   - 验收：V-25、V-29 ②③、V-30 ②、V-31、V-33。
   - 测试：新测试“F-67 / V-29”“F-67 / V-30”“F-67 / V-31”照 13.11 节逐条写；V-31 每次失败以后断言最大 seq 没变；“F-67 / V-33 没开始的换人，三种情形”：每种各断言普通预览、仍然安排的预览、保存以后重新取 `GET /board` 和 `GET /capacity?level=person`，日子三处一样，手工计划开始日、首次计划也断言。改之前 V-30 的句子不对、换人 422，V-33 三种都不对，失败。
   - 功能：F-67。
@@ -159,7 +161,7 @@
   - 核对（现状）：已开始的行从今天起按剩余天数重排、逐日逐人校验；今天以前读冻结的占用；写入以后 `remaining` 记成今天的、`remainingAsOf` 是今天；正常保存去掉超额标记。
   - 做法：照用例断言。V-24 取两次 `GET /capacity?from=2027-03-08&to=2027-03-08&level=person`，比 `days` 逐字段相同；`overloads` 里那天的成因会变，不比。
   - 验收：V-23 ②、V-24、V-25、V-26、V-27、V-28。
-  - 测试：六条各写一条，名字带编号。V-23：开发 6 120% → 100%，开发 7 0% → 20%，开发甲组 3 月 9、10 日还可安排 1.8 人、3 月 11、12 日 2.8 人，一条 `assign.save`，负责人变成开发 7，需求 G、H、J 的任务逐字段不变。V-26 ③④ 看原因：没晚于承诺，只因为预计班次变了要原因；⑤ 比逐人逐日：改前的 `occ` 去掉返回的几条、加上返回的 `dates`，和保存以后重新取的 `GET /capacity?from=2027-03-04&to=2027-04-30&level=person` 每一格都一样，②、V-28 ①、V-33 ② 也这样比一遍；另断言换给开发 5（需求 B 还没做完）照样 422，没有把真的冲突放过去。V-27 用 `/assignments/force`。V-28 ①②③ 三份 D1 分开起，④ 接着 ② 做。改之前已开始的几条都 422，失败。
+  - 测试：六条各写一条，名字带编号。V-23：开发 6 120% → 100%，开发 7 0% → 20%，开发甲组 3 月 9、10 日还可安排 1.8 人、3 月 11、12 日 2.8 人，一条 `assign.save`，负责人变成开发 7，需求 G、H、J 的任务逐字段不变。V-26 ③④ 看原因：没晚于承诺，只因为预计班次变了要原因；⑤ 比逐人逐日：改前的 `occ` 去掉返回的几条、加上返回的 `dates`，和保存以后重新取的 `GET /capacity?from=2027-03-04&to=2027-04-30&level=person` 每一格都一样，②、V-28 ①、V-33 ② 也这样比一遍；另断言换给开发 5（需求 B 还没做完）照样 422，没有把真的冲突放过去；⑥⑦ 各断言普通预览、普通保存、仍然安排的预览、保存以后重新取的日子和占用，⑧ 断言做完日和 `remaining`。另写一条“F-67 随机一次改几行，预览就是保存以后的样子”：固定几个种子，随机造需求（有的带设计、有的两条开发、配合测试有的已分配），随机日子（含周末）、一次改一到几行（换人、剩余天数、人天），每次核对三件事：预览返回的日子等于保存以后重新取的；普通保存成功的，提交的行和跟着它的配合测试，人和组都不超出；普通被拦、仍然安排能过的，保存以后真有超出。跑十秒左右。V-27 用 `/assignments/force`。V-28 ①②③ 三份 D1 分开起，④ 接着 ② 做。改之前已开始的几条都 422，失败。
   - 功能：F-67。
 
 - [ ] 3.4 权限

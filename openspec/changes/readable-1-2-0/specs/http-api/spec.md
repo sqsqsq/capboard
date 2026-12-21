@@ -1,18 +1,18 @@
 ## ADDED Requirements
 
 ### Requirement: 1.2.0 的接口
-1.2.0 MUST NOT 加新接口，已有接口的路径、参数、字段、枚举值、错误码都不变，老的调用方不改也照样能用；变的只有五样：给人看的字，`assign-changed`、`forced` 的收件人，没开始的承接只换人时日子不动，预览多返回日子跟着变的后面几段，和已开始的承接放开 `named`（说明书 8.2 节“1.2.0 的接口”，2026-12-20，D-185、D-187）。
+1.2.0 MUST NOT 加新接口，已有接口的路径、参数、字段、枚举值、错误码都不变，老的调用方不改也照样能用；变的只有五样：给人看的字，`assign-changed`、`forced` 的收件人，没开始的承接只换人时日子不动，分配、试算多返回日子跟着前段走的后面几段，和已开始的承接放开 `named`（说明书 8.2 节“1.2.0 的接口”，2026-12-20，D-185、D-187）。
 
 - 给人看的字：`message`、通知的 `title` 和 `body`、改动记录的说明句按 web-shell 的“界面用语”改。
 - 保存接口返回的通知列表：多了换上的人（`assign-changed`、`forced`）和换下的人（总是 `assign-changed`），只换负责人的新旧两人各一条，字段、种类不变（见 change-impact-and-notification 的“分配和换人的通知”）。
 - 没开始的承接只改 `named`、`owner` 的，日子 MUST NOT 重算，`/assignments`、`/assignments/force` 一样；修 1.1.0 的三处缺陷，见 assignments 的“任务换人”（2026-12-21 设计审查后定）。
-- 预览返回的 `trial.assignments` MUST 带上同一条需求里没一起改、日子却跟着变的已分配承接（后面几段、配合测试），给 `id`、`from`、`to`、`dates`，`candidates` 是空的；字段不变。查冲突时后面几段 MUST 按推后的日子算，不按旧日子（V-26 ⑤，2026-12-21 设计审查后定）。
+- 分配、试算返回的 `trial.assignments` MUST 带上同一条需求里没提交、日子跟着前段走的已分配承接（后面几段、配合测试），字段和别的几条一样，`id` MUST NOT 重复。查冲突 MUST 用这些日子，和保存以后重新取的一样，见 assignments 的“任务换人”（V-26 ⑤～⑧，2026-12-21 设计审查、复核后定）。
 - `POST /items/{id}/assignments`（含 `preview=true`）、`/assignments/force`、`POST /trials` 对已开始、没做完的承接放开 `named`，`owner` 照旧能改：
 
 | 项 | 规则 |
 |---|---|
 | 请求 | 只送要改的行，如 `{ "baseVersion": 95, "assignments": [{ "id": "SW-0013-1", "named": ["开发 7 的人员 id"], "owner": "开发 7 的人员 id" }], "reason": "…" }`。不送的字段照原来的；`remaining` 不送就是不改剩余天数，送了就是今天更新的剩余天数 |
-| 怎么算 | 已开始的从今天起按剩余天数重排、逐日逐人校验，同改人数、比例；写入以后 `remaining` 记成今天的、`remainingAsOf` 是今天（现行规则），`actualStart` 不变。没开始的只改 `named`、`owner` 不重算日期（D-116）：计划开始日是今天或以后的不动；已经过了的从今天起第一个工作日开始（`earliestStart`、`dependencyReady` 更晚的取那天），`manualStart` 有值的也改成这一天，`planned` 不变。那几天没空就是 422，不往后挪；`/assignments/force` 排在同样的日子（5.34 节） |
+| 怎么算 | 已开始的从今天起按剩余天数重排、逐日逐人校验，同改人数、比例；写入以后 `remaining` 记成今天的、`remainingAsOf` 是今天（现行规则），`actualStart` 不变。没开始的只改 `named`、`owner` 不重算日期（D-116）：计划开始日是今天或以后的不动；已经过了的从今天起第一个工作日开始（`earliestStart`、`dependencyReady` 更晚的取那天），`manualStart` 有值的也改成这一天，`planned` 不变；前段这次也改了日子的，接在前段后面，`manualStart` 有值的不跟。那几天没空就是 422，不往后挪；`/assignments/force` 排在同样的日子（5.34 节）。今天不是工作日的，`remaining` 从下一个工作日数起，不少算一天 |
 | 照旧不能改 | 已开始的 `phase`、`poolId`、`side`、`personDays`、`manualStart`、`predecessors`、`follows`、`span`，取消确认，删掉 |
 | 权限 | 3 级。不够的 403，句子照 5.27 节 |
 | 写什么 | 正常 `assign.save`，超出的 `assign.force` 加原因；载荷照旧是改前改后 |
