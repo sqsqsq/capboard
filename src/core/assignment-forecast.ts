@@ -1,4 +1,4 @@
-import { departingTrains, nextCivilDay, OUTSIDE_CALENDAR, type CalendarResult } from './calendar.ts';
+import { departingTrains, OUTSIDE_CALENDAR, type CalendarResult } from './calendar.ts';
 import type { Assignment, AssignmentPhase, DateString, Item } from './model.ts';
 
 export const stages = ['设计', '开发', '测试'] as const;
@@ -105,35 +105,6 @@ export function forecastsFor(item: Item, calendar: CalendarResult, today: DateSt
   }
   for (const row of rows) forecast(row.id);
   return result;
-}
-
-/**
- * 改剩余天数的预填（7.19 节，W-52）：按计划到更新日期那天下班还剩几个工作日，即更新日期之后、到计划结束日为止（含）的工作日数。
- * 计划结束日是这次改以前的“计划结束(a)”（`AssignmentForecast.planEnd`）。
- */
-export function remainingPrefill(planEnd: DateString, date: DateString, workdays: CalendarResult['workdays']): number {
-  return date >= planEnd ? 0 : workdays.between(nextCivilDay(date), planEnd).length;
-}
-
-/** 做完日到封版还有几个工作日（不含做完那天）；过了封版的是负数（离封版，7.19 节，同调整班次的预览）。 */
-export function workdaysToSeal(workdays: CalendarResult['workdays'], finish: DateString, seal: DateString): number {
-  return finish <= seal ? workdays.between(nextCivilDay(finish), seal).length : -workdays.between(nextCivilDay(seal), finish).length;
-}
-
-/** 离封版按整条需求算（7.6 节“离封版的写法”，7.19 节）：已确认的上车承接里最晚做完的那条，各比自己截止侧的封版（云侧比云侧封版），
- *  算到封版的工作日数，过了的是负数；没有已确认的上车承接、班次没有封版的返回 null。需求详情、调整班次、改剩余天数的预览共用。 */
-export function itemToSeal(item: Item, forecasts: ReadonlyMap<string, AssignmentForecast> | undefined, dated: CalendarResult['trains'][number] | undefined,
-  workdays: CalendarResult['workdays']): number | null {
-  if (!dated || 'problem' in dated) return null;
-  const train = dated;
-  let gap: number | null = null;
-  for (const row of item.assignments ?? []) {
-    const to = forecasts?.get(row.id)?.to;
-    if (!to || !row.confirmed || row.phase === '配合测试' || row.side === '不限' || row.cancelledOn) continue;
-    const n = workdaysToSeal(workdays, to, row.side === '云侧' ? train.cloudSeal ?? train.seal : train.seal);
-    gap = gap === null ? n : Math.min(gap, n);
-  }
-  return gap;
 }
 
 export function boardingRows(item: Item): Assignment[] {

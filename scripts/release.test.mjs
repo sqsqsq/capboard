@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { refusals, sha256sums } from './release.mjs';
+import { refusals, sha256sums, verifyOutside } from './release.mjs';
 
 test('F-17 打包前的检查：版本号、工作区、发布说明', () => {
   const notes = '# 发布说明\n\n## 1.0.0\n\n| 日期 | 2026-12-20 |\n';
@@ -20,7 +21,8 @@ test('F-17 打包前的检查：版本号、工作区、发布说明', () => {
   refused({ notes: '# 发布说明\n\n## 1.0.0-rc1\n\n| 日期 | 2026-12-20 |\n' }, /没有“## 1\.0\.0”一节/);
   refused({ notes: '# 发布说明\n\n## 1.0.01\n\n| 日期 | 2026-12-20 |\n' }, /没有“## 1\.0\.0”一节/);
   refused({ notes: '# 发布说明\n\n## 1.0.0\n\n| 日期 | 发布时填 |\n' }, /“## 1\.0\.0”一节还有“发布时填”/);
-  assert.deepEqual(refusals({ ...ok, notes: '# 发布说明\r\n\r\n## 1.1.0\r\n\r\n| 日期 | 发布时填 |\r\n\r\n## 1.0.0\r\n\r\n| 日期 | 2026-12-20 |\r\n' }), [],
+  const both = ['# 发布说明', '## 1.1.0', '| 日期 | 发布时填 |', '## 1.0.0', '| 日期 | 2026-12-20 |\r\n'].join('\r\n\r\n');
+  assert.deepEqual(refusals({ ...ok, notes: both }), [],
     '“发布时填”在别的版本的一节不算；CRLF 也认');
 });
 
@@ -42,4 +44,22 @@ test('F-17 SHA256SUMS 的格式和 sha256sum 一样', async (t) => {
   const paths = lines.map((line) => line.match(/^[0-9a-f]{64} {2}(.+)$/)[1]);
   assert.deepEqual(paths, ['a.txt', 'docs/输出/中文.md', 'plugins/x.cjs']);
   assert.deepEqual(paths, [...paths].sort());
+});
+
+test('F-17 O-02 出压缩包以前，在仓库外的空目录里跑包自己的 verify；没过就不往下走', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'capboard-package-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'local-trial.json'), '{"instance":"体验","server":{"port":8361}}');
+  // 假的包：把在哪里跑、跑的什么、体验配置的端口写出来，再按要的退出码退
+  const fake = (code) => writeFile(join(dir, 'capboard-server.cjs'), `
+    const { readFileSync, writeFileSync } = require('fs'), { server } = JSON.parse(readFileSync('local-trial.json', 'utf8'));
+    writeFileSync(${JSON.stringify(join(dir, 'ran.json'))}, JSON.stringify([process.cwd(), process.argv[2], server.port]));
+    process.exit(${code});`);
+  await fake(0);
+  verifyOutside(dir);
+  const [cwd, command, port] = JSON.parse(await readFile(join(dir, 'ran.json'), 'utf8'));
+  assert.deepEqual([command, port], ['verify', 0]);
+  assert.ok(cwd !== dir && !existsSync(cwd), '另拷一份跑，跑完删掉');
+  await fake(1);
+  assert.throws(() => verifyOutside(dir), /verify/);
 });

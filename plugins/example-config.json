@@ -1,0 +1,15 @@
+{
+  "instance": "正式",
+  "server": { "host": "127.0.0.1", "port": 8370 },
+  "data": { "dir": "./source-try" },
+  "plugin": {
+    "file": "./example-combined.cjs",
+    "options": {
+      "header": "x-emp-no",
+      "nameHeader": "x-emp-name",
+      "loginUrl": "https://login.example.com/",
+      "source": { "scene": "normal" }
+    }
+  },
+  "admins": ["V001"]
+}

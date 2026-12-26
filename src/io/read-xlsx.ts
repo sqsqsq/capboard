@@ -1,21 +1,12 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { Readable } from 'node:stream';
+import { badRequest } from '../server/errors.ts';
 
-export const columns = {
-  人员: ['name', 'empNo', 'pool', 'group', 'joinDate', 'leaveDate', 'roles'],
-  请假和借调: ['person', 'from', 'to', 'note'],
-  并行占用: ['type', 'name', 'pool', 'from', 'to', 'personDays', 'note'],
-  班次参数: ['train', 'releaseDate', 'crowdDays', 'fullTestDays', 'cloudAheadDays', 'fullTestPersonDays',
-    'devFixPersonDays', 'note', 'depart'],
-  事务: ['id', 'name', 'type', 'proposer', 'proposedOn', 'urgency', 'expectedRelease', 'urgencyReason', 'cloud',
-    'dependency', 'dependencyReady', 'devPeople', 'devDaysEach', 'earliestStart', 'devNames', 'testPeople',
-    'testDaysEach', 'testNames', 'remainingAsOf', 'group', 'status', 'queueOrder', 'startDate', 'committedTrain', 'note'],
-} as const;
-
-export type Sheet = keyof typeof columns;
 export type ExcelValue = string | number | boolean | Date | null;
 
-export const headers: Record<Sheet, readonly string[]> = {
+/** 1.x 模板有哪几张表、什么表头：只用来认旧文件。 */
+export const headers = {
   人员: ['姓名', '工号', '所在池', '所在组', '入池日期', '离池日期', '工具角色'],
   请假和借调: ['姓名', '开始日期', '结束日期', '说明'],
   并行占用: ['类型', '名称', '所在池', '开始日期', '结束日期', '总人天', '说明'],
@@ -25,21 +16,59 @@ export const headers: Record<Sheet, readonly string[]> = {
     '每人测试天数', '测试人员', '剩余天数更新日期', '负责组', '状态', '排队顺序', '开工日期', '承诺班次', '备注'],
 };
 
-export interface ExcelRow {
-  line: number;
-  values: Record<string, ExcelValue>;
-}
-
-export interface ReadSheet {
-  header: ExcelValue[];
-  rows: ExcelRow[];
-}
-
-export async function readWorkbook(bytes: Buffer): Promise<ExcelJS.Workbook> {
+export async function readWorkbook(bytes: Buffer, options?: Partial<ExcelJS.XlsxReadOptions>): Promise<ExcelJS.Workbook> {
   const workbook = new ExcelJS.Workbook();
   const normalized = await normalizeNotes(bytes);
-  await workbook.xlsx.load(normalized as unknown as ExcelJS.Buffer);
+  await workbook.xlsx.load(normalized as unknown as ExcelJS.Buffer, options);
   return workbook;
+}
+
+/** 上传的文件解开以后最多多大、里面最多几个部件、合并最多多少格。几 KB 的文件解开能有上百 MB，只看上传大小不够。 */
+const MAX_OPEN = 20 * 1024 * 1024, MAX_PARTS = 1000, MAX_MERGED = 100_000;
+/** 只要格子里的字。列宽、数据验证这些写一个很大的范围，ExcelJS 会逐格展开，几 KB 就能把内存撑满。 */
+const SKIP = [
+  'sheetPr', 'dimension', 'sheetViews', 'sheetFormatPr', 'cols', 'autoFilter', 'rowBreaks', 'hyperlinks', 'pageMargins',
+  'dataValidations', 'pageSetup', 'headerFooter', 'printOptions', 'picture', 'drawing', 'sheetProtection', 'tableParts',
+  'conditionalFormatting', 'extLst'
+];
+
+let reading: Promise<unknown> = Promise.resolve();
+/** 读别人上传的文件：过大的不往下读，几个人一起传就一份一份来。读包里自带的模板用 readWorkbook。 */
+export function readUpload(bytes: Buffer, most = MAX_OPEN): Promise<ExcelJS.Workbook> {
+  const mine = reading.then(() => open(bytes, most));
+  reading = mine.catch(() => undefined);
+  return mine;
+}
+
+async function open(bytes: Buffer, most: number): Promise<ExcelJS.Workbook> {
+  const zip = await JSZip.loadAsync(bytes), parts = Object.values(zip.files).filter((file) => !file.dir);
+  let size = 0, merged = 0, clean = bytes;
+  if (parts.length > MAX_PARTS) badRequest('文件内容过多，请只保留需要的工作表后重试');
+  for (const file of parts) {
+    const chunks: Buffer[] = [], keep = /worksheets\/|workbook\.xml/.test(file.name);
+    // 目录里写的大小可以是假的，按真的解出来的字节数算。JSZip 给的是老式的流，要包一层才能停在半路
+    for await (const chunk of new Readable().wrap(file.nodeStream())) {
+      size += chunk.length;
+      if (size > most) badRequest(`文件过大，解压后超过 ${most >> 20} MB。请分成几份，或只保留需要的工作表和行`);
+      if (keep) chunks.push(chunk as Buffer);
+    }
+    const xml = Buffer.concat(chunks).toString('utf8');
+    for (const [, , range] of xml.matchAll(/<mergeCell\b[^>]*?\bref\s*=\s*(["'])(.*?)\1/g)) merged += cellsIn(range);
+    // 看不懂的范围得到 NaN，也算过大
+    if (!(merged <= MAX_MERGED)) badRequest('合并单元格的范围过大，请取消合并后重试');
+    // 名称里的范围也会逐格展开，读数据用不到
+    if (/<definedName\b/.test(xml)) {
+      zip.file(file.name, xml.replace(/<definedNames\b[\s\S]*<\/definedNames\s*>/, ''));
+      clean = await zip.generateAsync({ type: 'nodebuffer' });
+    }
+  }
+  return readWorkbook(clean, { ignoreNodes: SKIP });
+}
+
+function cellsIn(range: string): number {
+  const [, left, top, right, bottom] = /^([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)$/.exec(range) ?? [];
+  const column = (name: string) => [...name].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0);
+  return left ? (Math.abs(column(right) - column(left)) + 1) * (Math.abs(Number(bottom) - Number(top)) + 1) : NaN;
 }
 
 async function normalizeNotes(bytes: Buffer): Promise<Buffer> {
@@ -110,23 +139,4 @@ export function cellValue(value: ExcelJS.CellValue): ExcelValue {
     return result === undefined ? null : cellValue(result);
   }
   return null;
-}
-
-export async function readXlsx(bytes: Buffer): Promise<Partial<Record<Sheet, ReadSheet>>> {
-  const workbook = await readWorkbook(bytes);
-  const sheets: Partial<Record<Sheet, ReadSheet>> = {};
-  for (const name of Object.keys(columns) as Sheet[]) {
-    const sheet = workbook.getWorksheet(name);
-    if (!sheet) continue;
-    const fields = columns[name];
-    const header = fields.map((_, index) => cellValue(sheet.getRow(1).getCell(index + 1).value));
-    const rows: ExcelRow[] = [];
-    sheet.eachRow((row, line) => {
-      if (line === 1) return;
-      const values = Object.fromEntries(fields.map((field, index) => [field, cellValue(row.getCell(index + 1).value)]));
-      if (Object.values(values).some((value) => value !== null)) rows.push({ line, values });
-    });
-    sheets[name] = { header, rows };
-  }
-  return sheets;
 }

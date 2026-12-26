@@ -1,7 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Identity, Person } from '../core/model.ts';
-import type { AccountRules } from '../core/role-levels.ts';
-import { ApiError } from './errors.ts';
+import type { Person } from '../plan/types.ts';
 
 /** 公司账号（契约第 2 版，11.2 节）。 */
 export interface Account {
@@ -18,12 +16,7 @@ export interface IdentityProvider {
   callback?(request: IncomingMessage, response: ServerResponse): Promise<void>;
 }
 
-export function findPerson(people: readonly Person[], token: string | undefined): Person | undefined {
-  if (!token) return undefined;
-  return people.find((person) => person.id === token || person.empNo === token || person.name === token);
-}
-
-/** CLI 的 `--as` 和 `POST /session` 的 `user`：按当前工号或姓名认，不按人员 id（D-166）。 */
+/** CLI 的 `--as` 和登录的 `user`：按当前工号或姓名认，不按人员编号（D-166）。 */
 export function findByEmpNoOrName(people: readonly Person[], token: string | undefined): Person | undefined {
   if (!token) return undefined;
   return people.find((person) => person.empNo === token) ?? people.find((person) => person.name === token);
@@ -38,10 +31,11 @@ export function identityCookieName(request: IncomingMessage): string {
   return `capboard_user_${request.socket.localPort}`;
 }
 
-/** 选人模式：请求头按当前工号或姓名，网页的 Cookie 按人员 id。 */
+/** 选人模式：请求头按当前工号或姓名，网页的 Cookie 按人员编号。停用了的要重新选。 */
 export const selfDeclared = {
   loginMode: (): LoginMode => ({ kind: 'pick-person' }),
-  resolve(request: IncomingMessage, people: readonly Person[]): Person | undefined {
+  resolve(request: IncomingMessage, all: readonly Person[]): Person | undefined {
+    const people = all.filter((person) => person.active);
     const header = request.headers['x-capboard-user'];
     if (typeof header === 'string') return findByEmpNoOrName(people, decode(header));
     const prefix = identityCookieName(request) + '=';
@@ -52,32 +46,15 @@ export const selfDeclared = {
   },
 };
 
-export interface Caller {
-  who?: Identity;
-  account?: Account;
-  accounts?: AccountRules;
+/** 插件 `resolve` 的返回要是 `{ empNo: 非空字符串, name? }`；姓名空的当没给（11.2 节）。 */
+export function accountOf(value: unknown): Account | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { empNo, name } = value as Record<string, unknown>;
+  if (typeof empNo !== 'string' || !empNo.trim()) return undefined;
+  return typeof name === 'string' && name.trim() ? { empNo, name: name.trim() } : { empNo };
 }
 
-export const outsiderMessage = '你还没加入看板。请先在首页点“加入看板”。';
+export const outsiderMessage = '尚未加入看板，请先在工作台选择“加入看板”';
 
-/** 写操作要有身份：选人模式 401“请先选身份”；统一账号模式没登录 401“请先登录”，不在名单里 403。 */
-export function requireIdentity(caller: Caller): Identity {
-  if (caller.who) return caller.who;
-  if (caller.account) throw new ApiError(403, 'FORBIDDEN', outsiderMessage);
-  throw new ApiError(401, 'UNAUTHORIZED', caller.accounts ? '请先登录' : '请先选身份');
-}
-
-/** 统一账号模式下还不在名单里的人：写入人、通知收件人记“账号:{工号}”（D-166）。 */
-export function accountKey(empNo: string): string {
-  return `账号:${empNo}`;
-}
-
-export function isAccountKey(id: string): boolean {
-  return id.startsWith('账号:');
-}
-
-/** 自己的通知：名单里的按人员 id，统一账号模式下不在名单里的按“账号:{工号}”（8.2 节，D-166）。 */
-export function inboxKey(caller: Caller): string {
-  if (!caller.who && caller.account) return accountKey(caller.account.empNo);
-  return requireIdentity(caller).id;
-}
+/** 统一账号模式下还不在名单里的人：写入人记“账号:{工号}”（D-166）。 */
+export const accountKey = (empNo: string): string => `账号:${empNo}`;

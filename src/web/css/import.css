@@ -1,0 +1,11 @@
+/* 从文件引入：选文件的那一格，和引入页上并排的几条路 */
+.imp-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s4); }
+.imp-pick { padding: var(--s3) var(--s4); border: 1px dashed var(--line-2); border-radius: var(--r2); font-size: var(--f2); }
+.imp-pick.over { border-color: var(--navy); background: var(--navy-soft); }
+.imp-pick > .r + *, .imp-pick > * + .note { margin-top: var(--s2); }
+.imp-pick label.btn { cursor: pointer; }
+.imp-pick label.btn:has(input:focus-visible) { outline: 2px solid var(--navy); outline-offset: 2px; }
+.imp-pick b { overflow-wrap: anywhere; }
+.imp-pick ul { margin: var(--s1) 0 0; padding-left: 1.2em; }
+.imp-pick li + li { margin-top: 2px; }
+.demand-o .cap { display: block; }

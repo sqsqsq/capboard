@@ -79,11 +79,6 @@ export interface Person {
   pct?: number;
 }
 
-export interface Identity extends Person {
-  level: Level;
-  roleLevels: RoleLevels;
-}
-
 /** 统一账号模式的加入申请，按 join.* 记录重放（6.2 节，D-166）。 */
 export interface JoinRequest {
   id: string;

@@ -1,0 +1,695 @@
+// 执行：开始、更新剩余、完成（提测）、测试通过、退回、确认返修。只在看板内记录，不往 DevOps 写。
+import * as B from './base.ts';
+import { day, fill, flag, id, list, map, must, num, text } from './fields.ts';
+import { def } from './registry.ts';
+import { isOpen } from './calc.ts';
+import { sayer } from './say.ts';
+import { now } from './ctx.ts';
+import { V, act, assigner, byRole, mgrs } from './act.ts';
+import { fitRatio, slipWhy } from './act-team.ts';
+import type { Args } from './registry.ts';
+import type { Calc, Day, Id, Link, Person, Run, Say, Seg, State, Task } from './types.ts';
+
+/** 都是对一条任务办的 */
+const ONE = { taskId: must(id('tasks')) };
+type One = Args<typeof ONE>;
+const T = (x: { s: State }, p: One): Task => x.s.tasks[p.taskId];
+const leadOf = (s: State, t: Task): Id | null => B.pick(s.groups, t.groupId)?.leadId || null;
+const boss = (s: State, t: Task): Id | null => t.ownerId || leadOf(s, t);
+// 负责人自己办 2 级；参与人不是负责人，办不了，写清由谁办
+const OWN = {
+  need: 3,
+  own: (c: Calc, p: One, me: Person | null) => (me && boss(c.s, T(c, p)) === me.id ? { level: 2 } : null),
+  ownNote: (c: Calc, p: One, me: Person | null, S: Say) => {
+    const t = T(c, p);
+    return me && t.people.includes(me.id) ? `进度由负责人${S.person(boss(c.s, t))}更新，参与人无需操作` : `进度由负责人${S.person(boss(c.s, t))}更新`;
+  },
+};
+const link = (t: Task): Link => ({ kind: 'task', id: t.id });
+const seg = (t: Task, from: Day): Seg => ({ from, to: null, people: t.people.slice(), count: t.count, ratio: t.ratio, groupId: t.groupId });
+// 投入记到 to 那天为止：这天以后才起的几段去掉，跨过这天的收到这天。中途改过投入的，前面几段也照这个收
+const close = (t: Task, to: Day) => {
+  t.segs = t.segs.filter(g => g.from <= to);
+  const g = t.segs[t.segs.length - 1];
+  if (g && (!g.to || g.to > to)) g.to = to;
+};
+/** 实际用了多少人天，只给分析估得准不准用，选填。不填就按每天的投入算，也就是 spent */
+const ACTUAL = { actualPd: num(0, 999) };
+const spent = (c: Calc, t: Task): number => B.sum(t.segs, g => B.sum(
+  c.cal.range(g.from, g.to || c.today),
+  d => (g.people.length ? g.people.filter(p => !c.leave(p, d)).length : g.count) * g.ratio
+)) / 100;
+const spentText = (c: Calc, t: Task): string => `不填写则按每天投入计算，共 ${B.num(spent(c, t))} 人天`;
+const testsAfter = (s: State, t: Task) => B.list(s.tasks).filter(k => k.phase === '测试' && k.after.includes(t.id) && isOpen(k));
+// 后面有测试在等的任务。每个按钮的名字都要问一次，一份推算只扫一遍任务
+const awaited = B.memo((c: Calc) => new Set(B.list(c.s.tasks).flatMap(k => (k.phase === '测试' && isOpen(k) ? k.after : []))));
+// 配合测试跟着测试走，不用人点：有一条在测就是进行中，停下来等返修就先停着，几条测试都做完才收口。只配合前几天的，到那天为止
+const follow = (x: Run, t: Task | undefined, on: Day) => {
+  if (!t) return;
+  for (const k of B.list(x.s.tasks).filter(q => q.phase === '配合测试' && q.after.includes(t.id) && isOpen(q))) {
+    const tests = k.after.map(i => x.s.tasks[i]).filter(q => q && q.phase === '测试' && q.state !== '已取消'),
+      last = k.span && k.startedOn ? x.c.cal.add(k.startedOn, k.span - 1) : null,
+      to = B.min(on, last)!;
+    if (!tests.length && !k.startedOn) continue;             // 要配合的都取消了、一天也没配合过：留给人处理
+    if (!tests.some(isOpen)) {
+      k.startedOn ||= t.startedOn;
+      if (!k.segs.length && k.state !== '等分配') k.segs = [seg(k, k.startedOn || on)];
+      close(k, to);
+      k.state = '已完成';
+      k.doneOn = to;
+    } else if (tests.some(q => q.state === '进行中')) {
+      if (k.state !== '等开始' || (last && on > last)) continue;
+      k.state = '进行中';
+      k.startedOn ||= on;
+      const g = k.segs.at(-1);
+      if (g?.to && g.to >= on) g.to = null;                 // 同一天停了又接着测，不记成两份
+      else k.segs.push(seg(k, on));
+    } else if (k.state === '进行中') {
+      k.state = '等开始';
+      close(k, to);
+    }
+  }
+};
+
+// 记开始、记完成都走这里。早于已经开始的那天，投入记录会被清空，之后更正也补不回来
+const onDate = (c: Calc, p: One & { on?: Day | null }, S: Say, word: '开始' | '完成') => {
+  const t = T(c, p), on = p.on || c.today, rounds = t.phase === '测试' ? roundsOf(c.s, t) : [], back = rounds.at(-1)?.on || null;
+  const from = B.max(t.startedOn, t.segs[0]?.from, back);
+  return [
+    V.date(on, 'on'),
+    on > c.today ? { field: 'on', text: '日期不能晚于今日' } : null,
+    from && on < from
+      ? { field: 'on', text: S.sp(`${word}日期不能早于${from === back ? '上一轮测试退回日期' : '开始日期'} ${S.date(from)}`) }
+      : null
+  ];
+};
+
+/** 一批任务里还没做完的 */
+const undone = (s: State, ids: Id[]) => ids.map(i => s.tasks[i]).filter(k => k && isOpen(k));
+export const taskStart = def('task.start', {
+  ...OWN,
+  in: { ...ONE, on: day, back: flag },
+  // 当天开始点一下就办；忘了点、要记成别的日子的，走“补记”
+  once: (c, p) => !p.back,
+  name: (c, p) => (p.back ? '补记开始日期' : B.pick(c.s.tasks, p.taskId)?.retest ? '开始复测' : '开始'),
+  gate: (c, p, S) => {
+    const t = T(c, p), w = undone(c.s, t.after);
+    if (t.state === '等分配') return `任务尚未分配，须先由组长${S.assign(t.groupId)}`;
+    if (t.state !== '等开始') return t.state === '等修复' ? '返修完成后方可复测' : `当前状态为“${S.taskState(t).word}”，不能重复开始`;
+    if (t.phase === '配合测试') return '随测试任务自动开始，无需操作';
+    return t.phase === '测试' && w.length ? `前序任务尚未完成：${w.map(k => S.task(k.id)).join('、')}` : null;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), i = c.task[t.id];
+    return {
+      title: `${act.name('task.start', p)}：${S.taskFull(t.id)}`,
+      now: [
+        `${S.who(t)}，每天投入 ${t.ratio}%，共 ${B.num(t.retest ? t.left : t.pd)} 人天`,
+        t.retest && t.reason ? `上一轮退回原因：${t.reason}` : null,
+        i.start && `原安排：${S.range(i.start, i.end)}`
+      ],
+      vals: { on: c.today }
+    };
+  },
+  check: (c, p, S) => {
+    const w = undone(c.s, T(c, p).after);
+    return {
+      errors: onDate(c, p, S, '开始'),
+      warnings: [w.length ? `前序任务尚未完成：${w.map(k => S.task(k.id)).join('、')}` : null]
+    };
+  },
+  run: x => {
+    const t = T(x, x.p), on = x.p.on || x.today; // x.s 上的对象
+    t.left = t.retest ? t.left : t.pd;
+    t.leftFrom = on;
+    t.state = '进行中';
+    t.startedOn = t.startedOn || on;
+    t.segs.push(seg(t, on));
+    follow(x, t, on);
+    x.title = `${t.retest ? '已开始复测' : '已开始'}：${x.S.task(t.id)}`;
+    x.link = link(t);
+    x.focus = t.people;
+    x.after((c, S) => x.line(`预计 ${S.date(c.task[t.id].end)}完成`));
+    x.log('task', t.id, `${t.retest ? '开始复测' : '开始'}：${x.S.task(t.id)}`, { demandId: t.demandId });
+    x.tell(t.people.filter(i => i !== t.ownerId), `参与的任务已开始：${x.S.task(t.id)}`, link(t));
+  },
+});
+
+export const taskLeft = def('task.left', {
+  ...OWN,
+  in: { ...ONE, left: fill(num(0, 999), '请填写今日后剩余工作量，范围 0～999 人天') },
+  name: '更新剩余工作量',
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return t.phase === '配合测试' ? '随测试任务自动更新，无需操作' : t.state === '进行中' ? null : `当前状态为“${S.taskState(t).word}”，任务开始后才能更新剩余工作量`;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), left = c.leftNow(t, c.cal.next(c.today)), per = (c.size(t) * t.ratio) / 100;
+    const was = c.leftNow(t), day = Math.round((was - left) * 100) / 100, work = c.cal.isWork(c.today);
+    // 上次是谁、哪天记的、记的多少（H-43）。以后又被换人、调整投入改过的，对不上，不写
+    const last = now().logs?.findLast(l => l.type === 'task.left' && l.objId === t.id),
+      told = last && t.leftFrom === c.cal.next(last.on)
+        ? `上次更新：${last.by ? S.person(last.by) : '系统'}，${S.date(last.on)}，剩余 ${B.num(t.left)} 人天`
+        : null;
+    const did = !work ? '今日为非工作日' : day ? `今日按 ${t.ratio}% 投入，完成 ${B.num(day)} 人天` : '今日未安排';
+    return {
+      title: `更新剩余工作量：${S.taskFull(t.id)}`,
+      now: [
+        `${S.who(t)}，每天投入 ${t.ratio}%，预计 ${S.date(c.task[t.id].end)}完成`,
+        told
+      ],
+      vals: { left },
+      opts: {
+        perDay: per,
+        split: {
+          yesterday: was,
+          today: day,
+          after: left,
+          ratio: t.ratio,
+          text: S.sp(`截至昨日剩余 ${B.num(was)} 人天，${did}，今日后剩余 ${B.num(left)} 人天`)
+        }
+      }
+    };
+  },
+  check: (c, p) => ({
+    errors: [B.isNum(p.left, 0, 999) ? null : { field: 'left', text: '请填写今日后剩余工作量，范围 0～999 人天' }],
+    warnings: [
+      p.left === 0 ? `剩余工作量为 0 时，任务不会自动完成，仍须选择${T(c, p).phase === '测试' ? '“测试通过”或“退回修改”' : `“${act.name('task.finish', p)}”`}` : null
+    ]
+  }),
+  run: x => {
+    const t = T(x, x.p), was = x.c.task[t.id].end;
+    t.left = x.p.left;
+    t.leftFrom = x.c.cal.next(x.today);
+    x.focus = t.people;
+    x.link = link(t);
+    x.after((c, S) => {
+      const i = c.task[t.id];
+      x.title = `已更新剩余工作量：${S.task(t.id)}，剩余 ${B.num(t.left)} 人天，预计 ${S.date(i.end)}完成`;
+      if (was !== i.end) x.line(`预计完成日　${S.date(was)} → ${S.date(i.end)}`);
+    });
+    x.log('task', t.id, `更新剩余工作量：${x.S.task(t.id)}，剩余 ${B.num(t.left)} 人天`, { demandId: t.demandId });
+  },
+  extra: (c, p, S, r) => ({ needReason: slipWhy(c, r, (p.left ?? 0) > c.leftNow(T(c, p), c.cal.next(c.today))) })
+});
+
+// 测试还在等哪几条；拆开的几份名字一样，要写是谁那一份
+const waits = (s: State, t: Task) => undone(s, B.uniq(testsAfter(s, t).flatMap(k => k.after))).filter(k => k.id !== t.id);
+// 后面不止一条测试时，要说清还在等的是哪条：别的可能已经能测了
+// 同一条需求的只写部件，不重复说需求名；能开始的单独说
+const waitLines = (s: State, S: Say, t: Task, rest: Task[]) => {
+  const twin = (k: Task) => k.name === t.name && k.phase === t.phase,
+    others = (k: Task) => undone(s, k.after).filter(q => q.id !== t.id),
+    free = testsAfter(s, t).filter(k => !others(k).length);
+  const short = (k: Task) => {
+    const q = B.pick(s.components, k.componentId)?.name, n = q && k.name.includes(q) ? q : k.name;
+    return k.demandId === t.demandId ? n : `${s.demands[k.demandId].name} · ${n}`;
+  },
+    names = (l: Task[]) => S.join(B.uniq(l.map(short)), 5),
+    wait = rest.filter(k => !twin(k));
+  // 几条测试各等各的部件，不能写成每条都要等这几条开发
+  const held = testsAfter(s, t).filter(k => !free.includes(k)),
+    each = held.length > 1
+      && held.every(k =>
+        k.componentId && others(k).every(q => q.phase === '开发' && q.componentId === k.componentId && !twin(q))
+      )
+      && B.uniq(held.map(k => k.componentId)).length > 1;
+  if (each) return [free.length ? `${names(free)} 测试可开始` : null, `${free.length ? '其他' : '各'}部件须待各自开发完成后开始测试：${names(wait)}`];
+  const till = [
+    ...rest.filter(twin).map(k => `${S.owner(k)}负责的部分`),
+    ...B.uniq(wait.map(k => k.phase)).map(p => `${names(wait.filter(k => k.phase === p))} ${p}`)
+  ];
+  return [
+    free.length ? `${names(free)} 测试可开始` : null,
+    `${free.length ? '其他测试' : '测试'}须待以下工作完成：${S.join(till, 9)}`
+  ];
+};
+// 一条任务做完以后，谁能接着办
+const handOver = (x: Run, t: Task) => {
+  const s = x.s, S = x.S;
+  const rest = waits(s, t);
+  if (rest.length) {
+    waitLines(s, S, t, rest).forEach(l => x.line(l));
+    for (const k of rest)
+      if (k.ownerId)
+        x.tell(
+          k.ownerId,
+          `任务已完成：${S.task(t.id)}（${S.owner(t)}）。测试还须等${k.name === t.name ? '你负责的部分' : `“${S.task(k.id)}”`}完成`,
+          link(k),
+          `完成${k.name === t.name ? '本人负责的部分' : `“${S.task(k.id)}”`}`
+        );
+  }
+  for (const k of testsAfter(s, t)) {
+    // 前面的全做完，才通知测试
+    if (undone(s, k.after).length) continue;
+    const again = k.state === '等修复';
+    if (again) {
+      k.state = '等开始';
+      k.retest = true;
+    }
+    const due = x.c.task[k.id].start;
+    if (k.state === '等开始' && k.ownerId && due && due > x.c.cal.next(x.today))
+      x.line(`${S.task(k.id)}可提前开始，原定 ${S.date(due)}（${S.owner(k)}）`);
+    if (k.state === '等分配')
+      x.tell(
+        assigner(s, k.groupId, x.by),
+        `测试任务${S.toAssign(k.groupId)}：${S.task(k.id)}，前序任务已完成`,
+        link(k),
+        `为“${S.task(k.id)}”${S.assign(k.groupId)}`
+      );
+    else if (k.state === '等开始')
+      x.tell(
+        boss(s, k),
+        again ? `返修已完成，可开始复测：${S.task(k.id)}。上一轮退回原因：${k.reason}` : `${S.point(t) === '联调' ? '前序开发已完成' : '已提测'}，可开始测试：${S.task(k.id)}`,
+        link(k),
+        `${again ? '开始复测' : '开始测试'}：${S.task(k.id)}`
+      );
+  }
+  for (const k of B.list(s.tasks))
+    if (k.phase !== '测试' && k.state === '等开始' && k.after.includes(t.id) && k.after.every(i => !isOpen(s.tasks[i])))
+      x.tell(boss(s, k), `前序任务已完成：${S.task(t.id)}。“${S.task(k.id)}”可开始`, link(k), `开始做“${S.task(k.id)}”`);
+  const ready = t.serves.map(i => s.targets[i]).filter(
+    g => x.c.live(g) && !g.merged && B.list(s.tasks).filter(k => k.serves.includes(g.id) && k.phase !== '配合测试').every(k => !isOpen(k))
+  );
+  for (const id of mgrs(s, ready.map(g => g.trainId))) {
+    const l = ready.filter(g => mgrs(s, [g.trainId]).includes(id));
+    x.tell(
+      id,
+      `合入待确认：${l.map(g => S.target(g.id)).join('、')}，任务已全部完成`,
+      { kind: 'target', id: l[0].id },
+      `登记合入：${l.map(g => S.target(g.id)).join('、')}`
+    );
+  }
+};
+
+const actual = (t: Task, p: { actualPd?: number | null }) => {
+  if (p.actualPd !== undefined && p.actualPd !== null) t.actualPd = p.actualPd;
+};
+export const taskFinish = def('task.finish', {
+  ...OWN,
+  in: { ...ONE, on: day, note: text(200), ...ACTUAL },
+  name: (c, p) => {
+    const t = B.pick(c.s.tasks, p.taskId), w = t && ['开发', '返修'].includes(t.phase) && awaited(c).has(t.id) ? sayer(c).endWord(t) : '';
+    return !w ? '完成任务' : t?.phase === '返修' ? `完成返修并${w}` : w;
+  },
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return t.phase === '测试' ? '测试任务请选择“测试通过”或“退回修改”'
+      : t.phase === '配合测试' ? '测试完成后自动结束，无需操作'
+      : t.state === '进行中' ? null
+      : `当前状态为“${S.taskState(t).word}”，任务开始后才能${S.endWord(t)}`;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), ts = testsAfter(c.s, t), rest = waits(c.s, t), own = ts.filter(k => k.ownerId);
+    return {
+      title: `${act.name('task.finish', p)}：${S.taskFull(t.id)}`,
+      now: [
+        `${S.who(t)}，${S.date(t.startedOn)}开始`,
+        ...(
+          ts.length
+            ? (
+              rest.length
+                ? waitLines(c.s, S, t, rest)
+                : [
+                  own.length
+                    ? `下一步：由${S.join(own.map(k => S.owner(k)))}测试`
+                    : `测试任务${S.toAssign(ts[0].groupId)}，由${S.person(assigner(c.s, ts[0].groupId))}处理`
+                ]
+            )
+            : [t.serves.length && ['开发', '返修'].includes(t.phase) ? '无需测试，下一步由开发经理登记合入' : null]
+        )
+      ],
+      vals: { on: c.today, note: '', actualPd: null as number | null },
+      opts: { spentText: spentText(c, t) }
+    };
+  },
+  check: (c, p, S) => {
+    const t = T(c, p), left = c.leftNow(t);
+    return {
+      errors: onDate(c, p, S, '完成'),
+      warnings: [left > (c.size(t) * t.ratio) / 100 + 0.01 ? `按当前安排仍剩余 ${B.num(left)} 人天，${S.endWord(t)}后不再占用人力` : null]
+    };
+  },
+  run: x => {
+    const t = T(x, x.p), on = x.p.on || x.today, name = act.name('task.finish', x.p);
+    t.state = '已完成';
+    t.doneOn = on;
+    t.left = 0;
+    actual(t, x.p);
+    close(t, on);
+    x.title = `${name === '完成任务' ? '已完成' : x.S.point(t) === '联调' ? '已可联调' : '已提测'}：${x.S.task(t.id)}`;
+    x.link = link(t);
+    x.focus = t.people;
+    x.line(`${x.S.who(t)}：自 ${x.S.date(x.c.cal.next(on))}起，本任务不再占用人力`);
+    if (t.serves.length && ['开发', '返修'].includes(t.phase) && !B.list(x.s.tasks).some(k => k.phase === '测试' && k.after.includes(t.id)))
+      x.line('无需测试');
+    x.log('task', t.id, `${name}：${x.S.task(t.id)}${x.p.note ? `，${x.p.note}` : ''}`, { demandId: t.demandId });
+    handOver(x, t);
+  },
+});
+
+export const testPass = def('test.pass', {
+  ...OWN,
+  in: { ...ONE, on: day, report: text(200), scope: text(200), ...ACTUAL },
+  name: '测试通过',
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return t.phase !== '测试' ? '仅测试任务可以登记测试结论' : t.state === '进行中' ? null : `当前状态为“${S.taskState(t).word}”，测试开始后才能登记结论`;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), n = roundsOf(c.s, t).length + 1;
+    return {
+      title: `测试通过：${S.taskFull(t.id)}`,
+      now: [`第 ${n} 轮测试${t.reason ? `，上一轮退回原因：${t.reason}` : ''}`, `测试范围：${t.serves.map(i => S.target(i)).join('、')}`],
+      vals: { on: c.today, report: '', scope: '全部', actualPd: null as number | null },
+      opts: { spentText: spentText(c, t) }
+    };
+  },
+  check: (c, p, S) => ({ errors: onDate(c, p, S, '完成') }),
+  run: x => {
+    const t = T(x, x.p), s = x.s, on = x.p.on || x.today, no = roundsOf(s, t).length + 1, id = x.id('R');
+    s.rounds[id] = {
+      id,
+      testId: t.id,
+      no,
+      result: '通过',
+      on,
+      by: x.by,
+      targetIds: t.serves.slice(),
+      report: (x.p.report || '').trim(),
+      scope: x.p.scope || '全部',
+      reason: '',
+      fixIds: []
+    };
+    t.state = '已完成';
+    t.doneOn = on;
+    t.left = 0;
+    actual(t, x.p);
+    close(t, on);
+    follow(x, t, on);
+    x.title = `已登记第 ${no} 轮测试通过：${x.S.task(t.id)}`;
+    x.link = link(t);
+    x.focus = t.people;
+    x.log('task', t.id, `第 ${no} 轮测试通过${x.p.report ? `，报告编号 ${x.p.report}` : ''}`, { demandId: t.demandId });
+    handOver(x, t);
+  },
+});
+
+// 完成的时候没填的可以补，填错了可以改。配合测试是跟着测试自动结束的，只能在这里填（V-14、H-61）
+export const taskActual = def('task.actual', {
+  ...OWN,
+  in: { ...ONE, actualPd: fill(num(0, 999), '请填写实际工作量，范围 0～999 人天') },
+  name: '填写实际工作量',
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return t.state === '已完成' ? null : `当前状态为“${S.taskState(t).word}”，任务完成后才能填写实际工作量`;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), n = Math.round(spent(c, t) * 10) / 10;
+    return {
+      title: `填写实际工作量：${S.taskFull(t.id)}`,
+      now: [`${S.who(t)}，${S.range(t.startedOn, t.doneOn)}，按每天投入计算共 ${B.num(n)} 人天`],
+      vals: { actualPd: t.actualPd ?? n },
+    };
+  },
+  run: x => {
+    const t = T(x, x.p), was = t.actualPd === undefined ? '' : `${B.num(t.actualPd)} → `;
+    t.actualPd = x.p.actualPd;
+    x.link = link(t);
+    x.title = `已填写实际工作量：${x.S.task(t.id)}，${B.num(t.actualPd)} 人天`;
+    x.log('task', t.id, `填写实际工作量：${x.S.task(t.id)}，${was}${B.num(t.actualPd)} 人天`, { demandId: t.demandId });
+  },
+});
+
+// 测试任务和它派生的复测，算同一串轮次
+const chain = (s: State, t: Task) => {
+  let r = t;
+  while (r.retestOf && s.tasks[r.retestOf]) r = s.tasks[r.retestOf];
+  const out = [r];
+  for (let i = 0; i < out.length; i++) out.push(...B.list(s.tasks).filter(k => k.retestOf === out[i].id));
+  return out.map(k => k.id);
+};
+const roundsOf = (s: State, t: Task) => {
+  const ids = chain(s, t);
+  return B.list(s.rounds).filter(r => ids.includes(r.testId)).sort(B.by(r => +r.id.slice(1)));
+};
+export const exec = { seg, close, follow, testsAfter, awaited, leadOf, boss, roundsOf };
+
+const fixable = (c: Calc, t: Task) => t.after.map(i => c.s.tasks[i]).filter(k => k && k.phase === '开发' && k.state !== '已取消');
+export const testReject = def('test.reject', {
+  ...OWN,
+  in: { ...ONE, fixIds: fill(list(id('tasks')), '请选择需要返修的任务'), report: text(200), left: fill(num(0, 999), '请填写返修后的测试工作量，须大于 0') },
+  name: '退回修改',
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return t.phase !== '测试' ? '仅测试任务可以退回修改' : t.state === '进行中' ? null : `当前状态为“${S.taskState(t).word}”，测试开始后才能退回`;
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), f = fixable(c, t);
+    return {
+      title: `退回修改：${S.taskFull(t.id)}`,
+      now: [`第 ${roundsOf(c.s, t).length + 1} 轮测试，影响范围：${t.serves.map(i => S.target(i)).join('、')}`],
+      vals: { fixIds: f.length === 1 ? [f[0].id] : [], reason: '', report: '', left: Math.max(0.5, c.leftNow(t, c.cal.next(c.today))) },
+      opts: {
+        fixes: f.map(k => ({
+          id: k.id,
+          name: S.task(k.id),
+          ownerId: k.ownerId,
+          owner: S.owner(k),
+          shared: k.serves.length > 1,
+          note: k.serves.length > 1
+            ? `多个目标共用，同时用于${k.serves.filter(i => !t.serves.includes(i)).map(i => S.targetShort(i)).join('、')}`
+            : ''
+        }))
+      },
+      note: '默认仅退回当前交付目标。其他火车是否一并返修、复测，由开发在确认返修安排时选择'
+    };
+  },
+  check: (c, p) => {
+    const t = T(c, p), ok = fixable(c, t).map(k => k.id);
+    return {
+      errors: [
+        !p.fixIds?.length ? { field: 'fixIds', text: '请选择需要返修的任务' }
+          : p.fixIds.every(i => ok.includes(i)) ? null
+          : { field: 'fixIds', text: '只能选择本测试任务的前序开发任务' },
+        V.text(p.reason, 'reason', '请填写未通过的原因'),
+        p.left && p.left > 0 ? null : { field: 'left', text: '请填写返修后的测试工作量，须大于 0' }
+      ]
+    };
+  },
+  run: x => {
+    const t = T(x, x.p), s = x.s, p = x.p, no = roundsOf(s, t).length + 1, rid = x.id('R'), why = x.reason, fixIds: Id[] = [];
+    for (const id of p.fixIds) {
+      const k = s.tasks[id], n = x.id('K');
+      s.tasks[n] = Object.assign(B.clone(k), {
+        id: n,
+        phase: '返修',
+        state: '等确认返修',
+        fixOf: k.id,
+        pd: 1,
+        left: 1,
+        leftFrom: null,
+        startOn: null,
+        startedOn: null,
+        doneOn: null,
+        after: [],
+        serves: t.serves.filter(i => k.serves.includes(i)),
+        plan: null,
+        firstPlan: null,
+        plans: [],
+        segs: [],
+        suggest: null,
+        reason: why,
+        by: x.by,
+        on: x.today
+      });
+      if (!s.tasks[n].serves.length) s.tasks[n].serves = t.serves.slice();
+      fixIds.push(n);
+      t.after.push(n);
+      x.tell(boss(s, k), `测试已退回：${x.S.task(k.id)}。退回原因：${why}。请确认返修安排`, { kind: 'task', id: n }, `确认“${x.S.task(k.id)}”的返修安排`);
+    }
+    s.rounds[rid] = {
+      id: rid,
+      testId: t.id,
+      no,
+      result: '退回',
+      on: x.today,
+      by: x.by,
+      targetIds: t.serves.slice(),
+      report: (p.report || '').trim(),
+      scope: '',
+      reason: why,
+      fixIds
+    };
+    t.state = '等修复';
+    t.left = p.left;
+    t.reason = why;
+    close(t, x.today);
+    follow(x, t, x.today);
+    x.title = `已退回第 ${no} 轮测试：${x.S.task(t.id)}`;
+    x.link = link(t);
+    x.focus = t.people;
+    x.line(`待返修：${p.fixIds.map(i => x.S.task(i)).join('、')}。原完成记录保留，返修单独记录`);
+    x.line(`${x.S.who(t)}：等待返修期间不占用人力，返修后还需测试 ${B.num(p.left)} 人天`);
+    x.log('task', t.id, `第 ${no} 轮测试已退回`, { demandId: t.demandId, reason: why });
+    x.tell(byRole(s, '测试经理'), `第 ${no} 轮测试已退回：${x.S.taskFull(t.id)}。退回原因：${why}`, link(t));
+  },
+});
+
+// 返修时，同一份工作还支撑哪些列，能不能一起带上
+const others = (c: Calc, f: Task, S: Say) => {
+  const o = B.pick(c.s.tasks, f.fixOf);
+  if (!o) return [];
+  return o.serves.filter(i => !f.serves.includes(i)).map(i => c.s.targets[i]).filter(g => !g.withdrawn).map(g => {
+    const ts = B.list(c.s.tasks).filter(k => k.phase === '测试' && k.serves.includes(g.id) && k.after.includes(o.id) && k.state !== '已取消'),
+      last = ts.at(-1);
+    const why = g.released ? '已发布，不能一并返修，须通过补丁班次修复' : g.board ? '已上车，由开发经理处理' : '';
+    const st = !last ? '无测试任务' : last.state === '已完成' ? '测试已通过，须另行安排复测' : last.state === '进行中' ? '测试中，将暂停至返修完成' : '测试未开始，返修完成后再测试';
+    return {
+      targetId: g.id,
+      name: S.target(g.id),
+      ok: !why,
+      reason: why,
+      stateText: why || st,
+      testId: last ? last.id : null,
+      retest: !!last && last.state === '已完成',
+      test: last
+    };
+  });
+};
+export const fixConfirm = def('fix.confirm', {
+  ...OWN,
+  in: {
+    ...ONE,
+    left: fill(num(0, 999), '请填写返修工作量，须大于 0'),
+    startOn: fill(day, '请选择返修开始日期'),
+    ratio: num(5, 100),
+    alsoTargetIds: list(id('targets')),
+    /** 要另行复测的：任务 → 人天 */
+    retest: map(num(0, 999), id('tasks'))
+  },
+  // 修的人自己排超了才要写原因；连带让别人（多半是复测的人）超出的，只提示，并通知他的组长
+  name: '确认返修安排',
+  load: true,
+  loadOf: x => x.s.tasks[x.p.taskId].people,
+  extra: (c, p, S, r) => {
+    if (!r) return { lateText: '' };
+    const { serves } = T(r.c, p);
+    const late = serves.flatMap(i => {
+      const { plan } = c.s.targets[i], to = r.c.target[i].forecast;
+      return c.live(c.s.targets[i]) && plan && to !== plan ? [{ i, plan, to }] : [];
+    });
+    return {
+      lateText: S.sp(
+        late.map(({ i, plan, to }) => {
+          const seal = `计划 ${S.no(plan)}（${S.date(c.shift[plan].seal)}封版）`;
+          return `按此安排，${serves.length > 1 ? S.target(i) : ''}${seal}，${to ? `预计 ${S.no(to)}` : '后续班次待安排'}`;
+        }).join('；')
+      )
+    };
+  },
+  gate: (c, p) => (T(c, p).state === '等确认返修' ? null : '本次返修安排已确认'),
+  form: (c, p, S) => {
+    const t = T(c, p), os = others(c, t, S), fit = fitRatio(c, t, (p.left && p.left > 0 ? p.left : t.pd) * 100, c.today);
+    return {
+      title: `确认返修安排：${S.taskFull(t.id)}`,
+      now: [`退回原因：${t.reason}`, `影响范围：${t.serves.map(i => S.target(i)).join('、')}`],
+      vals: {
+        left: t.pd,
+        startOn: c.today,
+        ratio: fit.ratio,
+        alsoTargetIds: [],
+        retest: Object.fromEntries(os.flatMap(o => (o.ok && o.retest && o.testId ? [[o.testId, 1]] : []))) as Record<Id, number>
+      },
+      opts: {
+        fit,
+        others: os.map(o => ({
+          targetId: o.targetId,
+          name: o.name,
+          ok: o.ok,
+          reason: o.reason,
+          stateText: o.stateText,
+          retest: o.retest,
+          testId: o.testId,
+          tester: o.test ? S.owner(o.test) : ''
+        }))
+      },
+      note: '确认前不计入进行中，也不占用人力'
+    };
+  },
+  check: (c, p, S) => {
+    const os = others(c, T(c, p), S), bad = (p.alsoTargetIds || []).map(i => os.find(o => o.targetId === i)).find(o => !o || !o.ok);
+    return {
+      errors: [
+        V.pos(p.left, 'left', '请填写返修工作量，须大于 0'),
+        p.ratio === undefined || p.ratio === null ? null : V.ratio(p.ratio),
+        V.date(p.startOn, 'startOn', '请选择返修开始日期'),
+        p.startOn && p.startOn < c.today ? { field: 'startOn', text: '返修开始日期不能早于今日' } : null,
+        bad !== undefined ? { field: 'alsoTargetIds', text: bad ? `${bad.name}：${bad.reason}` : '只能选择共用该任务的交付目标' } : null
+      ]
+    };
+  },
+  run: x => {
+    const t = T(x, x.p), s = x.s, p = x.p, S = x.S, os = others(x.c, x.c.s.tasks[t.id], S);
+    t.pd = t.left = p.left;
+    t.startOn = p.startOn;
+    t.ratio = p.ratio || t.ratio;
+    t.by = x.by;
+    if (p.startOn === x.today) {
+      t.state = '进行中';
+      t.startedOn = x.today;
+      t.leftFrom = x.today;
+      t.segs = [seg(t, x.today)];
+    } else t.state = '等开始';
+    for (const id of p.alsoTargetIds || []) {
+      const o = os.find(k => k.targetId === id), k = B.pick(s.tasks, o?.testId);
+      t.serves.push(id);
+      if (!o || !k) continue;
+      if (k.state === '进行中') {
+        k.left = x.c.leftNow(x.c.s.tasks[k.id], x.c.cal.next(x.today)) || 0.5;   // 停下来的这一轮至少还剩半天
+        k.state = '等修复';
+        k.reason = t.reason;
+        k.after.push(t.id);
+        close(k, x.today);
+        follow(x, k, x.today);
+        x.line(`${o.name}：当前测试暂停，返修完成后继续`);
+      } else if (k.state === '已完成') {
+        const n = x.id('K'), pd = (p.retest || {})[k.id] || 1;
+        s.tasks[n] = Object.assign(B.clone(k), {
+          id: n,
+          state: '等修复',
+          retest: true,
+          retestOf: k.id,
+          pd,
+          left: pd,
+          startOn: null,
+          startedOn: null,
+          doneOn: null,
+          serves: [id],
+          after: k.after.concat(t.id),
+          plan: null,
+          firstPlan: null,
+          plans: [],
+          segs: [],
+          reason: t.reason,
+          on: x.today,
+          by: x.by
+        });
+        x.line(`${o.name}：保留已通过的测试记录，另行安排 ${B.num(pd)} 人天复测`);
+      } else k.after.push(t.id);
+      x.tell(boss(s, k), `“${S.task(t.fixOf || t.id)}”需返修，完成后再测试：${S.task(k.id)}`, link(k));
+    }
+    x.focus = t.people;
+    x.link = link(t);
+    x.after((c, S1) => {
+      const i = c.task[t.id];
+      t.plan = { start: i.start, end: i.end };
+      t.firstPlan = t.firstPlan || Object.assign({}, t.plan);
+      x.title = `已确认返修安排：${S1.task(t.id)}，${S1.range(i.start, i.end)}`;
+      const ks = testsAfter(s, t);
+      if (ks.length) x.line(`返修后复测：${ks.map(k => `${S1.owner(k)}，${S1.range(c.task[k.id].start, c.task[k.id].end)}`).join('；')}`);
+    });
+    x.log('task', t.id, `确认返修安排：${B.num(p.left)} 人天，每天投入 ${t.ratio}%，${S.date(p.startOn)}开始`, { demandId: t.demandId });
+    x.tell(testsAfter(s, t).map(k => boss(s, k)), `返修安排已确认：${S.task(t.id)}，${S.date(p.startOn)}开始。完成后将通知复测`, link(t));
+  },
+});

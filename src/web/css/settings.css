@@ -1,0 +1,65 @@
+/* 设置：改动记录、导入导出 */
+.set-by { width: 148px; }
+.set-wait { padding: var(--s5) var(--s4h); }
+.set-logs { font-size: var(--f2); border-radius: calc(var(--r3) - 1px); overflow: clip; }
+.set-log { display: grid; grid-template-columns: 44px 148px minmax(0, 1fr) 132px 24px; gap: 0 var(--s3); align-items: start; padding: var(--s2h) var(--s3) var(--s2h) var(--s4h); border-top: 1px solid var(--line); }
+.set-log:first-child { border-top: 0; }
+.set-log.open { background: var(--hover); }
+.set-log > time { color: var(--ink-3); }
+.set-who .cap { margin-left: var(--s1h); }
+.set-tag { display: flex; justify-content: flex-end; align-items: center; gap: var(--s1h); }
+.set-more { display: grid; gap: var(--s2); margin-top: var(--s2h); padding-top: var(--s2h); border-top: 1px solid var(--line); }
+.set-more ul { display: grid; gap: var(--s1); }
+.set-more ul li { position: relative; padding-left: var(--s3); color: var(--ink-2); }
+.set-more ul li::before { content: ''; position: absolute; left: 0; top: .7em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-4); }
+.set-more h4 { margin-top: var(--s1); }
+.set-df { display: grid; gap: var(--s2); }
+.set-df > div { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: var(--s3); }
+.set-df dd { display: grid; gap: var(--s1); }
+.set-df dd > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--s3); }
+.set-up { display: flex; align-items: center; gap: var(--s3); margin: var(--s5) 0 0; color: var(--ink-3); font-size: var(--f1); }
+.set-up::before, .set-up::after { content: ''; flex: 1; height: 1px; background: var(--line-2); }
+.set-next { margin-top: var(--s4); text-align: center; }
+/* 调整角色等级 */
+.set-lv { border: 1px solid var(--line-2); border-radius: var(--r2); }
+.set-lv > div { display: grid; grid-template-columns: 88px minmax(0, 1fr) 72px; align-items: center; gap: var(--s3); min-height: 40px; padding: var(--s1) var(--s3); border-top: 1px solid var(--line); font-size: var(--f2); }
+.set-lv > div:first-child { border-top: 0; }
+.set-lv > .chg { background: var(--navy-soft); }
+.set-lv .seg { justify-self: start; }
+.set-lv .seg span { min-width: 36px; justify-content: center; }
+.set-can { margin: var(--s3) 0 var(--s4h); font-size: var(--f2); color: var(--ink-2); }
+.set-can summary { cursor: pointer; }
+.set-can dl { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--s1h) var(--s3); margin-top: var(--s2); }
+.team-roles + .team-lvl, .fd-box + .team-lvl { margin-top: var(--s4); }
+/* 导入导出 */
+.set-pick { border-style: dashed; border-color: var(--line-2); }
+.set-pick.over { border-color: var(--navy); background: var(--navy-soft); }
+.set-top:focus { outline: none; }
+.set-top > .note { margin-bottom: var(--s4); }
+.set-im-h { display: flex; align-items: center; gap: var(--s3); padding: var(--s4) var(--s4h); }
+.set-im-h h2 { font-size: var(--f4); }
+.set-im .tbl { border-top: 1px solid var(--line); }
+.set-im-f { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4h); border-top: 1px solid var(--line); }
+.set-im-f label { display: flex; align-items: center; gap: var(--s2h); font-size: var(--f2); }
+.set-im-f .in { width: 320px; }
+.set-im-same { padding: var(--s3) var(--s4h); border-top: 1px solid var(--line); }
+.set-fl { display: grid; gap: var(--s1); font-size: var(--f2); }
+.set-fl > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s3); }
+.set-fl dt { color: var(--ink-3); }
+.set-way { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s3) var(--s4h); }
+.set-way + .set-way { border-top: 1px solid var(--line); }
+.set-no { justify-content: center; margin-top: var(--s2); }
+
+/* 手机上的名单：一人一块，姓名和按钮在第一行（H-30） */
+@media (max-width: 600px) {
+  .set-people :is(table, tbody) { display: block; }
+  .set-people thead { display: none; }
+  .set-people .main-tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+  .set-people tr:last-child { border-bottom: 0; }
+  .set-people .tbl .main-tr > td { grid-column: 1 / -1; padding: 0; border: 0; text-align: left; }
+  .set-people .tbl .main-tr > td:first-child { grid-column: 1; }
+  .set-people .tbl .main-tr > td:nth-child(6) { grid-area: 1 / 2; }
+  .set-people td:nth-child(3)::before { content: '组　'; color: var(--ink-3); }
+  .set-people td:nth-child(4)::before { content: '每天最多投入　'; color: var(--ink-3); }
+  .set-people td:nth-child(5):has(:not(:empty))::before { content: '请假　'; color: var(--ink-3); }
+}

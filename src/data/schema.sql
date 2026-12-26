@@ -13,7 +13,7 @@ CREATE TABLE entries (
   roles        TEXT    NOT NULL,      -- JSON 数组：写入时的工具角色
   level        INTEGER,               -- 写入时的权限等级；迁移记录为空
   client       TEXT    NOT NULL,      -- web、cli、dsh、multica
-  kind         TEXT    NOT NULL,      -- 记录类型（6.4 节）
+  kind         TEXT    NOT NULL,      -- 记录类型：2.0.0 起是 act（一次操作一条）和 base（起点），其余是 1.x 的
   target_type  TEXT    NOT NULL,      -- item、person、leave、parallel、train 等
   target_id    TEXT    NOT NULL,
   base_version INTEGER NOT NULL,
@@ -50,13 +50,14 @@ CREATE TABLE notifications (
   id           INTEGER PRIMARY KEY,
   at           TEXT    NOT NULL,
   to_id        TEXT    NOT NULL,      -- 收件人的人员 id
-  kind         TEXT    NOT NULL,      -- 11.4 节的 NoticeKind
+  kind         TEXT    NOT NULL,      -- 由哪种操作引起；1.x 的是 11.4 节的 NoticeKind
   title        TEXT    NOT NULL,
   body         TEXT    NOT NULL,
   link         TEXT    NOT NULL,      -- 点了去哪一页
   seq          INTEGER,               -- 由哪条写入引起；定时任务发的为空
   import_id    INTEGER,               -- 由哪次导入引起；不是导入引起的为空
-  read_at      TEXT                   -- 已读时间；没读为空
+  read_at      TEXT,                  -- 已读时间；没读为空
+  data         TEXT                   -- JSON（库结构 4）：几行正文、去处、对应哪条待办；1.x 的为空
 );
 CREATE INDEX notifications_to ON notifications (to_id, read_at);
 

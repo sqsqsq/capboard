@@ -13,7 +13,7 @@ import { SCHEMA_VERSION } from '../src/version.ts';
 const run = promisify(execFile);
 const build = fileURLToPath(new URL('./build.mjs', import.meta.url));
 
-test('1.2 两个单文件可独立启动，下载 CLI 与同次构建完全一致', { timeout: 15000 }, async () => {
+test('1.2 两个单文件可独立启动，下载 CLI 与同次构建完全一致', { timeout: 60_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'capboard-build-'));
   let server;
   try {

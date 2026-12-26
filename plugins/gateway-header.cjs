@@ -20,7 +20,7 @@ module.exports = {
         let name;
         try { name = decodeURIComponent(raw).trim(); }
         catch {
-          ctx.log('gateway-name-error', { header: nameHeader, value: raw });
+          ctx.log('gateway-name-error', { header: nameHeader });
           return { empNo };
         }
         return name ? { empNo, name } : { empNo };

@@ -1,17 +1,52 @@
 import type { Level } from '../core/model.ts';
+import type { Change } from '../plan/changes.ts';
+import type { LogLine, Notice, Past, State } from '../plan/types.ts';
 
 export type Client = 'web' | 'cli';
 
 export type EntryKind =
-  | 'item.create' | 'item.update' | 'item.status' | 'item.accept'
-  | 'queue.reorder' | 'trial.save' | 'remaining.update' | 'acceptance.pass'
-  | 'train.boarding' | 'report.fill' | 'train.param'
-  | 'person.upsert' | 'leave.upsert' | 'parallel.upsert'
-  | 'leave.delete' | 'parallel.delete' | 'buffer.use' | 'correction' | 'entry.revoke'
-  | 'rolelevel.set' | 'pool.upsert' | 'item.reject' | 'item.track' | 'item.close' | 'item.cancel' | 'item.resubmit'
-  | 'item.recommit' | 'assign.save' | 'assign.force' | 'assign.start' | 'assign.finish' | 'assign.remaining' | 'assign.actual'
-  | 'join.request' | 'join.approve' | 'join.reject' | 'join.withdraw'
-  | 'train.confirm' | 'intake.keep';
+  /** 2.0.0：一次操作一条；起点（重放从最后一条起点开始）。下面其余的是 1.x 的，只读。 */
+  | 'act'
+  | 'base'
+  | 'item.create'
+  | 'item.update'
+  | 'item.status'
+  | 'item.accept'
+  | 'queue.reorder'
+  | 'trial.save'
+  | 'remaining.update'
+  | 'acceptance.pass'
+  | 'train.boarding'
+  | 'report.fill'
+  | 'train.param'
+  | 'person.upsert'
+  | 'leave.upsert'
+  | 'parallel.upsert'
+  | 'leave.delete'
+  | 'parallel.delete'
+  | 'buffer.use'
+  | 'correction'
+  | 'entry.revoke'
+  | 'rolelevel.set'
+  | 'pool.upsert'
+  | 'item.reject'
+  | 'item.track'
+  | 'item.close'
+  | 'item.cancel'
+  | 'item.resubmit'
+  | 'item.recommit'
+  | 'assign.save'
+  | 'assign.force'
+  | 'assign.start'
+  | 'assign.finish'
+  | 'assign.remaining'
+  | 'assign.actual'
+  | 'join.request'
+  | 'join.approve'
+  | 'join.reject'
+  | 'join.withdraw'
+  | 'train.confirm'
+  | 'intake.keep';
 
 /** 日历默认值的来源：内置默认、运维配的日历文件（7.20 节）。 */
 export type DefaultFrom = 'builtin' | 'file';
@@ -30,6 +65,27 @@ export interface Target {
   id: string;
 }
 
+/** `act` 的内容：重放只套 changes，不重跑操作，以后规则改了历史不变。 */
+export type ActPayload = {
+  type: string;
+  title: string;
+  changes: Change[];
+  logs: LogLine[];
+  lines: string[];
+  /** 更正过去的一天时，人力记录里被换掉的那几行原来是什么。 */
+  replaced?: Past;
+  /** 网页给这一次保存起的编号，旧记录、命令行没有。 */
+  saveId?: string;
+};
+/** `base` 的内容：完整的起点。logs 是起点以前就有的变更记录（演示数据带着的）。 */
+export type BasePayload = {
+  state: State;
+  logs?: LogLine[];
+  scene?: Scene;
+};
+/** 体验实例现在是哪个起点。today 是在页面上换过来的才有，那以后今天就是这一天；没有的照配置。mark 每放一份数据就换一个。 */
+export interface Scene { id: string; name: string; today?: string; mark?: string }
+
 interface Attribution {
   at: string;
   by: string;
@@ -43,13 +99,14 @@ export interface NewEntry extends Attribution {
   level?: Level | null;
   kind: EntryKind;
   target: Target;
-  payload: Record<string, unknown>;
+  payload: object;
   reason?: string | null;
   effect?: Record<string, unknown> | null;
   importRow?: string | null;
 }
 
 export interface Entry extends NewEntry {
+  payload: Record<string, unknown>;
   seq: number;
   importId: number | null;
 }
@@ -74,7 +131,8 @@ export interface FrozenDay {
   data: unknown;
   dataVersion: number;
   frozenAt: string;
-  correctedBy?: number | null;
+  /** 更正：这一天重算，换掉原来的那份，记下是哪条写入改的。 */
+  corrected?: boolean;
 }
 
 export interface NewNotification {
@@ -86,6 +144,10 @@ export interface NewNotification {
   link: string;
   seq?: number | null;
   importId?: number | null;
+  /** 2.0.0 的通知原样；1.x 的没有。 */
+  data?: Notice | null;
+  /** 演示数据里已经看过的。 */
+  readAt?: string | null;
 }
 
 export interface Notification extends NewNotification {
@@ -107,22 +169,37 @@ export interface StorageHealth {
   detail: string;
 }
 
+/** 起点，和起点以前就该在收件箱里的通知（演示数据带着的）。 */
+export interface Start { base: NewEntry; notices?: NewNotification[] }
+/** 算起点：库里没有 `base` 时在建库、升级的那个事务里调用。抛错就整个回滚，旧程序照样能打开。 */
+export type MakeBase = (old: { entries: Entry[]; imports: ImportRecord[] }) => Start;
+
+/** 一个事务里写的东西：录入记录、它们引起的通知、历史冻结，要么都在，要么都不在。 */
+export interface Commit {
+  entries?: NewEntry[];
+  batch?: NewImport;
+  /** 没写 seq 的，记成这次第一条录入记录引起的。 */
+  notices?: NewNotification[];
+  /** 办完了的事：哪条记录发的、指到哪里的通知，算看过。 */
+  settled?: readonly { seq: number; link: string }[];
+  frozen?: readonly (readonly [string, FrozenDay])[];
+}
+
 export interface StoreProvider {
-  appendEntries(entries: NewEntry[], batch?: NewImport): Promise<{ entries: Entry[]; importId?: number }>;
+  commit(write: Commit): Promise<{ entries: Entry[]; importId?: number }>;
   listEntries(query?: EntryQuery): Promise<Entry[]>;
-  getImport(id: number): Promise<ImportRecord | null>;
   listImports(query?: { sinceTime?: string; untilTime?: string }): Promise<ImportRecord[]>;
-  writeFrozen(date: string, day: FrozenDay): Promise<void>;
-  readFrozen(date: string): Promise<FrozenDay | null>;
-  appendNotifications(notifications: NewNotification[]): Promise<void>;
-  listNotifications(personId: string, query?: { unreadOnly?: boolean }): Promise<Notification[]>;
-  markRead(personId: string, id: number): Promise<void>;
-  /** 所有收件人那条这一种、由这几条写入引起的通知算已读（W-20：待纳入结束、加入申请处理完）。 */
-  markReadBySeq(kind: string, seqs: readonly number[]): Promise<void>;
+  /** 从哪天起冻结过的，按日期排。 */
+  listFrozen(from: string): Promise<{ date: string; data: unknown }[]>;
+  listNotifications(personId: string): Promise<Notification[]>;
+  /** 有没有发过这一条（“日历快到头”只提醒一次用）。 */
+  hasNotification(kind: string, link: string): Promise<boolean>;
+  /** 不给 ids 就是全部。 */
+  markRead(personId: string, ids?: readonly number[]): Promise<void>;
   currentVersion(): Promise<number>;
   /** label 加在时间后面，如升级前的那份 `capboard-<时间>-升级前-库结构2.db`（10.5 节）。 */
   backup(toDir: string, label?: string): Promise<string>;
   health(): Promise<StorageHealth>;
-  /** 从旧版升级到库结构 3 的时间；新建的库是 null（6.12 节）。 */
-  upgradedAt(): Promise<string | null>;
+  /** 每一级库结构是什么时候升的；新建的库只有一行。 */
+  schemaHistory(): Promise<{ version: number; at: string; app: string }[]>;
 }

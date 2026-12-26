@@ -14,22 +14,44 @@ async function main() {
   if (!runtime.ok) throw new Error(runtime.reason);
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { config: { type: 'string' }, 'trial-config': { type: 'string' } },
+    options: {
+      config: { type: 'string' },
+      'trial-config': { type: 'string' },
+      // source-check 用的
+      rr: { type: 'string' },
+      component: { type: 'string' },
+      'component-version': { type: 'string' },
+      headers: { type: 'string' },
+      user: { type: 'string' },
+    },
   });
   const command = positionals[0];
-  if (positionals.length !== 1 || !['serve', 'selfcheck', 'test', 'backup', 'reset-demo', 'verify', 'migrate-v1'].includes(command)) {
-    console.error('用法：node capboard-server.cjs serve|selfcheck|test|backup|reset-demo|verify|migrate-v1 [--config <文件>]');
+  if (
+    positionals.length !== 1
+    || !['serve', 'selfcheck', 'test', 'backup', 'reset-demo', 'verify', 'migrate-v1', 'source-check', 'upgrade-check'].includes(command)
+  ) {
+    console.error('用法：node capboard-server.cjs serve|selfcheck|test|backup|reset-demo|verify|source-check|upgrade-check [--config <文件>]');
     process.exitCode = 1;
     return;
   }
-  const { manualBackup, migrate, resetDemo, runEmbeddedTests, selfcheck, serve, verify } = await import('./ops/commands.ts');
-  if (command === 'test') return runEmbeddedTests();
+  if (command === 'migrate-v1') throw new Error('2.0.0 不直接迁移第一版的库：请先用 1.2.0 的程序运行 migrate-v1，再升级到 2.0.0');
+  const { manualBackup, resetDemo, runEmbeddedTests, selfcheck, serve, sourceCheck, testAll, verify } = await import('./ops/commands.ts');
   const entry = resolve(process.argv[1]);
+  if (command === 'test') return process.env.CAPBOARD_TEST_FILE ? runEmbeddedTests() : testAll(entry);
   if (command === 'verify') return verify(entry, values.config, values['trial-config'], runtime.warning);
   const config = readConfig(entry, values.config);
   if (command === 'serve') return serve(config, runtime.warning);
   if (command === 'selfcheck') return selfcheck(config, runtime.warning);
   if (command === 'backup') return manualBackup(config);
-  if (command === 'migrate-v1') return migrate(config);
+  if (command === 'upgrade-check') {
+    const { upgradeCheck } = await import('./ops/upgrade.ts');
+    process.exitCode = await upgradeCheck(config);
+    return;
+  }
+  if (command === 'source-check') {
+    const { rr, component, 'component-version': version, headers, user } = values;
+    process.exitCode = await sourceCheck(config, { rr, component, version, headers, user });
+    return;
+  }
   return resetDemo(config);
 }

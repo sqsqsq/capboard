@@ -1,174 +1,436 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { compareCapacity, type Impact } from '../core/impact.ts';
-import { comparePools, type PoolImpact } from '../core/pool-impact.ts';
-import { replay } from '../data/replay.ts';
-import type { Entry, EntryKind, NewEntry, NewImport, StoreProvider, Target } from '../data/store.ts';
-import { ApiError, badRequest, invalid } from './errors.ts';
-import { buildView, type View, type ViewReader } from './views.ts';
-import type { CalendarConfig } from '../core/calendar.ts';
-import type { Assignment, Identity, Level, Person } from '../core/model.ts';
-import { identify, type AccountRules } from '../core/role-levels.ts';
+import type { AccountRules } from '../core/role-levels.ts';
+import type { Client, FrozenDay as FrozenRow, NewImport, StoreProvider } from '../data/store.ts';
+import { act as plan, diff, simulate } from '../plan/act.ts';
+import { notOwn } from '../plan/act-join.ts';
+import { calc } from '../plan/calc.ts';
+import { applyChanges, diffState, MARKS, same, type Change } from '../plan/changes.ts';
+import { within, type Ctx } from '../plan/ctx.ts';
+import { readAll } from '../plan/fields.ts';
+import { defs } from '../plan/registry.ts';
+import { say } from '../plan/say.ts';
+import type { Day, Id, Level, LogLine, Notice, Person, State } from '../plan/types.ts';
+import { setImmediate as breathe } from 'node:timers/promises';
 import type { Clock } from './clock.ts';
-import { conflictsSince, type Conflict } from '../core/audit.ts';
-import type { Notice } from './providers.ts';
-import { recordVisibility } from './permissions.ts';
+import { dayWork, filled, freeze, gaps, refreeze, replacedLines } from './daily.ts';
+import { ApiError, invalid, swapped } from './errors.ts';
+import { IMPORTED } from './notice-kind.ts';
+import type { SendNotices } from './providers.ts';
+import { holders } from './people.ts';
+import { DAILY, hrefText, settled, toNotification, type Act, type World, type Worlds } from './world.ts';
 
-export type Body = Record<string, unknown>;
+/** 办事的人：名单里的有 `id`；统一账号模式下还没加入的只有账号。写进记录的都从这里来，不看请求内容。 */
+export interface Actor { person: Person | null; key: string; name: string; level: Level }
+export interface ActRequest {
+  type: string;
+  payload: Record<string, unknown>;
+  baseVersion: number;
+  /** 看的是哪一份数据，World.base.mark。 */
+  mark: string;
+  actor: Actor;
+  client: Client;
+  preview: boolean;
+  /** 网页给这一次保存起的编号：断线没等到回答时，本人凭它在改动记录里认出存没存上。 */
+  saveId?: string;
+  /** 本人查过的来源结果、接的是什么来源。 */
+  source?: Pick<Ctx, 'pulls' | 'platform'>;
+}
+/** 从 Excel 来的一份：导入以后的样子，和要一起记下的批次。 */
+export interface Loaded {
+  after: State;
+  title: string;
+  lines: string[];
+  logs: LogLine[];
+  notices: Notice[];
+  /** 会写进去什么，给人看的那几样。校验时和确认时不一样，就要重看。 */
+  shown: unknown;
+  batch: Omit<NewImport, 'at' | 'by' | 'byName' | 'client' | 'baseVersion' | 'reason'>;
+}
+export interface LoadRequest<T extends Loaded> extends Pick<ActRequest, 'actor' | 'client' | 'baseVersion' | 'mark'> {
+  reason: string;
+  /** 轮到这一次的时候再算，用的是当时的数据；不能导入就抛错。 */
+  make: (world: World) => T;
+}
+export interface Conflict { seq: number; at: string; by: string; byName: string; title: string; act: Act }
 
-export interface Draft {
-  kind: EntryKind;
-  target: Target;
-  payload: Body;
-  reason?: string | null;
-  importRow?: string;
+/** 出错以后再试每天的事，隔这么久。 */
+const RETRY_MS = 30_000;
+
+/** 排需求顺序的那种改动；新提的需求只是接在后面，不算动了别人排的顺序。 */
+const reordered = ({ before, after }: Change) => {
+  if (!Array.isArray(before) || !Array.isArray(after)) return true;
+  const kept = after.filter((id) => before.includes(id));
+  return before.filter((id) => after.includes(id)).some((id, index) => id !== kept[index]);
+};
+/** 会不会把别人改的盖掉。系统记的标记、编号计数、刷新记录不算。 */
+const counts = (change: Change) =>
+  change.key !== 'seq'
+  && change.key !== 'refresh'
+  && !(change.field !== undefined && MARKS.has(change.field))
+  && (change.key !== 'order' || reordered(change));
+
+type Touched = (change: Change) => boolean;
+/** 这几处在 `since` 以后被谁改过。 */
+function changedSince(world: World, since: number, touched: Touched): Act[] {
+  return world
+    .acts.filter((act) => act.seq > since)
+    .map((act) => ({ ...act, changes: act.changes.filter((change) => counts(change) && touched(change)) }))
+    .filter((act) => act.changes.length);
 }
 
-export function writeBase(body: Body): number {
-  if (typeof body.baseVersion !== 'number' || !Number.isSafeInteger(body.baseVersion) || body.baseVersion < 0) {
-    return badRequest('baseVersion 必须是非负整数');
-  }
-  return body.baseVersion;
+/** 这次带来的数是照哪几处填的。写的不是那几条记录，只比写到的查不出来：照旧规则填的天数会把新规则盖掉（N-03）。 */
+function borrowed(state: State, type: string, payload: unknown): Touched {
+  const { in: fields = {}, from } = defs[type];
+  const sources = from?.(calc(state), readAll(fields, payload, state).p) ?? [];
+  const cell = (value: unknown, name: string) => (value as Record<string, unknown> | undefined)?.[name];
+  return ({ key, field, before, after }) => sources.some((one) =>
+    one.key === key
+    // 整条新加、删掉的，哪一格都算
+    && (field === undefined || one.field === undefined || one.field === field
+      && (!one.cells || one.cells.some((name) => !same(cell(before, name), cell(after, name))))));
 }
 
-/** 这次请求是不是预览（http.ts 按 `?preview=true` 设）：看预览不要求先填原因，保存时照旧必填（5.23 节，2026-12-17 架构师定）。 */
-export const previewing = new AsyncLocalStorage<boolean>();
-
-export function reasonText(body: Body, required = false): string | null {
-  if (body.reason != null && typeof body.reason !== 'string') return badRequest('原因必须是文字');
-  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-  if (required && !reason && !previewing.getStore()) invalid('原因必填，请补充原因');
-  return reason || null;
-}
-
-export function fieldChanges(previous: Body, next: Body): Body {
-  return Object.fromEntries(Object.entries(next).flatMap(([key, value]) => {
-    const old = previous[key] ?? null;
-    return JSON.stringify(old) === JSON.stringify(value ?? null) ? [] : [[key, [old, value ?? null]]];
+/** 倒回到 `version` 那时的数据：把后来的改动反着套一遍。 */
+function rewind(world: World, version: number): World {
+  const later = world.acts.flatMap(({ seq, changes }) => seq > version ? changes : []);
+  const back = later.toReversed().map(({ key, field, ...values }): Change => ({
+    key,
+    ...field === undefined ? {} : { field },
+    ...'before' in values ? { after: values.before } : {},
   }));
+  return { ...world, version, state: applyChanges(world.state, back), acts: world.acts.filter(({ seq }) => seq <= version) };
 }
 
-export function assignmentChanges(previous: readonly Assignment[], next: readonly Assignment[]): Body[] {
-  return next.flatMap(({ id, planned, ...fields }) => {
-    const old = previous.find((row) => row.id === id);
-    const payload = fieldChanges({ ...old }, fields);
-    return Object.keys(payload).length || !old?.planned && planned
-      ? [{ id, ...payload, ...(planned ? { planned: [planned.from, planned.to] } : {}) }] : [];
+/** payload 里点了名的编号。 */
+function named(value: unknown, found = new Set<string>()): Set<string> {
+  if (typeof value === 'string') found.add(value);
+  else if (value && typeof value === 'object') for (const one of Object.values(value)) named(one, found);
+  return found;
+}
+
+/** 改动记录里这几句已经写在“带来的变化”里，不再列一遍。 */
+export const ELSEWHERE = '因别处的改动：';
+/** 改的不是这条需求，它的预计却变了：在它的变更记录里也留一句，写明是谁的什么改动带来的。 */
+interface Moved { id: Id; name: string; forecast: [Id | null, Id | null]; forecastText: string; isNew: boolean }
+function ripples(targets: readonly Moved[], state: State, logs: readonly LogLine[], what: string): LogLine[] {
+  const own = new Set(logs.map(({ demandId }) => demandId)), [first] = logs;
+  return targets.flatMap(({ id, name, forecast: [was, now], forecastText, isNew }): LogLine[] => {
+    const { demandId } = state.contents[state.targets[id].contentId];
+    return isNew || was === now || own.has(demandId) || !first ? [] : [{
+      ...first, kind: 'target', objId: id, demandId, reason: '', text: `${name}：预计班次 ${forecastText}，${ELSEWHERE}${what}`
+    }];
   });
 }
 
-function changedObject(entry: Entry, target: Target): boolean {
-  if (entry.kind === 'trial.save') return target.type === 'trial' && entry.payload.trialId === target.id;
-  if (entry.target.type === target.type && entry.target.id === target.id) return true;
-  if (target.type === 'item' && entry.target.type === 'assignment' && entry.target.id.startsWith(`${target.id}-`)) return true;
-  if (target.type === 'assignment' && entry.target.type === 'item' && target.id.startsWith(`${entry.target.id}-`)) return true;
-  return target.type === 'item' && entry.kind === 'queue.reorder'
-    && Array.isArray(entry.payload.ids) && entry.payload.ids.includes(target.id);
-}
+const clockText = (at: string) => `${Number(at.slice(5, 7))} 月 ${Number(at.slice(8, 10))} 日 ${at.slice(11, 16)}`;
 
-/**
- * 409 的 `conflicts`（8.2 节，D-177）：`collisions` 每条写入按变了的字段一行，改前改后取改动记录的重放（`conflictsSince`，
- * 单位同 `GET /audit`）；另带 `kind`，网页据此写“纳入了”“留在不占池”。`all` 是全部写入（重放要从头算）。
- * 脱敏和 GET /audit、GET /changes 同一套（`recordVisibility`）：`viewer` 是收到 409 的人。
- */
-export function conflictRows(all: readonly Entry[], collisions: readonly Entry[], targets: readonly Target[], viewer: Person & Partial<Identity> | undefined,
-  rules?: AccountRules): (Conflict & { kind: EntryKind })[] {
-  const see = recordVisibility(viewer, rules);
-  const kinds = new Map(collisions.filter((entry) => see.joins || !entry.kind.startsWith('join.')).map((entry) => [entry.seq, entry.kind]));
-  if (!kinds.size) return [];
-  return conflictsSince(all, [...targets, ...collisions.map((entry) => entry.target)], Math.min(...kinds.keys()) - 1, { leaveNotes: see.leaveNotes })
-    .flatMap((row) => kinds.has(row.seq) ? [{ ...row, kind: kinds.get(row.seq)! }] : []);
-}
+/** 409 的 details：谁、什么时候、改了哪几样。发出去以前要按看的人过滤。 */
+export interface Conflicts { conflicts: Act[] }
 
-export function createWriter(
-  store: StoreProvider, config: CalendarConfig, clock: Clock, reader: ViewReader,
-  log?: (event: string, details: Record<string, unknown>) => void,
-  onWrite?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, notices: Notice[],
-    /** 这次写入以前的全部记录（待纳入要从头算）。 */ prior: Entry[]) => Promise<void>,
-  rules?: AccountRules,
-  /** 算这次写入要发的通知（`planNotices`）；预览、保存用同一个，保存时 onWrite 照它发。 */
-  plan?: (before: View, after: View, entries: Entry[], impact: Impact | PoolImpact, actor: Person, batch: NewImport | undefined, prior: Entry[]) => Notice[],
-) {
+function conflict(acts: Act[], lent: Touched = () => false): ApiError {
+  const last = acts.at(-1)!;
+  const what = last.changes.every(lent) ? '这里沿用的内容' : '同一项内容';
+  const more = acts.length > 1 ? `，另有 ${acts.length - 1} 次改动` : '';
+  return new ApiError(
+    409, 'VERSION_CONFLICT',
+    `${last.byName}在 ${clockText(last.at)} 改过${what}（${last.title}）${more}。请核对最新内容后再保存`,
+    { conflicts: acts } satisfies Conflicts
+  );
+}
+/** 等级不够：差几级，名单里找谁。 */
+export function tooLow(state: State, reason: string, need: number, have: number): ApiError {
+  const found = holders(state, need);
+  const names = found.slice(0, 3).map(({ name }) => name).join('、');
+  const who = found.length ? `名单里有${names}${found.length > 3 ? `等 ${found.length} 人` : ''}` : '名单里还没有这一级的人';
+  return new ApiError(403, 'FORBIDDEN', say.sp(`${reason}。${who}`), { need, have, holders: found });
+}
+const outdated = () => new ApiError(409, 'VERSION_CONFLICT', '数据已整体更新，请刷新页面后再试', { conflicts: [] });
+
+export function createWriter({ worlds, store, clock, rules, send, log }: {
+  worlds: Worlds;
+  store: StoreProvider;
+  clock: Clock;
+  rules?: AccountRules;
+  send?: SendNotices;
+  log?: (event: string, details: Record<string, unknown>) => void;
+}) {
+  // 写入一次一个：查冲突和落库之间不会插进别的写入
   let tail: Promise<unknown> = Promise.resolve();
-  type Prepared<T> = { drafts: Draft[]; batch?: NewImport; result: T };
-  return function write<T>(options: {
-    actor: Person & Partial<Identity>;
-    /** 写入人还不在名单里时记的等级（如 admins 自动加入的一行记 5）。 */
-    level?: Level;
-    client: NewEntry['client'];
-    baseVersion: number;
-    targets?: Target[];
-    preview?: boolean;
-    prepare: (view: View) => Promise<Prepared<T>> | Prepared<T>;
-  }) {
-    const attempt = tail.then(async () => {
-      const view = await reader.read();
-      const { baseVersion } = options;
-      const currentPerson = view.state.people.get(options.actor.id)?.value;
-      const currentActor = currentPerson && identify(currentPerson, view.state.roleLevels, rules);
-      if (options.actor.roleLevels && (!currentActor
-        || JSON.stringify(currentActor.roles) !== JSON.stringify(options.actor.roles)
-        || JSON.stringify(currentActor.roleLevels) !== JSON.stringify(options.actor.roleLevels))) {
-        throw new ApiError(409, 'VERSION_CONFLICT', '身份权限已变更，请刷新后再试');
-      }
-      const all = await store.listEntries();
-      const collisions = all.filter((entry) => entry.seq > baseVersion
-        && options.targets?.some((target) => changedObject(entry, target)));
-      const collision = collisions.at(-1);
-      if (collision) throw new ApiError(
-        409, 'VERSION_CONFLICT',
-        `对象在你打开页面以后被 ${collision.byName} 改过（${collision.at}）。请刷新后再改。`,
-        { yourBase: baseVersion, changedAt: collision.seq, conflicts: conflictRows(all, collisions, options.targets ?? [], currentActor ?? options.actor, rules) },
+  const queue = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = tail.then(work, work);
+    tail = next.catch(() => undefined);
+    return next;
+  };
+
+  /** 那天收工时的数据。体验实例带着起点以前的人力记录，那几天没有数据可看，按现在的算。 */
+  async function evening(day: Day, now: State): Promise<State> {
+    try { return (await worlds.at(day)).state; } catch (error) {
+      if (error instanceof ApiError) return now;
+      throw error;
+    }
+  }
+
+  let retryAt = 0;
+  /** 新的一天第一次有人用、或者定时器到点时做一次。写进库就是做过了，重启、同时来几个请求都不会再做。 */
+  async function newDay(): Promise<void> {
+    const world = await worlds.now();
+    if (world.day >= world.state.today || Date.now() < retryAt) return;
+    try {
+      const { entry, notices, frozen } = await dayWork(
+        world,
+        // 平时先换日再存今天的改动。上一次换日没成、又存过东西的，昨天要单独读，不把今天的混进去
+        async (day) => (world.acts.at(-1)?.at.slice(0, 10) ?? '') > day ? (await worlds.at(day)).state : world.state,
+        (link) => store.hasNotification('calendar-ending', hrefText(link, world.state)),
+        clock.now()
       );
-      const { drafts, batch, result } = await options.prepare(view);
-      const at = clock.now();
-      const common = {
-        at, by: options.actor.id, byName: currentActor?.name ?? options.actor.name, roles: options.actor.roles,
-        level: options.level ?? currentActor?.level ?? 0,
-        client: options.client, baseVersion,
-      };
-      const entries = drafts.map((draft) => ({ ...common, ...draft }));
-      const batchId = batch ? ((await store.listImports()).at(-1)?.id ?? 0) + 1 : null;
-      const generated = entries.map((entry, i): Entry => ({
-        ...entry, seq: view.state.version + i + 1, importId: batchId,
-      }));
-      const after = drafts.length ? buildView(replay([...all, ...generated]), config, view.today) : view;
-      const impact = after.pooled ? comparePools(view.pooled, after.pooled, after.state, view.today)
-        : compareCapacity(view.capacity, after.capacity, view.calendar.trains, after.calendar.trains);
-      let notices: Notice[] = [];
-      if (generated.length || batch) {
-        // 算通知出错不挡写入（同 1.0.0 发通知出错只记日志）
-        try { notices = plan?.(view, after, generated, impact, options.actor, batch, all) ?? []; }
-        catch (error) { log?.('notification-error', { message: String(error), version: after.state.version }); }
-      }
-      // 改动记录的“带来的”要写班次的日子怎么变（5.29 节，原型 v11-changes.html）：只记在落库的 effect 上，接口返回的 impact 不变
-      const trainDates = after.calendar.trains.flatMap((next) => {
-        const old = view.calendar.trains.find(({ train }) => train === next.train);
-        if (!old) return [];
-        const read = (train: typeof next, field: 'seal' | 'cloudSeal' | 'crowd' | 'release') => 'seal' in train ? train[field] : undefined;
-        return [...old.depart !== next.depart ? [{ train: next.train, field: 'depart', from: old.depart, to: next.depart }] : [],
-          ...(['seal', 'cloudSeal', 'crowd', 'release'] as const).flatMap((field) => read(old, field) === read(next, field) ? []
-            : [{ train: next.train, field, from: read(old, field) ?? null, to: read(next, field) ?? null }])];
+      const { act, world: after } = await worlds.commit(entry, {
+        frozen,
+        settled: settled(world.acts, { ...world.state, today: world.day }, world.state),
+        notices: notices.map((notice) => toNotification(notice, entry.payload.type, entry.at, world.state))
       });
-      const effect = { ...impact, ...trainDates.length ? { trainDates } : {} };
-      const persisted = options.preview ? undefined : await store.appendEntries(
-        entries.map((entry) => ({ ...entry, effect: { ...effect } })),
-        batch ? { ...batch, at, effect: entries.length ? { ...effect } : null } : undefined,
-      );
-      if (persisted && drafts.length) reader.remember(after);
-      for (const entry of persisted?.entries ?? []) log?.('entry', { seq: entry.seq, kind: entry.kind, target: entry.target });
-      if (persisted?.importId) log?.('import', { importId: persisted.importId, summary: batch?.summary });
-      if (persisted && (persisted.entries.length || persisted.importId)) {
-        await onWrite?.(view, after, persisted.entries, impact, options.actor, batch, notices, all);
-      } else if (persisted) notices = [];
-      return { result, impact, version: persisted ? after.state.version : view.state.version, importId: persisted?.importId,
-        /** 按人一条（8.2 节）：预览是要发的，保存是发了的，同一个列表。 */
-        notices: notices.map(({ to, kinds, title, body, link }) => ({ to: { id: to.id, name: to.name }, kinds, title, body, link })),
-        /** 写入前后的两个 view：各路由的预览据此另写（如人员抽屉的 roleDiff、move）。 */
-        before: view, after };
-    });
-    tail = attempt.catch(() => {});
-    return attempt;
+      send?.(after.state, notices, act.type);
+      log?.('daily', { date: act.target.id, from: world.day, frozen: frozen.length, notices: notices.length });
+    } catch (error) {
+      // 每天的事坏了不能连累别的：照常能看能写，过一会儿再试
+      retryAt = Date.now() + RETRY_MS;
+      log?.('daily-error', { date: world.state.today, message: error instanceof Error ? error.stack ?? error.message : String(error) });
+    }
+  }
+  /** 停过几天的：先让人能用，再接着补那几天的冻结。算一天让一步，别的请求不用等；算完一起存。 */
+  async function fill(): Promise<void> {
+    try {
+      const rows: [Day, FrozenRow][] = [];
+      const world = await worlds.now();
+      const days = gaps(world);
+      if (!days.length) return;
+      const at = clock.now();
+      for await (const { day, state } of worlds.each(days)) {
+        rows.push([day, { data: freeze(state, day), dataVersion: world.version, frozenAt: at }]);
+        await breathe();
+      }
+      await queue(async () => worlds.commit(filled(await worlds.now(), clock.now()), { frozen: rows }));
+      log?.('daily-filled', { from: days[0], to: days.at(-1), days: days.length });
+    } catch (error) {
+      filledOn = '';
+      retryAt = Date.now() + RETRY_MS;
+      log?.('daily-error', { message: error instanceof Error ? error.stack ?? error.message : String(error) });
+    }
+  }
+  let filledOn: Day = '';
+  let filling = Promise.resolve();
+
+  /** 当天的数据。换日的事没做的先做。 */
+  async function today(): Promise<World> {
+    let world = await worlds.now();
+    if (Date.now() < retryAt) return world;
+    if (world.day < world.state.today) {
+      await queue(newDay);
+      world = await worlds.now();
+    }
+    if (filledOn !== world.state.today && world.day >= world.state.today) {
+      filledOn = world.state.today;
+      filling = fill();
+    }
+    return world;
+  }
+
+  // 先认是不是同一份数据：整库换过以后，版本号可能碰巧也对得上
+  const known = (world: World, baseVersion: number, mark: string) => {
+    if (mark !== world.base.mark) throw swapped();
+    if (baseVersion > world.version || baseVersion < world.base.seq) throw outdated();
+  };
+  /** 要改的这几条、填的时候照着的那几处，打开以后有没有别人改过。 */
+  function unchanged(world: World, baseVersion: number, changes: readonly Change[], lent?: Touched): void {
+    const keys = new Set(changes.filter(counts).map(({ key }) => key));
+    const acts = changedSince(world, baseVersion, (change) => keys.has(change.key) || !!lent?.(change));
+    if (acts.length) throw conflict(acts, lent);
+  }
+  // 排队的时候名单可能刚被改过，按现在的算
+  const meIn = (state: State, { person }: Actor) => person ? state.people[person.id] ?? null : null;
+
+  /** 从 Excel 导入：和别的写入排一个队，一份文件一条记录，批次一起写。 */
+  async function load<T extends Loaded>({ actor, client, baseVersion, mark, reason, make }: LoadRequest<T>) {
+    const world = await worlds.now();
+    const { state } = world;
+    known(world, baseVersion, mark);
+    const result = make(world);
+    const { title, lines, logs, notices } = result;
+    const next = worlds.dress(result.after);
+    const changes = diffState(state, next);
+    // 校验以后有人保存过：照校验时的数据再算一遍，那时要改的、现在要改的，都不能是别人刚改过的
+    if (baseVersion < world.version) {
+      const then = rewind(world, baseVersion);
+      const seen = make(then);
+      // 那时要新加的不算：编号是当时排的，现在可能是别人刚加的另一条
+      const planned = diffState(then.state, worlds.dress(seen.after)).filter((change) => change.field !== undefined || 'before' in change);
+      unchanged(world, baseVersion, [...planned, ...changes]);
+      // 别处的改动也会让要写的几行变，比如同名的人刚被别人加进来了
+      if (JSON.stringify(seen.shown) !== JSON.stringify(result.shown)) {
+        throw new ApiError(409, 'VERSION_CONFLICT', '校验以后看板数据有变化，会写入的内容和刚才看到的不一样，请重新核对', { conflicts: [] });
+      }
+    }
+    const me = meIn(state, actor);
+    const at = clock.now();
+    const by = { at, by: actor.key, byName: me?.name ?? actor.name, client, baseVersion };
+    const batch = { ...by, reason, ...result.batch };
+    const impact = within({ state: next, me }, () => diff(calc(state), calc(next)));
+    // 内容和现在一样：只记这一批，不写改动记录，版本不动
+    if (!changes.some(({ key }) => key !== 'seq'))
+      return { result, version: world.version, importId: (await store.commit({ batch })).importId };
+    const committed = await worlds.commit(
+      {
+        ...by,
+        roles: me?.roles ?? [],
+        level: actor.level,
+        kind: 'act',
+        target: { type: 'import', id: '' },
+        reason,
+        payload: { type: IMPORTED, title, changes, logs: [...logs, ...ripples(impact.targets, next, logs, title)], lines },
+      },
+      { notices: notices.map((notice) => toNotification(notice, IMPORTED, at, next)), settled: settled(world.acts, state, next), batch }
+    );
+    send?.(committed.world.state, notices, IMPORTED);
+    return { result, version: committed.world.version, importId: committed.importId };
+  }
+
+  async function act({ type, payload, baseVersion, mark, actor, client, preview, saveId, source }: ActRequest) {
+    const world = await worlds.now();
+    const { state } = world;
+    known(world, baseVersion, mark);
+    const me = meIn(state, actor);
+    const ctx: Ctx = { state, me, past: world.past, logs: [...world.logs], ...rules ? { rules } : {}, ...source };
+    const pointed = named(payload);
+    // 说的是一条加入申请：那个人被别人办过了，也要说得出是谁、什么时候
+    const asked = state.applies[String(payload.applyId)]?.empNo;
+    for (const { id, empNo } of Object.values(state.people)) if (asked && empNo === asked) pointed.add(id);
+    // 刚加入的人进哪个组由别人定，等级够也不能自己办（1.2.0 照旧）
+    const { personId, groupId = me?.groupId, apart } = payload;
+    const own = type === 'apply.keep' ? asked && asked === me?.empNo
+      : type === 'person.edit' && personId === me?.id && (groupId !== me?.groupId || apart);
+    if (me && own) {
+      const why = within(ctx, () => notOwn(state, me, me.id));
+      if (why) throw new ApiError(403, 'FORBIDDEN', why);
+    }
+    const late: Touched = ({ key }) => pointed.has(key.slice(key.indexOf('/') + 1));
+
+    const can = within(ctx, () => plan.can(type, payload));
+    if (!can.ok) {
+      if (can.code === 'type') throw new ApiError(404, 'NOT_FOUND', can.reason);
+      if (can.code === 'level') throw tooLow(state, can.reason, can.need, actor.level);
+      if (can.code === 'me') throw new ApiError(403, 'FORBIDDEN', can.reason);
+      if (can.code === 'train' || can.code === 'role')
+        throw new ApiError(403, 'FORBIDDEN', can.reason, { need: can.need, have: actor.level });
+      const acts = changedSince(world, baseVersion, late);
+      if (acts.length) throw conflict(acts);
+      if (can.code === 'gone') throw new ApiError(404, 'NOT_FOUND', can.reason);
+      return invalid(can.reason, { errors: [{ field: can.field ?? null, text: can.reason }] });
+    }
+
+    const lent = baseVersion < world.version ? within(ctx, () => borrowed(state, type, payload)) : undefined;
+    let result: ReturnType<typeof simulate>;
+    let next = state;
+    let changes: Change[] = [];
+    try {
+      result = within(ctx, () => simulate(type, payload, me, !preview));
+      if (result.ok) {
+        next = worlds.dress(result.state);
+        changes = diffState(state, next);
+      }
+    } catch (error) {
+      // 填得不对的，上面按字段表和各操作的检查都拦下了。到这里是规则自己出错，写成“填写有误”会把毛病藏起来
+      log?.('act-error', { type });
+      throw new ApiError(500, 'INTERNAL_ERROR', '服务端出现异常，未保存', {}, { cause: error });
+    }
+    const { errors, warnings, needReason } = result;
+    const checks = { errors, warnings, needReason, force: result.ok && result.force, forceText: result.ok ? result.forceText : '' };
+    const onlyReason = result.ok && errors.length > 0 && errors.every(({ field }) => field === 'reason') && !!needReason;
+    if (!result.ok || errors.length && !(preview && onlyReason)) {
+      // 缺的只是原因，也可能是别人改了规则、照旧数填的才显得动了日期
+      const acts = changedSince(world, baseVersion, (change) => !!lent?.(change) || !onlyReason && late(change));
+      if (acts.length) throw conflict(acts, lent);
+      return invalid(errors.map(({ text }) => text).join('；') || '检查没有通过', checks);
+    }
+
+    unchanged(world, baseVersion, changes, lent);
+    const { receipt, logs, notices } = result;
+    // 更正过去的事时，选了哪一天就只重算哪一天的冻结，别的天不动
+    const day = type === 'past.fix' ? String(payload.refreeze) : undefined;
+    if (day && !world.past[day]) return invalid('这一天没有人力记录，请另选一天', { errors: [{ field: 'refreeze', text: '这一天没有人力记录，请另选一天' }] });
+    const fixed = day ? refreeze(world.past[day], state, next, day, await evening(day, state)) : undefined;
+    const past = day && fixed ? { [day]: fixed.data } : undefined;
+    const told = notices.map(({ to }) => ({ to, name: next.people[to]?.name ?? to }));
+    const same = {
+      version: world.version,
+      since: world.version,
+      receipt,
+      changes: [] as Change[],
+      notices: told,
+      ...checks,
+      ...past ? { past } : {}
+    };
+    if (preview) return { ...same, changes };
+    // 什么都没变：不留一条空记录，版本不动
+    if (!changes.some(({ key }) => key !== 'seq') && !logs.length && !past) return { ...same, notices: [] };
+
+    const at = clock.now();
+    const by = { at, by: actor.key, byName: me?.name ?? actor.name, client, baseVersion };
+    const committed = await worlds.commit(
+      {
+        ...by,
+        roles: me?.roles ?? [],
+        level: actor.level,
+        kind: 'act',
+        target: targetOf(logs, receipt.link),
+        reason: logs.find(({ reason }) => reason)?.reason ?? (typeof payload.reason === 'string' && payload.reason.trim() || null),
+        payload: {
+          type,
+          title: receipt.title,
+          changes,
+          logs: [...logs, ...ripples(result.impact.targets, next, logs, logs[0]?.text ?? '')],
+          lines: [...receipt.changes ?? [], ...fixed ? replacedLines(fixed, next) : []],
+          ...day && fixed ? { replaced: { [day]: fixed.replaced } } : {},
+          ...saveId ? { saveId } : {}
+        },
+      },
+      {
+        notices: notices.map((notice) => toNotification(notice, type, at, next)),
+        settled: settled(world.acts, state, next),
+        frozen: Object.entries(past ?? {}).map(
+          ([date, data]) => [date, { data, dataVersion: world.version, frozenAt: at, corrected: true }]
+        )
+      }
+    );
+    send?.(committed.world.state, notices, type);
+    return { ...same, version: committed.world.version, changes: committed.act.changes };
+  }
+
+  return {
+    today,
+    act: (request: ActRequest) => queue(async () => {
+      await newDay();
+      return act(request);
+    }),
+    load: <T extends Loaded>(request: LoadRequest<T>) => queue(async () => {
+      await newDay();
+      return load(request);
+    }),
+    filled: () => filling,
+    /** 整库换掉：和保存排一个队，换完以后都从新的读。排队的时候别人先换了的，不再换。 */
+    swap: async <T>(mark: string, load: () => Promise<T>): Promise<T> => {
+      await filling;
+      return queue(async () => {
+        if (mark !== (await worlds.now()).base.mark) throw swapped();
+        try { return await load(); } finally { worlds.forget(); }
+      });
+    },
+    /** 现在排着的都存完了。 */
+    saved: () => tail,
   };
 }
-
 export type Writer = ReturnType<typeof createWriter>;
+
+/** 这次操作说的是哪个对象，改动记录按它写。 */
+function targetOf(logs: readonly LogLine[], link: unknown): { type: string; id: Id } {
+  if (logs.length) return { type: logs[0].kind, id: logs[0].objId };
+  const { kind, id, page } = (link ?? {}) as { kind?: string; id?: string; page?: string };
+  return kind && id ? { type: kind, id } : { type: 'page', id: page ?? '' };
+}

@@ -1,4 +1,4 @@
-import type { DateString, Leave, Person, PoolCategory, Sourced, WorkPool } from './model.ts';
+import type { DateString, Leave, Person, PoolCategory, WorkPool } from './model.ts';
 
 export const categories: readonly PoolCategory[] = ['SE', '开发', '测试'];
 
@@ -16,9 +16,4 @@ export function poolCap(pool: WorkPool, date: DateString, people: readonly Perso
   if (pool.pending) return 0;
   if (pool.source === '按人数') return (pool.tiers ?? []).reduce((total, tier) => total + tier.people * tier.pct, 0);
   return people.reduce((total, person) => total + (person.poolId === pool.id ? memberCap(person, date, leaves) : 0), 0);
-}
-
-export function nextPoolId(pools: ReadonlyMap<string, Sourced<WorkPool>>): string {
-  const number = [...pools.keys()].reduce((max, key) => Math.max(max, Number(key.slice(2))), 0) + 1;
-  return `P-${String(number).padStart(3, '0')}`;
 }

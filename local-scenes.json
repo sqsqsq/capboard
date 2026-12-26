@@ -1,0 +1,8 @@
+{
+  "instance": "体验",
+  "server": { "host": "127.0.0.1", "port": 8363 },
+  "data": { "dir": "./data/scenes" },
+  "clock": { "fixedToday": "2027-03-04" },
+  "demo": true,
+  "scenes": true
+}

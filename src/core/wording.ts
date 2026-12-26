@@ -5,38 +5,18 @@ export function spaced(name: string, rest: string): string {
   return /[A-Za-z0-9]$/.test(name) && /^[一-鿿]/.test(rest) ? `${name} ${rest}` : `${name}${rest}`;
 }
 
+/** 1.x 存着的说法里，2.0.0 换了叫法的。 */
 const displayValues: Record<string, string> = {
-  待接纳: '等确认排期', 已接纳: '已确认排期', 待分配: '等分配', 待设计: '等设计', 待开发: '等开发', 待测试: '等测试',
-  待上车: '等封版', 待发布: '已上车，等发布', 跟踪中: '只跟踪，不排期', 退回: '退回产品补充',
-  按人数: '按人数算', 按成员: '按名单算', 不限: '不赶封版', 待批: '等批', 待确认: '等确认',
-  缓冲: '预留人手', 公共事务: '公共工作', 不占池: '不分组',
+  排队: '待排期', 待接纳: '待排期', 已接纳: '已排期', 待发布: '已上车，待发布', 跟踪中: '只跟踪', 退回: '已退回，待补充',
+  按成员: '按人员', 待批: '待审批', 缓冲: '预留人力', 不占池: '不分组',
 };
 
 export function shown(value: string): string {
   return Object.hasOwn(displayValues, value) ? displayValues[value]! : value;
 }
 
-export function shownMark(mark: string): string {
-  return mark.replace(/^(.+)待分配(?: (\d+) 组)?$/, (_, phase, count) => `${phase}还有 ${count ?? '1'} 个等分配`)
-    .replace(/^(\d+\/\d+) 组完成$/, '$1 个任务做完')
-    .replace(/^配置未完成$/, '配置没做完');
-}
-
 export function onDays(name: string, days: string): string {
   return `${name}${/[A-Za-z0-9]$/.test(name) ? ' 在 ' : ' '}${days}`;
-}
-
-/** “{池}{阶段}”：阶段名和池名相同的只写一次（“测试”，不写“测试测试”）。 */
-export function poolPhase(pool: string, phase: string): string {
-  return pool === phase ? pool : spaced(pool, phase);
-}
-
-/** 申请人看自己的待纳入（7.21 节，2026-12-17 Codex 验收后架构师定）：网页那一句和服务端 403 共用。
- *  办理人按 5.27 节列人规则：不超过 5 人全列，多于 5 人列前 2 人加“等 {总数} 人”。 */
-export function ownIntakeText(handlers: readonly { name: string }[]): string {
-  const list = handlers.length > 5 ? `${handlers.slice(0, 2).map(({ name }) => name).join('、')} 等 ${handlers.length} 人` : handlers.map(({ name }) => name).join('、');
-  // 一个能办理的人都没有的，照新人首页那句（home-view.ts 的 newcomerBlock）
-  return list ? `你还没分到组，要别人办理，可以找 ${list}。` : '你还没分到组，要别人办理；还没有能办理的人，管理员登录以后会看到。';
 }
 
 // ---- 人力的变化（W-31：按池写还剩几人、超载几人，单位是人；预览、回执、改动记录的“带来的”共用）----

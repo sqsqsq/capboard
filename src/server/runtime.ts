@@ -1,5 +1,4 @@
-export function checkNodeVersion(version: string, buildMajor: number):
-  { ok: false; reason: string } | { ok: true; warning?: string } {
+export function checkNodeVersion(version: string, buildMajor: number): { ok: false; reason: string } | { ok: true; warning?: string } {
   const [major, minor] = version.split('.').map(Number);
   if (!(major > 22 || (major === 22 && minor >= 16))) {
     return { ok: false, reason: `需要 Node.js 22.16.0 或更新的版本，当前是 ${version}` };

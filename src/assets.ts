@@ -4,20 +4,20 @@ const sourcePaths = {
   template: 'assets/template.xlsx',
   calendar: 'assets/calendar.json',
   demo: 'test/fixtures/d1.xlsx',
-  formulas: 'test/fixtures/formulas.xlsx',
   schema: 'src/data/schema.sql',
   gatewayPlugin: 'plugins/gateway-header.cjs',
   mockPlugin: 'test/plugins/mock-account.cjs',
-  webCss: 'src/web/style.css',
+  webCss: 'dist/capboard-web.css',
   webJs: 'dist/capboard-web.js',
   tests: 'dist/capboard-tests.cjs',
+  testFiles: 'dist/capboard-tests.json',
 } as const;
 
 type Asset = keyof typeof sourcePaths;
 declare const CAPBOARD_EMBEDDED_ASSETS: Record<Asset, string>;
+/** 发布包里嵌着的文件；从源码跑的没有。 */
+export const embedded = typeof CAPBOARD_EMBEDDED_ASSETS === 'undefined' ? undefined : CAPBOARD_EMBEDDED_ASSETS;
 
 export function readAsset(name: Asset): Buffer {
-  return typeof CAPBOARD_EMBEDDED_ASSETS === 'undefined'
-    ? readFileSync(sourcePaths[name])
-    : Buffer.from(CAPBOARD_EMBEDDED_ASSETS[name], 'base64');
+  return embedded ? Buffer.from(embedded[name], 'base64') : readFileSync(sourcePaths[name]);
 }

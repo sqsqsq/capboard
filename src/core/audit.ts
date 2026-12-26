@@ -1,7 +1,7 @@
 import { changes, replay, type Snapshot } from '../data/replay.ts';
-import type { Entry, ImportRecord, Target, TrainConfirmPayload } from '../data/store.ts';
+import type { Entry, EntryKind, ImportRecord, TrainConfirmPayload } from '../data/store.ts';
 import type { Assignment, Level } from './model.ts';
-import { onDays, overloadSpans, poolLeftLines, shown, spaced } from './wording.ts';
+import { overloadSpans, poolLeftLines, shown, spaced } from './wording.ts';
 import { memberCap } from './pools.ts';
 
 /** 改动记录（5.29、7.22 节，D-178）：从写入记录按 seq 重放算改前改后，不存库。 */
@@ -20,6 +20,8 @@ export interface AuditChange {
   item?: string;
   assignment?: string;
   text: string;
+  /** text 里“→”两边的字。只写了一个值的（新建、删掉）没有。名称里也会有“→”，不能拿 text 去拆 */
+  said?: [string, string];
 }
 
 export interface AuditEffect {
@@ -31,10 +33,12 @@ export interface AuditEffect {
   text: string;
 }
 
-export type AuditCategory = 'train' | 'item' | 'person' | 'pool' | 'trial' | 'join' | 'other';
-
 export interface AuditRow {
   seq: number;
+  /** 2.0.0 的改动记录里归哪一类 */
+  type: OldType;
+  /** 对谁做了什么：“开发 5：设置离组日” */
+  title: string;
   at: string;
   by: string;
   byName: string;
@@ -42,7 +46,6 @@ export interface AuditRow {
   client: string;
   kind: string;
   target: { type: string; id: string; name: string };
-  category: AuditCategory;
   /** 这条写入涉及的对象，`类型:id`；历史页签和 409 按它取。 */
   refs: string[];
   created?: true;
@@ -50,8 +53,6 @@ export interface AuditRow {
   changes: AuditChange[];
   /** 不按字段写的几种：删除、确认、保持不占池、试算、加入申请。 */
   summary?: string;
-  /** train.confirm 记下的每一班：`{ '27.04': '发布日 4 月 21 日；…' }`。 */
-  recorded?: Record<string, string>;
   reason: string | null;
   importId: number | null;
   importRow: string | null;
@@ -73,8 +74,6 @@ export interface AuditBatch {
 }
 
 export interface AuditOptions {
-  /** 只算 seq 大于它的（409 用）；重放照样从头。 */
-  fromSeq?: number;
   /** 不到 3 级的传 false：请假说明、请假写入的原因一律写“不在”（2.5、5.29 节）。 */
   leaveNotes?: boolean;
 }
@@ -83,21 +82,21 @@ type Collection = 'items' | 'people' | 'pools' | 'leaves' | 'parallel' | 'trainP
 const refType: Record<Collection, string> = { items: 'item', people: 'person', pools: 'pool', leaves: 'leave', parallel: 'parallel', trainParams: 'train' };
 
 const labels: Record<string, string> = {
-  name: '名称', empNo: '工号', pool: '所在组', group: '所在组', joinDate: '进组日期', leaveDate: '离组日期', roles: '工具角色',
-  poolId: '组', pct: '比例', category: '类别', side: '赶哪个封版', leader: '组长', source: '人手来源', tiers: '人数档', pending: '还没定组',
-  person: '人', from: '开始', to: '结束', note: '说明', type: '类型', personId: '人', personDays: '人天',
-  releaseDate: '发布日', crowdDays: '众测天数', fullTestDays: '全量测试天数', cloudAheadDays: '云侧提前天数',
-  fullTestPersonDays: '全量测试人天', devFixPersonDays: '开发修问题人天', depart: '是否发车', fullTestShares: '各测试组分担的全量测试',
-  devFixShares: '开发修问题人天的分摊', proposer: '提出人', proposedOn: '提出日', urgency: '紧急程度', expectedRelease: '期望上线日期',
-  urgencyReason: '紧急原因', cloud: '涉及云侧', dependency: '外部依赖', dependencyReady: '依赖就绪日', devPeople: '开发人数',
-  devDaysEach: '每人开发天数', earliestStart: '最早可开工', devNames: '开发人员', testPeople: '测试人数', testDaysEach: '每人测试天数',
-  testNames: '测试人员', remainingAsOf: '剩余天数更新日期', status: '状态', queueOrder: '排队', startDate: '开工日期',
-  committedTrain: '承诺班次', plannedTestStart: '计划测试开始日', preconditions: '前提条件', cloudDoneDate: '云侧完成日',
+  name: '名称', empNo: '工号', pool: '所属组', group: '所属组', joinDate: '进组日', leaveDate: '离组日', roles: '角色',
+  poolId: '所属组', pct: '每天投入', category: '类别', side: '适用封版', leader: '组长', source: '管理方式', tiers: '人数', pending: '负责组待定',
+  person: '人员', from: '开始', to: '结束', note: '说明', type: '类别', personId: '人员', personDays: '工作量',
+  releaseDate: '发布日', crowdDays: '众测天数', fullTestDays: '全量测试天数', cloudAheadDays: '云侧封版提前天数',
+  fullTestPersonDays: '全量测试工作量', devFixPersonDays: '问题修复工作量', depart: '是否发车', fullTestShares: '各测试组的全量测试分配',
+  devFixShares: '各开发组的问题修复分配', proposer: '提出人', proposedOn: '提出日', urgency: '紧急程度', expectedRelease: '期望上线日期',
+  urgencyReason: '紧急理由', cloud: '涉及云侧', dependency: '外部依赖', dependencyReady: '依赖就绪日', devPeople: '开发人数',
+  devDaysEach: '每人开发天数', earliestStart: '最早开始日期', devNames: '开发人员', testPeople: '测试人数', testDaysEach: '每人测试天数',
+  testNames: '测试人员', remainingAsOf: '剩余天数更新日期', status: '状态', queueOrder: '优先顺序', startDate: '开始日期',
+  committedTrain: '计划班次', plannedTestStart: '计划测试开始日', preconditions: '前提条件', cloudDoneDate: '云侧完成日',
   acceptance: '验收', boardedTrain: '上车班次', decision: '排期结论', withTrain: '随火车发布', totalPersonDays: '总工作量',
-  closed: '关闭跟踪', cancelledOn: '取消日期', phase: '阶段', people: '人数', named: '指定的人', owner: '负责人',
-  confirmed: '分配', predecessors: '要先做完的', follows: '跟着', supportFor: '配合', span: '配合多久', manualStart: '指定开始日',
-  planned: '计划', forced: '超额安排', forceReason: '超额安排原因', forcedBy: '安排的人', actualStart: '实际开始日', finished: '做完',
-  actualFinish: '实际完成日', actualPersonDays: '实际人天', reportNo: '报告编号', remaining: '剩余天数',
+  closed: '关闭跟踪', cancelledOn: '取消日期', phase: '阶段', people: '人数', named: '人员', owner: '负责人',
+  confirmed: '已分配', predecessors: '前序任务', follows: '跟随任务', supportFor: '配合的任务', span: '配合天数', manualStart: '开始日期',
+  planned: '计划日期', forced: '超出上限仍安排', forceReason: '超出原因', forcedBy: '操作人', actualStart: '实际开始日', finished: '已完成',
+  actualFinish: '实际完成日', actualPersonDays: '实际工作量', reportNo: '报告编号', remaining: '剩余天数',
 };
 const days = new Set(['crowdDays', 'fullTestDays', 'cloudAheadDays', 'remaining', 'devDaysEach', 'testDaysEach']);
 const personDays = new Set(['personDays', 'actualPersonDays', 'totalPersonDays', 'fullTestPersonDays', 'devFixPersonDays']);
@@ -105,7 +104,58 @@ const peopleCount = new Set(['people', 'devPeople', 'testPeople']);
 const personRefs = new Set(['owner', 'leader', 'personId', 'forcedBy']);
 /** 只是算出来的、或内部用的，不列。 */
 const hidden = new Set(['id', 'itemId', 'train', 'todayPhase', 'todayPhaseDate', 'assignmentSeq', 'trialStart']);
-const groupNames = { plan: '发布计划', test: '测试和修问题的人天' } as const;
+const groupNames = { plan: '发布计划', test: '全量测试和修复安排' } as const;
+
+export type OldType = '需求' | '任务' | '班次' | '人员和组' | '权限和加入';
+type Deed = (row: Pick<AuditRow, 'changes' | 'created' | 'summary'>, payload: Entry['payload'], again: boolean) => string;
+/** 设置、调整了哪几项；多了只写前三项 */
+const edited: Deed = ({ changes }) => {
+  const fields = [...new Set(changes.map(({ label }) => label))], more = fields.length > 3 ? `等 ${fields.length} 项` : '';
+  return `${changes.some(({ before }) => before != null) ? '调整' : '设置'}${fields.slice(0, 3).join('、')}${more}` || '保存，内容未变';
+};
+const added = (what: string): Deed => (row, ...rest) => row.created ? what : edited(row, ...rest);
+/** 1.x 的每种操作归哪一类、做了什么，用 2.0.0 的说法 */
+export const deeds: Record<Exclude<EntryKind, 'act' | 'base'>, [OldType, string | Deed]> = {
+  'item.create': ['需求', '提需求'],
+  'item.update': ['需求', edited],
+  'item.status': ['需求', '调整状态'],
+  'item.accept': ['需求', '确认排期'],
+  'item.recommit': ['需求', (_, { withTrain }) => Array.isArray(withTrain) && withTrain[1] === false ? '改为不随火车发布' : '调整计划班次'],
+  'item.reject': ['需求', '退回补充'],
+  'item.resubmit': ['需求', '重新提交'],
+  'item.track': ['需求', '改为只跟踪'],
+  'item.close': ['需求', '关闭跟踪'],
+  'item.cancel': ['需求', '取消需求'],
+  'queue.reorder': ['需求', '调整优先顺序'],
+  'trial.save': ['需求', '保存试算结果'],
+  'entry.revoke': ['需求', '撤销试算结果'],
+  'acceptance.pass': ['需求', '登记验收通过'],
+  'train.boarding': ['需求', (_, { train, boardedTrain }) => `${boardedTrain ? '确认上车' : '登记未上车'} ${train}`],
+  'remaining.update': ['任务', '更新剩余工作量'],
+  'assign.save': ['任务', ({ changes }) => changes.every(({ before }) => before == null) ? '分工' : '调整任务安排'],
+  'assign.force': ['任务', '人力超出上限，仍确认分配'],
+  'assign.start': ['任务', '开始任务'],
+  'assign.finish': ['任务', '完成任务'],
+  'assign.remaining': ['任务', '更新剩余工作量'],
+  'assign.actual': ['任务', '填写实际工作量'],
+  correction: ['任务', ({ changes }) => `更正${[...new Set(changes.map(({ label }) => label.replace(/^.*：/, '')))].join('、') || '记录'}`],
+  'train.param': ['班次', edited],
+  'train.confirm': ['班次', (_, { group }) => `确认${groupNames[group as keyof typeof groupNames] ?? '年度计划'}`],
+  'report.fill': ['班次', (_, { releasedOn }, again) => releasedOn && !again ? '确认发布' : '补填发布结果'],
+  'person.upsert': ['人员和组', added('添加人员')],
+  'pool.upsert': ['人员和组', added('新建组')],
+  'leave.upsert': ['人员和组', ({ created }) => created ? '登记请假' : '调整请假'],
+  'leave.delete': ['人员和组', '撤销请假'],
+  'parallel.upsert': ['人员和组', ({ created }) => created ? '添加需求外工作' : '调整需求外工作'],
+  'parallel.delete': ['人员和组', '删除需求外工作'],
+  'buffer.use': ['人员和组', '动用预留人力'],
+  'rolelevel.set': ['权限和加入', '调整角色等级'],
+  'join.request': ['权限和加入', ({ summary }) => summary?.split('：')[0] ?? '申请加入'],
+  'join.approve': ['权限和加入', '批准申请'],
+  'join.reject': ['权限和加入', '驳回申请'],
+  'join.withdraw': ['权限和加入', '撤回申请'],
+  'intake.keep': ['权限和加入', '不分组'],
+};
 
 const scaledFields = (field: string) => personDays.has(field);
 
@@ -213,22 +263,12 @@ function objects(entry: Entry): [Collection, string][] {
   return list;
 }
 
-function categoryOf(entry: Entry): AuditCategory {
-  if (entry.kind === 'trial.save' || entry.kind === 'entry.revoke') return 'trial';
-  if (entry.kind.startsWith('join.')) return 'join';
-  const type = entry.target.type;
-  if (type === 'train' || type === 'calendar-year') return 'train';
-  if (type === 'item' || type === 'assignment' || type === 'queue') return 'item';
-  if (type === 'person' || type === 'leave' || type === 'parallel') return 'person';
-  if (type === 'pool') return 'pool';
-  return 'other';
-}
-
 type Values = Record<string, unknown> | undefined;
 
 function fieldChanges(namer: Namer, collection: Collection, before: Values, after: Values, entry: Entry, maskNote: boolean): AuditChange[] {
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
-    .filter((key) => !hidden.has(key) && key !== 'assignments' && different(before?.[key], after?.[key]));
+    // 写了哪个组的，第一版留下的类别（pool）不再列一遍
+    .filter((key) => !hidden.has(key) && key !== 'assignments' && !(key === 'pool' && (after ?? before)?.poolId) && different(before?.[key], after?.[key]));
   const defaults = collection === 'trainParams' ? entry.payload.defaults as Record<string, { value: unknown; from: string } | null> | undefined : undefined;
   return keys.map((field) => {
     const mask = (value: unknown) => maskNote && field === 'note' && value != null ? '不在' : value;
@@ -238,16 +278,17 @@ function fieldChanges(namer: Namer, collection: Collection, before: Values, afte
     const show = (value: unknown) => {
       if (value != null) return namer.show(field, value);
       if (collection !== 'trainParams') return '空';
-      return fallback ? `没指定（按默认 ${namer.show(field, fallback.value)}）` : '没指定';
+      return fallback ? `未设置（默认 ${namer.show(field, fallback.value)}）` : '未设置';
     };
     const label = labels[field] ?? field;
     // 日历的格子新建也写“没指定 → 9 人天”（7.22 节）
-    const text = collection === 'trainParams' || before && after ? `${label}：${arrow(show(old), show(next))}` : `${label}：${show(before ? old : next)}`;
+    const said: [string, string] | null = collection === 'trainParams' || before && after ? [show(old), show(next)] : null;
+    const text = `${label}：${said ? arrow(...said) : show(before ? old : next)}`;
     return {
       field, label, before: namer.external(field, old) ?? null, after: namer.external(field, next) ?? null,
       ...(unitOf(field) ? { unit: unitOf(field) } : {}),
       ...(fallback === undefined ? {} : { default: fallback && { ...fallback, value: namer.external(field, fallback.value) } }),
-      text,
+      text, ...(said ? { said } : {}),
     };
   });
 }
@@ -259,13 +300,13 @@ function assignmentChanges(namer: Namer, itemId: string, before: Assignment[] = 
     const next = after.find((row) => row.id === id);
     const row = (next ?? old)!;
     // 不重字（W-75）：池名就是阶段名的写一次（“测试”）；池名已经带括号的（“开发（待确认）”）不再套一层括号
-    const pool = row.poolId ? namer.pool(row.poolId) : '还没定组';
+    const pool = row.poolId ? namer.pool(row.poolId) : '负责组待定';
     const head = pool === row.phase || pool.startsWith(`${row.phase}（`) ? pool : pool.includes('（') ? `${row.phase} · ${pool}` : `${row.phase}（${pool}）`;
     if (!old || !next) {
       const what = [row.people && `${row.people} 人`, `${row.pct}%`, row.personDays != null && namer.show('personDays', row.personDays),
-        !row.confirmed && '等分配'].filter(Boolean).join(' · ');
+        !row.confirmed && '待分配'].filter(Boolean).join(' · ');
       return [{ field: 'assignment', label: head, before: old ? id : null, after: next ? id : null, item: itemId, assignment: id,
-        text: `${head}：${next ? `新加 ${what}` : '删除'}` }];
+        text: `${head}：${next ? `新增 ${what}` : '删除'}` }];
     }
     return fieldChanges(namer, 'items', old as unknown as Values, next as unknown as Values, {} as Entry, false)
       .map((change) => ({ ...change, label: `${head}：${change.label}`, item: itemId, assignment: id, text: `${head}：${change.text}` }));
@@ -324,22 +365,6 @@ function summarizeEffect(effect: Record<string, unknown> | null | undefined, nam
   return { items, delays, overloads, trains, text: parts.join('；') };
 }
 
-function overloadLines(overloads: AuditEffect['overloads']): string[] {
-  return overloadSpans(overloads.filter(({ date }) => date).map(({ name, date, shortage }) => ({ pool: name, poolName: name, date, shortage })));
-}
-
-
-/** 影响里列了哪些需求（需求的“别处的改动”按它找）。 */
-export function effectItems(effect: AuditEffect | null): string[] {
-  if (!effect) return [];
-  return [...new Set([...effect.items.map(({ id }) => id), ...effect.delays.map(({ id }) => id), ...effect.overloads.flatMap(({ items }) => items)])];
-}
-
-function confirmValues(payload: TrainConfirmPayload, namer: Namer): Record<string, string> {
-  return Object.fromEntries(Object.entries(payload.values ?? {}).map(([train, cells]) => [train,
-    Object.entries(cells ?? {}).map(([field, cell]) => `${labels[field] ?? field} ${cell == null || cell.value == null ? '没指定' : namer.show(field, cell.value)}`).join('；')]));
-}
-
 function targetName(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<number, Entry>): string {
   const { type, id } = entry.target;
   if (entry.kind === 'trial.save') return String(entry.payload.name ?? id);
@@ -357,10 +382,11 @@ function targetName(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<numb
   if (type === 'leave') return String(state.leaves.get(id)?.value.person ?? entry.payload.person ?? id);
   if (type === 'parallel') return String(state.parallel.get(id)?.value.name ?? id);
   if (type === 'calendar-year') return spaced(id, '年度');
-  if (type === 'queue') return '排队';
+  if (type === 'queue') return '需求';
+  if (entry.kind === 'buffer.use') return namer.pool(String(entry.payload.poolId ?? entry.payload.pool ?? id));
   if (type === 'join') return state.joins.get(id)?.name ?? id;
   // 对应表只有一张，记录里的 id 是内部的 default（role-levels.ts）
-  if (entry.kind === 'rolelevel.set') return '角色和等级的对应表';
+  if (entry.kind === 'rolelevel.set') return '角色等级';
   return id;
 }
 
@@ -375,16 +401,15 @@ function personIdByName(state: Snapshot, name: unknown): string | undefined {
  * 算出的东西不存库，调用方按数据版本号留在内存里。
  */
 export function buildAudit(entries: readonly Entry[], imports: readonly ImportRecord[] = [], options: AuditOptions = {}): { rows: AuditRow[]; batches: AuditBatch[] } {
-  const fromSeq = options.fromSeq ?? 0;
   const maskNote = options.leaveNotes === false;
   const bySeq = new Map(entries.map((entry) => [entry.seq, entry]));
   const rows: AuditRow[] = [];
   const final = replay(entries, (entry, state, run) => {
-    if (entry.seq <= fromSeq) return run();
     const touched = objects(entry);
     const read = () => touched.map(([collection, id]) => state[collection].get(id)?.value as Values);
     const before = read();
     const levelsBefore = state.roleLevels;
+    const released = entry.kind === 'report.fill' && !!state.reports.get(entry.target.id)?.payload.releasedOn;
     // 删除以后 state 里没有了，对象的名称在删以前取
     const nameBefore = targetName(entry, state, new Namer(state, state.pooled ? 100 : 1), bySeq);
     run();
@@ -416,12 +441,13 @@ export function buildAudit(entries: readonly Entry[], imports: readonly ImportRe
     if (entry.kind === 'rolelevel.set') {
       for (const role of Object.keys(state.roleLevels) as (keyof typeof levelsBefore)[]) {
         if (levelsBefore[role] !== state.roleLevels[role]) changes.push({ field: role, label: `${role}的等级`, before: levelsBefore[role], after: state.roleLevels[role],
-          text: `${role}的等级：${levelsBefore[role]} 级 → ${state.roleLevels[role]} 级` });
+          text: `${role}的等级：${levelsBefore[role]} 级 → ${state.roleLevels[role]} 级`, said: [`${levelsBefore[role]} 级`, `${state.roleLevels[role]} 级`] });
       }
     }
+    const [type, deed] = deeds[entry.kind as keyof typeof deeds];
     const row: AuditRow = {
-      seq: entry.seq, at: entry.at, by: entry.by, byName: entry.byName, level: entry.level ?? null, client: entry.client, kind: entry.kind,
-      target: { type: entry.target.type, id: entry.target.id, name: targetName(entry, state, namer, bySeq) }, category: categoryOf(entry), refs: [],
+      seq: entry.seq, type, title: '', at: entry.at, by: entry.by, byName: entry.byName, level: entry.level ?? null, client: entry.client, kind: entry.kind,
+      target: { type: entry.target.type, id: entry.target.id, name: targetName(entry, state, namer, bySeq) }, refs: [],
       // 请假写入的原因也会写私事，和说明一起遮（5.29 节）
       changes, reason: entry.reason == null ? null : maskNote && entry.target.type === 'leave' ? '不在' : entry.reason, importId: entry.importId, importRow: entry.importRow ?? null,
       effect: entry.importId === null ? summarizeEffect(entry.effect, namer) : null,
@@ -433,11 +459,8 @@ export function buildAudit(entries: readonly Entry[], imports: readonly ImportRe
     }
     const summary = describe(entry, state, namer, bySeq, row, maskNote);
     if (summary) row.summary = summary;
-    if (entry.kind === 'train.confirm') {
-      const payload = entry.payload as unknown as TrainConfirmPayload;
-      row.recorded = confirmValues(payload, namer);
-      for (const train of Object.keys(row.recorded)) refs.add(`train:${train}`);
-    }
+    row.title = `${row.target.name}：${typeof deed === 'string' ? deed : deed(row, entry.payload, released)}`;
+    if (entry.kind === 'train.confirm') for (const train of Object.keys((entry.payload as unknown as TrainConfirmPayload).values ?? {})) refs.add(`train:${train}`);
     if (entry.kind === 'trial.save') refs.add(`trial:${entry.payload.trialId}`);
     if (entry.kind === 'entry.revoke') refs.add(`trial:${entry.target.id}`);
     row.refs = [...refs];
@@ -458,25 +481,33 @@ function describe(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<number
     return result?.train ?? '未定';
   };
   switch (entry.kind) {
-    case 'trial.save': return `保存这次结果：预计 ${trainOf(entry)}`;
+    case 'trial.save': return `试算结果：预计 ${trainOf(entry)}`;
     case 'entry.revoke': {
       const saved = bySeq.get(Number(payload.seq));
-      return saved ? `撤销保存的结果：${saved.byName} ${clock(saved.at)} 保存的那次（当时预计 ${trainOf(saved)}）` : '撤销保存的结果';
+      return saved ? `撤销 ${saved.byName} ${clock(saved.at)} 保存的试算结果（当时预计 ${trainOf(saved)}）` : '撤销试算结果';
     }
     case 'train.confirm': {
       const group = (payload as unknown as TrainConfirmPayload).group;
       const count = Object.keys((payload as unknown as TrainConfirmPayload).values ?? {}).length;
-      return `确认 ${spaced(entry.target.id, `年度的${groupNames[group] ?? group}`)}。记下 ${count} 班当时的值`;
+      return `确认 ${spaced(entry.target.id, `年度的${groupNames[group] ?? group}`)}，共 ${count} 个班次`;
     }
     case 'intake.keep': return `不分组：${spaced(namer.person(entry.target.id), '的申请已办理')}`;
     case 'join.request':
     case 'join.approve': {
       const roles = changes(payload).roles;
       const list = Array.isArray(roles) ? roles.join('、') : '';
-      return entry.kind === 'join.approve' ? `批了：${list}` : `申请${state.joins.get(entry.target.id)?.listed ? '角色' : '加入'}：${list}`;
+      return entry.kind === 'join.approve' ? `已批准：${list}` : `申请${state.joins.get(entry.target.id)?.listed ? '角色' : '加入'}：${list}`;
     }
     case 'join.reject': return '驳回';
     case 'join.withdraw': return '撤回';
+    case 'train.boarding': return payload.boardedTrain ? undefined
+      : spaced(`未随 ${payload.train}`, `上车，${payload.nextTrain ? `下一候选班次 ${payload.nextTrain}` : '后续班次待定'}`);
+    case 'report.fill': {
+      const { releasedOn, onTime, fullTestPersonDays: spent, defects } = payload;
+      return [typeof releasedOn === 'string' && `实际发布日 ${dayText(releasedOn)}`, typeof onTime === 'boolean' && (onTime ? '按时发布' : '未按时发布'),
+        spent != null && `全量测试实际 ${namer.external('fullTestPersonDays', spent)} 人天`, defects != null && `发布后缺陷 ${defects} 条`].filter(Boolean).join('，') || '未填写';
+    }
+    case 'buffer.use': return `${dayText(String(payload.from))}～${dayText(String(payload.to))}，每天 ${payload.people} 人`;
     case 'leave.delete':
     case 'parallel.delete': {
       const old = row.changes;
@@ -490,105 +521,17 @@ function describe(entry: Entry, state: Snapshot, namer: Namer, bySeq: Map<number
   return undefined;
 }
 
-export interface AuditQuery {
-  /** train、item、person、pool、trial、import、join */
-  type?: string;
-  /** 人员 id；`系统` 是建库、初始导入、迁移这类。 */
-  by?: string;
-  from?: string;
-  to?: string;
-  /** `item:SW-0001`、`train:27.04`、`person:{id}`、`pool:{id}` */
-  target?: string;
-  cursor?: number;
-  limit?: number;
-  /** 从 1.0.0 升级来的升级时间（6.12 节）；新库 null。 */
-  upgradedAt?: string | null;
-}
+export type AuditListRow = AuditRow | (AuditBatch & { entries: AuditRow[]; seq: number | null });
 
-export type AuditListRow = AuditRow | (AuditBatch & { entries: AuditRow[]; seq: number | null })
-  | { kind: 'upgrade'; at: string; text: string };
-
-/** 升级分隔行的原文（5.29 节）。 */
-export function upgradeText(at: string): string {
-  return `${dayText(at.slice(0, 10))} 升级到 1.1.0。再往前是 1.0.0 的记录：1.0.0 没记下当时日历的默认值，原来没指定的格子下面写“没指定”，不拿今天的默认值去推当时是多少。1.0.0 也没有确认。`;
-}
-
-/** 按筛选、对象取一页；新的在上（按 seq 倒序）。导入按批归成一行（看对象的历史时逐条列）。 */
-export function auditPage(audit: { rows: AuditRow[]; batches: AuditBatch[] }, query: AuditQuery = {}) {
-  const day = (at: string) => at.slice(0, 10);
-  const matches = (row: { at: string; by: string }, category: () => boolean) => (!query.type || category())
-    && (!query.by || (query.by === '系统' ? row.by.startsWith('系统:') : row.by === query.by))
-    && (!query.from || day(row.at) >= query.from) && (!query.to || day(row.at) <= query.to);
+/** 新的在上（按 seq 倒序，不按时间：体验实例的钟只固定日子）。导入按批归成一行；没有改动的那批没有 seq：和别的批次比批次号，和单条比时间。 */
+export function auditPage(audit: { rows: AuditRow[]; batches: AuditBatch[] }, { limit }: { limit?: number } = {}) {
   type Sortable = { at: string; seq: number | null; importId?: number | null };
-  // 按 seq 倒序，不按时间（5.29 节：体验实例的钟只固定日子，时分取本机时间）；
-  // 没有改动的那批没有 seq：和别的批次比批次号，和单条比时间
   const newest = (a: Sortable, b: Sortable) => a.seq != null && b.seq != null ? b.seq - a.seq
     : a.importId && b.importId && a.importId !== b.importId ? b.importId - a.importId
     : a.at !== b.at ? (a.at < b.at ? 1 : -1) : 0;
-  let list: AuditListRow[];
-  let elsewhere: (AuditRow | AuditBatch)[] | undefined;
-  if (query.target) {
-    const target = query.target;
-    list = audit.rows.filter((row) => row.refs.includes(target) && matches(row, () => row.category === query.type)).sort(newest);
-    if (target.startsWith('item:')) {
-      const item = target.slice(5);
-      const mentions = (effect: AuditEffect | null) => effectItems(effect).includes(item);
-      elsewhere = [
-        ...audit.rows.filter((row) => !row.refs.includes(target) && mentions(row.effect)),
-        ...audit.batches.filter((batch) => mentions(batch.effect)
-          && !audit.rows.some((row) => row.importId === batch.importId && row.refs.includes(target))),
-      ].sort((a, b) => newest({ ...a, seq: 'seq' in a ? a.seq : null }, { ...b, seq: 'seq' in b ? b.seq : null }));
-    }
-  } else {
-    const loose = audit.rows.filter((row) => row.importId === null && matches(row, () => row.category === query.type));
-    const grouped = audit.batches.flatMap((batch) => {
-      const entries = audit.rows.filter((row) => row.importId === batch.importId);
-      const category = () => query.type === 'import' || entries.some((row) => row.category === query.type);
-      return matches(batch, category) ? [{ ...batch, entries, seq: entries.at(-1)?.seq ?? null }] : [];
-    });
-    list = [...loose.filter(() => query.type !== 'import'), ...grouped].sort(newest);
-  }
-  const total = list.length;
-  const upgraded = query.upgradedAt;
-  if (upgraded && (!query.from || day(upgraded) >= query.from) && (!query.to || day(upgraded) <= query.to)) {
-    const index = list.findIndex((row) => row.at < upgraded);
-    list.splice(index < 0 ? list.length : index, 0, { kind: 'upgrade', at: upgraded, text: upgradeText(upgraded) });
-  }
-  const offset = query.cursor ?? 0;
-  const limit = query.limit ?? 100;
-  return {
-    total, rows: list.slice(offset, offset + limit), nextCursor: offset + limit < list.length ? offset + limit : null,
-    ...(elsewhere ? { elsewhere: elsewhere.map((row) => ({ ...row, for: `给${effectFor(row.effect!, query.target!.slice(5), itemName(audit.rows, query.target!.slice(5)))}` })) } : {}),
-  };
-}
-
-/** 需求名：只在超载里提到这条需求时，带来的里没有名字，取这条需求自己的记录上的名字，不写编号（R-21）。 */
-const itemName = (rows: readonly AuditRow[], item: string) => rows.findLast((row) => row.target.type === 'item' && row.target.id === item)?.target.name;
-
-/** “给{需求}带来的：……”只写这条需求的那几项。 */
-function effectFor(effect: AuditEffect, item: string, fallback?: string): string {
-  const name = [...effect.items, ...effect.delays].find(({ id }) => id === item)?.name ?? fallback ?? item;
-  const parts = [
-    ...effect.items.filter(({ id }) => id === item).map(({ from, to }) => `预计 ${from ?? '未定'} → ${to ?? '未定'}`),
-    ...effect.delays.filter(({ id }) => id === item).map(() => '预计赶不上'),
-    ...overloadLines(effect.overloads.filter(({ items }) => items.includes(item))),
-  ];
-  return spaced(name, `带来的：${parts.join('；')}`);
-}
-
-/** 409 的 conflicts（8.2 节，tasks 6.2）：baseVersion 以后改过这些对象的写入，每个变了的字段一条。 */
-export interface Conflict { seq: number; at: string; by: string; byName: string; field: string | null; label: string | null; before: unknown; after: unknown; text: string }
-
-export function conflictsSince(entries: readonly Entry[], targets: readonly Target[], baseVersion: number, options: Pick<AuditOptions, 'leaveNotes'> = {}): Conflict[] {
-  const { rows } = buildAudit(entries, [], { ...options, fromSeq: baseVersion });
-  return rows.flatMap((row): Conflict[] => {
-    const hit = targets.filter((target) => row.refs.includes(`${target.type}:${target.id}`));
-    if (!hit.length) return [];
-    const only = hit.filter(({ type }) => type === 'assignment').map(({ id }) => id);
-    const changes = only.length && row.changes.some(({ assignment }) => assignment && only.includes(assignment))
-      ? row.changes.filter(({ assignment }) => assignment && only.includes(assignment)) : row.changes;
-    const base = { seq: row.seq, at: row.at, by: row.by, byName: row.byName };
-    return changes.length ? changes.map((change) => ({ ...base, field: change.field, label: change.label, before: change.before, after: change.after, text: change.text }))
-      : [{ ...base, field: null, label: null, before: null, after: null, text: row.summary ?? row.kind }];
-  });
+  const rows: AuditListRow[] = [...audit.rows.filter(({ importId }) => importId === null), ...audit.batches.map((batch) => {
+    const entries = audit.rows.filter(({ importId }) => importId === batch.importId);
+    return { ...batch, entries, seq: entries.at(-1)?.seq ?? null };
+  })];
+  return { rows: rows.sort(newest).slice(0, limit) };
 }

@@ -2,7 +2,8 @@
 // 只用 Node.js 自带的模块和系统的 git、tar，不加依赖。推送、打 tag、建 GitHub Release 由用户手工做。
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -44,6 +45,20 @@ export function sha256sums(dir) {
   return files.sort().map((path) => `${createHash('sha256').update(readFileSync(join(dir, path))).digest('hex')}  ${path}\n`).join('');
 }
 
+/** 拷到仓库外的空目录里跑包自己的 `verify`，和部署的人跑的是同一个命令：在仓库里跑，缺了什么会从源码那边找到，看不出来。 */
+export function verifyOutside(target) {
+  const dir = mkdtempSync(join(tmpdir(), 'capboard-release-'));
+  try {
+    cpSync(target, dir, { recursive: true });
+    // 端口填 0：打包的机器上可能正开着看板
+    const trial = JSON.parse(readFileSync(join(dir, 'local-trial.json'), 'utf8'));
+    writeFileSync(join(dir, 'local-trial.json'), JSON.stringify({ ...trial, server: { ...trial.server, port: 0 } }));
+    execFileSync(process.execPath, ['capboard-server.cjs', 'verify', '--config', 'local-prod.json'], { cwd: dir, stdio: 'inherit' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
 /** docs/ 取当前提交里的内容，不从工作区拷：换行和 core.autocrlf 无关。 */
 function exportDocs(root, target) {
   const git = (args, input) => execFileSync('git', args, { cwd: root, input, maxBuffer: 1 << 30 });
@@ -77,10 +92,12 @@ function release() {
   const archive = join(releaseDir, `${name}.tar.gz`);
   for (const path of [target, archive]) if (existsSync(path)) rmSync(path, { recursive: true, force: true });
   execFileSync(process.execPath, [join(root, 'scripts/build.mjs'), `release/${name}`], { cwd: root, stdio: 'inherit' });
+  // 没过就停在这里，不出压缩包
+  verifyOutside(target);
   exportDocs(root, target);
   writeFileSync(join(target, 'SHA256SUMS'), sha256sums(target), 'utf8');
-  // 只用相对路径：GNU tar 会把 C: 当成远程主机
-  execFileSync('tar', ['-czf', `${name}.tar.gz`, name], { cwd: releaseDir, stdio: 'inherit' });
+  // 只用相对路径：GNU tar 会把 C: 当成远程主机。指明 posix 格式：GNU tar 默认写法里的中文文件名，Windows 自带的 tar 解不开
+  execFileSync('tar', ['--format=posix', '-czf', `${name}.tar.gz`, name], { cwd: releaseDir, stdio: 'inherit' });
   console.log(archive);
   console.log(createHash('sha256').update(readFileSync(archive)).digest('hex'));
   console.log(git('rev-parse', 'HEAD').trim());

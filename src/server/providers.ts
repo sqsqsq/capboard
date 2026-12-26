@@ -2,44 +2,25 @@ import { accessSync, constants, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import type { Person } from '../core/model.ts';
 import type { AccountRules } from '../core/role-levels.ts';
 import { SQLiteStore } from '../data/sqlite-store.ts';
-import type { StoreProvider } from '../data/store.ts';
-import { isAccountKey, type IdentityProvider } from './auth.ts';
+import type { Notice, State } from '../plan/types.ts';
+import type { IdentityProvider } from './auth.ts';
 import type { Clock } from './clock.ts';
 import type { Config } from './config.ts';
 import { errorTrace } from './ops/log.ts';
+import type { SourceProvider } from './source/contract.ts';
+import { loadSource } from './source/load.ts';
+import type { SourceInfo } from './source/service.ts';
+import { toNotification } from './world.ts';
 
-export type NoticeKind = 'item-new' | 'assigned' | 'item-accepted' | 'returned' | 'train-changed' | 'miss-risk'
-  | 'overload' | 'free-soon' | 'overdue' | 'import-errors' | 'proposal' | 'boarded' | 'not-boarded' | 'card-changed' | 'trial-revoked'
-  | 'assign-changed' | 'forced' | 'late-start' | 'delay' | 'cotest-actual' | 'to-board'
-  | 'join-request' | 'join-result'
-  // 1.1.0（11.4 节）：插件契约不变，没见过的 kind 插件按普通消息发
-  | 'intake' | 'intake-done' | 'role-added' | 'train-dates' | 'calendar-ending';
-
+/** 通知插件收到的（契约第 2 版，1.2.0 起没变）。kind 见 notice-kind.ts，没见过的按普通消息发。 */
 export interface Notifier {
-  send(notice: {
-    to: Person[];
-    kind: NoticeKind;
-    title: string;
-    body: string;
-    link: string;
-    /** 由哪条写入引起（通知表的 seq 列，W-20 按它标已读）；不交给插件。 */
-    seq?: number | null;
-  }): Promise<void>;
+  send(
+    notice: { to: { id: string; name: string; empNo?: string; roles: string[] }[]; kind: string; title: string; body: string; link: string }
+  ): Promise<void>;
 }
-
-/** 一次写入要发给一个人的那一条（D-177）：`kinds` 是合进这一条的种类，第一个是标题那一种，发出去的 `kind` 就是它。 */
-export interface Notice {
-  to: Person;
-  kinds: NoticeKind[];
-  title: string;
-  body: string;
-  link: string;
-  /** 由哪条写入引起；接口返回的 `notices` 不带。 */
-  seq?: number | null;
-}
+export type SendNotices = (state: State, notices: readonly Notice[], type: string) => void;
 
 type Log = (event: string, details: Record<string, unknown>) => void;
 
@@ -48,12 +29,15 @@ export interface PluginInfo {
   apiVersion: 2;
   identity: boolean;
   notify: boolean;
+  /** 只读来源；没写的没有，写了用不了的带着原因。 */
+  source?: SourceInfo;
 }
 
-interface ServerPlugin {
+export interface ServerPlugin {
   info: PluginInfo;
   identity?: IdentityProvider;
   notify?: Notifier;
+  source?: SourceProvider;
 }
 
 export function loadPlugin(plugin: Config['plugin'], log: Log): ServerPlugin | undefined {
@@ -63,8 +47,11 @@ export function loadPlugin(plugin: Config['plugin'], log: Log): ServerPlugin | u
     if (!existsSync(file)) throw new Error('找不到文件');
     if (extname(file) !== '.cjs') throw new Error('请使用 CommonJS 的 .cjs 文件');
     let exported: unknown;
-    try { exported = createRequire(file)(file); }
-    catch (error) { throw new Error(`加载报错：${errorMessage(error)}`); }
+    try {
+      exported = createRequire(file)(file);
+    } catch (error) {
+      throw new Error(`加载报错：${errorMessage(error)}`);
+    }
     const pluginExport = asRecord(exported);
     if (pluginExport?.apiVersion !== 2) {
       throw new Error(`apiVersion 是 ${String(pluginExport?.apiVersion)}，这一版要求 2`);
@@ -85,10 +72,10 @@ export function loadPlugin(plugin: Config['plugin'], log: Log): ServerPlugin | u
       throw new Error('身份的 callback 不是函数');
     }
     const notify = provider<Notifier>('notify', '通知', ['send']);
+    const { source, info: sourceInfo } = loadSource(pluginExport, options, ctx);
     return {
-      info: { file, apiVersion: 2, identity: !!identity, notify: !!notify },
-      identity,
-      notify,
+      info: { file, apiVersion: 2, identity: !!identity, notify: !!notify, ...sourceInfo ? { source: sourceInfo } : {} },
+      identity, notify, source,
     };
   } catch (error) {
     throw new Error(`服务端插件 ${file} 不能用：${errorMessage(error)}`);
@@ -118,16 +105,11 @@ function errorMessage(error: unknown): string {
 
 function requireWritableFile(path: string): void {
   if (!existsSync(path)) return;
-  try { accessSync(path, constants.W_OK); }
-  catch { throw new Error(`数据库不能写：${path} 只读。请检查数据目录的权限`); }
-}
-
-/** 打开库：没有就建，比程序旧就先备份再升级（6.9 节）。 */
-export async function openStore(path: string, clock: Clock, requireWritable = false,
-  roleLevels?: Parameters<typeof SQLiteStore.open>[2],
-) {
-  if (requireWritable) requireWritableFile(path);
-  return SQLiteStore.open(path, clock, roleLevels);
+  try {
+    accessSync(path, constants.W_OK);
+  } catch {
+    throw new Error(`数据库不能写：${path} 只读。请检查数据目录的权限`);
+  }
 }
 
 /** 自检用：只检查，不建库、不升级（10.4 节，D-182）。库不存在的返回 undefined。 */
@@ -136,21 +118,21 @@ export function inspectStore(path: string, clock: Clock) {
   return SQLiteStore.inspect(path, clock);
 }
 
-export function createNotifier(store: StoreProvider, clock: Clock, plugin?: Notifier, log?: Log): Notifier {
-  return {
-    async send({ to, seq, ...notice }) {
-      const people = [...new Map(to.map((person) => [person.id, person])).values()];
-      const at = clock.now();
-      await store.appendNotifications(people.map((person) => ({ ...notice, seq, toId: person.id, at })));
-      // 插件的 to 只放名单里的人；还不在名单里的申请人（“账号:{工号}”）只有站内通知（11.4 节，D-166）
-      const listed = people.filter((person) => !isAccountKey(person.id));
-      if (plugin && listed.length) {
-        void setImmediate()
-          .then(() => plugin.send({ ...notice, to: structuredClone(listed) }))
-          .catch((error: unknown) => {
-            log?.('notification-error', { message: errorMessage(error), stack: errorTrace(error), kind: notice.kind, link: notice.link });
-          });
-      }
-    },
-  };
+/** 落库以后再告诉插件，不等它；发不出去只记日志，不影响已经保存的。 */
+export function noticeSender(plugin: Notifier | undefined, log?: Log): SendNotices | undefined {
+  if (!plugin) return undefined;
+  return (state, notices, type) =>
+    void setImmediate().then(() => Promise.all(
+      notices.map(async (notice) => {
+        const person = state.people[notice.to];
+        if (!person) return;
+        const { kind, title, body, link } = toNotification(notice, type, '', state);
+        const { id, name, empNo, roles } = person;
+        try {
+          await plugin.send({ to: [{ id, name, empNo, roles: [...roles] }], kind, title, body, link });
+        } catch (error) {
+          log?.('notification-error', { message: errorMessage(error), stack: errorTrace(error), kind, link });
+        }
+      })
+    ));
 }
