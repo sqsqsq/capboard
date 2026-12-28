@@ -209,7 +209,7 @@ const AddShift = ({ trains }: { trains: TrainLine[] }) => {
   return h(
     C.Pop,
     {
-      width: '300px',
+      width: '352px',
       button: (p) => h('button', { type: 'button', class: 'btn sm', ...p }, icon('plus', 14), '新增班次', icon('down', 12))
     },
     (shut: () => void) => h('div', { class: 'ver-addm' },

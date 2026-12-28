@@ -495,7 +495,7 @@ form('shift.patch', {
       })
     }), v.repairOf && f('patchFor', {
       label: '补丁类型',
-      hint: '已有返修由原开发继续，新增工作需分工后由组长安排',
+      hint: '已有返修由原开发继续，新增工作先添加交付内容并排入本班',
       render: () => h(C.Seg<string>, {
         label: '补丁类型',
         value: v.patchFor || '',

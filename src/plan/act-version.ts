@@ -1232,7 +1232,7 @@ export const shiftPatch = def('shift.patch', {
         left = ts.filter(t => x.c.live(t) && x.c.target[t.id].forecast !== b.id),
         ds = B.uniq(ts.map(t => x.c.demandOf(t.id).id)), no = p.no.trim();
       x.act = p.patchFor === '原班不上车' && left.length ? { label: sp(`将预计延期的目标改排到 ${no}`), to: { type: 'plan.set', payload: { items: left.map(t => ({ targetId: t.id, shiftId: id })) } } }
-        : ds.length === 1 ? { label: '为新增工作添加交付内容', to: { type: 'content.add', payload: { demandId: ds[0], targets: [{ trainId: p.trainId, hint: id }] } } }
+        : ds.length === 1 ? { label: '添加交付内容', to: { type: 'content.add', payload: { demandId: ds[0], targets: [{ trainId: p.trainId, hint: id }] } } }
         : { label: '核对部件版本', to: { type: 'version.map', payload: { shiftId: id } } };
     }
     x.log('shift', id, `新增补丁班次 ${p.no}${b ? `，修复 ${b.no}` : ''}`);
