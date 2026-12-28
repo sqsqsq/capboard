@@ -12,7 +12,7 @@ import type { In } from './fields.ts';
 import type { Args, Full } from './registry.ts';
 import type { TaskDates, Trial, Want } from './calc.ts';
 import type {
-  Ask, Calc, Content, Day, Demand, FieldError, Id, Link, Need, Person, Phase, Reply, Run, Say, State, Target, Task
+  Ask, Calc, Content, Day, Demand, FieldError, Group, Id, Link, Need, Person, Phase, Reply, Run, Say, State, Target, Task
 } from './types.ts';
 import { candidates as cbCandidates, kit, maybeOf } from './act-team.ts';
 
@@ -104,6 +104,13 @@ const groupsOf = (s: State, id: Id, kind: string): Id[] => {
   const k = s.components[id];
   return k ? (kind === '测试' ? k.testGroups : k.devGroups).filter(g => s.groups[g]?.kind === kind) : [];
 };
+/** 分工能给这个部件选哪几个组：只有关联过的。一个都没关联也不放开，先待定、请人补上关联；能管关联的人和设计任务不受限 */
+export const linkable = (s: State, id: Id | null, kind: string, me: Person | null): Id[] => (
+  id && kind !== 'SE' && !linksAll(s, me) ? groupsOf(s, id, kind) : B.list(s.groups).filter(g => g.kind === kind).map(g => g.id)
+);
+export const unlinked = (s: State, id: Id, g: Pick<Group, 'name' | 'kind'>): string => sp(groupsOf(s, id, g.kind).length
+  ? `${g.name}尚未关联${compName(s, id)}。请选择已关联的组，或请开发经理补充关联`
+  : `${compName(s, id)}尚未关联${g.kind}组。请先保存为待分工，并请求关联负责组`);
 const compsOf = (s: State, shiftId: Id | null): Id[] => B.pick(s.shifts, shiftId)?.maps.map(m => m.componentId) || [];
 const verOf = (s: State, shiftId: Id | null, compId: Id | null): Id | null => {
   const m = B.pick(s.shifts, shiftId)?.maps.find(m => m.componentId === compId);
@@ -477,6 +484,7 @@ interface Line {
   drop: boolean;
   same: Id | null;
 }
+const sames = (c: Calc, rows: Line[]) => new Map(rows.flatMap((r): [Id, Id][] => (r.id && r.same && c.s.tasks[r.id] && c.s.tasks[r.same] && r.id !== r.same ? [[r.id, r.same]] : [])));
 const isFree = (r: Row): boolean => !!r.free && r.phase === '开发';
 const kept = (p: { rows?: Row[] | null }): Line[] => (p.rows || []).flatMap((r, i) => (
   r.on === false || r.off || (r.drop && !r.id)
@@ -656,7 +664,10 @@ export const workSplit = def('work.split', {
         }),
         comps: candidates(c, d, k)
       }));
-    const old = mineRows(c, d.id, p.contentId),
+    // DevOps 上的人带出来的组没关联过这个部件，不替 SE 选上
+    const old = mineRows(c, d.id, p.contentId).map(r => (
+        r.groupId && r.componentId && !c.s.tasks[r.id].groupId && !linkable(c.s, r.componentId, KIND[r.phase], me).includes(r.groupId) ? { ...r, groupId: null } : r
+      )),
       fresh = cs.flatMap((k, i) => suggest(c, d, k, opts[i].comps.filter(q => q.on).map(q => q.componentId), p.targetIds)),
       rows = p.rows || [...old, ...fresh.map(r => (held(c, d, r) ? Object.assign(r, { off: true }) : r))];
     return {
@@ -690,7 +701,10 @@ export const workSplit = def('work.split', {
     for (const r of on)
       if (r.groupId && (r.phase === '开发' || r.phase === '测试')) (twins[key(r)] = twins[key(r)] || new Set()).add(r.groupId);
     const mine = (i: Id) => c.s.contents[c.s.targets[i].contentId]?.demandId === d.id,
-      moved = (ch: Part[]) => ch.includes('drop') || ch.includes('group');
+      moved = (ch: Part[]) => ch.includes('drop') || ch.includes('group'),
+      join = kit.joined(c, S, sames(c, rows)),
+      // 配合测试跟着它那条开发，开发在哪个组就能选哪个组
+      devIn = (r: Line, comp: Id, gid: Id) => r.phase === '配合测试' && B.list(c.s.tasks).some(k => k.demandId === d.id && k.phase === '开发' && k.componentId === comp && k.groupId === gid);
     const err = rows.flatMap((r): (FieldError | null)[] => {
       const t = B.pick(c.s.tasks, r.id), f = (k: keyof Line) => `rows.${r.i}.${k}`, ch = changed(c, r);
       if (r.id && t?.demandId !== d.id) return [{ field: f('id'), text: '未找到该任务，请刷新后重试' }];
@@ -699,8 +713,8 @@ export const workSplit = def('work.split', {
       if (r.same) {
         const k = c.s.tasks[r.same];
         return [
-          t && k !== t && k.demandId === t.demandId && k.phase === t.phase && k.state !== '已取消' && !started(t)
-            ? null
+          t && k !== t && k.demandId === t.demandId && k.phase === t.phase && k.state !== '已取消' && !started(t) && !rows.some(q => q.id === k.id && (q.same || q.drop))
+            ? (w => (w ? { field: f('same'), text: w } : null))(join.errs.get(t.id))
             : { field: f('same'), text: '请选择本需求中同类型的任务' }
         ];
       }
@@ -715,8 +729,8 @@ export const workSplit = def('work.split', {
         !r.phase ? { field: f('phase'), text: '请选择任务类型' }
           : !g ? (t?.groupId ? { field: f('groupId'), text: '请选择负责组' } : null)
           : g.kind !== KIND[r.phase] ? { field: f('groupId'), text: S.sp(`${r.phase}任务请选择${KIND[r.phase]}类的组`) }
-          : !linksAll(c.s, me) && g.id !== t?.groupId && comp && groupsOf(c.s, comp, g.kind).length && !groupsOf(c.s, comp, g.kind).includes(g.id)
-            ? { field: f('groupId'), text: S.sp(`${g.name}尚未关联${compName(c.s, comp)}。请选择已关联的组，或请开发经理补充关联`) }
+          : comp && (g.id !== t?.groupId || comp !== t.componentId) && !linkable(c.s, comp, g.kind, me).includes(g.id) && !devIn(r, comp, g.id)
+            ? { field: f('groupId'), text: unlinked(c.s, comp, g) }
           : null,
         V.text(r.name, f('name'), '请填写任务名称', 40, t?.name),
         must && !r.free && !r.targetIds.length ? { field: f('targetIds'), text: '请选择交付目标' } : null,
@@ -741,10 +755,13 @@ export const workSplit = def('work.split', {
         rows.some(r => !r.id || changed(c, r).length) ? null : { field: 'rows', text: rows.length ? '内容未变化，各组已收到当前分工' : '请至少为一个组分配任务' },
         ...err
       ],
-      warnings: B.uniq(rows.filter(r => !r.drop && !r.same && (!r.id || changed(c, r).includes('group'))).flatMap(r => r.groupId || []))
-        .map(g => S.leadAway(g))
-        .filter(Boolean)
-        .map(w => `${w}，须待组长返岗或另行指定后才能接单`),
+      warnings: [
+        ...join.notes,
+        ...B.uniq(rows.filter(r => !r.drop && !r.same && (!r.id || changed(c, r).includes('group'))).flatMap(r => r.groupId || []))
+          .map(g => S.leadAway(g))
+          .filter(Boolean)
+          .map(w => `${w}，须待组长返岗或另行指定后才能接单`)
+      ],
       needReason: rows.some(r => r.id && manned(c.s.tasks[r.id]) && moved(changed(c, r))) ? '人员已分配，请填写调整原因' : ''
     };
   },
@@ -935,6 +952,11 @@ export const workSplit = def('work.split', {
       : left && fresh.length ? `已保存：${left}，已列入待办`
       : `已更新分工：${d.name}`;
     if (gs.length && left) x.line(`${left}，已列入待办`, -2);
+    // 部件一个组都没关联的，先待定；从回执直接请人补
+    const lack = B.uniq(B.list(s.tasks).filter(t => t.demandId === d.id && isOpen(t) && !t.groupId && t.componentId && !linkable(s, t.componentId, KIND[t.phase], x.me).length)
+      .map(t => `${t.componentId}|${KIND[t.phase]}`)).map(k => k.split('|'));
+    for (const [id, kind] of lack) x.line(`${compName(s, id)}尚未关联${kind}组，关联后可继续分工`, 1);
+    if (lack.length && !x.act) x.act = { label: '请求关联负责组', to: { type: 'comp.ask', payload: { componentId: lack[0][0] } } };
     if (had.length && add.length) x.line(`本次新增 ${add.length} 个组，累计 ${had.length + add.length} 个组`, -1);
     if (sent.length) x.line('各组分别回复，分配人员或安排人数后才占用人力', 9);
     return { sent };
@@ -960,6 +982,8 @@ export const workSplit = def('work.split', {
 /* ---------- 接单 ---------- */
 const T = (c: { s: State }, id: Id): Task => c.s.tasks[id];
 /** 接管时登记过、还没核实投入的 */
+/** 引入带来的工作。自动补的测试没有 AR 号，看它是照哪张 AR 补的 */
+export const brought = (t: Task): boolean => t.arNos.length > 0 || !!t.suggest?.ar;
 export const unsure = (t: Task): boolean => !!t.had && t.state === '等分配' && !t.reply;
 const waiting = (t: Task) => t.state === '等分配' && ['开发', '测试'].includes(t.phase) && !!t.groupId;
 // 请过、还没答的，要得早的在前。组长又答了一次，或者现在的日子已经不晚于要的那天，就算答了；几列的经理各要各的日子，逐条看

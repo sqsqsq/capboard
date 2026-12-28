@@ -174,6 +174,7 @@ test('X-09 依赖晚了：只有被挡住的这条往后，写出测试组哪天
 
 test('V-13 前面的晚做完：没做完时只占今天，后面的从明天接；做完以后各往后一天，计划、首次计划、实际各留各的', async (t) => {
   const b = await d1(t), [id] = await ask(b, '端云都有'), cloud = Object.keys(b.state.components)[0];
+  await b.go(boss, 'comp.edit', { componentId: cloud }, ({ testGroups }: Json) => ({ testGroups: [...testGroups, 'P-008'] }));
   const [near, far] = await add(b, id, [{ name: '端开发', groupId: 'P-001', pd: 6 }, { name: '云开发', groupId: 'P-006', pd: 4, componentId: cloud }]) as [Id, Id];
   const [joint] = await add(b, id, [{ name: '联调', groupId: 'P-001', pd: 1, after: [near, far] }]) as [Id];
   const [nearTest, farTest] = await add(b, id, [{ name: '端测', phase: '测试', groupId: 'P-002', pd: 2, after: [near, far, joint] }, { name: '云测', phase: '测试', groupId: 'P-008', pd: 1, componentId: cloud, after: [far] }]) as [Id, Id];

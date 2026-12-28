@@ -127,6 +127,8 @@ test('P44 一个目标挂着几张单据、只改了一部分的拆开：任务�
   const mk = () => {
     const b = board(undefined, { me: 'dm' }), s = b.state;
     s.versions['v-x'] = { id: 'v-x', componentId: s.srs['SR-2204'].componentId!, no: 'V9.4x', srcId: null, by: '手填' };
+    // SR 改挂了，它下面的 AR 也改挂了
+    Object.values(s.ars).filter((a) => a.srNo === 'SR-2204').forEach((a) => { a.versionId = 'v-and-9.4'; });
     return b;
   };
   const diff = (b: B, no: string): Id => {
@@ -139,7 +141,7 @@ test('P44 一个目标挂着几张单据、只改了一部分的拆开：任务�
   };
   let b = mk();
   const ks = Object.values(b.state.tasks).filter((k) => k.serves.includes('T3')).map((k) => k.id), id = diff(b, 'SR-2204');
-  assert.match(look(b, 'diff.handle', { diffId: id }, { how: '改计划' }).warnings.join(), /SR-2203 的版本未变更：SR-2204 拆为单独的交付内容/);
+  assert.match(look(b, 'diff.handle', { diffId: id }, { how: '改计划' }).warnings.join(), /SR-2203 的版本未全部变更：SR-2204 拆为单独的交付内容/);
   b.save('diff.handle', { diffId: id }, undefined, { how: '改计划', reason: '试' });
   const s = b.state, t = s.targets[s.srs['SR-2204'].serve[0]];
   assert.deepEqual([t.plan, t.firstPlan, s.targets.T3.plan, s.srs['SR-2203'].serve.includes('T3')], ['am-9.4', s.targets.T3.firstPlan, 'am-9.3', true]);
@@ -156,10 +158,10 @@ test('P44 一个目标挂着几张单据、只改了一部分的拆开：任务�
   assert.deepEqual([b.state.targets.T3.plan, b.state.srs['SR-2204'].serve], ['am-9.4', ['T3']]);
 
   b = mk();
-  const ar = Object.values(b.state.ars).find((a) => a.srNo === 'SR-2204')!, more = { ...structuredClone(ar), no: 'AR-X2' };
+  const ar = Object.values(b.state.ars).find((a) => a.srNo === 'SR-2204')!, more = { ...structuredClone(ar), no: 'AR-X2', versionId: 'v-and-9.3' };
   b.state.ars['AR-X2'] = more;
   const part = diff(b, ar.no);
-  assert.match(look(b, 'diff.handle', { diffId: part }, { how: '改计划' }).errors.join(), /SR-2204 下的 AR-X2 版本未变更，同一 SR 不能分到两个班次/);
+  assert.match(look(b, 'diff.handle', { diffId: part }, { how: '改计划' }).errors.join(), /SR-2204 下的 AR-X2 未改至 [^，]*，同一 SR 不能分到两个班次/);
 });
 
 const nosOf = (is: number[]) => is.flatMap((i) => [no(i), no(i).replace('SR', 'AR')]);

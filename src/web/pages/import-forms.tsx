@@ -1187,7 +1187,8 @@ const Moves = ({ v, set, rows, shifts }: { v: DiffVals; set: Ctx<DiffOpts>['set'
           shiftId: all !== v.shiftId ? all ?? null : own[id] ?? (by.has(id) ? all ?? null : shiftId ?? all ?? null),
           whole: !!by.get(id)?.whole,
         }));
-        set({ shiftId: all, moves });
+        // 勾成几条一起办的，别的火车不再默认带上：那里只处理打开的这一张
+        set({ shiftId: all, moves, ...(moves.length > 1 && by.size < 2 ? { also: [] } : {}) });
       }}
       options={shifts.map(({ id, text }) => ({ v: id, label: text }))}
       rows={rows.map(({ id, no, name, to, targets, plan, mix }) => ({

@@ -46,6 +46,10 @@ export const assigners = (s: State, gid: Id | null | undefined): Id[] => {
   const chiefs: Role[] = [...(g.kind === '测试' ? ['测试经理' as const] : g.kind === 'SE' ? ['SE 组长' as const] : []), '开发经理', '管理员'];
   return [g.leadId ? [g.leadId] : [], ...chiefs.map(r => byRole(s, r))].map(able).find(l => l.length) || [];
 };
+/** 替这个组办事的人：组长；没有能办的组长时照上面找；管理员能代办，要写明是代谁 */
+export const standsFor = (s: State, gid: Id | null | undefined, me: Person | null | undefined): boolean => (
+  !!me && (levelOf(me) >= 5 || assigners(s, gid).includes(me.id))
+);
 /** 只找一位：办的人自己能分就是自己，不然第一位 */
 export const assigner = (s: State, gid: Id | null | undefined, by: Id | null = null): Id | null => {
   const l = assigners(s, gid);

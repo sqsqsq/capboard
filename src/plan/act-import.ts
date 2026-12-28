@@ -1894,7 +1894,7 @@ const compSet = (x: Run, id: Id, p: In<typeof COMP>) => {
     x.after((c, S) => testDue(x, c, S, id));
   }
   const g = [...k.devGroups, ...k.testGroups].map(i => x.s.groups[i].name);
-  x.line(g.length ? `关联的组：${g.join('、')}` : '尚未关联开发组、测试组，分工时可从全部组中选择');
+  x.line(g.length ? `关联的组：${g.join('、')}` : '尚未关联开发组、测试组，关联后才能分工到组');
   x.link = { page: 'settings', params: { tab: 'comps' } };
 };
 export const compAdd = def('comp.add', {
@@ -2197,8 +2197,8 @@ const movesOf = (c: Calc, q: Diff, shiftId = q.shiftId) => (
 );
 /** 一条变化改到哪一班。whole：目标里还有没改版的单据，也一起改过去 */
 interface Step { q: Diff; shiftId: Id | null; whole: boolean }
-/** 一个目标怎么改。take 是要单独拆出去的 SR，空的就是整个改；rest 是没改版的 SR */
-interface Go { t: Target; shiftId: Id; qs: Diff[]; take: string[]; rest: string[] }
+/** 一个目标怎么改。take 是要单独拆出去的 SR，空的就是整个改；rest 是没改版的 SR，more 是没选、但已经是新版本的 */
+interface Go { t: Target; shiftId: Id; qs: Diff[]; take: string[]; rest: string[]; more: string[] }
 const stepsOf = (c: Calc, p: In<typeof DEAL>): Step[] => {
   const all: NonNullable<typeof p.moves> = p.moves ?? [{ diffId: p.diffId, shiftId: p.shiftId }];
   return [...all, ...(p.also || []).map(diffId => ({ diffId, shiftId: null, whole: false }))]
@@ -2206,9 +2206,12 @@ const stepsOf = (c: Calc, p: In<typeof DEAL>): Step[] => {
 };
 const srUp = (s: State, no: string): Sr | null => B.pick(s.srs, no) || B.pick(s.srs, B.pick(s.ars, no)?.srNo) || null;
 // 一个目标挂着几张单据、只改了一部分版本的：改了的 SR 拆出来单独改班，其余留在原班。
-// 同一个 SR 下只有部分 AR 改了的拆不开，这一项先不办，写明原因，别的照办
+// 同一个 SR 下还有 AR 是旧版本的拆不开，不管 SR 自己改没改，这一项先不办，写明原因，别的照办
 const goesOf = (c: Calc, steps: Step[]): { goes: Go[]; held: Map<Id, string> } => {
-  const { s } = c, held = new Map<Id, string>(), srs = B.list(s.srs).filter(r => r.managed);
+  const { s } = c, held = new Map<Id, string>(), srs = B.list(s.srs).filter(r => r.managed),
+    arsBy = new Map<string, Ar[]>(), jobs = new Map<string, Task[]>();
+  for (const a of B.list(s.ars)) if (a.managed && a.srNo && (a.versionId || a.missing)) B.ensure(arsBy, a.srNo, () => []).push(a);
+  for (const k of B.list(s.tasks)) if (k.state !== '已取消') for (const no of k.arNos) B.ensure(jobs, no, () => []).push(k);
   const once = (): Go[] => {
     const on = steps.filter(k => k.shiftId && !held.has(k.q.id)).map(k => ({ ...k, ids: movesOf(c, k.q).map(m => m.targetId) }));
     return B.uniq(on.flatMap(k => k.ids)).flatMap((id): Go[] => {
@@ -2216,17 +2219,26 @@ const goesOf = (c: Calc, steps: Step[]): { goes: Go[]; held: Map<Id, string> } =
       if (t.plan === shiftId) return [];
       const now = new Set([...s.shifts[shiftId].maps.map(m => m.versionId), ...mine.map(k => k.q.versionId)]),
         fresh = (r: Sr | Ar) => !!r.versionId && now.has(r.versionId),
-        arsOf = (no: string) => B.list(s.ars).filter(a => a.managed && a.srNo === no && a.versionId),
-        nos = B.uniq(mine.flatMap(k => srUp(s, k.q.no)?.no || [])),
-        // SR 自己没写版本的，看它下面的 AR
-        rest = srs.filter(r => r.serve.includes(id) && !nos.includes(r.no) && !(r.versionId ? fresh(r) : arsOf(r.no).length && arsOf(r.no).every(fresh)))
+        arsOf = (no: string) => arsBy.get(no) || [],
+        // 只给别的火车做的 AR，和这个目标改不改班无关
+        away = (a: Ar) => (l => l.length > 0 && !l.some(k => k.serves.includes(id)))(jobs.get(a.no) || []),
+        // 还没跟着改的 AR
+        stale = (no: string) => arsOf(no).filter(a => !mine.some(k => k.q.no === a.no) && !fresh(a) && !away(a)),
+        nos = B.uniq(mine.flatMap(k => srUp(s, k.q.no)?.no || [])).sort(),
+        // 留在原班的：这次拦下的，和 SR、AR 没有全改过来的。SR 自己没写版本的，只看它下面的 AR
+        kept = steps.flatMap(k => (held.has(k.q.id) && srUp(s, k.q.no)?.no) || []),
+        rest = srs.filter(r => r.serve.includes(id) && !nos.includes(r.no) && (kept.includes(r.no) || stale(r.no).length > 0 || !(r.versionId ? fresh(r) : arsOf(r.no).length)))
           .map(r => r.no),
-        go = { t, shiftId, qs: mine.map(k => k.q), rest };
+        more = srs.filter(r => r.serve.includes(id) && !nos.includes(r.no) && !rest.includes(r.no)).map(r => r.no),
+        go = { t, shiftId, qs: mine.map(k => k.q), rest, more };
       if (mine.some(k => k.whole)) return [{ ...go, take: [] }];
-      for (const { q } of mine.filter(k => !s.srs[k.q.no])) {
-        const sr = srUp(s, q.no),
-          left = sr ? arsOf(sr.no).filter(a => !mine.some(k => k.q.no === a.no) && !fresh(a)) : [];
-        if (left.length) held.set(q.id, `${sr!.no} 下的 ${sayer(c).join(left.map(a => a.no), 2)}版本未变更，同一 SR 不能分到两个班次。请维持当前计划，或选择整体迁移`);
+      for (const { q } of mine) {
+        const sr = srUp(s, q.no), at = (s.srs[q.no] || s.ars[q.no])?.got?.pull,
+          left = sr ? stale(sr.no) : [],
+          // 这次刷新没带回来的，不能当成一起改了，也不说它没改
+          lost = left.filter(a => a.missing || a.got?.pull !== at), same = left.filter(a => !lost.includes(a)), S = sayer(c);
+        if (left.length)
+          held.set(q.id, S.sp(`${sr!.no} 下的 ${[same.length && `${S.join(same.map(a => a.no), 3)} 未改至 ${q.to}`, lost.length && `${S.join(lost.map(a => a.no), 3)} 未查询到新版本，待核实`].filter(Boolean).join('，')}，同一 SR 不能分到两个班次。请维持当前计划，或选择整体迁移`));
         else if (!sr && rest.length) held.set(q.id, '未找到上级 SR，不能单独拆出。请维持当前计划，或选择整体迁移');
       }
       return [{ ...go, take: rest.length ? nos : [] }];
@@ -2311,8 +2323,9 @@ const movesWarn = (c: Calc, p: In<typeof DEAL>, S: Say): string[] => {
   return [
     ...[...held].map(([id, why]) => `${c.s.diffs[id].no} 本次不处理：${why}`),
     ...goes.filter(g => g.rest.length).map(g => g.take.length
-      ? `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未变更：${S.join(g.take, 3)} 拆为单独的交付内容，改至 ${S.no(g.shiftId)}，其余保留在${g.t.plan ? ` ${S.no(g.t.plan)}` : '原目标'}`
-      : `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未变更，将一并改至 ${S.no(g.shiftId)}`),
+      ? `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未全部变更：${S.join(g.take, 3)} 拆为单独的交付内容，改至 ${S.no(g.shiftId)}，其余保留在${g.t.plan ? ` ${S.no(g.t.plan)}` : '原目标'}`
+      : `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未全部变更，将一并改至 ${S.no(g.shiftId)}`),
+    ...goes.filter(g => g.more.length).map(g => `“${S.target(g.t.id)}”中 ${S.join(g.more, 3)} 已是新版本，${g.take.length ? `未选择，保留在${g.t.plan ? ` ${S.no(g.t.plan)}` : '原目标'}` : `将一并改至 ${S.no(g.shiftId)}`}`),
     ...[...odd].map(([t, nos]) => `${S.join(nos, 3)} ${t}`),
     ...goes.filter(g => !g.take.length).flatMap(g => S.stale(g.t.id, g.shiftId, [...g.rest, ...g.qs.map(q => q.no)]))
   ];
@@ -2434,7 +2447,8 @@ export const diffHandle = def('diff.handle', {
       many = batch.length > 1 && (p.moves?.length || 0) > 1,
       to = (d: Diff) => (shifts.some(k => k.id === d.shiftId) ? d.shiftId : null),
       sr = newSrForm(c, q, p),
-      also = alsoRows(c, q, S, me),
+      // 几条一起办时，别的火车上只带得动打开的这一张：不默认勾，写明是哪一张
+      also = alsoRows(c, q, S, me).map(r => (batch.length > 1 ? { ...r, on: r.on && !many, text: S.sp(`仅处理 ${q.no}：${r.text}`) } : r)),
       on = diffTargets(c.s, q),
       // SR 原来的上级和现在的只差写法：可能只是平台改了写法，不替人选
       like = q.kind === '归属' && !!c.s.srs[q.no] && !!q.from && !!q.to && rrKey(q.from) === rrKey(q.to);
@@ -2461,7 +2475,7 @@ export const diffHandle = def('diff.handle', {
             id: d.id, no: d.no, name: srUp(c.s, d.no)?.name || '', to: d.to, shiftId: to(d),
             targets: S.join(on.map(t => S.target(t.id)), 2),
             plan: S.join(B.uniq(on.map(t => (t.plan ? S.no(t.plan) : '未排期'))), 2),
-            mix: S.sp(one.held.get(d.id) || (l => (l.length ? `同一目标中 ${S.join(l, 3)} 的版本未变更，保留在原班次` : ''))(B.uniq(one.goes.flatMap(g => g.rest))))
+            mix: S.sp(one.held.get(d.id) || (l => (l.length ? `同一目标中 ${S.join(l, 3)} 的版本未全部变更，保留在原班次` : ''))(B.uniq(one.goes.flatMap(g => g.rest))))
           };
         }),
         contents: contentsFor(c, q).map(k => ({ id: k.id, name: k.name })),
@@ -2516,13 +2530,15 @@ const docsOf = (s: State, k: Task) => B.uniq([k.srNo, ...k.arNos.map(no => B.pic
 // 只给这几个 SR 做的任务跟着走；共用的和没写单据的（多半是测试）两边都算，任务还是同一条，投入只算一次
 const splitOff = (x: Run, g: Go, made: Map<string, Id>): Id => {
   const { s } = x, t = s.targets[g.t.id], old = s.contents[t.contentId],
-    name = `${old.name}（${x.S.join(g.take, 2)}）`,
-    // 另一列火车先拆过同一批的，放进那一项，不再另起一个同名的
-    had = B.list(s.contents).find(k => k.demandId === old.demandId && k.name === name && !B.list(s.targets).some(i => i.contentId === k.id && i.trainId === t.trainId)),
-    contentId = B.ensure(made, `${old.id}|${g.take.join()}`, () => had?.id || newContent(x, old.demandId, name, { by: old.by, needTest: old.needTest })),
+    names = new Set(B.list(s.contents).filter(k => k.demandId === old.demandId).map(k => k.name)),
+    // 简称撞名的多写几个编号，直到分得清
+    name = g.take.map((_, i) => `${old.name}（${x.S.join(g.take, i + 2)}）`).find((n, i, l) => !names.has(n) || i === l.length - 1)!,
+    // 另一列火车先从同一项内容拆过同一批 SR 的，放进那一项。照编号认，不照名字
+    had = B.list(s.contents).find(k => k.cut?.from === old.id && k.cut.srs.join() === g.take.join() && !B.list(s.targets).some(i => i.contentId === k.id && i.trainId === t.trainId)),
+    contentId = B.ensure(made, `${old.id}|${g.take.join()}`, () => had?.id || newContent(x, old.demandId, name, { by: old.by, needTest: old.needTest, cut: { from: old.id, srs: g.take } })),
     id = newTarget(x, contentId, t.trainId),
     swap = (l: Id[]) => l.map(i => (i === t.id ? id : i));
-  Object.assign(s.targets[id], B.clone({ ...t, id, contentId, merged: null }));
+  Object.assign(s.targets[id], B.clone({ ...t, id, contentId }));
   for (const r of g.take.map(no => s.srs[no])) {
     r.serve = swap(r.serve);
     // 还给原来那项内容的别的火车用着，单据就还算在原来那项下面
@@ -2548,16 +2564,18 @@ const moveTo = (x: Run, goes: Go[], labels: string[], all: Diff[], steps: Step[]
     c = made.size ? calcFresh(s) : x.c, S = made.size ? sayer(c) : x.S;
   setPlan(x, on.map(g => ({ targetId: g.id, shiftId: g.shiftId })), c);
   const ids = on.map(g => g.id), shared = new Set<Id>();
+  // 随整个目标一起改过去的，目标都在它对应的那一班了，任务也一起换版本，不用再办一遍
+  const along = B.list(s.diffs).filter(d =>
+    d.kind === '版本' && isLeft(d) && !all.includes(d) && d.targetIds.some(i => ids.includes(i)) && movesOf(c, d).every(m => s.targets[m.targetId].plan === d.shiftId));
+  for (const g of on) g.qs = [...g.qs, ...along.filter(d => d.targetIds.includes(g.id) && !g.qs.includes(d))];
   let n = 0;
   for (const g of on) {
-    const t = s.targets[g.id], tested = g.t.merged || c.work(t.id).some(k => k.phase === '测试' && k.startedOn);
-    if (g.was && tested) t.recheck = { from: g.was, on: x.today, by: x.by };
+    const t = s.targets[g.id];
+    // 换班时 setPlan 已经清过。还没排期就登记过合入的，单据改了版本，也要重新登记
     if (t.merged) {
       t.merged = null;
       x.log('target', t.id, `合入登记不随计划改至 ${S.no(g.shiftId)}，须重新登记`, { demandId: c.demandOf(t.id).id });
     }
-    if (g.was && g.t.merged) x.line(`${S.target(t.id)}：须重新登记合入，原测试结论待核实`, 1);
-    else if (t.recheck?.on === x.today) x.line(`${S.target(t.id)}：原测试结论待核实`, 1);
     for (const q of g.qs) {
       const v = B.pick(s.versions, q.versionId), no = srUp(s, q.no)?.no;
       if (!v) continue;
@@ -2581,10 +2599,7 @@ const moveTo = (x: Run, goes: Go[], labels: string[], all: Diff[], steps: Step[]
     if (to) labels[i] = `计划改至 ${S.shift(to, 'short')}`;
     k.how = labels[i];
   });
-  // 随整个目标一起改过去的，目标都在它对应的那一班了，不用再办一遍
-  for (const d of B.list(s.diffs))
-    if (d.kind === '版本' && isLeft(d) && !all.includes(d) && d.targetIds.some(i => ids.includes(i)) && movesOf(c, d).every(m => s.targets[m.targetId].plan === d.shiftId))
-      Object.assign(d, { status: '已处理', how: `计划改至 ${S.shift(d.shiftId, 'short')}`, by: x.by || undefined, doneOn: x.today });
+  for (const d of along) Object.assign(d, { status: '已处理', how: `计划改至 ${S.shift(d.shiftId, 'short')}`, by: x.by || undefined, doneOn: x.today });
 };
 // 上级改成平台现在写的那个。新上级还没引入的，只改单据上的上级
 const underNew = (x: Run, q: Diff) => {

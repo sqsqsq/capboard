@@ -166,7 +166,10 @@ const threeTrains = ({ targets, srs, versions, shifts }: State) => {
   for (const id of ['ta-4', 'tb-4']) shifts[id].maps.find(({ componentId }) => componentId === 'c-cle')!.versionId = 'v-new';
 };
 const moved = JSON.stringify({
-  items: [{ type: 'SR', no: 'SR-9005', name: '通知设置接口', parent: 'RR-9002', component: 'CloudE', version: '1.0.200.500' }]
+  items: [
+    { type: 'SR', no: 'SR-9005', name: '通知设置接口', parent: 'RR-9002', component: 'CloudE', version: '1.0.200.500' },
+    { type: 'AR', no: 'AR-9005', name: '通知设置接口', parent: 'SR-9005', component: 'CloudE', version: '1.0.200.500' }
+  ]
 });
 const deal = (s: TestServer, as: string, diffId: string, how: string, more = {}) => s.act(
   'diff.handle',

@@ -135,6 +135,7 @@ test('P66 转版拆分：选过的“沿用”跟着新目标走；两列先后�
   s.diffs = {};
   s.trains.im.managers = ['dm'];
   s.srs['SR-2204'].serve = ['T3', 'T4'];
+  s.ars['AR-5119'].versionId = 'v-and-9.4';
   s.tasks.KF = { ...structuredClone(s.tasks.K102), id: 'KF', phase: '返修', fixOf: 'K102', serves: [], choices: { T3: { how: '沿用', on: s.today, by: 'se1' } } };
   const move = (trainId: Id, target: Id, shiftId: Id) => {
     const id = `X-${trainId}`;

@@ -6,7 +6,7 @@ import { calcFresh, isOpen, tooLong } from './calc.ts';
 import { same as alike } from './changes.ts';
 import { sayer } from './say.ts';
 import { linked, who } from './source.ts';
-import { V, act, byRole, levelOf, mgrs, simulate } from './act.ts';
+import { V, act, assigner, byRole, levelOf, mgrs, simulate, standsFor } from './act.ts';
 import { exec } from './act-exec.ts';
 import { askOf, helper, newTask, work } from './act-work.ts';
 import { barsOn } from './query.ts';
@@ -15,7 +15,7 @@ import './act-base.ts';
 import './act-past.ts';
 import type { After, Args, Checked, Full } from './registry.ts';
 import type { BusyItem, DayLoad } from './calc.ts';
-import type { Calc, Day, FieldError, Group, Id, Link, Person, Phase, Reply, Run, Say, Shift, ShiftFull, Target, Task } from './types.ts';
+import type { Calc, Day, FieldError, Group, Id, Link, Need, Person, Phase, Reply, Run, Say, Shift, ShiftFull, Target, Task } from './types.ts';
 
 /** 都是对一条任务办的 */
 const ONE = { taskId: must(id('tasks')) };
@@ -272,11 +272,17 @@ const asErr = (c: Calc, p: Put, S: Say, f = ''): Err[] => {
     ownerErr(c, p.groupId, ppl, p.ownerId, f + 'ownerId')
   ];
 };
+/** 登记给一个组的工作，由谁核实 */
+export const checkBy = (c: Calc, S: Say, gid: Id | null): string => {
+  const who = assigner(c.s, gid), own = !!who && B.pick(c.s.groups, gid)?.leadId === who;
+  return S.sp(own ? `由${S.group(gid)}${S.person(who)}核实投入` : `由${who ? S.person(who) : '管理员'}代${S.group(gid)}核实投入`);
+};
 // 还没接单的，只有本组组长能直接分人（保存就算接了）；换组回分工去办
 const asGate = (c: Calc, p: One, S: Say, me: Person | null): string | null => {
   const t = T(c, p), h = t && S.hand(t), g = t && groupOf(c, t);
   if (h && h.code === '等分工') return '任务待分工，请先由 SE 指定负责组';
   if (h && h.code === '退回') return '已退回 SE，待重新分工';
+  if (h && h.code === '待核实' && !standsFor(c.s, t.groupId, me)) return checkBy(c, S, t.groupId);
   if (h && h.code === '等接单' && me && levelOf(me) < 5 && g && g.leadId !== me.id)
     return `${g.name}尚未接单，请先由${S.leadOf(t.groupId) ? S.person(g.leadId) : '组长'}接单`;
   return !t ? '该任务已不存在'
@@ -566,8 +572,63 @@ const assign = (x: Run, p: Full<typeof PUT>, known = false): boolean => {
 const maybeOf = (c: Calc, t: Task) => (t.suggest?.maybe || [])
   .map(i => c.s.tasks[i])
   .filter(k => k && k.state !== '已取消');
+/** 关联以后谁的依赖要改到已有任务上，和能不能改：会绕成一圈的不能存，由人先调依赖。into：这一次要并掉的 → 并到哪条 */
+const joined = (c: Calc, S: Say, into: Map<Id, Id>) => {
+  const s = c.s, needs = B.list(s.needs), at = (i: Id) => into.get(i) || i, ups = (n: Need) => c.upTasks(n).map(k => k.id), notes: string[] = [];
+  // 并好以后，一条任务等哪些：并掉的那条原来在等的，由已有的这条接着等
+  const waits = (i: Id): Id[] => [
+    ...s.tasks[i].after, ...needs.filter(n => n.blockTaskIds.some(k => at(k) === i)).flatMap(ups)
+  ].map(at).filter(k => s.tasks[k] && isOpen(s.tasks[k]));
+  const reaches = (from: Id[], to: Id[]) => {
+    const seen = new Set<Id>(), go = (i: Id): boolean => to.includes(i) || (!seen.has(i) && (seen.add(i), waits(i).some(go)));
+    return from.some(go);
+  };
+  const errs = new Map<Id, string>();
+  for (const [tid, bid] of into) {
+    const on = needs.filter(n => ups(n).includes(tid)), b = s.tasks[bid], mine = [...b.serves, ...s.tasks[tid].serves];
+    const down = [
+      ...B.list(s.tasks).filter(k => k.after.includes(tid)).map(k => k.id),
+      ...on.flatMap(n => [...n.blockTaskIds, ...n.downTargetIds.filter(i => !mine.includes(i)).flatMap(i => c.work(i).filter(isOpen).map(k => k.id))])
+    ].map(at);
+    if (isOpen(b) && (reaches(waits(bid), [bid]) || reaches([bid], down.filter(i => i !== bid))))
+      errs.set(tid, S.sp(`“${S.task(bid)}”也在等待依赖“${S.task(tid)}”的工作，关联后形成循环依赖。请先调整依赖，或不关联`));
+    if (!on.length) continue;
+    const twin = on.filter(n => n.upKind === 'task' && needs.some(m => m !== n && doubles(m, n, bid)));
+    notes.push(S.sp(`${S.join(B.uniq(on.flatMap(n => n.downTargetIds)).map(i => S.target(i)), 3)}依赖“${S.task(tid)}”，关联后改为等待“${S.task(bid)}”${twin.length ? '。其中已有相同依赖的，合并为一条' : ''}`));
+  }
+  return { errs, notes };
+};
+// 改到 bid 以后，和已有的哪条依赖说的是同一件事
+const doubles = (m: Need, n: Need, bid: Id) => (
+  m.upKind === 'task' && m.upId === bid && m.cond === n.cond && m.downTargetIds.some(i => n.downTargetIds.includes(i))
+);
+// 等着并掉的那条的，改成等已有的这条；它自己在等的，由已有的这条接着等。原来依赖谁留在 past
+const passNeeds = (x: Run, t: Task, b: Task) => {
+  const s = x.s, on = new Set(x.c.s.tasks[t.id] ? B.list(x.c.s.needs).filter(n => x.c.upTasks(n).some(k => k.id === t.id)).map(n => n.id) : []), downs: Id[] = [];
+  for (const k of B.list(s.tasks)) if (k.splitTo?.includes(t.id)) k.splitTo = B.uniq(k.splitTo.map(i => (i === t.id ? b.id : i)));
+  for (const n of B.list(s.needs)) {
+    if (n.blockTaskIds.includes(t.id)) n.blockTaskIds = B.uniq(n.blockTaskIds.flatMap(i => (i !== t.id ? i : ['等分配', '等开始'].includes(b.state) ? b.id : [])));
+    if (on.has(n.id)) downs.push(...n.downTargetIds);
+    if (n.upKind !== 'task' || n.upId !== t.id) continue;
+    const old = { upKind: n.upKind, upId: n.upId, cond: n.cond, on: x.today, by: x.by }, d = B.list(s.needs).find(m => m !== n && doubles(m, n, b.id));
+    n.past.push(old);
+    n.upId = b.id;
+    x.log('need', n.id, `依赖项由“${x.S.task(t.id)}”改为“${x.S.task(b.id)}”：两项为同一任务${d ? '，与已有依赖合并' : ''}`, { demandId: s.contents[s.targets[n.downTargetIds[0]].contentId].demandId });
+    if (!d) continue;
+    d.downTargetIds = B.uniq([...d.downTargetIds, ...n.downTargetIds]);
+    d.blockTaskIds = B.uniq([...d.blockTaskIds, ...n.blockTaskIds]);
+    d.scope = B.uniq([d.scope, n.scope].filter(Boolean)).join('；');
+    d.past.push(...n.past);
+    delete s.needs[n.id];
+  }
+  if (!downs.length) return;
+  const who = x.S.join(B.uniq(downs).map(i => x.S.target(i)), 3);
+  x.line(`${who}改为等待“${x.S.task(b.id)}”`, 1);
+  if (isOpen(b)) x.tell([b.ownerId, B.pick(s.groups, b.groupId)?.leadId], `${who}依赖“${x.S.task(b.id)}”，请按期就绪`, { kind: 'task', id: b.id });
+};
 const same = (x: Run, tid: Id, bid: Id) => {
   const s = x.s, t = s.tasks[tid], b = s.tasks[bid];
+  passNeeds(x, t, b);
   b.arNos = B.uniq(b.arNos.concat(t.arNos));
   b.srNo = b.srNo || t.srNo;
   // 它服务的目标由已有的这条接着做，不然那几个目标就少了一项工作
@@ -836,7 +897,7 @@ const earlier = (x: Run, c: Calc, S: Say, ids: Id[]) => {
 };
 /** 批量分配预览的一行 */
 type ManyRow = Landed & { hint?: string };
-export const kit = { asForm, asErr, assign, landed, askDone, same, earlier, devsOf };
+export const kit = { asForm, asErr, assign, landed, askDone, same, joined, earlier, devsOf };
 const manAll = (c: Calc, items: { groupId?: Id | null }[]) => (items.length && items.every(k => byCount(c, k)) ? '安排人数' : '分配人员');
 export const taskAssignMany = def('task.assignMany', {
   in: { items: fill(list(obj({ ...PUT, by: text(20) }), 200)), taskIds: list(id('tasks')), groupId: id('groups') },

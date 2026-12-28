@@ -225,7 +225,7 @@ export interface Demand {
   pd?: number;
 }
 
-export interface Content { id: Id; demandId: Id; name: string; by: Id | null; on: Day; /** 要不要安排测试 */ needTest: boolean }
+export interface Content { id: Id; demandId: Id; name: string; by: Id | null; on: Day; /** 要不要安排测试 */ needTest: boolean; /** 改班时从哪项内容拆出来的、拆的是哪几个 SR（排过序）。另一列火车再拆同一批时认它，不认名字 */ cut?: { from: Id; srs: string[] } }
 
 /** 期望：选了班次就没有 date，反过来也一样 */
 export interface Expect {
@@ -257,8 +257,8 @@ export interface Target {
   plans: PlanStep[];
   /** 哪天和产品说定的 */
   agreedOn: Day | null;
-  /** 代码已合入。fixIds：登记的时候已经做完、随这次合入的返修；旧数据没有，按日期认 */
-  merged: { on: Day; by: Id; fixIds?: Id[] } | null;
+  /** 代码已合入。fixIds：登记的时候已经做完、随这次合入的返修；旧数据没有，按日期认。shiftId：登记时排在哪一班，旧数据没有，按排过的计划认 */
+  merged: { on: Day; by: Id; fixIds?: Id[]; shiftId?: Id | null } | null;
   /** 已确认上车 */
   board: { shiftId: Id; on: Day; by: Id } | null;
   /** 没上的那几班。candId 当时建议的下一班，nextId 选定的下一班 */
@@ -269,7 +269,7 @@ export interface Target {
   hint?: Id | null;
   /** 从别的火车迁过来的 */
   moves?: { from: Id; to: Id; plan: Id | null; on: Day; by: Id; reason: string }[];
-  /** 随 DevOps 改挂的版本换了班，原来的测试结论要在新班核实。from 是原来那班，登记合入时去掉 */
+  /** 换了班，原来的测试结论要在新班核实。from 是原来那班；登记合入以后不再提示 */
   recheck?: { from: Id; on: Day; by: Id | null };
   /** 撤出过又加回来的 */
   outs?: { on: Day; by: Id; reason: string; back: Day; backBy: Id }[];

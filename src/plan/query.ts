@@ -12,7 +12,7 @@ import { levelRows, ready } from './ready.ts';
 import { boardList, flying, handOver, moveItems, moveShifts, toBoard, trainUsed } from './act-version.ts';
 import { candidates, fullShort } from './act-team.ts';
 import { exec, failed, toChoose } from './act-exec.ts';
-import { askOf, askedFor, coord, ests, helpAct, helpOf, helper, saySaid, splitAdd, trial, unanswered, wantRow, wantsOf, whyOf, work } from './act-work.ts';
+import { askOf, askedFor, brought, coord, ests, helpAct, helpOf, helper, saySaid, splitAdd, trial, unanswered, wantRow, wantsOf, whyOf, work } from './act-work.ts';
 import { home, workLine } from './home.ts';
 import { boss, bossPlan } from './home-boss.ts';
 import type { BusyItem, Calc, DayLoad, DepLink, Want } from './calc.ts';
@@ -2490,7 +2490,7 @@ const viewDemand = (id: Id) => {
       b('content.add'),
       ...(d.rr ? [btn(c, me, 'source.refresh', { scope: 'rr', id: d.rr })] : d.kind === '需求' ? [b('demand.bindRR')] : []),
       b('work.split'),
-      ...(ts.some(t => c.loose(t) && t.arNos.length) ? [b('work.hand')] : []),
+      ...(ts.some(t => c.loose(t) && brought(t)) ? [b('work.hand')] : []),
       btn(c, me, 'need.add', { downTargetIds: tg.filter(t => c.live(t)).slice(0, 1).map(t => t.id) })
     ]
   };

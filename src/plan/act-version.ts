@@ -3,7 +3,7 @@ import * as B from './base.ts';
 import { meNow, stateNow } from './ctx.ts';
 import { day, fill, flag, id as ref, list as many, map, must, num, obj, text, word } from './fields.ts';
 import { def, type Args, type Source } from './registry.ts';
-import { calc, calcFresh, isOpen, type Calc, type ShiftDates } from './calc.ts';
+import { calc, calcFresh, carry, isOpen, keepsMerge, mergeOf, type Calc, type ShiftDates } from './calc.ts';
 import { say, sayer, sp, type Say, type Tone } from './say.ts';
 import { linked, ver } from './source.ts';
 import { V, act, assigner, btn, byRole, levelOf, mgrs, notMine, runs, trainShort } from './act.ts';
@@ -1861,16 +1861,26 @@ export const planOrder = def('plan.order', {
     x.log('plan', 'order', up.length ? `调整顺序：${up.map(id => x.s.demands[id].name).join('、')}` : '保存优先顺序，内容未变化');
   }
 });
+/** 换到另一班：原来登记的合入不算数，做过的测试要重新核实。改哪里的计划都走这里 */
+const leave = (x: Run, t: Target, shiftId: Id): '' | '合入' | '测试' => {
+  const { merged, recheck } = carry(x.s, t, shiftId), lost = !!t.merged && !merged, again = recheck !== t.recheck;
+  if (lost) x.log('target', t.id, `合入登记不随计划改至 ${x.S.no(shiftId)}，须重新登记`, { demandId: x.s.contents[t.contentId].demandId });
+  t.merged = merged;
+  if (again) t.recheck = { ...recheck!, by: x.by };
+  return lost ? '合入' : again && recheck!.from !== shiftId ? '测试' : '';
+};
 const setOne = (x: Run, t: Target, shiftId: Id | null) => {
+  const lost = shiftId ? leave(x, t, shiftId) : '';
   t.plan = shiftId;
   t.agreedOn = shiftId ? x.today : null;
   if (!shiftId) {
     t.plans.push({ shiftId: null, release: null, on: x.today, by: x.by, reason: x.reason });
-    return;
+    return lost;
   }
   const release = x.c.shift[shiftId] ? x.c.shift[shiftId].release : calcFresh(x.s).shift[shiftId].release;
   t.plans.push({ shiftId, release, on: x.today, by: x.by, reason: x.reason });
   if (!t.firstPlan) t.firstPlan = { shiftId, release, on: x.today, by: x.by };
+  return lost;
 };
 interface PlanItem { targetId: Id; shiftId?: Id | null }
 const LOTS = 5;
@@ -1878,13 +1888,13 @@ const LOTS = 5;
 export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
   const S = c === x.c ? x.S : sayer(c);
   // 一次排得多的，同一种改法合成一句，通知也合成一句，不逐个刷
-  const many = items.length > LOTS, same = new Map<string, { was: boolean; ids: Id[] }>();
+  const many = items.length > LOTS, same = new Map<string, { was: boolean; ids: Id[] }>(), lost: Record<string, Id[]> = { 合入: [], 测试: [] };
   let n = 0;
   for (const i of items) {
     const t = x.s.targets[i.targetId], was = t.plan, d = c.demandOf(t.id);
     if (was === (i.shiftId || null)) continue;
     n++;
-    setOne(x, t, i.shiftId || null);
+    lost[setOne(x, t, i.shiftId || null)]?.push(t.id);
     const nm = S.target(t.id), lab = (k: Maybe<Id>) => (k ? S.no(k) : '未排期');
     if (many) B.ensure(same, `${lab(was)}|${lab(i.shiftId)}`, () => ({ was: !!was, ids: [] })).ids.push(t.id);
     else x.line(`${nm}：计划由${lab(was)}改为 ${lab(i.shiftId)}`);
@@ -1907,6 +1917,8 @@ export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
     for (const i of ids) for (const p of [c.demandOf(i).by].flatMap(p => p || [])) B.ensure(by, p, () => []).push(i);
     for (const [p, l] of by) x.tell([p], `${was ? '计划已调整' : '已排期'}：${S.join(l.map(S.target), 3)}，${was ? `${from} → ${to}` : `计划 ${to}`}`, tl(l[0]));
   }
+  if (lost.合入.length) x.line(`${S.join(lost.合入.map(S.target), 3)}：须重新登记合入，原测试结论待核实`, 1);
+  if (lost.测试.length) x.line(`${S.join(lost.测试.map(S.target), 3)}：原测试结论待核实`, 1);
   return n;
 };
 // 班次不变，只是和产品说好：比期望晚、还没说好的，照原来那班再存一次就算
@@ -2132,9 +2144,9 @@ const testsText = (c: Calc, S: Say, id: Id) => {
   return end ? S.sp(`测试预计 ${S.date(end)}完成${S.fit(id).code === '赶不上' && S.devDone(id) ? '，合入后不再计为预计延期' : ''}`) : '';
 };
 const unmerged = (c: Calc, shiftId: Id) => list(c, shiftId).filter(t => !c.codeIn(t));
-/** 登记合入、确认上车时一起记下：这会儿已经做完的返修都随这次合入 */
-const mergedNow = (x: { c: Calc; today: Day; me?: Person | null }, id: Id): Target['merged'] => (
-  { on: x.today, by: x.me!.id, fixIds: x.c.work(id).filter(k => k.phase === '返修' && k.state === '已完成').map(k => k.id) }
+/** 登记合入、确认上车时一起记下：这会儿已经做完的返修都随这次合入。没说为哪一班的算计划那一班，那一班没上车的先空着，跟着下次排的走 */
+const mergedNow = (x: { c: Calc; today: Day; me?: Person | null }, id: Id, shiftId?: Id | null, t = x.c.s.targets[id]): Target['merged'] => (
+  { on: x.today, by: x.me!.id, shiftId: shiftId || (t.plan && !missed(t, t.plan) ? t.plan : null), fixIds: x.c.work(id).filter(k => k.phase === '返修' && k.state === '已完成').map(k => k.id) }
 );
 export const targetMerge = def('target.merge', {
   in: { targetIds: fill(many(ref('targets')), '请选择已合入的交付目标'), undo: flag, shiftId: ref('shifts') },
@@ -2213,13 +2225,13 @@ export const targetMerge = def('target.merge', {
   run: x => {
     for (const id of x.p.targetIds) {
       const t = x.s.targets[id];
-      t.merged = x.p.undo ? null : mergedNow(x, id);
+      t.merged = x.p.undo ? null : mergedNow(x, id, x.p.shiftId);
       x.log('target', id, `${x.p.undo ? '撤销合入登记' : '登记代码已合入'}：${x.S.target(id)}`, { demandId: x.c.demandOf(id).id });
     }
     x.title =
       `${x.p.undo ? '已撤销合入登记' : '已登记合入'}：${x.p.targetIds.length === 1 ? x.S.target(x.p.targetIds[0]) : `${x.p.targetIds.length} 个交付目标`}`;
     x.link = tl(x.p.targetIds[0]);
-    const ks = B.uniq(x.p.targetIds.flatMap(i => x.s.targets[i].plan || []));
+    const ks = x.p.shiftId ? [x.p.shiftId] : B.uniq(x.p.targetIds.flatMap(i => x.s.targets[i].plan || []));
     if (!x.p.undo)
       x.line(
         ks.some(i => x.c.shift[i].seal <= x.today) ? '班次已封版，请继续确认上车'
@@ -2288,6 +2300,8 @@ const nextFor = (c: Calc, t: Target, shiftId: Id): Id | null => {
 const stay = (c: Calc, S: Say, t: Target, cand: Id | null) => S.sp(
   `暂不调整计划，${t.plan ? `当前计划仍为 ${S.no(t.plan)}，待调整` : '当前未排期'}。${cand ? `下一候选班次 ${S.no(cand)}` : '后续暂无可按期的班次，待安排'}`
 );
+// 代码已合入，而且是为这一班合的
+const inFor = (c: Calc, t: Target, shiftId: Id) => c.codeIn(t) && keepsMerge(c.s, t, shiftId);
 const boardRow = (c: Calc, S: Say, t: Target, shiftId: Id) => {
   const rr = noRR(c, t.id);
   return {
@@ -2296,14 +2310,15 @@ const boardRow = (c: Calc, S: Say, t: Target, shiftId: Id) => {
     content: S.content(t.contentId),
     demandId: c.demandOf(t.id).id,
     step: S.step(t.id),
-    merged: c.codeIn(t),
+    merged: inFor(c, t, shiftId),
     done: S.devDone(t.id),
     noRR: rr,
     extra: t.plan !== shiftId,
     open: openNames(c, S, t.id),
     can: { ok: !rr, reason: rr ? '未关联 RR，请先关联再确认上车' : '' },
     act: rr ? btn(c, meNow(), 'demand.bindRR', { demandId: c.demandOf(t.id).id }) : null,
-    note: rr || c.codeIn(t) ? '' : '选择“上车”即同时确认代码已合入',
+    note: rr || inFor(c, t, shiftId) ? ''
+      : c.codeIn(t) ? `原合入登记对应 ${S.no(mergeOf(c.s, t)!)}，选择“上车”即同时确认代码已合入本班次` : '选择“上车”即同时确认代码已合入',
     stay: stay(c, S, t, nextFor(c, t, shiftId)),
     nexts: tryShifts(c, t.id, later(c, shiftId))
   };
@@ -2330,11 +2345,11 @@ export const shiftBoard = def('shift.board', {
   },
   form: (c, p, S) => {
     const all = toBoard(c, p.shiftId),
-      no = all.filter(t => !c.codeIn(t)),
+      no = all.filter(t => !inFor(c, t, p.shiftId)),
       item = (t: Target): Pick1 => Object.assign(
         {
           targetId: t.id,
-          how: !p.pick && c.codeIn(t) && !noRR(c, t.id) && !S.added(t.id) && !c.toPick(t.id).length ? '上车' : '先不定',
+          how: !p.pick && inFor(c, t, p.shiftId) && !noRR(c, t.id) && !S.added(t.id) && !c.toPick(t.id).length ? '上车' : '先不定',
           nextId: null,
           candId: nextFor(c, t, p.shiftId)
         },
@@ -2380,7 +2395,7 @@ export const shiftBoard = def('shift.board', {
       sum = boardSum(x.c, p);
     for (const id of on) {
       const t = x.s.targets[id], d = x.c.demandOf(id), by = x.me!.id;
-      if (!x.c.codeIn(x.c.s.targets[id])) t.merged = mergedNow(x, id);
+      if (!inFor(x.c, x.c.s.targets[id], k.id)) t.merged = mergedNow(x, id, k.id);
       t.board = { shiftId: k.id, on: x.today, by };
       x.log('target', id, `确认上车：${S.target(id)}，${k.no}${t.plan !== k.id ? `，${t.plan ? `原计划 ${S.no(t.plan)}` : '原未排期'}` : ''}`, {
         demandId: d.id,

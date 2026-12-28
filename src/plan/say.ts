@@ -599,7 +599,7 @@ export const sayer = (c: Calc): Say => {
       return r('等分工', '待分工', 'idle', own ? l : byRole(s, 'SE'), own ? {} : { whoText: 'SE' });
     }
     if (a && a.how === '退回') return r('退回', `已退回：${a.reason}`, 'warn', se());
-    if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', boss);
+    if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', p ? boss : [assigner(s, t.groupId)]);
     if (a === null && ['开发', '测试'].includes(t.phase))
       return r('等接单', p ? '待接单' : `待接单，${S.leadAway(t.groupId)}`, 'idle', lead, { sub: p ? S.leadAway(t.groupId) : '' });
     if (!a) return r('等定人', S.toAssign(t.groupId), 'idle', boss);

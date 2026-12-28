@@ -347,7 +347,7 @@ const makeIndex = (s: State) => {
     const t = T(id);
     return !t ? [] : t.splitTo ? t.splitTo.flatMap(kids) : [t.id];
   };
-  const bySr = once(() => sortBy(tasks, t => [t.srNo], idOf)), byAr = once(() => sortBy(tasks, t => t.arNos, idOf));
+  const bySr = once(() => sortBy(tasks, t => B.uniq([t.srNo, ...t.arNos.map(no => s.ars[no]?.srNo)]), idOf)), byAr = once(() => sortBy(tasks, t => t.arNos, idOf));
   // 只写到 RR 的说不清是哪几条，看板以外的没有任务
   const upIds = (n: Need): Id[] => (
     n.upKind === 'task' ? kids(n.upId) : (n.upKind === 'sr' ? bySr().get(n.upId) : n.upKind === 'ar' ? byAr().get(n.upId) : null) || []
@@ -1382,4 +1382,27 @@ function build(s0: State, fixed: boolean, from?: { up: Core; root: Core; ts: rea
   return c;
 }
 
+/** 登记过的合入在这一班还算不算数。没排期时登记的，跟着第一次排的那班走 */
+export const keepsMerge = (s: State, t: Target, shiftId: Id): boolean => {
+  const at = mergeOf(s, t);
+  return !!t.merged && (!at || at === shiftId);
+};
+/** 合入登记的是哪一班；空的是登记时还没定去哪班。旧数据没写，看登记那天以前排在哪班；同一天又登记又换班的分不清先后，按换以前的算 */
+export const mergeOf = (s: State, t: Target): Id | null => {
+  const m = t.merged;
+  if (!m || m.shiftId !== undefined) return m?.shiftId || null;
+  const l = t.plans.filter(p => p.shiftId && s.shifts[p.shiftId]?.trainId === t.trainId), at = (l.findLast(p => p.on < m.on) || l[0])?.shiftId || t.plan;
+  return t.misses.some(i => i.shiftId === at && i.on <= m.on) ? null : at;
+};
+/** 换到这一班以后，合入登记和测试还算不算数。先取消排期、再排到别的班次也算换；还是原来那班的都留着。试算和保存用同一份 */
+export const carry = (s: State, t: Target, shiftId: Id): Pick<Target, 'merged' | 'recheck'> => {
+  const same = (id: Id | null | undefined) => (id && s.shifts[id]?.trainId === t.trainId ? id : null),
+    from = same(t.plan) || same(t.plans.findLast(p => same(p.shiftId))?.shiftId),
+    keep = keepsMerge(s, t, shiftId),
+    tests = B.list(s.tasks).filter(k => k.phase === '测试' && k.startedOn && k.state !== '已取消' && k.serves.includes(t.id)),
+    // 还没核实就又换一班的，测试是在更早那班做的
+    old = t.recheck && !t.merged && !tests.some(k => k.startedOn! > t.recheck!.on) ? t.recheck.from : null,
+    tested = !!from && from !== shiftId && !keep && (!!t.merged || tests.length > 0);
+  return { merged: keep ? { ...t.merged!, shiftId } : null, recheck: tested ? { from: old || from!, on: s.today, by: null } : t.recheck };
+};
 export { OPEN as isOpen };

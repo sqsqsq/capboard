@@ -6,9 +6,9 @@ import { assigner, assigners, btn, levelOf, mgrs, runs, seAll } from './act.ts';
 import { diffWho } from './act-import.ts';
 import { flying, noMaps, noMapsText } from './act-version.ts';
 import { fullOwners } from './act-team.ts';
-import { askOf, askedFor, coord, early, unanswered, unsure, wantsOf } from './act-work.ts';
+import { askOf, askedFor, brought, coord, early, unanswered, unsure, wantsOf } from './act-work.ts';
 import { toChoose } from './act-exec.ts';
-import { canTake } from './act-had.ts';
+import { canTake, mix } from './act-had.ts';
 import { handlers, ungrouped } from './act-join.ts';
 import { fullSoon, look, nearSeal, q as cbQ, sealTodo, setup, targetsOn, withTask } from './query.ts';
 import { boss, isBoss } from './home-boss.ts';
@@ -459,18 +459,18 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
   if (has('SE') || has('SE 组长')) {
     const bare = new Map<Id, (Target | null)[]>(), put1 = (did: Id, t: Target | null) => void B.ensure(bare, did, () => []).push(t);
     for (const t of targets.filter(t => !c.split(t.id) && !t.merged)) put1(c.demandOf(t.id).id, t);
-    const free = tasks.filter(t => hand(t).code === '等分工' || (hand(t).code === '退回' && t.arNos.length > 0)), sent = (t: Task) => hand(t).code === '退回';
+    const free = tasks.filter(t => hand(t).code === '等分工' || (hand(t).code === '退回' && brought(t))), sent = (t: Task) => hand(t).code === '退回';
     // 接管一整版时引入的工作，跨好几条需求都没定是哪个组在做：合成一件，一次登记，不逐条需求催
-    const took = free.filter(t => t.arNos.length && ['开发', '测试'].includes(t.phase)), dids = B.uniq(took.map(t => t.demandId))
+    const took = free.filter(t => brought(t) && ['开发', '测试'].includes(t.phase)), dids = B.uniq(took.map(t => t.demandId))
         .filter(d => canTake(s, s.demands[d], me));
     const pooled = new Set(dids.length > 3 ? dids.filter(d => free.every(t => t.demandId !== d || took.includes(t))) : []);
     if (pooled.size > 1) {
-      const l = took.filter(t => pooled.has(t.demandId)), by = B.min(l.map(t => c.wantBy(t)).filter(Boolean));
+      const l = took.filter(t => pooled.has(t.demandId)), by = B.min(l.map(t => c.wantBy(t)).filter(Boolean)), had = tasks.filter(unsure).length;
       D(
         16, 'split',
         'split:had',
         `${l.length} 项引入的工作待确认负责组`,
-        `涉及 ${pooled.size} 条需求${l.some(sent) ? `，其中 ${l.filter(sent).length} 项由组长退回` : ''}${by ? `，最早截止日 ${S.date(by)}` : ''}。原组已在做的登记即可，新增的再派发`,
+        `涉及 ${pooled.size} 条需求，${mix(l)}${l.some(sent) ? `，其中 ${l.filter(sent).length} 项由组长退回` : ''}${by ? `，最早截止日 ${S.date(by)}` : ''}。${had ? `另有 ${had} 项已登记，待组长核实投入。` : ''}原组已在做的登记即可，新增的再派发`,
         by && by <= soon ? 'warn' : 'idle',
         ['work.hand', {}],
         { page: 'demands', params: {} }
@@ -586,7 +586,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       wait = at('wait'),
       staff = at('staff'),
       busy = at('doing');
-    const gt = tasks.filter(t => t.groupId === g.id && (mine || ['等定人', '过期'].includes(hand(t).code))),
+    const gt = tasks.filter(t => t.groupId === g.id && (mine || ['等定人', '过期', '待核实'].includes(hand(t).code))),
       un = gt.filter(t => ['等定人', '过期'].includes(hand(t).code)),
       by = (t: Task) => B.min(wantsOf(c, t).map(w => w.by)),
       urgent = (t: Task) => by(t) || '9',
@@ -612,7 +612,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       if (it && l.some(t => t.sentOn === c.today)) it.isNew = true;
     }
     // 接管时登记给本组的，合成一件核实
-    const had = gt.filter(t => mine && unsure(t));
+    const had = gt.filter(unsure);
     if (had.length)
       D(
         16, 'staff',

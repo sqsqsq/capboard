@@ -594,17 +594,20 @@ export interface GroupPickProps {
   id?: string;
   bad?: boolean;
   label?: string;
-  /** 只能从关联的组里选；要别的组时点它 */
+  /** groups 只给了关联的组时传：要别的组点它 */
   more?: () => void;
 }
 export const GroupPick = ({ groups, picks = [], value = [], onChange, id, bad, label = '负责组', more }: GroupPickProps) => {
   const by = new Map(groups.map((x) => [x.id, x])), of = (ids: Id[]) => ids.flatMap((i) => by.get(i) ?? []);
-  const mine = of(picks), shut = !!more && mine.length > 0, rest = groups.filter((x) => !mine.includes(x) && (!shut || value.includes(x.id))), none = of(value).filter((x) => 'lead' in x && !x.lead);
+  const mine = of(picks), rest = groups.filter((x) => !mine.includes(x)), none = of(value).filter((x) => 'lead' in x && !x.lead);
   const opt = (x: { id: Id; name: string }) => <option key={x.id} value={x.id}>{x.name}</option>;
   const warn = <>
     {none.length > 0 && <span class="cap t-warn">{`${none.map((x) => x.name).join('、')}暂无组长，派发后无人接单`}</span>}
-    {shut && <button type="button" class="go" onClick={more}>请求关联其他组</button>}
+    {!!more && !groups.length && <span class="cap">尚未关联负责组，可先待分工</span>}
+    {!!more && <button type="button" class="go" onClick={more}>{groups.length ? '请求关联其他组' : '请求关联负责组'}</button>}
   </>;
+  // 一个能选的都没有，不摆空的下拉
+  if (more && !groups.length) return <div class="gpk" id={id}>{warn}</div>;
   if (mine.length < 2) return (<div class="gpk">
         <select
           id={id} class="in sm" value={value[0] || ''} aria-label={label} aria-invalid={bad ? 'true' : undefined}

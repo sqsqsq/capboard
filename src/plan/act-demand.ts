@@ -2,7 +2,7 @@
 import * as B from './base.ts';
 import { day, fill, flag, id as ref, list as many, must, num, obj, text, word } from './fields.ts';
 import { def, type Args } from './registry.ts';
-import { calcWith, isOpen, type Calc } from './calc.ts';
+import { calcWith, carry, isOpen, type Calc } from './calc.ts';
 import { say, sayer, type Say, type Tone } from './say.ts';
 import type { Pull } from './pull.ts';
 import { nearText, rrNo, rrOwner, source as X } from './source.ts';
@@ -723,7 +723,7 @@ export const tryShift = (c: Calc, tid: Id, id: Id, how?: '期望'): Tried => {
     t = s.targets[tid],
     to = s.shifts[id].trainId,
     now = t.plan === id,
-    c1 = now ? c : calcWith(c, [], [Object.assign({}, t, { trainId: to, plan: id, merged: to === t.trainId ? t.merged : null })]);
+    c1 = now ? c : calcWith(c, [], [Object.assign({}, t, { trainId: to, plan: id, ...(to === t.trainId ? carry(s, t, id) : { merged: null }) })]);
   const S = sayer(c1),
     f = S.fit(tid).code,
     g = S.gap(tid),

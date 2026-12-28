@@ -29,14 +29,21 @@ function Bucket({ rows, items, groups, put, bad }: BucketProps) {
   const group = (ids: Id[], value: Id | null | undefined, label: string, err = false) => h(C.Select, {
     sm: true, bad: err, value: value ?? undefined, hint: '选择负责组', 'aria-label': label, onChange: (v: string) => put(ids, { groupId: v || null }), options: choices
   });
+  // 部件还没关联这一类的组：先待定，请人补上关联
+  const none = !choices.length && one.componentId && [
+    h('span', { class: 'cap' }, `尚未关联${one.phase}组，可先保留为待定`),
+    h('button', { type: 'button', class: 'go', onClick: () => U.open('comp.ask', { componentId: one.componentId! }) }, '请求关联负责组')
+  ];
   const ids = rows.map((r) => r.id), title = `${name}，${one.phase}`, left = all.filter((i) => !i.how).length;
   return h('section', { class: 'had-b' },
     h('div', { class: 'r wrap' },
       h('b', null, title),
       h('span', { class: 'cap' }, sp(`${rows.length} 项${left && left < rows.length ? `，其中 ${left} 项暂不处理` : ''}`)),
       h('span', { class: 'sp' }),
-      group(ids, same('groupId'), `${title}，负责组`, bad && !same('groupId')),
-      how(ids, all.every((i) => i.how === all[0].how) ? all[0].how : undefined, `${title}，处理方式`)
+      none || [
+        group(ids, same('groupId'), `${title}，负责组`, bad && !same('groupId')),
+        how(ids, all.every((i) => i.how === all[0].how) ? all[0].how : undefined, `${title}，处理方式`)
+      ]
     ),
     rows.length > 1 && h('button', { type: 'button', class: 'lnk', 'aria-expanded': open, onClick: () => setOpen(!open) }, open ? '收起明细' : '逐项调整'),
     open && rows.slice(0, n).map((r) => {
@@ -47,7 +54,7 @@ function Bucket({ rows, items, groups, put, bad }: BucketProps) {
           h('div', { class: 'cap' }, sp([r.demand, r.rr, ...r.ars.slice(0, 3), r.ars.length > 3 && `等 ${r.ars.length} 张 AR`, r.refPd && `${r.refPd} 人天`].filter(Boolean).join('，'))),
           r.back && h('div', { class: 'cap t-warn' }, r.back)
         ),
-        rows.length > 1 && h('div', { class: 'r wrap' }, group([r.id], i.groupId, `${r.name}，负责组`, bad && !!i.how && !i.groupId), how([r.id], i.how, `${r.name}，处理方式`))
+        rows.length > 1 && !none && h('div', { class: 'r wrap' }, group([r.id], i.groupId, `${r.name}，负责组`, bad && !!i.how && !i.groupId), how([r.id], i.how, `${r.name}，处理方式`))
       );
     }),
     open && rows.length > n && h(C.Btn, { sm: true, onClick: () => setN(n + STEP) }, sp(`再显示 ${Math.min(STEP, rows.length - n)} 项，共 ${rows.length} 项`))
@@ -73,7 +80,7 @@ form('work.hand', {
       render: () => h('div', null, by.size > 1 && h('div', { class: 'r wrap had-b' },
         h('span', { class: 'cap' }, '全部设为'),
         h(C.Select, {
-          sm: true, 'aria-label': '全部设为', hint: '选择处理方式', onChange: (x: string) => put(opts.rows.map((r) => r.id), { how: (x || null) as HandItem['how'] }),
+          sm: true, 'aria-label': '全部设为', hint: '选择处理方式', onChange: (x: string) => put(opts.rows.filter((r) => r.groups.length).map((r) => r.id), { how: (x || null) as HandItem['how'] }),
           options: [{ v: '', label: '暂不处理' }, { v: '登记', label: '原组已在做' }, { v: '派发', label: '派发新工作' }]
         })
       ), [...by].map(([key, rows]) => h(Bucket, {

@@ -4,7 +4,7 @@ import * as B from './base.ts';
 import { home as homeOf, laden, type Item } from './home.ts';
 import { calc, calcWith, isOpen } from './calc.ts';
 import { sayer, sp, type Risk, type Say, type Tone } from './say.ts';
-import { act, btn as cbBtn, runs, type Btn } from './act.ts';
+import { act, assigners, btn as cbBtn, runs, type Btn } from './act.ts';
 import { flying as cbFlying, noMaps, AHEAD } from './act-version.ts';
 import { exec } from './act-exec.ts';
 import { fullOwners } from './act-team.ts';
@@ -669,7 +669,7 @@ const build = (x: Look) => {
       aims: ids,
       ids,
       hits: bySeal(ids.map(at)).map(k => (g => hit(k, 'warn', 1, `${of(g).length} 项投入待核实`, g))(ids.filter(i => at(i) === k))),
-      act: gs.some(leads) ? btn('work.check', { groupId: gs.find(leads) }) : null,
+      act: (g => (g ? btn('work.check', { groupId: g }) : null))(gs.find(g => assigners(s, g).includes(me.id))),
       to: gs.length === 1 ? { kind: 'group', id: gs[0] } : { page: 'team', params: {} },
       toText: '看各组'
     });

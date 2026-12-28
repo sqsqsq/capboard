@@ -264,7 +264,7 @@ function useSplit(d: DemandView): Board {
     let key = r.id || ['n', r.contentId, r.phase, r.componentId, (r.arNos || []).join(), (r.targetIds || []).join()].join('|');
     if (seen[key]) key += `#${seen[key]++}`;
     else seen[key] = 1;
-    return { ...r, key, groupId: r.groupId || (r.id ? null : onlyGroup(form.opts.groups, r.phase)) };
+    return { ...r, key, groupId: r.groupId || (r.id || (r.componentId && !form.opts.anyGroup) ? null : onlyGroup(form.opts.groups, r.phase)) };
   });
   const adds = draft.add.filter((r) => !r.stay || stay.includes(r)),
     all = [...base.filter((r) => !stay.some((x) => x.key === r.key)), ...adds]
@@ -564,7 +564,9 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
     info = open === 'info',
     edit = live && open === 'edit',
     swap = live && open === 'swap',
-    groups = w.opts.groups.filter((x) => x.kind === KIND[r.phase]);
+    // 有部件的开发、测试只能选关联过的组，一个都没关联就先待定；原来的负责组照旧能看到
+    comp = !w.opts.anyGroup && ['开发', '测试'].includes(r.phase) ? S().components[r.componentId ?? ''] : null,
+    groups = w.opts.groups.filter((x) => x.kind === KIND[r.phase] && (!comp || comp[r.phase === '测试' ? 'testGroups' : 'devGroups'].includes(x.id) || x.id === r.groupId));
   const many = r.o.picks.length > 1,
     noGroup = fresh && !r.groupId && !r.same && !r.off && !r.drop,
     twin = fresh && r.ask,
@@ -706,7 +708,7 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
         value: r.groupId ? [r.groupId] : [],
         bad: bad && !!e.groupId,
         onChange: (ids) => w.groups(r, ids),
-        ...(r.componentId && !w.opts.anyGroup ? { more: () => U.open('comp.ask', { componentId: r.componentId! }) } : {})
+        ...(comp ? { more: () => U.open('comp.ask', { componentId: comp.id }) } : {})
       })
         : r.same ? h('span', { class: 'mut' }, '不变')
         : h('span', r.o.locked && live ? U.tip(r.o.lockText) : null,
