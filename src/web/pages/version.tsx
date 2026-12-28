@@ -215,7 +215,7 @@ const AddShift = ({ trains }: { trains: TrainLine[] }) => {
     (shut: () => void) => h('div', { class: 'ver-addm' },
       on.map((t) => h('div', { key: t.id, class: 'ver-addr', role: 'group', 'aria-label': t.name },
         h('span', { class: 'r', 'data-t': t.color }, h('i', { class: 'sw' }), h('span', { class: 'cut', ...U.tip(t.name) }, t.name)),
-        [['shift.add', '常规班次'], ['shift.patch', '补丁班次']].map(([type, label]) => h(
+        [['shift.add', '常规班次'], ['shift.many', '批量新增'], ['shift.patch', '补丁班次']].map(([type, label]) => h(
           'button',
           {
             key: type,
@@ -613,10 +613,11 @@ function Train({ id }: { id: Id }) {
   // 最近一班还没选版本：先选版本，加班次退成次要的
   const pick = on && next[0] && lackOf(next[0]) && mapOf(next[0]);
   const main = pick ? []
+    : on && !next.length ? ['shift.many']
     : on ? ['shift.add']
     : t.status === '停用' ? [t.counts.flying && findAct(t.acts, 'target.migrate') ? 'target.migrate' : 'train.archive']
     : ['train.resume'],
-    side = pick ? ['shift.add'] : on ? ['shift.patch'] : t.status === '停用' ? ['train.resume'] : [];
+    side = pick || (on && !next.length) ? ['shift.add'] : on ? ['shift.patch'] : t.status === '停用' ? ['train.resume'] : [];
   const rest = t.acts.filter((a) => ![...main, ...side, 'train.scope'].includes(a.type));
   const say = on ? (next.length ? `${t.cycleText.split('，')[0]}，后续 ${next.length} 个班次` : `${t.cycleText.split('，')[0]}，暂无后续班次`) : t.line;
   const w = (name: string, a: Day | null, b: Day | null) => h('div', { class: 'nw' },
@@ -661,9 +662,10 @@ function Train({ id }: { id: Id }) {
         h('dt', null, '常用部件'),
         h('dd', null,
           t.components.length
-            ? t.components.map((x) => h('span', { key: x.id, class: 'tag line', ...U.tip(x.project) }, x.name))
+            ? t.components.map((x) => h('span', { key: x.id, class: 'tag line', ...U.tip(x.project) },
+              cbSay.sp([x.name, [x.skip && '不自动带入', x.lead !== null && `提前 ${x.lead} 天`].filter(Boolean).join('，')].filter(Boolean).join('：'))))
             : h('span', { class: 'mut' }, '未设置，可后续按班次选择'),
-          !arch && t.components.length > 0 && h('span', { class: 'cap' }, '新建班次时自动带出')
+          !arch && t.components.some((x) => !x.skip) && h('span', { class: 'cap' }, '新建班次时自动带出')
         ),
         h('dd', null, mine && h(C.Act, { type: 'train.scope', payload: { trainId: t.id }, sm: true, quiet: true }, '调整'))
       )
@@ -675,7 +677,7 @@ function Train({ id }: { id: Id }) {
         to: (k) => ['shift', k.id],
         empty: h(
           C.Empty,
-          { title: arch ? '暂无已发布班次' : '暂无后续班次', action: on && mine && h(C.Act, { act: findAct(t.acts, 'shift.add'), pri: false }) },
+          { title: arch ? '暂无已发布班次' : '暂无后续班次', action: on && mine && h(C.Act, { act: findAct(t.acts, 'shift.many'), pri: false }) },
           on ? '可按发布周期新增班次。' : arch ? '火车已归档，不再发布。' : '火车已停用，不能新增班次。'
         ),
         cols: [

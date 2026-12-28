@@ -477,6 +477,8 @@ t('返修 14 组退回以后和没分工一样：经理各看到一行，排期�
     eq([the(rows().find(r => r.kind === 'split')).who, rows().some(r => r.kind === 'plan')], ['SE 1', false]);
   }
   eq(plan(), [false, false], '最早可排写“待估算”');
+  // 客户端组还没关联 CloudE：开发经理先补上，SE 才能改派过去
+  go('dma', 'comp.edit', { componentId: 'c-cle' }, v => ({ devGroups: [...v.devGroups, 'gcl'] }));
   has(J(card('ta-3').lines), '消息同步：CloudE 已退回，待重新分工');
   go('se1', 'work.split', { demandId: d }, v => ({ rows: v.rows.map(k => (k.id === id ? { ...k, groupId: 'gcl' } : k)) }));
   go('dla', 'work.reply', { taskIds: [id] }, v => ({ onlyReply: true, items: v.items.map(i => ({ ...i, assign: null, pd: 2 })) }));

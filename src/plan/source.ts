@@ -207,7 +207,7 @@ export const comp = {
     if (has) return has.id;
     const id = x.id('c'), name = trim(key.name);
     x.s.components[id] = { id, name, project: key.project || '', srcId: key.srcId || null, by, devGroups: [], testGroups: [] };
-    x.line(`部件清单加入“${name}”，默认负责组未设置`, 5);
+    x.line(`部件清单加入“${name}”，尚未关联开发组、测试组`, 5);
     return id;
   },
 };

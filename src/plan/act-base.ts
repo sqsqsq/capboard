@@ -834,8 +834,8 @@ const snap = (c: Calc, trainId: Id, year: string, part: Part): Confirm['was'] =>
 const MADE: Record<Part, string[]> = { dates: ['base', 'over', 'off', 'maps'], tests: ['over', 'full'] };
 // 哪些操作会改到这一组的数，用来找是谁改的
 const EDITS: Record<Part, string[]> = {
-  dates: ['shift.edit', 'shift.off', 'shift.add', 'shift.remove', 'version.map', 'train.scope', 'train.edit'],
-  tests: ['full.set', 'shift.edit', 'shift.add', 'shift.remove', 'train.edit'],
+  dates: ['shift.edit', 'shift.off', 'shift.add', 'shift.many', 'shift.remove', 'version.map', 'train.scope', 'train.edit'],
+  tests: ['full.set', 'shift.edit', 'shift.add', 'shift.many', 'shift.remove', 'train.edit'],
 };
 const editor = (sy: Say, trainId: Id, shiftId: Id, part: Part): string => {
   const l = (now().logs ?? []).filter((k) => EDITS[part].includes(k.type) && [shiftId, trainId].includes(k.objId)).pop();

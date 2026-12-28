@@ -23,6 +23,7 @@ const DO: [type: string, also: string, byTrain?: boolean, payload?: Vals][] = [
   ['import.version', '从文件引入 从文件导入 excel json', false, { file: true }],
   ['shift.patch', '新增补丁班次 加补丁 补丁班', true],
   ['shift.add', '新增班次 加班次 加一班 插一班', true],
+  ['shift.many', '批量新增班次 批量建班 一次排几班', true],
   ['train.add', '新建火车 加火车'],
   ['plan.order', '调整顺序 排序 排顺序 优先级'],
   ['leave.add', '登记请假 记请假 休假'],

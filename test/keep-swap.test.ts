@@ -125,7 +125,7 @@ test('V-29 按人数安排的组没有“换人”，也不收具体的人，都
   const b = await board(t), task = b.state.tasks.K1401, group = b.state.groups[task.groupId!];
   assert.equal(group.mode, '人数');
   await b.no(/按人数安排/, group.leadId!, 'task.swap', { taskId: 'K1401' });
-  await b.go('se1', 'work.split', { demandId: 'D14' }, (vals: { rows: object[] }) => ({ rows: [...vals.rows, { ...vals.rows[0], id: null, name: '归档第二段', scope: '第二段', pd: 3 }] }));
+  await b.go('dm', 'work.split', { demandId: 'D14' }, (vals: { rows: object[] }) => ({ rows: [...vals.rows, { ...vals.rows[0], id: null, name: '归档第二段', scope: '第二段', pd: 3 }] }));
   const taskId = Object.values(b.state.tasks).find(({ name }) => name === '归档第二段')!.id;
   await b.go(group.leadId!, 'work.reply', { taskId });
   await b.no(/按人数安排，不指定具体人员/, group.leadId!, 'task.assign', { taskId }, { people: ['dev1'] });

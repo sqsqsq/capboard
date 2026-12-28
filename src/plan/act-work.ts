@@ -7,7 +7,7 @@ import { def } from './registry.ts';
 import { calcWith, isOpen } from './calc.ts';
 import { byTrain, sayer, sp, testOrder } from './say.ts';
 import { ver as cbVer } from './source.ts';
-import { V, act, assigner, btn, byRole, levelOf, mgrs, runs as cbRuns } from './act.ts';
+import { V, act, assigner, btn, byRole, levelOf, linksAll, mgrs, runs as cbRuns } from './act.ts';
 import type { In } from './fields.ts';
 import type { Args, Full } from './registry.ts';
 import type { TaskDates, Trial, Want } from './calc.ts';
@@ -663,6 +663,8 @@ export const workSplit = def('work.split', {
       vals: { rows, reason: '' },
       opts: {
         contents: opts,
+        /** 能派给没关联到部件的组 */
+        anyGroup: linksAll(c.s, me),
         groups: B.list(c.s.groups).map(g => ({
           id: g.id,
           name: g.name,
@@ -711,6 +713,8 @@ export const workSplit = def('work.split', {
         !r.phase ? { field: f('phase'), text: '请选择任务类型' }
           : !g ? (t?.groupId ? { field: f('groupId'), text: '请选择负责组' } : null)
           : g.kind !== KIND[r.phase] ? { field: f('groupId'), text: S.sp(`${r.phase}任务请选择${KIND[r.phase]}类的组`) }
+          : !linksAll(c.s, me) && g.id !== t?.groupId && comp && groupsOf(c.s, comp, g.kind).length && !groupsOf(c.s, comp, g.kind).includes(g.id)
+            ? { field: f('groupId'), text: S.sp(`${g.name}尚未关联${compName(c.s, comp)}。请选择已关联的组，或请开发经理补充关联`) }
           : null,
         V.text(r.name, f('name'), '请填写任务名称', 40, t?.name),
         must && !r.free && !r.targetIds.length ? { field: f('targetIds'), text: '请选择交付目标' } : null,

@@ -26,19 +26,26 @@ test('A16 甲管 A、B，乙共管 B，丙管 C：甲改 B，甲乙看到同一�
   await b.no(403, /./, '开发经理乙', 'shift.edit', { shiftId: shiftsOf(b, A)[0].id }, { no: '9.1', release: '2027-03-30', reason: '试试' });
 });
 
-test('A17 部件默认带两个开发组、两个测试组；这条需求减一组、加一组，版本先空着：只派给实际的组，下一条默认不变', async (t) => {
+test('A17 部件关联三个开发组、两个测试组；这条需求少用一组，版本先空着：只派给实际的组，下一条默认不变；没关联的组选不了', async (t) => {
   const b = await office(t);
   await b.go('管理员', 'group.edit', {}, { name: '平台组', kind: '开发' });
   await b.go('管理员', 'group.edit', { groupId: byName(b.state.groups, '平台组').id }, { leadId: b.id('开发组长甲') });
   const group = (name: string) => byName(b.state.groups, name).id;
   const am = await train(b, 'Android 主线', '2027-03-25'), [a1] = shiftsOf(b, am);
-  await b.go('SE 1', 'comp.add', {}, { name: 'IM', project: '端', devGroups: [group('客户端组'), group('云服务组')], testGroups: [group('测试一组'), group('测试二组')] });
+  await b.go('开发经理甲', 'comp.add', {}, { name: 'IM', project: '端', devGroups: [group('客户端组'), group('云服务组')], testGroups: [group('测试一组'), group('测试二组')] });
   const comp = byName(b.state.components, 'IM').id;
   await b.go('开发经理甲', 'version.map', { shiftId: a1.id }, { rows: [{ componentId: comp, versionId: null, lead: null }] });
   const one = await demand(b, '第一条', [[am, a1.id]]);
   const rowsOf = (id: string) => b.fill('SE 1', 'work.split', { demandId: id }, {}).rows as Json[], groups = (rows: Json[]) => rows.filter((row) => row.componentId === comp).flatMap((row) => row.groupId ?? row.picks).sort();
   const four = ['客户端组', '云服务组', '测试一组', '测试二组'].map(group).sort();
   assert.deepEqual(groups(rowsOf(one.id)), four, '默认带出四个组');
+  // 平台组还没关联：SE 自己加不了，请求以后开发经理补上，才能选
+  const rows = [{ ...rowsOf(one.id).find((row) => row.phase === '开发'), groupId: group('平台组') }];
+  await b.no(422, /平台组尚未关联IM|平台组尚未关联 IM/, 'SE 1', 'work.split', { demandId: one.id }, { rows });
+  await b.no(422, /无权调整平台组的关联/, 'SE 1', 'comp.edit', { componentId: comp }, { devGroups: [group('客户端组'), group('云服务组'), group('平台组')] });
+  const asked = await b.go('SE 1', 'comp.ask', { componentId: comp }, { groupId: group('平台组'), reason: '平台侧也要改' });
+  assert.ok(asked.sent.includes(b.id('开发经理甲')));
+  await b.go('开发经理甲', 'comp.edit', { componentId: comp }, { devGroups: [group('客户端组'), group('云服务组'), group('平台组')] });
   const saved = await b.go('SE 1', 'work.split', { demandId: one.id }, ({ rows }) => {
     // 一个部件带了几个组，表单出一行加几个可选的组；选几个就是几行
     const each = (phase: string, names: string[]) => names.map((name) => ({ ...rows.find((row: Json) => row.phase === phase), groupId: group(name), scope: `${name}的部分` }));
@@ -54,7 +61,7 @@ test('A17 部件默认带两个开发组、两个测试组；这条需求减一�
   await b.go('开发组长甲', 'work.reply', { taskIds: [dev.id] }, ({ items }) => ({ items: [{ ...items[0], pd: 3, readyOn: '2027-03-10', assign: null }] }));
   assert.deepEqual([b.state.tasks[dev.id].pd, b.state.tasks[dev.id].reply!.how], [3, '接']);
   const next = await demand(b, '第二条', [[am, a1.id]]);
-  assert.deepEqual(groups(rowsOf(next.id)), four, '下一条还是部件默认的');
+  assert.deepEqual(groups(rowsOf(next.id)), [...four, group('平台组')].sort(), '下一条带出关联的全部组');
 });
 
 test('A18 三个组一个按期接、一个换一班接、一个退回；先接单不占人，不自动写计划；各人看到各人的', async (t) => {

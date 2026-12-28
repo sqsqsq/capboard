@@ -9,7 +9,7 @@ import {
   carries, comp, pull as P, serveFor, source as X, ver, who, type ArRow, type LookupRR, type LookupVersions, type Matcher, type NewComp, type Orphan, type Ref,
   type Gap, type Near, type RrGroup, type SrRow, nearAsk, nearText, nearWhy, rrAsk, rrExample, rrGiven, rrLikes, rrNo, rrOwner, rrSame, rrsOf, rrStray, staysIn
 } from './source.ts';
-import { V, act, byRole, manages, mgrs, notMine, runs, seAll } from './act.ts';
+import { V, act, byRole, levelOf, linksAll, manages, mgrs, notMine, runs, seAll } from './act.ts';
 import { OWN, autoTarget, newContent, newTarget, products, rrErr, rrLine } from './act-demand.ts';
 import { setPlan } from './act-version.ts';
 import { newTask, work } from './act-work.ts';
@@ -1687,7 +1687,9 @@ const COMP = {
   /** 测试也须在就绪日前完成。没传就照旧 */
   testToo: flag
 };
-const compForm = (c: Calc, k: Partial<Component>) => ({
+/** 部件关联哪些组，全局共用：开发经理都能改，组长只能改自己带的组，其他人改不了 */
+const mayGroup = (s: State, me: Person | null, g: Group | undefined): boolean => linksAll(s, me) || (!!g && !!me && levelOf(me) >= 3 && g.leadId === me.id);
+const compForm = (c: Calc, k: Partial<Component>, me: Person | null) => ({
   vals: {
     name: k.name || '',
     project: k.project || '',
@@ -1696,22 +1698,30 @@ const compForm = (c: Calc, k: Partial<Component>) => ({
     testGroups: (k.testGroups || []).slice(),
     testToo: !!k.testToo
   },
-  opts: { groups: B.list(c.s.groups).filter(g => ['开发', '测试'].includes(g.kind)).map(g => ({ id: g.id, name: g.name, kind: g.kind })) },
-  note: '默认负责组仅作为分工建议，分工时可修改'
+  opts: { groups: B.list(c.s.groups).filter(g => ['开发', '测试'].includes(g.kind)).map(g => ({ id: g.id, name: g.name, kind: g.kind, may: mayGroup(c.s, me, g) })) },
+  note: '分工时从关联的组中选择。调整后，已派发的任务不变'
 });
-const compErr = (c: Calc, p: In<typeof COMP>, id: Id | null) => {
+const compErr = (c: Calc, p: In<typeof COMP>, id: Id | null, me: Person | null) => {
   const n = trim(p.name),
     pj = trim(p.project),
     dup = B.list(c.s.components).find(
       k => k.id !== id && (p.srcId && k.srcId ? k.srcId === p.srcId : k.name === n && (!pj || !k.project || k.project === pj))
     ),
-    bad = (l: Nos | null | undefined, kind: Group['kind']) => (l || []).some(g => c.s.groups[g].kind !== kind);
+    bad = (l: Nos | null | undefined, kind: Group['kind']) => (l || []).some(g => c.s.groups[g].kind !== kind),
+    was = id ? c.s.components[id] : null;
+  const stuck = (k: 'devGroups' | 'testGroups') => {
+    const a = was?.[k] || [], b = p[k] === undefined ? a : p[k] || [],
+      ch = [...a.filter(g => !b.includes(g)), ...b.filter(g => !a.includes(g))].filter(g => !mayGroup(c.s, me, c.s.groups[g]));
+    return ch.length ? { field: k, text: `无权调整${ch.map(g => c.s.groups[g]?.name || g).join('、')}的关联。组长仅可调整自己负责的组，其他组请开发经理调整` } : null;
+  };
   return {
     errors: [
       V.text(p.name, 'name', '请填写部件名称', 40),
       n && dup ? { field: 'name', text: `部件清单中已有“${dup.name}”${dup.project ? `（${dup.project}）` : ''}` } : null,
       bad(p.devGroups, '开发') ? { field: 'devGroups', text: '请选择开发组' } : null,
-      bad(p.testGroups, '测试') ? { field: 'testGroups', text: '请选择测试组' } : null
+      bad(p.testGroups, '测试') ? { field: 'testGroups', text: '请选择测试组' } : null,
+      stuck('devGroups'),
+      stuck('testGroups')
     ]
   };
 };
@@ -1733,8 +1743,9 @@ const compSet = (x: Run, id: Id, p: In<typeof COMP>) => {
     name: trim(p.name),
     project: trim(p.project),
     srcId: p.srcId || k.srcId,
-    devGroups: (p.devGroups || []).slice(),
-    testGroups: (p.testGroups || []).slice()
+    // 没带的不动
+    devGroups: p.devGroups === undefined ? k.devGroups : (p.devGroups || []).slice(),
+    testGroups: p.testGroups === undefined ? k.testGroups : (p.testGroups || []).slice()
   });
   if (p.testToo != null && p.testToo !== !!k.testToo) {
     if (p.testToo) k.testToo = true;
@@ -1743,15 +1754,15 @@ const compSet = (x: Run, id: Id, p: In<typeof COMP>) => {
     x.after((c, S) => testDue(x, c, S, id));
   }
   const g = [...k.devGroups, ...k.testGroups].map(i => x.s.groups[i].name);
-  x.line(g.length ? `默认负责组：${g.join('、')}` : '默认负责组未设置，需在分工时选择');
+  x.line(g.length ? `关联的组：${g.join('、')}` : '尚未关联开发组、测试组，分工时可从全部组中选择');
   x.link = { page: 'settings', params: { tab: 'comps' } };
 };
 export const compAdd = def('comp.add', {
   ...SEER,
   in: COMP,
   name: '添加部件',
-  form: (c, p) => compForm(c, { name: p.name || '', project: p.project || '', srcId: p.srcId || null }),
-  check: (c, p) => compErr(c, p, null),
+  form: (c, p, S, me) => compForm(c, { name: p.name || '', project: p.project || '', srcId: p.srcId || null }, me),
+  check: (c, p, S, me) => compErr(c, p, null, me),
   run: x => {
     const id = x.id('c');
     x.s.components[id] = { id, name: '', project: '', srcId: null, by: x.by || '', devGroups: [], testGroups: [] };
@@ -1765,17 +1776,55 @@ export const compEdit = def('comp.edit', {
   ...SEER,
   in: { componentId: must(id('components')), ...COMP },
   name: '编辑部件',
-  form: (c, p) => {
+  form: (c, p, S, me) => {
     const k = c.s.components[p.componentId];
-    return { ...compForm(c, k), title: `编辑部件：${k.name}` };
+    return { ...compForm(c, k, me), title: `编辑部件：${k.name}` };
   },
-  check: (c, p) => compErr(c, p, p.componentId),
+  check: (c, p, S, me) => compErr(c, p, p.componentId, me),
   run: x => {
     const id = x.p.componentId;
     compSet(x, id, x.p);
     x.title = `已更新部件：${x.s.components[id].name}`;
     x.line('已派发任务的负责组不变', 9);
-    x.log('comp', id, '编辑部件和默认负责组');
+    x.log('comp', id, '编辑部件和关联的组');
+  }
+});
+// 分工时要派的组还没关联到部件上：请能改的人补，不用自己去找人
+export const compAsk = def('comp.ask', {
+  ...SEER,
+  in: { componentId: must(id('components')), groupId: fill(id('groups'), '请选择组') },
+  name: '请求关联组',
+  form: (c, p) => {
+    const k = c.s.components[p.componentId];
+    return {
+      title: `请求关联组：${k.name}`,
+      vals: { groupId: p.groupId || null, reason: '' },
+      opts: {
+        groups: B.list(c.s.groups).filter(g => ['开发', '测试'].includes(g.kind) && ![...k.devGroups, ...k.testGroups].includes(g.id))
+          .map(g => ({ id: g.id, name: g.name, kind: g.kind }))
+      }
+    };
+  },
+  check: (c, p) => {
+    const k = c.s.components[p.componentId], g = B.pick(c.s.groups, p.groupId);
+    return {
+      errors: [
+        !g ? null : [...k.devGroups, ...k.testGroups].includes(g.id) ? { field: 'groupId', text: `${g.name}已关联${k.name}` }
+          : !['开发', '测试'].includes(g.kind) ? { field: 'groupId', text: '请选择开发组或测试组' }
+          : null
+      ],
+      needReason: '请说明需要关联该组的原因'
+    };
+  },
+  run: x => {
+    const k = x.s.components[x.p.componentId], g = x.s.groups[x.p.groupId],
+      on = B.list(x.s.trains).filter(t => t.status === '运行' && t.components.includes(k.id)).map(t => t.id),
+      to = [...mgrs(x.s, on)], who = to.length ? to : byRole(x.s, '开发经理');
+    x.title = `已请求关联：${k.name}，${g.name}`;
+    x.line(who.length ? `等待${x.S.people(who)}处理，任一人处理即可` : '暂无开发经理，请联系管理员');
+    x.link = { page: 'settings', params: { tab: 'comps' } };
+    x.log('comp', k.id, `请求关联${g.name}：${x.reason}`);
+    x.tell(who, `请求关联组：${k.name}需关联${g.name}，原因：${x.reason}`, { page: 'settings', params: { tab: 'comps', q: k.name } }, `为${k.name}关联${g.name}`);
   }
 });
 // 把取到的版本候选存进看板：手填过的补上标识，没有的加上。不带进任何需求

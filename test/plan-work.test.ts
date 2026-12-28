@@ -124,8 +124,8 @@ t('N4 CloudE 默认两个开发组、两个测试组：SE 这次减一个加一�
   const { d, rows } = cloudOnly(), dev = rows.filter(r => r.phase === '开发'), test = rows.filter(r => r.phase === '测试');
   eq([dev.length, dev[0].groupId || null, dev[0].picks.slice().sort()], [1, null, ['gin', 'gsv']]);
   eq([test.length, test[0].groupId || null, test[0].picks.slice().sort()], [1, null, ['gta', 'gtb']]);
-  const was = { gin: waitOf('gin'), gta: waitOf('gta') },
-    def = J([st().components['c-cle'].devGroups, st().components['c-cle'].testGroups]);
+  const was = { gin: waitOf('gin'), gta: waitOf('gta') };
+  go('dm', 'comp.edit', { componentId: 'c-cle' }, v => ({ devGroups: [...v.devGroups, 'gcl'] }));
   go('se1', 'work.split', { demandId: d }, {
     rows: [
       { ...dev[0], groupId: 'gsv', scope: '接口' },
@@ -138,9 +138,9 @@ t('N4 CloudE 默认两个开发组、两个测试组：SE 这次减一个加一�
   eq([mine('gsv').length, mine('gcl').length, mine('gtb').length], [1, 1, 1]);
   for (const [who, n] of [['dlc', 0], ['tl', 0], ['dlb', 1], ['dla', 1], ['tlb', 1]])
     eq(st().notices.filter(x => x.to === who && x.text.includes('免打扰') && !x.text.includes('待分工')).length, n, `${who} 收到几条`);
-  eq(J([st().components['c-cle'].devGroups, st().components['c-cle'].testGroups]), def);
+  eq([st().components['c-cle'].devGroups.toSorted(), st().components['c-cle'].testGroups.toSorted()], [['gcl', 'gin', 'gsv'], ['gta', 'gtb']]);
   const next = cloudOnly().rows.find(r => r.phase === '开发');
-  eq(next!.picks.slice().sort(), ['gin', 'gsv'], '下一条需求还是原来的默认');
+  eq(next!.picks.slice().sort(), ['gin', 'gsv'], '重新开始的场景还是原来的');
 });
 t('N4 没选版本就接单，后来班次选了版本：任务自己带上，回答还在，组长没有新的待办', () => {
   const { d, rows } = cloudOnly();

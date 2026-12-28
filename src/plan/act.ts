@@ -50,6 +50,10 @@ export const assigner = (s: State, gid: Id | null | undefined, by: Id | null = n
   const l = assigners(s, gid);
   return l.find(i => i === by) || l[0] || null;
 };
+/** 部件关联哪些组，谁都能改：开发经理、管着火车的人、管理员。开发组长默认也是 4 级，只能改自己带的组，所以不能只看等级 */
+export const linksAll = (s: State, me: Person | null | undefined): boolean => (
+  levelOf(me) >= 5 || (levelOf(me) >= 4 && (me!.roles.includes('开发经理') || B.list(s.trains).some(t => t.managers.includes(me!.id))))
+);
 export const seAll = (s: State): Id[] => B.uniq([...byRole(s, 'SE 组长'), ...byRole(s, 'SE')]);   // 能分工的几个人，谁先办都行
 /** 一格可以直接写，也可以写怎么算 */
 const val = <A extends unknown[], T extends string | number | boolean | undefined>(f: T | ((...a: A) => T), ...a: A): T => (
@@ -384,7 +388,7 @@ const sameThing = (c: Calc, a: Link | null | undefined, b: Link | null | undefin
 };
 // 不是组长的人动了组里的任务：改了什么，现在来不来得及。TOUCH 以外的操作自己会告诉组长
 // 改一列火车的班次、部件版本、常用部件、管理人：告诉这一列其余的管理人。刚加进来的另有一句，不重复
-const SHARE = ['train.edit', 'train.scope', 'shift.add', 'shift.patch', 'shift.edit', 'shift.remove', 'version.map'];
+const SHARE = ['train.edit', 'train.scope', 'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'version.map'];
 const shared = (c: Calc, c1: Calc, S1: Say, me: Person, logs: LogLine[]) => {
   const ls = logs.filter(l => ['train', 'shift'].includes(l.kind)), l = ls.find(l => l.kind === 'train') || ls[0];
   if (!l) return null;

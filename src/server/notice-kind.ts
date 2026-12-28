@@ -22,7 +22,7 @@ const KINDS: Record<string, readonly string[]> = {
   overload: ['leave.add', 'leave.edit', 'leave.remove'],
   boarded: ['shift.board'],
   'train-dates': [
-    'shift.add', 'shift.patch', 'shift.edit', 'shift.off', 'shift.remove', 'train.edit', 'train.scope', 'version.map', 'calendar.set',
+    'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.off', 'shift.remove', 'train.edit', 'train.scope', 'version.map', 'calendar.set',
     'calendar.unset'
   ],
   'join-result': ['apply.approve', 'apply.reject'],

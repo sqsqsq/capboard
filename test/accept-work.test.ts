@@ -54,8 +54,8 @@ test('A08 同一人跨四班 120%，移走 20% 回到 100%，另外三笔不变�
 /** 两列火车共用一个云侧版本：A 3/15 封版、3/9 要；B 3/19 封版、3/15 要（方案 §2.1）。 */
 async function cloud(b: Board) {
   const A = await train(b, '火车 A', '2027-03-19'), B = await train(b, '火车 B', '2027-03-25');
-  await b.go('SE 1', 'comp.add', {}, { name: 'CloudE', project: '云', devGroups: [byName(b.state.groups, '云服务组').id], testGroups: [] });
-  await b.go('SE 1', 'comp.add', {}, { name: 'Client', project: '端', devGroups: [byName(b.state.groups, '客户端组').id], testGroups: [] });
+  await b.go('开发经理甲', 'comp.add', {}, { name: 'CloudE', project: '云', devGroups: [byName(b.state.groups, '云服务组').id], testGroups: [] });
+  await b.go('开发经理甲', 'comp.add', {}, { name: 'Client', project: '端', devGroups: [byName(b.state.groups, '客户端组').id], testGroups: [] });
   const cloudE = byName(b.state.components, 'CloudE').id, client = byName(b.state.components, 'Client').id, a = shiftsOf(b, A)[0], z = shiftsOf(b, B)[0];
   // CloudE 提前 4 天；Client 照这一班统一的 2 天
   for (const shift of [a, z]) {

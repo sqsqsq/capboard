@@ -140,6 +140,8 @@ export interface Train {
   managers: Id[];
   /** 以后新建的班次带哪些部件 */
   components: Id[];
+  /** 逐个部件的默认：skip 新班次不自动带出，lead 提前几个工作日就绪。只影响以后建的班次，没写的照旧 */
+  parts?: Record<Id, { skip?: true; lead?: number }>;
   rule: TrainRule;
   on: Day;
   by: Id;

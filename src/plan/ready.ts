@@ -322,7 +322,7 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '刷新和核对 DevOps 数据', ops: ['source.refresh', 'diff.handle'] },
     { say: '明确、移除依赖', ops: ['need.refine', 'need.remove'] },
     { say: '研发分工（SE）', own: true, ops: ['work.split', 'up.bind'] },
-    { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off'] }
+    { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off', 'comp.ask'] }
   ],
   3: [
     {
@@ -341,7 +341,7 @@ export const DOES: Record<Level, readonly Does[]> = {
       say: '管理本人负责的火车，包括班次、排期、合入、上车和发布',
       ops: [
         'train.edit', 'train.scope', 'train.stop', 'train.resume', 'train.archive', 'train.remove', 'target.migrate',
-        'shift.add', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map',
+        'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map',
         'plan.order', 'plan.set', 'target.merge', 'shift.board', 'shift.release', 'shift.report', 'work.ask'
       ]
     },

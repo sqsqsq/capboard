@@ -46,7 +46,7 @@ test('K-11 K-12 没分配的几条按顺序估：先排的占住人手，后面�
   const b = await board(t), names = ['第一段', '第二段', '第三段'];
   // 接入组 3 人，归档任务已经占了 1 人的量，只够两条同时做
   for (const scope of names) {
-    await b.go('se1', 'work.split', { demandId: 'D14' }, ({ rows }: { rows: object[] }) => ({ rows: [...rows, { ...rows[0], id: null, name: `归档${scope}`, scope, pd: 3 }] }));
+    await b.go('dm', 'work.split', { demandId: 'D14' }, ({ rows }: { rows: object[] }) => ({ rows: [...rows, { ...rows[0], id: null, name: `归档${scope}`, scope, pd: 3 }] }));
   }
   const [one, two, three] = names.map((scope) => Object.values(b.state.tasks).find(({ name }) => name === `归档${scope}`)!.id);
   assert.deepEqual([one, two, three].map((id) => span(b, id!)), [['2027-03-04', '2027-03-08'], ['2027-03-04', '2027-03-08'], ['2027-03-09', '2027-03-11']]);
@@ -115,11 +115,12 @@ test('C-08 设为不发车，全量测试和修复不再占人；恢复以后照
   assert.deepEqual(used(), on);
 });
 
-test('发布日没填、不是工作日、排到日历以外，各说各的原因，都不能存', async (t) => {
+test('发布日没填、排到日历以外不能存；指定休息日发布的可以存', async (t) => {
   const b = await board(t), edit = (release: string, why: RegExp) => b.no(why, 'dm', 'shift.edit', { shiftId: 'am-9.5' }, { release, reason: '改期' });
   await edit('', /请选择发布日/);
-  await edit('2027-05-09', /不是工作日/);
   await edit('2028-03-10', /工作日历到 2027 年 12 月 31 日为止/);
+  await b.go('dm', 'shift.edit', { shiftId: 'am-9.5' }, { release: '2027-05-09', reason: '改期' });
+  assert.equal(b.c.shift['am-9.5'].release, '2027-05-09');
 });
 
 test('K-01 看到封版为止的 8 天：产能、已占、空余和 1.2.0 一样，占在哪几件事上写得出，没排事的人看得出来', async (t) => {

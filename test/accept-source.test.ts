@@ -47,7 +47,7 @@ async function pair(t: TestContext, items: Json[]) {
   const one = await board(t, items), { b } = one, group = (name: string) => byName(b.state.groups, name).id;
   const A = await train(b, '火车 A', '2027-03-19'), B = await train(b, '火车 B', '2027-03-25'), [a1] = shiftsOf(b, A), [b1] = shiftsOf(b, B), comp: Json = {};
   for (const [name, dev] of [['IOS', '客户端组'], ['AND', '客户端组'], ['CloudE', '云服务组']]) {
-    await b.go('SE 1', 'comp.add', {}, { name, project: '项目甲', srcId: COMP[name], devGroups: [group(dev)], testGroups: [group('测试一组')] });
+    await b.go('开发经理甲', 'comp.add', {}, { name, project: '项目甲', srcId: COMP[name], devGroups: [group(dev)], testGroups: [group('测试一组')] });
     comp[name] = byName(b.state.components, name).id;
   }
   const maps = (names: string[]) => ({ rows: names.map((name) => ({ componentId: comp[name], no: '1.0', lead: null })) });

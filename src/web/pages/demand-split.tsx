@@ -104,7 +104,7 @@ type Opens = Record<string, string>;
 interface Board {
   can: { ok: boolean; reason: string };
   form: Filled;
-  opts: Pick<Opts, 'contents' | 'groups'>;
+  opts: Pick<Opts, 'contents' | 'groups'> & { anyGroup?: boolean };
   rows: Shown[];
   /** 这次要保存的 */
   out: Shown[];
@@ -600,7 +600,7 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
         : noGroup ? h(C.Now, {
           text: r.id ? '待分工' : '待指定负责组',
           tone: 'warn',
-          sub: many ? sp(`该部件默认有 ${r.o.picks.length} 个${KIND[r.phase]}组`) : ''
+          sub: many ? sp(`该部件关联了 ${r.o.picks.length} 个${KIND[r.phase]}组`) : ''
         })
         : h(C.Now, { text: '待发送', tone: 'idle', sub: r.pd || r.refPd ? '' : '工作量待估' })
     )
@@ -705,7 +705,8 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
         picks: r.split ? [] : r.o.picks,
         value: r.groupId ? [r.groupId] : [],
         bad: bad && !!e.groupId,
-        onChange: (ids) => w.groups(r, ids)
+        onChange: (ids) => w.groups(r, ids),
+        ...(r.componentId && !w.opts.anyGroup ? { more: () => U.open('comp.ask', { componentId: r.componentId! }) } : {})
       })
         : r.same ? h('span', { class: 'mut' }, '不变')
         : h('span', r.o.locked && live ? U.tip(r.o.lockText) : null,
@@ -1049,7 +1050,7 @@ function Table({ ro, w, d, content, rows, all = rows, many, task, opens, setOpen
         )
         : h('div', { class: 'demand-none' },
           h('b', null, many ? `“${content.name}”涉及的部件` : left.length ? '常用部件' : '搜索涉及的部件'),
-          h('p', { class: 'mut' }, '选择部件后，将自动生成开发和测试任务，并填入默认负责组和部件版本。'),
+          h('p', { class: 'mut' }, '选择部件后，将自动生成开发和测试任务，并填入关联的组和部件版本。'),
           tags,
           h('div', { class: 'r wrap' },
             h('span', { id: searchId, class: 'demand-find' }, h(C.PartPick, { onPick: (x: Id) => bring(x), placeholder: '搜索其他部件' })),

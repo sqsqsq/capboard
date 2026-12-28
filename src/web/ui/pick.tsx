@@ -543,19 +543,24 @@ export interface GroupPickProps {
   id?: string;
   bad?: boolean;
   label?: string;
+  /** 只能从关联的组里选；要别的组时点它 */
+  more?: () => void;
 }
-export const GroupPick = ({ groups, picks = [], value = [], onChange, id, bad, label = '负责组' }: GroupPickProps) => {
+export const GroupPick = ({ groups, picks = [], value = [], onChange, id, bad, label = '负责组', more }: GroupPickProps) => {
   const by = new Map(groups.map((x) => [x.id, x])), of = (ids: Id[]) => ids.flatMap((i) => by.get(i) ?? []);
-  const mine = of(picks), rest = groups.filter((x) => !mine.includes(x)), none = of(value).filter((x) => 'lead' in x && !x.lead);
+  const mine = of(picks), shut = !!more && mine.length > 0, rest = groups.filter((x) => !mine.includes(x) && (!shut || value.includes(x.id))), none = of(value).filter((x) => 'lead' in x && !x.lead);
   const opt = (x: { id: Id; name: string }) => <option key={x.id} value={x.id}>{x.name}</option>;
-  const warn = none.length > 0 && <span class="cap t-warn">{`${none.map((x) => x.name).join('、')}暂无组长，派发后无人接单`}</span>;
+  const warn = <>
+    {none.length > 0 && <span class="cap t-warn">{`${none.map((x) => x.name).join('、')}暂无组长，派发后无人接单`}</span>}
+    {shut && <button type="button" class="go" onClick={more}>请求关联其他组</button>}
+  </>;
   if (mine.length < 2) return (<div class="gpk">
         <select
           id={id} class="in sm" value={value[0] || ''} aria-label={label} aria-invalid={bad ? 'true' : undefined}
           onChange={(e) => onChange(e.currentTarget.value ? [e.currentTarget.value] : [])}
         >
           {!value[0] && <option value="">选择组</option>}
-          {mine.length > 0 && <optgroup label="该部件的默认组">{mine.map(opt)}</optgroup>}
+          {mine.length > 0 && <optgroup label="该部件关联的组">{mine.map(opt)}</optgroup>}
           {!mine.length ? rest.map(opt) : rest.length > 0 && <optgroup label="其他组">{rest.map(opt)}</optgroup>}
         </select>
         {warn}

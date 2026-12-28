@@ -1,7 +1,7 @@
 // 火车、班次、部件版本、排序和排期、合入、上车、发布、停用和迁移。都是 4 级。
 import * as B from './base.ts';
 import { meNow, stateNow } from './ctx.ts';
-import { day, fill, flag, id as ref, list as many, must, num, obj, text, word } from './fields.ts';
+import { day, fill, flag, id as ref, list as many, map, must, num, obj, text, word } from './fields.ts';
 import { def, type Args, type Source } from './registry.ts';
 import { calc, calcFresh, isOpen, type Calc, type ShiftDates } from './calc.ts';
 import { say, sayer, sp, type Say, type Tone } from './say.ts';
@@ -191,11 +191,34 @@ const CYCLES = [
   { id: '跟随', name: '跟随其他火车' },
   { id: '手工', name: '手工安排' }
 ];
-// 新建的班次照火车通常要的部件带，提前几天就绪照上一班，版本空着
+// 常用部件逐个的默认：要不要自动带进新班次、提前几天就绪
+const PART_SET = map(obj({ skip: flag, lead: num(0, 20) }), ref('components'), 200);
+type PartSet = Args<typeof SET>['parts'];
+const SET = { parts: PART_SET };
+/** 只留常用部件里、真的设过的 */
+const partsOf = (ids: Id[], p: PartSet): NonNullable<Train['parts']> => Object.fromEntries(ids.flatMap(i => {
+  const v = p?.[i], o: NonNullable<Train['parts']>[Id] = {};
+  if (v?.skip) o.skip = true;
+  if (B.isNum(v?.lead, 0, 20)) o.lead = v!.lead!;
+  return Object.keys(o).length ? [[i, o]] : [];
+}));
+const setParts = (t: Train, p: PartSet) => {
+  const o = partsOf(t.components, p);
+  if (Object.keys(o).length) t.parts = o;
+  else delete t.parts;
+};
+const partText = (s: State, id: Id, o: NonNullable<Train['parts']>[Id] | undefined) => [
+  `${nameOf(s, id)}：${o?.skip ? '不自动带入新班次' : '自动带入新班次'}`,
+  o?.lead === undefined ? '' : o.lead ? `封版前 ${o.lead} 个工作日就绪` : '封版当天就绪'
+].filter(Boolean).join('，');
+/** 新班次自动带出的部件 */
+const usual = (t: Train): Id[] => t.components.filter(i => !t.parts?.[i]?.skip);
+// 新建的班次照火车通常要的部件带，提前几天就绪先看火车上设的，再照上一班，版本空着
 const bringOver = (x: Run, trainId: Id): ShiftMap[] => {
   const c = calcFresh(x.s), last = c.shiftsOf(trainId).filter(k => k.kind === '常规').pop();
-  return x.s.trains[trainId].components.map(
-    i => ({ componentId: i, versionId: null, lead: last?.maps.find(m => m.componentId === i)?.lead ?? null })
+  const t = x.s.trains[trainId];
+  return usual(t).map(
+    i => ({ componentId: i, versionId: null, lead: t.parts?.[i]?.lead ?? last?.maps.find(m => m.componentId === i)?.lead ?? null })
   );
 };
 const newShift = (x: Run, trainId: Id, no: string, base: Day, o: Partial<Shift> = {}): Id => {
@@ -221,11 +244,14 @@ const TRAIN = {
   ...RULE,
   name: fill(text(), '请填写火车名称'),
   cycle: fill(CYCLE, '请选择发布周期'),
-  firstNo: fill(text(), '请填写首个班次号，例如 1.0'),
-  firstOn: fill(day, '请选择首个班次的预计发布日期'),
+  /** 先只建火车，班次以后再加。没带的照旧，一起建 */
+  later: flag,
+  firstNo: text(),
+  firstOn: day,
   count: num(1, 24),
   managers: many(ref('people'), 50),
-  components: many(ref('components'))
+  components: many(ref('components')),
+  parts: PART_SET
 };
 type NewTrain = Args<typeof TRAIN>;
 export const trainAdd = def('train.add', {
@@ -237,6 +263,7 @@ export const trainAdd = def('train.add', {
       {
         name: '',
         cycle: { kind: '每月' as const, day: 25 } as Rule['cycle'],
+        later: false,
         firstNo: '1.0',
         firstOn: null as Day | null,
         count: 4,
@@ -247,7 +274,8 @@ export const trainAdd = def('train.add', {
         testPd: 9,
         lead: 0,
         managers: me && levelOf(me) >= 4 ? [me.id] : [],
-        components: []
+        components: [],
+        parts: {}
       },
       p
     );
@@ -255,12 +283,12 @@ export const trainAdd = def('train.add', {
     return {
       vals: v,
       opts: {
-        skipText: skipText(c, v),
+        skipText: v.later ? '' : skipText(c, v),
         people: bosses(c),
         components: compOpts(c),
         cycles: CYCLES,
         trains: B.list(c.s.trains).filter(t => t.status !== '归档').map(t => ({ id: t.id, name: t.name })),
-        preview: dates(c, v)
+        preview: v.later ? [] : dates(c, v)
       }
     };
   },
@@ -268,10 +296,12 @@ export const trainAdd = def('train.add', {
     errors: [
       V.text(p.name, 'name', '请填写火车名称', 20),
       B.list(c.s.trains).some(t => t.name === (p.name || '').trim()) ? { field: 'name', text: '已有同名火车，请更换名称' } : null,
-      V.text(p.firstNo, 'firstNo', '请填写首个班次号，例如 1.0', 20),
-      V.date(p.firstOn, 'firstOn', '请选择首个班次的预计发布日期'),
-      B.isNum(p.count, 1, 24) ? null : { field: 'count', text: '班次数量须为 1～24 个' },
-      countFar(c, p),
+      ...(p.later ? [] : [
+        V.text(p.firstNo, 'firstNo', '请填写首个班次号，例如 1.0', 20),
+        V.date(p.firstOn, 'firstOn', '请选择首个班次的预计发布日期'),
+        B.isNum(p.count, 1, 24) ? null : { field: 'count', text: '班次数量须为 1～24 个' },
+        countFar(c, p)
+      ]),
       mgrErr(c, p.managers),
       ...ruleErr(c, p)
     ]
@@ -294,19 +324,24 @@ export const trainAdd = def('train.add', {
       on: x.today,
       by
     };
-    let no = p.firstNo.trim();
-    for (const d of inTime(x.c, x.s.trains[id].rule, p.firstOn, p.count || 1)) {
+    setParts(x.s.trains[id], p.parts);
+    let no = (p.firstNo || '').trim();
+    if (!p.later) for (const d of inTime(x.c, x.s.trains[id].rule, p.firstOn!, p.count || 1)) {
       newShift(x, id, no, d);
       no = nextNo(no);
     }
     x.newId = id;
     x.link = rl(id);
     x.title = `已新建火车：${name}`;
-    x.after((c, S) => {
+    if (p.later) {
+      x.line('尚无班次。需要时可批量新增，也可逐个新增');
+      if (x.s.trains[id].managers.includes(by)) x.act = { label: '批量新增班次', to: { type: 'shift.many', payload: { trainId: id } } };
+    }
+    if (!p.later) x.after((c, S) => {
       const a = c.shiftsOf(id);
       x.line(`已生成 ${a.length} 个班次。首个班次 ${a[0].no} 于 ${S.date(c.shift[a[0].id].seal)}封版、${S.date(c.shift[a[0].id].release)}发布`);
     });
-    x.after((c, S) => {
+    if (!p.later) x.after((c, S) => {
       const k = c.shiftsOf(id)[0],
         who = x.s.trains[id].managers.includes(by) ? by : x.s.trains[id].managers[0],
         text = S.sp(`为 ${S.shift(k.id)}选择部件版本`);
@@ -520,8 +555,10 @@ const scopeRow = (c: Calc, S: Say, k: Shift, want: Id[]) => {
     )
   };
 };
+/** 同步到一班时带哪些：不自动带入的，这一班已经有的才留着 */
+const wantOf = (k: Shift, l: Id[], parts: PartSet): Id[] => l.filter(i => !parts?.[i]?.skip || k.maps.some(m => m.componentId === i));
 export const trainScope = def('train.scope', {
-  in: { ...ONE, components: fill(many(ref('components')), '请选择部件'), shiftIds: many(ref('shifts')) },
+  in: { ...ONE, components: fill(many(ref('components')), '请选择部件'), shiftIds: many(ref('shifts')), parts: PART_SET },
   name: '调整常用部件',
   need: 4,
   train: ofTrain,
@@ -531,21 +568,22 @@ export const trainScope = def('train.scope', {
     return {
       title: `调整常用部件：${t.name}`,
       now: ['仅影响后续新建的班次。如需同步调整已有班次，请在下方勾选'],
-      vals: { components: want.slice(), shiftIds: p.shiftIds || [] },
-      opts: { components: compOpts(c), shifts: c.shiftsOf(t.id).filter(k => !k.released).map(k => scopeRow(c, S, k, want)) }
+      vals: { components: want.slice(), shiftIds: p.shiftIds || [], parts: p.parts || B.clone(t.parts || {}) },
+      opts: { components: compOpts(c), shifts: c.shiftsOf(t.id).filter(k => !k.released).map(k => scopeRow(c, S, k, wantOf(k, want, p.parts || t.parts))) }
     };
   },
   check: (c, p, S) => {
-    const t = TR(c, p), l = p.components || [], ks = (p.shiftIds || []).map(i => c.s.shifts[i]);
+    const t = TR(c, p), l = p.components || [], ks = (p.shiftIds || []).map(i => c.s.shifts[i]), parts = p.parts || t.parts,
+      same = JSON.stringify(partsOf(l.toSorted(), parts)) === JSON.stringify(partsOf(t.components.toSorted(), t.parts));
     return {
       errors: [
         !p.components ? { field: 'components', text: '请选择部件' } : null,
         ks.some(k => k.trainId !== t.id || k.released) ? { field: 'shiftIds', text: '仅可选择该火车尚未发布的班次' } : null,
-        l.slice().sort().join() === t.components.slice().sort().join() && !ks.some(k => scopeRow(c, S, k, l).text !== '无变化')
+        same && l.slice().sort().join() === t.components.slice().sort().join() && !ks.some(k => scopeRow(c, S, k, wantOf(k, l, parts)).text !== '无变化')
           ? { field: 'components', text: '内容未变化，无需保存' }
           : null
       ],
-      warnings: ks.flatMap(k => scopeRow(c, S, k, l)
+      warnings: ks.flatMap(k => scopeRow(c, S, k, wantOf(k, l, parts))
         .drop.filter(d => d.works)
         .map(d => `${S.shift(k.id)}移除${d.component}后，相关的 ${d.works} 项任务仍保留（交付目标：${S.join(d.targets, 2)}）`))
     };
@@ -559,7 +597,7 @@ export const trainScope = def('train.scope', {
       keep: [
         ...c.shiftsOf(t.id).filter(k => k.released).slice(-1).map(k => `已发布的 ${S.shift(k.id)}`),
         ...c.shiftsOf(t.id)
-          .filter(k => !k.released && !(p.shiftIds || []).includes(k.id) && scopeRow(c, S, k, want).text !== '无变化')
+          .filter(k => !k.released && !(p.shiftIds || []).includes(k.id) && scopeRow(c, S, k, wantOf(k, want, p.parts || t.parts)).text !== '无变化')
           .slice(0, 1)
           .map(() => '未勾选的班次'),
         ...ch.flatMap(i => B.list(c.s.trains)
@@ -575,19 +613,25 @@ export const trainScope = def('train.scope', {
       add = p.components.filter(i => !was.includes(i)),
       cut = was.filter(i => !p.components.includes(i)),
       nm = (l: Id[]) => l.map(i => nameOf(x.s, i)).join('、');
+    const had = t.parts || {};
     t.components = B.uniq(p.components);
+    setParts(t, p.parts || had);
     x.title = `已调整常用部件：${t.name}，共 ${t.components.length} 个`;
     x.link = rl(t.id);
     const ch = [add.length && `添加${nm(add)}`, cut.length && `移除${nm(cut)}`].filter(Boolean).join('，');
     if (ch) x.line(ch);
+    // 自动带入、提前天数改了的
+    const now = t.components.filter(i => JSON.stringify(t.parts?.[i] || {}) !== JSON.stringify(had[i] || {})).map(i => partText(x.s, i, t.parts?.[i]));
+    for (const w of now) x.line(w);
     for (const id of p.shiftIds || []) {
-      const k = x.s.shifts[id], r = scopeRow(x.c, x.S, x.c.s.shifts[id], p.components);
-      k.maps = t.components.map(i => k.maps.find(m => m.componentId === i) || { componentId: i, versionId: null, lead: null });
+      const k = x.s.shifts[id], want = wantOf(k, t.components, t.parts), r = scopeRow(x.c, x.S, x.c.s.shifts[id], want);
+      k.maps = want.map(i => k.maps.find(m => m.componentId === i) || { componentId: i, versionId: null, lead: t.parts?.[i]?.lead ?? null });
       x.line(`${x.S.shift(id)}：${r.text}`);
       x.log('shift', id, `调整 ${k.no} 的部件：${r.text}`);
     }
     if (!(p.shiftIds || []).length) x.line('已有班次未作调整', 9);
-    x.log('train', t.id, `调整常用部件${ch ? `：${ch}` : ''}`);
+    const said = [ch, ...now].filter(Boolean).join('；');
+    x.log('train', t.id, `调整常用部件${said ? `：${said}` : ''}`);
   },
 });
 
@@ -921,12 +965,26 @@ const shErr = (c: Calc, p: Args<typeof SHIFT>, trainId: Id, self: Id | null, ove
     beyond(c, p.release) && !(self && p.release === c.shift[self].release)
       ? { field: 'release', text: `${calEnd(c)}，请先更新工作日历，或选择更早的日期` }
       : null,
-    p.release && !c.cal.isWork(p.release) ? { field: 'release', text: '该日期不是工作日，请选择工作日' } : null,
     p.seal && bad && p.seal > bad.release ? { field: 'seal', text: '封版日不能晚于发布日' } : null,
-    bad && bad.seal < c.today && !self ? { field: 'release', text: `按此发布日计算，封版日 ${say.date(bad.seal)}已过。请推迟发布日或减少测试天数` } : null,
     // 没带的照原来的算：只勾上众测的，天数已经有了
     ...durErr({ ...daysOf(rule, over), ...p }, true)
   ];
+};
+/** 拦不住、但要先看清楚的：落在休息日、封版日已过或者快到了、全量测试和这列火车别的班次重叠。others：同一批里别的几班 */
+const shWarn = (c: Calc, p: Args<typeof SHIFT>, trainId: Id, self: Id | null, over = pickOver(p), others: { no: string; d: ShiftDates }[] = []): string[] => {
+  if (!p.release) return [];
+  const d = calcDates(c, c.s.trains[trainId].rule, p.release, over), was = self ? c.shift[self] : null, no = (p.no || '').trim() || '该班次';
+  if (was && was.release === d.release && was.seal === d.seal && was.testFrom === d.testFrom) return [];
+  const left = d.seal < c.today ? -1 : c.cal.gap(c.today, d.seal),
+    hit = !d.testFrom ? [] : [...c.shiftsOf(trainId).filter(k => k.id !== self && !k.off && !k.released).map(k => ({ no: k.no, d: c.shift[k.id] })), ...others]
+      .filter(k => k.d.testFrom && k.d.testFrom <= d.testTo! && k.d.testTo! >= d.testFrom!);
+  return [
+    c.cal.isWork(d.release) ? '' : `${no} 的发布日 ${say.date(d.release)}不是工作日，将按此日期发布`,
+    left < 0 ? `${no} 的封版日 ${say.date(d.seal)}已过，新的交付目标不能再排入该班次`
+      : left < 5 ? `${no} 将于 ${say.date(d.seal)}封版，${left ? `仅剩 ${left} 个工作日` : '即今日'}`
+      : '',
+    hit.length ? `${no} 的全量测试与 ${hit.map(k => k.no).join('、')} 重叠，请核实测试人力` : ''
+  ].filter(Boolean).map(sp);
 };
 export const shiftDates = (trainId: Id, p: Dates) => {
   const c = calc(stateNow());
@@ -984,7 +1042,7 @@ export const shiftAdd = def('shift.add', {
       opts: {} as { noHint?: string }
     };
   },
-  check: (c, p) => ({ errors: shErr(c, p, p.trainId, null) }),
+  check: (c, p) => ({ errors: shErr(c, p, p.trainId, null), warnings: shWarn(c, p, p.trainId, null) }),
   // 发布日是照最后一班（插在中间的照前后两班）和发布周期往后推的
   from: (c, p) => {
     const ks = c.shiftsOf(p.trainId).filter(k => k.kind === '常规'), i = p.after ? ks.findIndex(k => k.id === p.after) : ks.length - 1;
@@ -1006,6 +1064,88 @@ export const shiftAdd = def('shift.add', {
       x.act = { label: '继续新增班次', to: { type: 'shift.add', payload: { trainId: p.trainId } } };
     });
     x.log('shift', id, `新增班次 ${p.no}`);
+  }
+});
+// 按周期一次排几班：先看一遍，不要的跳过，逐班能改。改哪一班只动哪一班
+const BATCH = { ...SHIFT, components: many(ref('components'), 200), skip: flag };
+type Batch = Args<typeof BATCH>;
+const batchDates = (c: Calc, trainId: Id, r: Batch) => calcDates(c, c.s.trains[trainId].rule, r.release!, pickOver(r));
+export const shiftMany = def('shift.many', {
+  in: {
+    ...ONE,
+    /** 从哪一班、哪一天起，排几班。改了这三样，下面的清单重新排 */
+    firstNo: text(), firstOn: day, count: num(1, 24),
+    rows: fill(many(obj(BATCH), 24), '请至少保留一个班次')
+  },
+  name: '批量新增班次',
+  need: 4,
+  train: ofTrain,
+  gate: (c, p) => (TR(c, p).status === '运行' ? null : `${TR(c, p).name}已${TR(c, p).status}，不能新增班次`),
+  form: (c, p) => {
+    const t = TR(c, p), { cycle } = t.rule,
+      last = c.shiftsOf(t.id).filter(k => k.kind === '常规').at(-1),
+      firstNo = p.firstNo ?? (last ? nextNo(last.no) : '1.0'),
+      firstOn = p.firstOn || B.max(c.today, last ? nextFrom(c, cycle, last) : c.today)!,
+      count = p.count ?? 4;
+    const plan = () => {
+      const n = B.isNum(count, 1, 24) ? count : 0, out: Day[] = cycle.kind === '手工' ? [] : inTime(c, t.rule, firstOn, n);
+      // 手工安排的没有周期，照新增一班时的默认，20 个工作日一班
+      if (cycle.kind === '手工') for (let d = c.cal.upto(firstOn); out.length < n; d = c.cal.add(d, 20)) out.push(d);
+      let no = firstNo;
+      return B.uniq(out).map((release): Batch => {
+        const r = { no, release, seal: null, ...daysOf(t.rule), components: usual(t), skip: false };
+        no = nextNo(no);
+        return r;
+      });
+    };
+    const rows = p.rows || plan();
+    return {
+      title: `批量新增班次：${t.name}`,
+      now: [sayer(c).cycle(t.rule), last ? `当前最后一个班次为 ${last.no}，${say.date(c.shift[last.id].release)}发布` : '尚无班次'],
+      vals: { firstNo, firstOn, count, rows },
+      opts: {
+        dates: rows.map(r => (B.isDate(r.release) ? batchDates(c, t.id, r) : null)),
+        components: B.uniq([...t.components, ...rows.flatMap(r => r.components || [])]).map(i => ({ id: i, name: nameOf(c.s, i) }))
+      }
+    };
+  },
+  check: (c, p) => {
+    const rows = (p.rows || []).map((r, i) => ({ r, i })).filter(({ r }) => !r.skip),
+      all = rows.flatMap(({ r, i }) => (B.isDate(r.release) ? [{ i, no: (r.no || '').trim(), d: batchDates(c, p.trainId, r) }] : []));
+    return {
+      errors: [
+        rows.length ? null : { field: 'rows', text: '请至少保留一个班次' },
+        ...rows.flatMap(({ r, i }) => [
+          ...shErr(c, r, p.trainId, null),
+          rows.some(q => q.i < i && (q.r.no || '').trim() === (r.no || '').trim()) ? { field: 'no', text: `班次号 ${r.no} 重复，请更换` } : null,
+          rows.some(q => q.i < i && q.r.release && q.r.release === r.release) ? { field: 'release', text: '与前面的班次同一天发布，请调整' } : null
+        ].map(e => e && { ...e, field: `rows.${i}.${e.field}` }))
+      ],
+      // 重叠的两班只说一次：只和前面的比
+      warnings: rows.flatMap(({ r, i }) => shWarn(c, r, p.trainId, null, pickOver(r), all.filter(k => k.i < i)))
+    };
+  },
+  from: (c, p) => [
+    ...byRule(p.trainId, ['cycle', ...DUR]),
+    ...byRelease(c.shiftsOf(p.trainId).filter(k => k.kind === '常规').at(-1))
+  ],
+  run: x => {
+    const { trainId } = x.p, t = x.s.trains[trainId], rows = x.p.rows.filter(r => !r.skip), brought = bringOver(x, trainId);
+    const ids = rows.map(r => newShift(x, trainId, r.no.trim(), r.release, {
+      over: pickOver(r, t.rule),
+      maps: B.uniq(r.components || usual(t)).map(i => ({ ...(brought.find(m => m.componentId === i) || { componentId: i, versionId: null, lead: t.parts?.[i]?.lead ?? null }) }))
+    }));
+    const off = x.p.rows.length - rows.length;
+    x.newId = ids[0];
+    x.link = rl(trainId);
+    x.title = `已新增 ${ids.length} 个班次：${t.name}`;
+    x.after((c, S) => {
+      for (const id of ids) x.line(`${S.no(id)}：${S.date(c.shift[id].seal)}封版，${S.date(c.shift[id].release)}发布`);
+      const k = ids.find(i => c.shift[i].seal >= c.today && x.s.shifts[i].maps.length);
+      if (k) x.act = { label: S.sp(`为 ${S.no(k)} 选择部件版本`), to: { type: 'version.map', payload: { shiftId: k } } };
+    });
+    if (off) x.line(`跳过 ${off} 个，未创建`);
+    x.log('train', trainId, `批量新增班次：${rows.map(r => r.no.trim()).join('、')}`);
   }
 });
 export const shiftPatch = def('shift.patch', {
@@ -1059,7 +1199,8 @@ export const shiftPatch = def('shift.patch', {
         b && !b.released && p.release && p.release <= c.shift[b.id].release
           ? { field: 'release', text: `${b.no} 计划 ${say.date(c.shift[b.id].release)}发布，补丁班次须晚于该日期` }
           : null
-      ]
+      ],
+      warnings: shWarn(c, p, p.trainId, null)
     };
   },
   // 补丁的几个天数有自己的默认值，没带的才照规则；提前天数和它反过来
@@ -1154,6 +1295,7 @@ export const shiftEdit = def('shift.edit', {
         (p.note || '').trim().length > 200 && p.note !== k.note ? { field: 'note', text: '备注最多 200 个字' } : null,
         y && y.seal < c.today && y.seal !== x.seal ? { field: 'release', text: '封版日不能早于今日' } : null
       ],
+      warnings: y ? shWarn(c, { ...p, no: p.no ?? k.no, release: y.release }, k.trainId, k.id, over) : [],
       needReason: has && y && (y.seal !== x.seal || y.release !== x.release) ? '该班次已有排期，请填写调整日期的原因' : ''
     };
   },
@@ -1422,7 +1564,9 @@ export const versionMap = def('version.map', {
           }))
           .sort((a, b) => (a.componentId === b.componentId ? B.verDesc(a.no, b.no) : a.name < b.name ? -1 : 1)),
         components: B.list(c.s.components).map(q => ({ id: q.id, name: q.name, project: q.project })),
-        defaultLead: c.shift[k.id].lead
+        defaultLead: c.shift[k.id].lead,
+        /** 火车上给这个部件设的提前天数，恢复默认就回到它 */
+        partLead: Object.fromEntries(Object.entries(c.s.trains[k.trainId].parts || {}).flatMap(([i, o]) => (o.lead === undefined ? [] : [[i, o.lead]])))
       },
       note: '同一部件版本可用于多个班次，工作量只计一次，代码就绪截止日按班次分别计算'
     };

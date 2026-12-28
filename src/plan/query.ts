@@ -1215,7 +1215,7 @@ const trainCard = once(self, (x, id) => {
     used = trainUsed(c, id),
     b = (type: string) => btn(c, me, type, { trainId: id });
   const acts = t.status === '运行' ? [
-    'train.edit', 'train.scope', 'shift.add', 'shift.patch', 'train.stop',
+    'train.edit', 'train.scope', 'shift.add', 'shift.many', 'shift.patch', 'train.stop',
     ...(fly.some(k => !k.board) ? ['target.migrate'] : []),
     'train.remove'
   ]
@@ -1244,7 +1244,7 @@ const trainCard = once(self, (x, id) => {
     noMgr: !mgrs(s, [id]).length,
     mine: manages(s, me, id),
     components: (t.components || []).filter(i => s.components[i]).map(
-      i => ({ id: i, name: s.components[i].name, project: s.components[i].project || '' })
+      i => ({ id: i, name: s.components[i].name, project: s.components[i].project || '', skip: !!t.parts?.[i]?.skip, lead: t.parts?.[i]?.lead ?? null })
     ),
     nums: numsOf(x, targetsIn(c, id).filter(k => c.live(k)).map(k => k.id)),
     countText: S.sp(`${list.filter(ahead).length} 个班次未发布，${fly.length} 个目标未发布`),

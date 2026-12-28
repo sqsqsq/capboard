@@ -237,7 +237,7 @@ function Comps({ d }: Part) {
   if (!all.length)
     return h('section', { class: 'panel' },
       h(C.Empty, { title: '添加第一个部件', action: h(C.Act, { type: 'comp.add', payload: {}, pri: true, icon: 'plus' }, '添加部件') },
-        '部件是分工和发布版本的最小单位。填写默认的开发组、测试组后，分工时自动带出。'
+        '部件是分工和发布版本的最小单位。关联开发组、测试组后，分工时自动带出。'
       )
     );
   const on = (k: Comp, id: Id) => k.trains.some((t) => t.id === id),
@@ -303,8 +303,8 @@ function Comps({ d }: Part) {
               )
             ]
           },
-          { key: 'd', label: '默认开发组', width: '19%', render: (k) => k.dev || h('span', { class: 'mut' }, '未设置，分工时选择') },
-          { key: 't', label: '默认测试组', width: '19%', render: (k) => k.test || h('span', { class: 'mut' }, '未设置，分工时选择') },
+          { key: 'd', label: '开发组', width: '19%', render: (k) => k.dev || h('span', { class: 'mut' }, '未设置，分工时选择') },
+          { key: 't', label: '测试组', width: '19%', render: (k) => k.test || h('span', { class: 'mut' }, '未设置，分工时选择') },
           {
             key: 'u',
             label: '使用该部件的火车',
@@ -330,7 +330,7 @@ function Comps({ d }: Part) {
         ],
       })
     ),
-    h('p', { class: 'team-foot cap' }, '默认负责组仅作为分工建议，SE 可在分工时修改。各列火车包含的部件，在“版本”页中设置。'),
+    h('p', { class: 'team-foot cap' }, '关联的组由各火车共用，SE 分工时从中选择。各列火车包含的部件，在“版本”页中设置。'),
   ];
 }
 // 添加和编辑用同一张表，编辑的多一个编号
@@ -339,17 +339,24 @@ const compForm: FormDef<CompVals, OptsOf<'comp.add'>> = {
   submit: (v) => (v.componentId ? '保存' : sp(`添加${(v.name || '').trim() || '部件'}`)),
   noImpact: true,
   body: (f, v, { opts, set }) => {
+    const n = opts.groups.filter((x) => x.may).length, may = n && (n < opts.groups.length ? 'some' : 'all');
     const pick = (k: 'devGroups' | 'testGroups', kind: Group['kind']) => f(k, {
-      label: `默认${kind}组`,
-      note: '可选择多个组，也可暂不设置',
-      render: (p) => h(C.TagPick, {
-        id: p.id,
-        bad: p.bad,
-        value: v[k] || [],
-        onChange: (l) => set({ [k]: l }),
-        options: opts.groups.filter((x) => x.kind === kind),
-        placeholder: `添加${kind}组`
-      })
+      label: `关联的${kind}组`,
+      note: may ? '可关联多个组，也可暂不设置。各火车共用' : '由开发经理和各组组长维护',
+      hint: may === 'some' ? `可调整：${opts.groups.filter((x) => x.may).map((x) => x.name).join('、')}` : '',
+      render: (p) => (may
+        ? h(C.TagPick, {
+          id: p.id,
+          bad: p.bad,
+          value: v[k] || [],
+          onChange: (l) => set({ [k]: l }),
+          options: opts.groups.filter((x) => x.kind === kind),
+          placeholder: `添加${kind}组`
+        })
+        : h('span', { class: 'r' },
+          h('span', null, (v[k] || []).map((i) => opts.groups.find((x) => x.id === i)?.name).join('、') || h('span', { class: 'mut' }, '未设置')),
+          v.componentId && h(C.Btn, { sm: true, quiet: true, onClick: () => U.open('comp.ask', { componentId: v.componentId }) }, `请求关联${kind}组`)
+        ))
     });
     return [
       f('name', { label: '部件名称', note: '须与 DevOps 中的名称一致，否则无法按部件版本查询' }),
@@ -363,6 +370,22 @@ const compForm: FormDef<CompVals, OptsOf<'comp.add'>> = {
 form('comp.add', compForm);
 // 改了测试的截止日，正在做的测试跟着变，要先看到是哪几条
 form('comp.edit', { ...compForm, noImpact: false, list: true });
+form('comp.ask', {
+  submit: '发送请求',
+  noImpact: true,
+  reasons: ['该组参与本次开发', '负责组有调整', '新增测试范围'],
+  body: (f, v, { opts, set }) => f('groupId', {
+    label: '需要关联的组',
+    note: '由管理该部件所在火车的开发经理处理。关联后即可在分工时选择',
+    render: (p) => h(C.Select, {
+      id: p.id,
+      value: v.groupId ?? undefined,
+      hint: '选择组',
+      onChange: (x) => set({ groupId: x }),
+      options: opts.groups.map((g) => ({ v: g.id, label: sp(`${g.name}（${g.kind}）`) }))
+    })
+  })
+});
 
 // ───── 一个部件登记过哪些版本：各用在哪，不再用的移出备选，要用时恢复 ─────
 const Versions = ({ id }: { id: Id }) => {
@@ -648,7 +671,7 @@ const compLine = (d: SettingsView) => {
   const l = compRows(d);
   if (!l.length) return '部件清单为空';
   const no = l.filter((k) => !k.dev || !k.test).length;
-  return `共 ${l.length} 个部件，${no ? `${no} 个未设置默认负责组` : '均已设置默认负责组'}`;
+  return `共 ${l.length} 个部件，${no ? `${no} 个未关联开发组或测试组` : '均已关联开发组和测试组'}`;
 };
 // 每一节的结论
 const line = (k: string, d: SettingsView) => {

@@ -692,7 +692,7 @@ t('N12 J-05 看板没登记过的部件：不报错，照原文显示，引入�
   eq(L.srs.map(r => [r.component, r.newComp, r.componentId]), [['TvForG', true, null]]);
   has(bring('RR-9005').changes.join(), 'TvForG');
   ok(list(st().components).some(k => k.name === 'TvForG' && k.srcId));
-  go('se1', 'comp.add', {}, { name: 'WebForZ', devGroups: ['gcl'] });
+  go('se1', 'comp.add', {}, { name: 'WebForZ' });
   no('部件清单中已有“WebForZ”', 'se1', 'comp.add', {}, { name: 'WebForZ' });
   no('3 级', 'pm1', 'comp.add', {}, { name: 'WebForY' });
 });

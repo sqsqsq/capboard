@@ -169,6 +169,24 @@ const who = (f: Put, v: Bosses, set: SetVals, opts: { people: OptsOf<'train.edit
     leastText: '请至少保留一名管理人'
   })
 });
+// 常用部件逐个设：以后新建的班次要不要自动带上、提前几天就绪。空着的照班次
+type Parts = ValsOf<'train.scope'>['parts'];
+const partSet = (f: Put, ids: Id[], parts: Parts, set: (p: NonNullable<Parts>) => void) => ids.length > 0 && f('parts', {
+  label: '逐个部件的默认设置',
+  note: '仅影响以后新建的班次',
+  render: () => h('div', { class: 'ver-ps2' }, ids.map((id) => {
+    const o = parts?.[id] || {}, name = store.state.components[id]?.name, put = (x: typeof o) => set({ ...parts, [id]: { ...o, ...x } });
+    return h('div', { key: id },
+      h('b', { class: 'cut', ...U.tip(name) }, name),
+      h(C.Check, { checked: !o.skip, label: '自动带入新班次', onChange: (on) => put({ skip: !on }) }),
+      h('span', { class: 'unit' },
+        '封版前',
+        h(C.Num, { value: o.lead, max: 20, placeholder: '同班次', 'aria-label': `${name}封版前就绪天数`, onChange: (x) => put({ lead: x }) }),
+        '个工作日就绪'
+      )
+    );
+  }))
+});
 form('train.add', {
   wide: true,
   noImpact: true,
@@ -186,15 +204,19 @@ form('train.add', {
           render: (p) => h(C.PartTags, { ...p, value: v.components || [], onChange: (x) => set({ components: x }) })
         })
       ),
+      partSet(f, v.components || [], v.parts, (x) => set({ parts: x })),
       cycle(f, v.cycle!, set, opts),
-      row(
+      f('later', { kind: 'check', text: '暂不创建班次', sub: '只建火车，班次以后再批量或逐个新增' }),
+      !v.later && row(
         f('firstNo', { label: '首个班次号' }),
         f('firstOn', { kind: 'date', label: '起始日期', min: store.today(), hint: opts.skipText || first(v.cycle!) }),
         v.cycle!.kind !== '手工' && f('count', { kind: 'num', label: '班次数量', unit: '个', max: 24 })
       ),
       rules(f, v, set)
     ),
-    h(Preview, { list: lackOf(pv) ? [] : opts.preview || [], lack: lackOf(pv) })
+    v.later
+      ? h('div', { class: 'ver-pv' }, h('h3', null, '班次预览'), h('p', { class: 'mut' }, '本次不创建班次。火车建好后，可在火车页面批量新增班次。'))
+      : h(Preview, { list: lackOf(pv) ? [] : opts.preview || [], lack: lackOf(pv) })
   ),
   after: (r: Done) => {
     const link = r?.link;
@@ -232,6 +254,7 @@ form('train.scope', {
           trainId: t.id
         })
       }),
+      partSet(f, v.components, v.parts, (x) => set({ parts: x })),
       l.length > 0 && f('shiftIds', {
         render: () => h('div', { class: 'ver-sc' },
           h(C.Check, {
@@ -265,9 +288,9 @@ form('train.scope', {
     ];
   },
   impact: (pv, v, { opts }) => {
-    const name = (id: Id) => store.state.components[id]?.name;
+    const name = (id: Id) => store.state.components[id]?.name, auto = v.components.filter((id) => !v.parts?.[id]?.skip);
     return [
-      { title: '后续新建的班次', rows: [{ name: v.components.length ? `自动带出 ${v.components.map(name).join('、')}` : '不自动带出部件，新建班次后再选择' }] },
+      { title: '后续新建的班次', rows: [{ name: auto.length ? `自动带出 ${auto.map(name).join('、')}` : '不自动带出部件，新建班次后再选择' }] },
       {
         title: '同步调整的班次',
         rows: (opts.shifts || []).filter((k) => v.shiftIds.includes(k.id)).map(
@@ -371,6 +394,62 @@ form('shift.add', {
     }
   )
 });
+// 一次排几班：上面三格改了就重排，下面逐班可以跳过、改编号和日期，点开再改部件和测试
+form('shift.many', {
+  wide: true,
+  liveOpts: true,
+  noImpact: true,
+  submit: (v) => `新增 ${(v.rows || []).filter((r) => !r.skip).length} 个班次`,
+  body: (f, v, { opts, set, pv }) => {
+    const rows = v.rows || [], gen = { trainId: v.trainId, firstNo: v.firstNo, firstOn: v.firstOn, count: v.count },
+      again = (x: Partial<typeof gen>) => set({ ...x, rows: act.form('shift.many', { ...gen, ...x }).vals.rows }),
+      cycle = store.state.trains[v.trainId].rule.cycle.kind;
+    return [
+      row(
+        f('firstNo', { label: '首个班次号', onChange: (x) => again({ firstNo: x as string }) }),
+        f('firstOn', { kind: 'date', label: '起始日期', min: store.today(), onChange: (x) => again({ firstOn: x as Day }) }),
+        f('count', { kind: 'num', label: '班次数量', unit: '个', max: 24, onChange: (x) => again({ count: x as number }) })
+      ),
+      h('p', { class: 'cap' }, `${cycle === '手工' ? '该火车手工安排班次，先按每 20 个工作日一班排列' : '按火车的发布周期排列，遇休息日提前到工作日'}。修改以上任一项，将重新生成下方清单`),
+      f('rows', {
+        label: `班次清单，共 ${rows.length} 个`,
+        note: '不需要的取消勾选。逐班调整只影响该班次',
+        render: () => h('div', { class: 'ver-bt' }, rows.map((r, i) => {
+          const put = (x: Partial<typeof r>) => set({ rows: rows.map((q, n) => (n === i ? { ...q, ...x } : q)) }),
+            d = opts.dates[i], bad = pv.errors.filter((e) => e.field?.startsWith(`rows.${i}.`)),
+            deep = bad.some((e) => !/\.(no|release)$/.test(e.field!));
+          return h('div', { key: i, class: cx('ver-br', r.skip && 'off') },
+            h('div', { class: 'ver-bh' },
+              h(C.Check, { hide: true, label: `创建 ${r.no}`, checked: !r.skip, onChange: (on) => put({ skip: !on }) }),
+              f(`rows.${i}.no`, { render: (p) => h('input', { id: p.id, class: 'in', value: r.no ?? '', disabled: !!r.skip, 'aria-label': '班次号', onInput: (e: { currentTarget: HTMLInputElement }) => put({ no: e.currentTarget.value }) }) }),
+              f(`rows.${i}.release`, { render: (p) => h(C.Date, { ...p, value: r.release, min: store.today(), 'aria-label': '发布日', onChange: (x: Day | null) => put({ release: x ?? undefined }) }) }),
+              h('span', { class: 'cap num' }, r.skip ? '不创建' : d ? `${day(d.seal)}封版${d.testFrom ? `，${say.range(d.testFrom, d.testTo!)}全量测试` : ''}` : '')
+            ),
+            !r.skip && h(Fold, { label: '部件、测试和修复预留', open: deep, children: [
+              opts.components.length > 0 && h('div', { class: 'ver-bc' }, opts.components.map((k) => h(C.Check, {
+                key: k.id,
+                checked: !!r.components?.includes(k.id),
+                label: k.name,
+                onChange: (on) => put({ components: on ? [...(r.components || []), k.id] : r.components?.filter((x) => x !== k.id) })
+              }))),
+              h('div', { class: 'ver-rules' },
+                small(r, put, 'testDays', '全量测试', '天'),
+                small(r, put, 'testPd', '测试工作量', '人天'),
+                h('div', { class: 'ver-q' },
+                  h('span', null, h(C.Check, { checked: !!r.crowd, label: '众测', onChange: (on) => put({ crowd: on, crowdDays: on ? r.crowdDays || 3 : r.crowdDays }) })),
+                  r.crowd ? h(C.Num, { value: r.crowdDays, onChange: (x) => put({ crowdDays: x }), unit: '天', 'aria-label': '众测天数' }) : h('span', { class: 'cap' }, '不安排')
+                ),
+                small(r, put, 'fixDays', '问题修复', '天'),
+                small(r, put, 'lead', '封版前就绪', '天')
+              ),
+              bad.filter((e) => !/\.(no|release)$/.test(e.field!)).map((e) => h('p', { key: e.field, class: 'fd-e', role: 'alert' }, e.text))
+            ] })
+          );
+        }))
+      })
+    ];
+  }
+});
 form('shift.edit', {
   submit: '保存',
   lent: [...RULED, 'release', 'seal'],
@@ -454,6 +533,7 @@ form('version.map', {
     const line = (id: Id) => {
       const i = rows.findIndex((r) => r.componentId === id),
         r: MapRow | undefined = rows[i],
+        base = opts.partLead?.[id] ?? opts.defaultLead ?? 0,
         lead = r ? r.lead ?? opts.defaultLead ?? 0 : 0;
       return h('div', { key: id, class: cx('ver-vr', !r && 'off', v.componentId === id && 'at') },
         h(C.Check, { hide: true, label: `包含：${info(id)?.name}`, checked: !!r, onChange: (on) => flip(id, on) }),
@@ -478,7 +558,8 @@ form('version.map', {
               value: String(lead),
               'aria-label': `封版前就绪天数：${info(id)?.name}`,
               onChange: (y) => put(id, { lead: +y === opts.defaultLead ? null : +y }),
-              options: days(lead).map((n) => ({ v: String(n), label: n ? `封版前 ${n} 个工作日` : '封版当天' }))
+              options: [...new Set([...days(lead), base])].sort((a, b) => a - b)
+                .map((n) => ({ v: String(n), label: `${n ? `封版前 ${n} 个工作日` : '封版当天'}${n === base ? '（默认）' : ''}` }))
             }),
             ready(id) && h('div', { class: 'cap num' }, h(C.Live, { v: ready(id) }, day(ready(id))))
           )

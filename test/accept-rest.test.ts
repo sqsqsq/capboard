@@ -60,7 +60,7 @@ test('同一结果：其余操作各办一遍，数对得上；增量、全量�
   // 火车：改规则、常用部件、迁移、删没用过的班
   await b.go('SE 1', 'comp.add', {}, { name: 'Client', project: '端', devGroups: [], testGroups: [] });
   const comp = byName(b.state.components, 'Client').id;
-  await b.go('SE 1', 'comp.edit', { compId: comp, componentId: comp }, { name: 'Client2', project: '端', devGroups: [byName(b.state.groups, '客户端组').id] });
+  await b.go('开发经理甲', 'comp.edit', { compId: comp, componentId: comp }, { name: 'Client2', project: '端', devGroups: [byName(b.state.groups, '客户端组').id] });
   assert.equal(b.state.components[comp].name, 'Client2');
   await b.go('开发经理甲', 'train.edit', { trainId: am }, { testPd: 9 });
   assert.equal(b.c.shift[a1.id].testPd, 9);
