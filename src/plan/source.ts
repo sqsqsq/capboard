@@ -800,6 +800,10 @@ export interface SrRow extends BaseRow {
   /** 从一班查：算不算这一班的。 */
   here?: boolean;
   mismatch?: string;
+  /** 从一班查：已经说过不计入这一班 */
+  out?: boolean;
+  /** 说过不计入，后来归属或版本变了，要重新确认 */
+  outWas?: string;
 }
 export type Orphan = (SrRow | ArRow) & { up: string | null | undefined; why: Lost; text: string };
 export interface Owner extends Ref { where: string }
@@ -1082,6 +1086,11 @@ const back = (s: State, sr: Sr): Row => {
  * 直接结果只有 SR 和 AR，RR 是沿上级找回来的。pull 是查好的那一份（pull.versions）。
  * match：{ RR 号: 需求编号 | 'new' }，人已经认过的，按那条需求的任务来对。
  */
+/** 这个 SR 说过不计入这一班没有。所属 RR、版本和那时不一样的，说过的不算 */
+export const outOf = (k: Pick<Shift, 'outs'>, sr: Pick<SrRow, 'no' | 'ver'>, rrNo: string): '' | '是' | '变了' => {
+  const o = k.outs && Object.hasOwn(k.outs, sr.no) ? k.outs[sr.no] : undefined;
+  return !o ? '' : !o.stale && o.rrNo === rrNo && o.verText === sr.ver ? '是' : '变了';
+};
 const lookupVersions = (c: Calc, pull: Pull, match?: Record<string, Id | null> | null): LookupVersions => {
   const s: State = c.s, S: Say = sayer(c), { vers = [], shiftId, versionIds = [], file } = pull.args;
   const head = { ...headOf(pull), versions: vers.map(({ text }, index) => ({ id: versionIds[index] ?? null, text })) };
@@ -1187,6 +1196,13 @@ const lookupVersions = (c: Calc, pull: Pull, match?: Record<string, Id | null> |
       }
       const some = sr.ars.some((ar) => ar.manage);
       sr.manage = known?.demandId ? known.managed || some : sr.here && (some || !row || !R.past(row));
+      const out = shiftId ? outOf(s.shifts[shiftId], sr, no) : '';
+      sr.out = out === '是' && !sr.managed;
+      if (sr.out) {
+        sr.manage = false;
+        for (const ar of sr.ars) ar.manage = false;
+      }
+      sr.outWas = out === '变了' && !sr.managed ? '此前标为不计入本班次，之后所属 RR 或版本有变更，请重新确认' : '';
       sr.mismatch = sr.basis === '补出来的父项' && !asked(sr) ? `该 SR 填写的部件版本为 ${sr.versionText}` : '';
     }
     const here = srs.some((sr) => sr.here), elsewhere = [...others].map((id) => s.trains[id].short).join('、');

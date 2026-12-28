@@ -1,9 +1,10 @@
 // 2.1.0 转版和引入：一批单据改挂新版以后分到几个班次、目标拆分、版本对应关系；按部件版本引入时的不计入本班、回执和计划。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { act } from '../src/plan/act.ts';
+import { act, simulate } from '../src/plan/act.ts';
 import { calc } from '../src/plan/calc.ts';
 import { within } from '../src/plan/ctx.ts';
+import { q } from '../src/plan/query.ts';
 import { sayer } from '../src/plan/say.ts';
 import type { Diff, Id } from '../src/plan/types.ts';
 import { board, type Body } from './support/board.ts';
@@ -154,4 +155,64 @@ test('P44 一个目标挂着几张单据、只改了一部分的拆开：任务�
   b.state.ars['AR-X2'] = more;
   const part = diff(b, ar.no);
   assert.match(look(b, 'diff.handle', { diffId: part }, { how: '改计划' }).errors.join(), /SR-2204 下的 AR-X2 版本未变更，同一 SR 不能分到两个班次/);
+});
+
+const nosOf = (is: number[]) => is.flatMap((i) => [no(i), no(i).replace('SR', 'AR')]);
+const pageOf = (b: B, id: Id) => within(b.ctx(), () => q.shift(id))!;
+
+test('P45 按班次引入：没勾的是待定，明确选了才不计入本班次；归属或版本变了重新确认；别的班次不受影响', async () => {
+  const b = board(flat(docs(4)), { me: 'dma' }), ask = { shiftId: 'ta-3' };
+  let pull = await b.query('versions', ask);
+  const got = b.save('import.version', ask, pull, { manage: nosOf([1]), outs: [no(2)] });
+  assert.ok(got.changes.some((t) => /1 个 SR 不计入.*SR-7702/.test(t)) && got.changes.some((t) => /还有 2 个 SR 未定/.test(t)), got.changes.join('；'));
+  assert.deepEqual([pageOf(b, 'ta-3').undecided, pageOf(b, 'ta-3').outs.map((o) => o.no), b.state.srs[no(2)]], [2, [no(2)], undefined]);
+
+  // 再打开：不计入的默认不勾，待定的照旧勾上；刷新也不再提它
+  const f = form(b, 'import.version', { ...ask, pullId: (await b.query('versions', ask)).id });
+  assert.deepEqual([(f.vals.manage as string[]).includes(no(2)), (f.vals.manage as string[]).includes(no(3)), f.vals.outs], [false, true, [no(2)]]);
+  await b.bring('source.refresh', 'refresh', { scope: 'shift', id: 'ta-3' });
+  assert.deepEqual(Object.values(b.state.diffs).filter((d) => d.kind === '等引入' && d.no.startsWith('RR-77')).map((d) => d.no).sort(), ['RR-7703', 'RR-7704']);
+
+  // 换了上级 RR：说过的不算数，又回到待定
+  b.swap(flat(docs(4).map((d) => (d.no === no(2) ? { ...d, parent: 'RR-7701' } : d))));
+  await b.bring('source.refresh', 'refresh', { scope: 'shift', id: 'ta-3' });
+  assert.deepEqual([pageOf(b, 'ta-3').undecided, pageOf(b, 'ta-3').outs[0].stale], [3, true]);
+
+  // 只改“不计入”也能保存；和勾选冲突、没查过的、不归自己管的拦住
+  pull = await b.query('versions', ask);
+  b.save('import.version', ask, pull, { manage: nosOf([1]), outs: [no(2), no(3), no(4)] });
+  assert.equal(pageOf(b, 'ta-3').undecided, 0);
+  pull = await b.query('versions', ask);
+  b.save('import.version', ask, pull, { manage: nosOf([1]), outs: [] });
+  assert.deepEqual([pageOf(b, 'ta-3').undecided, b.state.shifts['ta-3'].outs], [3, undefined]);
+  const say = (set: Body) => look(b, 'import.version', { ...ask, pullId: pull.id }, set).errors.join();
+  assert.match(say({ manage: nosOf([3]), outs: [no(3)] }), /SR-7703 已勾选引入，不能同时标为不计入/);
+  assert.match(say({ manage: [], outs: ['SR-别的'] }), /不在本次查询中/);
+  const c = board(flat(docs(2)), { me: 'dmc' }), own = await c.query('versions', ask);
+  assert.match(look(c, 'import.version', { ...ask, pullId: own.id }, { manage: [], outs: [no(1)] }).errors.join(), /管理人/);
+});
+
+test('P46 引入时确认属于原计划的直接排到本班次，不勾的待评估；别班已有的计划不动；回执写清新增、沿用和占人', async () => {
+  const b = board(flat(docs(3)), { me: 'dma' }), ask = { shiftId: 'ta-3' };
+  const first = b.save('import.version', ask, await b.query('versions', ask), { manage: nosOf([1, 2]) }).changes.join('；');
+  assert.match(first, /未确认为原计划，新增内容待评估后再排期.*本次未新增人力占用/);
+  assert.equal(targetOf(b, 1).plan, null);
+  b.save('plan.set', { items: [{ targetId: targetOf(b, 2).id, shiftId: 'ta-4' }] });
+  const got = b.save('import.version', ask, await b.query('versions', ask), { keepPlan: true });
+  assert.match(got.title, /^已引入 1 个 SR、1 个 AR/);
+  assert.match(got.changes.join('；'), /沿用看板已有的 2 个 SR、2 个 AR/);
+  assert.deepEqual([1, 2, 3].map((i) => [targetOf(b, i).plan, targetOf(b, i).firstPlan?.shiftId]), [['ta-3', 'ta-3'], ['ta-4', 'ta-4'], ['ta-3', 'ta-3']]);
+  assert.match(got.changes.join('；'), /1 个交付目标已排在其他班次，计划不变/);
+  assert.match(look(board(flat(docs(1)), { me: 'dma' }), 'import.version', ask, { keepPlan: true }).errors.join(), /查询/);
+});
+
+test('P47 一次引入两百条：变更、通知和“接下来”按问题合成几句，不逐条刷', async () => {
+  const n = 200, b = board(flat(docs(n)), { me: 'dma' }), ask = { shiftId: 'ta-3' }, pull = await b.query('versions', ask);
+  const from = performance.now();
+  const r = within(b.ctx(), () => simulate('import.version', { ...act.form('import.version', { ...ask, pullId: pull.id }).vals, byId: 'pm1', keepPlan: true }, b.state.people.dma, true));
+  assert.ok(r.ok && performance.now() - from < 8000, `用了 ${Math.round(performance.now() - from)} 毫秒`);
+  assert.ok(r.receipt.changes.length <= 12, r.receipt.changes.join('\n'));
+  assert.match(r.receipt.changes.join('；'), /新增 200 条需求：“试点需求 1”“试点需求 2”等 200 条需求.*200 个交付目标的计划由未排期改为/);
+  const pm = r.notices.filter((k) => k.to === 'pm1');
+  assert.deepEqual([pm.length, pm[0].text.length < 200], [1, true], JSON.stringify(pm));
 });

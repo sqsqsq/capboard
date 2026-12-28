@@ -45,6 +45,9 @@ interface VerVals extends Vals {
   refs: Typed[];
   match: Record<string, To>;
   newComps?: string[];
+  /** 不计入这一班的 SR。只有按班次查过的才有 */
+  outs?: string[] | null;
+  keepPlan?: boolean;
 }
 /** 看板上还没有 RR 号的需求里，同名的几条要人认 */
 interface Alike { need: boolean; same: (Named & { text: string })[]; others: Named[] }
@@ -57,7 +60,7 @@ interface Opts {
   people?: Named[];
 }
 interface RrOpts extends Opts { lookup: LookupRR | null; near: Near[]; nearWhy: string; contents: Named[]; maybe?: Alike | null; plans?: Named[] }
-interface VerOpts extends Opts { lookup: LookupVersions | null; match: Record<string, Alike>; file: Paper | null }
+interface VerOpts extends Opts { lookup: LookupVersions | null; match: Record<string, Alike>; file: Paper | null; /** 能替这一班定哪些不计入、是不是原计划 */ mine: boolean; /** 这一班不能再排入的原因 */ plan: string }
 /** 存好以后的回执：核心给的那一份，去处写在 link 上 */
 type Done = Slip & Partial<Pick<Receipt, 'link' | 'type'>>;
 interface Main { label?: string; off?: string | null; onClick?: () => void }
@@ -83,6 +86,12 @@ let took: string[] = []; // 这次引入动到哪几条需求：填的时候记�
 const goSplit = (receipt?: Done) => {
   if (!receipt) return;
   const { demands, tasks } = db();
+  // 从一班引入的回到这一班：后面还要接着处理没定的、看分工，都在回执上
+  if (receipt.type === 'import.version' && receipt.link && 'kind' in receipt.link && receipt.link.kind === 'shift') {
+    const { id } = receipt.link;
+    if (U.route().params.id !== id) U.go('shift', { id });
+    return U.receipt(receipt);
+  }
   const open = (id: Id) => Object.values(tasks).some((task) => task.demandId === id && !task.groupId && task.state !== '已取消');
   const all = Object.values(demands).filter(({ rr }) => rr && took.includes(rr));
   // 只有一条就去那条；几条的只算还要分工的
@@ -418,10 +427,13 @@ function PickSrs<V extends Vals>({ f, srs, v, set, contents, from, serveOf, ars 
                   <b>{sr.name}</b>
                   {from === '版本' && <C.Hit hit={sr.basis === '直接命中' ? 'direct' : 'parent'} by={sr.versionText} />}
                   {sr.known && <C.Tag tone="line">看板已有</C.Tag>}
+                  {sr.out && !some && <C.Tag tone="line">不计入本班次</C.Tag>}
                   {sr.newComp && <C.Tag tone="line" tip={from === '文件' ? '在上方勾选后加入部件清单' : '引入时自动添加到部件清单'}>新部件</C.Tag>}
                 </div>
                 <div class="cap">{`${sr.versionText}　${sr.shifts.length ? sr.shiftText : '未关联班次'}`}</div>
                 {sr.stays && <div class="demand-to cmb-l">{`仍归“${sr.stays.name}”，交付内容和适用火车不变`}</div>}
+                {sr.outWas && <div class="demand-to"><span class="t-warn">{sr.outWas}</span></div>}
+                {sr.mismatch && <div class="cap">{sr.mismatch}</div>}
                 {sr.arNote && <div class="cap demand-arn">{sr.arNote}</div>}
                 {some && contents.length > 1 && !sr.content && !sr.stays && (
                   <label class="demand-to">
@@ -768,16 +780,126 @@ function Part<T>({ list, must, rest, children }: {
     </>);
 }
 
-/** 看板上已经齐了的，收着 */
-function Had({ n, away, children }: { n: number; away: number; children: ComponentChildren }) {
-  const [open, setOpen] = useState(false);
+/** 按部件版本查到的几类，先后就是显示的顺序。bulk：全选时算不算它 */
+type Kind = 'fresh' | 'share' | 'odd' | 'away' | 'out' | 'had';
+const KINDS: { k: Kind; name: string; note: string; bulk?: boolean }[] = [
+  { k: 'fresh', name: '待引入', note: '仅用于该班次所在火车', bulk: true },
+  { k: 'share', name: '多列火车共用', note: '部件版本同时用于其他火车，请核对适用火车', bulk: true },
+  { k: 'odd', name: '待核实', note: '归属或版本与看板不一致，或有同名需求', bulk: true },
+  { k: 'away', name: '不属于该班次', note: '默认不引入，如需引入请勾选' },
+  { k: 'out', name: '不计入本班次', note: '勾选后可重新引入，也可恢复为待定' },
+  { k: 'had', name: '看板已有', note: '不需要处理' },
+];
+const kindOf = (group: RrGroup, outs: readonly string[], need: boolean): Kind => {
+  const { srs, here } = group;
+  if (allIn(group)) return 'had';
+  if (!here) return 'away';
+  if (srs.every(({ no, managed }) => managed || outs.includes(no)) && srs.some(({ no }) => outs.includes(no))) return 'out';
+  if (need || srs.some(({ stays, mismatch, outWas }) => stays || mismatch || outWas)) return 'odd';
+  const trains = ({ shifts }: SrRow) => uniq(shifts.flatMap(({ id }) => db().shifts[id]?.trainId ?? []));
+  return srs.some((sr) => trains(sr).length > 1) ? 'share' : 'fresh';
+};
+/** 先筛再选：搜单号或名称、按部件、按状态。勾的存在表单里，翻页和换筛选都不丢；“本页”只动显示出来的，“全部匹配”连没显示的一起 */
+function Pool({ groups, v, set, need, must, mine, card }: {
+  groups: RrGroup[];
+  v: VerVals;
+  set: Ctx<unknown>['set'];
+  need: (group: RrGroup) => boolean;
+  must: (group: RrGroup) => boolean;
+  mine: boolean;
+  card: (group: RrGroup) => ComponentChildren;
+}) {
+  const [text, setText] = useState(''), [part, setPart] = useState(''), [kind, setKind] = useState<Kind | ''>(''), [n, setN] = useState(STEP), [had, setHad] = useState(false);
+  const outs = v.outs ?? [], word = text.trim().toLowerCase();
+  const all = groups.map((group) => ({ group, k: kindOf(group, outs, need(group)) }));
+  const parts = uniq(groups.flatMap(({ srs }) => srs.flatMap((sr) => [sr.component, ...sr.ars.map((ar) => ar.component)]))).filter(Boolean).sort();
+  const hit = all.filter(({ group: { no, name, srs }, k }) => (
+    (!kind || k === kind)
+    && (!part || srs.some((sr) => sr.component === part || sr.ars.some((ar) => ar.component === part)))
+    && (!word || [no, name, ...srs.flatMap((sr) => [sr.no, sr.name, ...sr.ars.flatMap((ar) => [ar.no, ar.name])])].some((one) => one.toLowerCase().includes(word)))
+  ));
+  // 看板已有的平时收着，筛到它才摊开
+  const open = KINDS.flatMap(({ k }) => (k === 'had' && !had && kind !== 'had' && !word ? [] : hit.filter((one) => one.k === k)));
+  const shown = open.filter((one, index) => index < n || must(one.group)), left = open.length - shown.length;
+  const free = ({ srs }: RrGroup) => srs.flatMap((sr) => [sr, ...sr.ars]).filter(({ managed }) => !managed).map(({ no }) => no);
+  // 不带筛选全选时，不属于该班次的、不计入的不跟着勾；筛到那一类再选就算
+  const nosOf = (list: typeof hit) => list.filter(({ k }) => k !== 'had' && (kind === k || KINDS.some((one) => one.k === k && one.bulk))).flatMap(({ group }) => free(group));
+  const page = nosOf(shown), whole = nosOf(hit), on = new Set(v.manage);
+  const tick = (nos: string[], yes: boolean) => set({
+    manage: yes ? uniq([...v.manage, ...nos]) : v.manage.filter((no) => !nos.includes(no)),
+    ...(yes && v.outs ? { outs: v.outs.filter((no) => !nos.includes(no)) } : {}),
+  });
+  // 一个都没勾的 SR 才能说不计入；同一条需求里勾了的不动
+  const idle = (list: typeof hit) => list.filter(({ k }) => k !== 'had' && k !== 'away').flatMap(({ group: { srs } }) => (
+    srs.filter((sr) => !sr.managed && !on.has(sr.no) && !sr.ars.some(({ no }) => on.has(no)) && !outs.includes(sr.no)).map(({ no }) => no)
+  ));
+  const rest = idle(hit), many = groups.length > 5;
+  const Bulk = ({ label, nos }: { label: string; nos: string[] }) => {
+    const some = nos.filter((no) => on.has(no)).length;
+    return nos.length > 0 && <C.Check label={label} checked={some === nos.length} some={some > 0} onChange={(yes) => tick(nos, yes)} />;
+  };
   return (
-    <div class="demand-had">
-      <button type="button" class="go" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '收起看板已有需求' : sp(`看板已有需求 ${n} 条${away ? `，其中 ${away} 条不属于该班次` : ''}`)}
-        {icon('down', 12)}
-      </button>
-      {open && <div class="demand-gap">{children}</div>}
+    <div>
+      {many && (
+        <div class="r wrap demand-gap">
+          <input
+            class="in sm" type="search" style={{ width: '220px' }} aria-label="搜索单据" placeholder="RR、SR、AR 号或名称"
+            value={text} onInput={(event) => { setText(event.currentTarget.value); setN(STEP); }}
+          />
+          {parts.length > 1 && (
+            <span style={{ width: '190px' }}>
+              <C.Select sm aria-label="按部件筛选" value={part || 'all'} onChange={(to: string) => { setPart(to === 'all' ? '' : to); setN(STEP); }}
+                options={[{ v: 'all', label: '全部部件' }, ...parts.map((one) => ({ v: one, label: one }))]} />
+            </span>
+          )}
+          <span style={{ width: '190px' }}>
+            <C.Select sm aria-label="按状态筛选" value={kind || 'all'} onChange={(to: string) => { setKind(to === 'all' ? '' : to as Kind); setN(STEP); }}
+              options={[{ v: 'all', label: `全部状态（${groups.length}）` }, ...KINDS.flatMap(({ k, name }) => {
+                const m = all.filter((one) => one.k === k).length;
+                return m ? [{ v: k, label: `${name}（${m}）` }] : [];
+              })]} />
+          </span>
+        </div>
+      )}
+      {(whole.length > 0 || rest.length > 0) && (many || mine) && (
+        <div class="r wrap demand-gap">
+          {many && whole.length > page.length && <Bulk label="选择已显示的" nos={page} />}
+          {many && <Bulk label={sp(`选择全部匹配的 ${hit.filter((one) => nosOf([one]).length).length} 条需求`)} nos={whole} />}
+          <span class="sp" />
+          {mine && v.outs && rest.length > 0 && (
+            <C.Btn sm onClick={() => set({ outs: uniq([...outs, ...rest]) })}>{sp(`未勾选的 ${rest.length} 个 SR 不计入本班次`)}</C.Btn>
+          )}
+        </div>
+      )}
+      {!hit.length && <p class="mut">没有符合条件的单据</p>}
+      {KINDS.map(({ k, name, note }) => {
+        const list = shown.filter((one) => one.k === k);
+        return list.length > 0 && (
+          <section key={k} class="demand-away">
+            <h4><span>{sp(`${name} ${hit.filter((one) => one.k === k).length} 条`)}</span><span class="cap">{note}</span></h4>
+            {list.map(({ group }) => (
+              <div key={group.no}>
+                {card(group)}
+                {mine && v.outs && k === 'out' && (
+                  <C.Btn sm onClick={() => set({ outs: outs.filter((no) => !group.srs.some((sr) => sr.no === no)) })}>恢复为待定</C.Btn>
+                )}
+              </div>
+            ))}
+          </section>
+        );
+      })}
+      {left > 0 && (
+        <p class="r wrap">
+          <C.Btn sm onClick={() => setN(n + STEP)}>{sp(`再显示 ${Math.min(left, STEP)} 条`)}</C.Btn>
+          <span class="cap">{sp(`其余 ${left} 条未显示，勾选状态保留`)}</span>
+        </p>
+      )}
+      {!kind && !word && hit.some(({ k }) => k === 'had') && (
+        <button type="button" class="go demand-gap" aria-expanded={had} onClick={() => setHad(!had)}>
+          {had ? '收起看板已有需求' : sp(`看板已有需求 ${hit.filter(({ k }) => k === 'had').length} 条`)}
+          {icon('down', 12)}
+        </button>
+      )}
     </div>
   );
 }
@@ -809,8 +931,7 @@ U.form('import.version', {
   impact: verImpact,
   body: (f: Put, v: VerVals, ctx: Ctx<VerOpts>) => {
     const { opts, set } = ctx, { lookup: L, match: asks, file } = opts, match = v.match;
-    const groups = L?.ok ? L.rrs : [], full = groups.filter(allIn), lack = groups.filter((group) => !allIn(group));
-    const away = lack.filter(({ here }) => !here), todo = lack.filter(({ here }) => here);
+    const groups = L?.ok ? L.rrs : [], todo = groups.filter((group) => !allIn(group) && group.here);
     const linked = ({ no, demand }: RrGroup) => (demand ? demand.id : match[no] && match[no] !== 'new' ? match[no] : null);
     const askFirst = ({ no }: RrGroup) => !!asks[no]?.need && !match[no];
     // 还有要人选的：是不是同一条需求，或者对哪条任务
@@ -839,7 +960,9 @@ U.form('import.version', {
           </h4>
           {ask && Same({ f, name, ask, field: `match.${no}`, value: match[no], onChange: (to) => same(no, to) })}
           {!askFirst(group) && PickSrs({
-            f, v, set, srs,
+            f, v, srs,
+            // 勾回来的，就不再是不计入
+            set: (to) => set({ ...to, ...(to.manage && v.outs ? { outs: v.outs.filter((one) => !(to.manage as string[]).includes(one)) } : {}) }),
             ars: opts.ars,
             contents: id ? query.options('contents', id) : [],
             from: v.file ? '文件' : '版本',
@@ -883,21 +1006,18 @@ U.form('import.version', {
         note: todo.length ? guide : null,
         render: () => (
           <div>
-            <Part list={todo} must={unsure} rest="仍按默认勾选引入">{card}</Part>
-            {away.length > 0 && (
-              <section class="demand-away">
-                <h4><span>不属于该班次的需求</span><span class="cap">默认不引入，如需引入请勾选</span></h4>
-                {away.map((group) => [group.hereText && <p class="cap">{group.hereText}</p>, card(group)])}
-              </section>
-            )}
+            <Pool
+              groups={groups} v={v} set={set} mine={opts.mine} must={unsure} need={({ no }) => !!asks[no]?.need}
+              card={(group) => <div key={group.no}>{!group.here && group.hereText && <p class="cap">{group.hereText}</p>}{card(group)}</div>}
+            />
             {todo.some((group) => !linked(group)) && Owner(f, v, set, opts.people)}
-            {full.length > 0 && (
-              <Had n={full.length} away={full.filter(({ here }) => !here).length}>
-                <Part list={full} rest="不需要处理">{card}</Part>
-              </Had>
-            )}
           </div>
         ),
+      }),
+      todo.length > 0 && opts.mine && !opts.plan && f('keepPlan', {
+        kind: 'check',
+        text: '确认这批内容属于本班次的原计划',
+        sub: v.keepPlan ? '引入后直接排入本班次' : '不勾选时，新增内容待评估，计划另行确认',
       }),
       !!L?.ok && L.orphans.length > 0 && (
         <section class="demand-rrg demand-lost">
@@ -1032,25 +1152,69 @@ U.form('up.bind', {
   ],
 });
 
-interface DiffVals extends Pick<Vals, 'bind' | 'serveTrains'> { how: string | null; also: Id[]; contentId?: Id | null; contentName?: string }
+interface DiffMove { diffId: Id; shiftId: Id | null; whole: boolean }
+/** shiftId 在有 moves 时只是“统一设为”的那一班，各条以 moves 为准 */
+interface DiffVals extends Pick<Vals, 'bind' | 'serveTrains'> { how: string | null; also: Id[]; shiftId?: Id | null; moves?: DiffMove[] | null; contentId?: Id | null; contentName?: string }
 /** 同一张单据另外几列的变化。who 写了的归别人处理；hows 是能一起用的处理方式 */
 interface Also extends Named { text: string; who: string; hows: string[]; on: boolean }
 interface DiffOpts {
   hows: { id: string; label: string }[];
   also: Also[];
+  shifts: { id: Id; text: string }[];
+  batch: { id: Id; no: string; name: string; to: string; shiftId: Id | null; targets: string; plan: string; mix: string }[];
   contents: Named[];
   ars: (ArAsk & { name: string; workText: string })[];
   serveOf: Record<string, ServeRow[]>;
 }
 const HOW: Record<string, string> = { 稍后: '稍后处理', 改计划: '调整计划', 放进内容: '归入交付内容' };
 const blank = (text: string) => (text === '没写' ? '未填写' : text); // “没写”是存下来的内部值
+// 同一列火车、同一部件的版本变化：勾上几条一起办，先统一选班次，再逐条改
+const Moves = ({ v, set, rows, shifts }: { v: DiffVals; set: Ctx<DiffOpts>['set']; rows: DiffOpts['batch']; shifts: DiffOpts['shifts'] }) => {
+  const by = new Map((v.moves ?? []).map((one) => [one.diffId, one]));
+  const put = (id: Id, more: Partial<DiffMove>) => set({ moves: (v.moves ?? []).map((one) => (one.diffId === id ? { ...one, ...more } : one)) });
+  return (
+    <C.Batch
+      label="统一改至"
+      value={{
+        all: v.shiftId,
+        off: rows.filter(({ id }) => !by.has(id)).map(({ id }) => id),
+        by: Object.fromEntries([...by.values()].flatMap(({ diffId, shiftId }) => (shiftId && shiftId !== v.shiftId ? [[diffId, shiftId]] : []))),
+      }}
+      onChange={({ all, by: own = {}, off = [] }) => {
+        // 新勾上的先去它的新版本对应的那一班；统一改了班次的，都跟着统一的
+        const moves = rows.filter(({ id }) => !off.includes(id)).map(({ id, shiftId }): DiffMove => ({
+          diffId: id,
+          shiftId: all !== v.shiftId ? all ?? null : own[id] ?? (by.has(id) ? all ?? null : shiftId ?? all ?? null),
+          whole: !!by.get(id)?.whole,
+        }));
+        set({ shiftId: all, moves });
+      }}
+      options={shifts.map(({ id, text }) => ({ v: id, label: text }))}
+      rows={rows.map(({ id, no, name, to, targets, plan, mix }) => ({
+        id,
+        name: <>{no} {name}</>,
+        sub: (
+          <>
+            <span>{sp(`新版本 ${blank(to)}，当前计划 ${plan}，${targets}`)}</span>
+            {mix && by.has(id) && (
+              <>
+                <span style={{ display: 'block' }}>{by.get(id)!.whole ? '同一目标中的全部单据一并改班' : mix}</span>
+                <C.Check label="整体迁移" checked={by.get(id)!.whole} onChange={(whole) => put(id, { whole })} />
+              </>
+            )}
+          </>
+        ),
+      }))}
+    />
+  );
+};
 U.form('diff.handle', {
   list: true,
   liveOpts: true,
   submit: ({ how }: DiffVals, { pv }: Ctx<DiffOpts>) => left(pv) || HOW[how ?? ''] || '确认处理',
   reasons: ['DevOps 版本已调整', '已与产品协商一致'],
   body: (f: Put, v: DiffVals, { opts, payload, set }: Ctx<DiffOpts>) => {
-    const { contents, ars, serveOf, hows, also } = opts, put = v.how === '放进内容';
+    const { contents, ars, serveOf, hows, also, batch, shifts } = opts, put = v.how === '放进内容';
     // 换一种处理方式，一起办的几列照新的方式重新默认勾上
     const pick = (how: string) => set({ how, also: also.filter((one) => one.on && one.hows.includes(how)).map(({ id }) => id) });
     const { from, to, no } = query.diffs({}).find(({ id }: { id: Id }) => id === payload.diffId) ?? {};
@@ -1069,6 +1233,31 @@ U.form('diff.handle', {
               <label key={id} class="opt demand-o">
                 <input type="radio" class="ck" name="how" checked={v.how === id} onChange={() => pick(id)} />
                 <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        ),
+      }),
+      v.how === '改计划' && batch.length > 0 && f('moves', {
+        label: '目标班次',
+        note: batch.length > 1 ? '同一火车、同一部件的变化可一并处理；先统一设置，再单独调整' : null,
+        render: () => <Moves v={v} set={set} rows={batch} shifts={shifts} />,
+      }),
+      v.how !== '改计划' && batch.length > 1 && f('moves', {
+        label: '一并处理的变化',
+        render: () => (
+          <div class="opts">
+            {batch.map(({ id, no: one, name, to: ver, shiftId }) => (
+              <label key={id} class="opt demand-o">
+                <input
+                  type="checkbox"
+                  class="ck"
+                  checked={!!v.moves?.some((k) => k.diffId === id)}
+                  onChange={() => set({
+                    moves: v.moves?.some((k) => k.diffId === id) ? v.moves.filter((k) => k.diffId !== id) : [...(v.moves ?? []), { diffId: id, shiftId, whole: false }],
+                  })}
+                />
+                <span>{one} {name}<span class="cap">{sp(`新版本 ${blank(ver)}`)}</span></span>
               </label>
             ))}
           </div>

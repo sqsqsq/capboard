@@ -1206,7 +1206,7 @@ t('加 22 按版本引入：早就在管、没挂任务的 AR 不再带一遍任
       f = CB.act.form('import.version', { shiftId, pullId: CB.pull.versions({ shiftId }).id }),
       p = CB.act.preview('import.version', f.vals);
     ok(f.vals.manage.includes(no));
-    eq([p.ok, p.errors, p.toPick!.n, p.changes, f.opts.ars], [true, [], 0, [], []]);
+    eq([p.ok, p.errors, p.toPick!.n, p.changes.filter(l => !l.startsWith('沿用看板已有的')), f.opts.ars], [true, [], 0, [], []]);
     go('se1', 'import.version', f.vals);
     eq(Object.keys(st().tasks).length, n);
   }

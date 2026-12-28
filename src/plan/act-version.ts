@@ -1733,9 +1733,12 @@ const setOne = (x: Run, t: Target, shiftId: Id | null) => {
   if (!t.firstPlan) t.firstPlan = { shiftId, release, on: x.today, by: x.by };
 };
 interface PlanItem { targetId: Id; shiftId?: Id | null }
+const LOTS = 8;
 /** c 是这一步才新建的目标用的：x.c 里还没有它们，传重算过的 */
 export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
   const S = c === x.c ? x.S : sayer(c);
+  // 一次排得多的，同一种改法合成一句，通知也合成一句，不逐个刷
+  const many = items.length > LOTS, same = new Map<string, { was: boolean; ids: Id[] }>();
   let n = 0;
   for (const i of items) {
     const t = x.s.targets[i.targetId], was = t.plan, d = c.demandOf(t.id);
@@ -1743,11 +1746,12 @@ export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
     n++;
     setOne(x, t, i.shiftId || null);
     const nm = S.target(t.id), lab = (k: Maybe<Id>) => (k ? S.no(k) : '未排期');
-    x.line(`${nm}：计划由${lab(was)}改为 ${lab(i.shiftId)}`);
+    if (many) B.ensure(same, `${lab(was)}|${lab(i.shiftId)}`, () => ({ was: !!was, ids: [] })).ids.push(t.id);
+    else x.line(`${nm}：计划由${lab(was)}改为 ${lab(i.shiftId)}`);
     x.log('target', t.id, was ? `${i.shiftId ? '调整计划' : '取消排期'}：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `排期：${nm}，${lab(i.shiftId)}`, {
       demandId: d.id
     });
-    x.tell([d.by], was ? `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `已排期：${nm}，计划 ${lab(i.shiftId)}`, tl(t.id));
+    if (!many) x.tell([d.by], was ? `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `已排期：${nm}，计划 ${lab(i.shiftId)}`, tl(t.id));
     for (const g of B.uniq(c.work(t.id).filter(k => ['等定人', '过期'].includes(S.hand(k).code)).map(k => k.groupId)))
       x.tell(
         assigner(x.s, g, x.by),
@@ -1756,6 +1760,12 @@ export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
         `为“${nm}”的${S.group(g)}任务${S.assign(g)}`
       );
     if (was) x.tell(c.work(t.id).filter(isOpen).map(k => k.ownerId), `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}`, tl(t.id));
+  }
+  for (const [k, { was, ids }] of same) {
+    const [from, to] = k.split('|'), by = new Map<Id, Id[]>();
+    x.line(`${ids.length} 个交付目标的计划由${from}改为 ${to}：${S.join(ids.map(S.target), 3)}`);
+    for (const i of ids) for (const p of [c.demandOf(i).by].flatMap(p => p || [])) B.ensure(by, p, () => []).push(i);
+    for (const [p, l] of by) x.tell([p], `${was ? '计划已调整' : '已排期'}：${S.join(l.map(S.target), 3)}，${was ? `${from} → ${to}` : `计划 ${to}`}`, tl(l[0]));
   }
   return n;
 };

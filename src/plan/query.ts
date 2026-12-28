@@ -7,7 +7,7 @@ import { sayer, sp, testOrder } from './say.ts';
 import { linked, nearText, pull, rrOwner, source, ver, who } from './source.ts';
 import { act, btn, homeFor, levelOf, manages, mgrs, notMine, runs } from './act.ts';
 import { shiftOpts, tryShift, tryShifts, upstreamOpts } from './act-demand.ts';
-import { diffNeed, diffTargets, diffWho, verUse } from './act-import.ts';
+import { diffNeed, diffTargets, diffWho, shiftLeft, verUse } from './act-import.ts';
 import { levelRows, ready } from './ready.ts';
 import { boardList, flying, handOver, moveItems, moveShifts, toBoard, trainUsed } from './act-version.ts';
 import { candidates, fullShort } from './act-team.ts';
@@ -1142,6 +1142,11 @@ const viewShift = (id: Id) => {
     tasks: tasks.map(t => task(x, t.id)),
     risks: [...tids].flatMap(i => target(x, i).risks),
     acts,
+    /** 按部件版本查得到、还没定要不要引入的 SR 有几个；说过不计入本班次的有哪几个 */
+    undecided: shiftLeft(s, id).length,
+    outs: Object.entries(k.outs || {}).filter(([no]) => !B.pick(s.srs, no)?.managed).map(([no, o]) => ({
+      no, name: o.name, rrNo: o.rrNo, stale: !!o.stale, text: S.sp(`${o.by ? `${S.person(o.by)}，` : ''}${S.date(o.on)}${o.stale ? '，归属或版本已变更，待重新确认' : ''}`)
+    })),
     changes: k.over && Object.keys(k.over).length && !k.released && y.seal > c.today ? ['本班次已单独调整，与火车规则不一致'] : [],
     released: k.released
       ? {
@@ -2564,6 +2569,8 @@ const diffCard = (x: Look, q: Diff) => ({
   demand: q.demandId ? x.s.demands[q.demandId].name : '',
   /** 一张单据牵涉几列火车的，一列一条，这是哪一列 */
   train: q.trainId ? x.S.train(q.trainId) : '',
+  /** 同一列火车、同一部件的版本变化能一批办，这是哪一批 */
+  batch: q.kind === '版本' && q.trainId && q.versionId && x.s.versions[q.versionId] ? x.S.sp(`${x.S.train(q.trainId)} · ${x.s.components[x.s.versions[q.versionId].componentId].name}`) : '',
   status: q.status,
   tone: q.status === '等处理' ? 'warn' : 'idle',
   how: q.how || '',
