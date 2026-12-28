@@ -6,6 +6,7 @@ import { unsure } from '../src/plan/act-work.ts';
 import { calc } from '../src/plan/calc.ts';
 import { within } from '../src/plan/ctx.ts';
 import { q } from '../src/plan/query.ts';
+import { sayer } from '../src/plan/say.ts';
 import type { Id } from '../src/plan/types.ts';
 import { board, start, type Body } from './support/board.ts';
 
@@ -176,4 +177,28 @@ test('P06 核实投入：可安排剩余、确认完成、退回；没核实的�
   assert.ok(calc(b.state).loose(at(2)), '退回的回到 SE 那里');
   assert.equal(at(2).had, undefined);
   assert.equal(Object.values(b.state.tasks).filter(unsure).length, 197);
+});
+
+test('P07 规划版本和转版：班次写着规划时不提示 DevOps 没改挂；规划定了号，等着这个版本的变化转到这一班', () => {
+  const b = board(undefined, { me: 'dm' }), s = b.state;
+  // 一个排在未封版班次、有在管单据的目标，单据和本班同一个部件
+  const sr = Object.values(s.srs).find((r) => r.managed && r.versionId && r.serve.some((i) => {
+    const t = s.targets[i], k = t?.plan ? s.shifts[t.plan] : null;
+    return !!k && !k.released && !t.board && !t.withdrawn && k.maps.some((m) => m.componentId === r.componentId) && !!s.trains[k.trainId].managers.includes('dm');
+  }))!;
+  const t = sr.serve.map((i) => s.targets[i]).find((x) => x.plan && !x.board && !x.withdrawn)!, k = s.shifts[t.plan!], comp = sr.componentId!;
+  const old = s.versions[sr.versionId!], put = (id: Id, no: string, more = {}) => { s.versions[id] = { ...structuredClone(old), id, no, ...more }; };
+  put('v-plan', '规划 9（未定号）', { draft: {} });
+  put('v-new', '99.0.0.1');
+  const row = k.maps.find((m) => m.componentId === comp)!;
+  t.moves = [{ from: k.trainId, to: k.trainId, plan: null, on: s.today, by: 'dm', reason: '' }];
+  const stale = () => { const c = calc(b.state); return within(b.ctx(), () => sayer(c).stale(t.id)); };
+  row.versionId = 'v-new';
+  assert.equal(stale().length, 1, '对照：正式版本不一样就要提示');
+  row.versionId = 'v-plan';
+  assert.deepEqual(stale(), [], '规划还没有号，没法说单据挂错了');
+  s.diffs.DX = { id: 'DX', key: 'DX', kind: '没有对应班次', status: '等处理', no: sr.no, trainId: k.trainId, versionId: 'v-new', targetIds: [t.id], shiftId: null, from: old.no, to: '99.0.0.1', title: '', text: '', on: s.today, demandId: null } as never;
+  t.plan = null;
+  b.save('ver.settle', { shiftId: k.id, componentId: comp }, undefined, { versionId: 'v-new' });
+  assert.deepEqual([b.state.diffs.DX.kind, b.state.diffs.DX.shiftId, b.state.diffs.DX.status], ['版本', k.id, '等处理']);
 });
