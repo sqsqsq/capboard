@@ -89,7 +89,7 @@ const goSplit = (receipt?: Done) => {
   // 从一班引入的回到这一班：后面还要接着处理没定的、看分工，都在回执上
   if (receipt.type === 'import.version' && receipt.link && 'kind' in receipt.link && receipt.link.kind === 'shift') {
     const { id } = receipt.link;
-    if (U.route().params.id !== id) U.go('shift', { id });
+    if (U.route().params.id !== id) U.to('shift', id);
     return U.receipt(receipt);
   }
   const open = (id: Id) => Object.values(tasks).some((task) => task.demandId === id && !task.groupId && task.state !== '已取消');

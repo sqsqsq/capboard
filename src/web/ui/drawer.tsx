@@ -345,6 +345,13 @@ export const Drawer = ({ at }: { at: Opened }) => {
     e.preventDefault();
     if (sending || (main && main.off)) return;
     if (main && main.onClick) return main.onClick();
+    // 正在填的版本还没点“使用”：不替人确认，也不能一声不响丢掉
+    const half = dlg.current?.querySelector<HTMLElement>('.vpk-h');
+    if (half) {
+      half.querySelector<HTMLElement>('[role=alert]')!.hidden = false;
+      half.scrollIntoView({ block: 'nearest' });
+      return half.querySelector('input')!.focus();
+    }
     if (bad) return fail();
     if (saving.current) return;
     saving.current = true;

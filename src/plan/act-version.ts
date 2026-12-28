@@ -1705,10 +1705,12 @@ export const versionMap = def('version.map', {
     x.after((c, S) => {
       const me = x.me,
         more = me && noMaps(c).find(q => q.id !== k.id && runs(x.s, me, q.trainId) && c.shift[q.id].seal >= c.shift[k.id].seal);
-      if (more) x.act = { label: `继续选择：${S.shift(more.id, 'short')}`, to: { type: 'version.map', payload: { shiftId: more.id } } };
+      // 这一班还没选齐的，先接着选这一班
+      const next = bare.length ? k : more;
+      if (next) x.act = { label: `继续选择：${S.shift(next.id, 'short')}`, to: { type: 'version.map', payload: { shiftId: next.id } } };
       // 选了版本就能去查这一班有哪些需求；后面还有班次要选的，两个按钮并排
       if (got.length && ver.of(k, x.s).length && act.can('import.version', { shiftId: k.id }).ok)
-        x[more ? 'act2' : 'act'] = { label: '按本班版本查需求', to: { type: 'import.version', payload: { shiftId: k.id, now: true } } };
+        x[next ? 'act2' : 'act'] = { label: '按本班版本查需求', to: { type: 'import.version', payload: { shiftId: k.id, now: true } } };
       for (const m of k.maps) {
         const comp = m.componentId, w0 = lead0.find(z => z.componentId === comp) || { lead: null };
         if (!m.versionId) {

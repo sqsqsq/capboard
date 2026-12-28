@@ -6,7 +6,7 @@ import { calcWith, isOpen, type Calc } from './calc.ts';
 import { say, sayer, type Say, type Tone } from './say.ts';
 import type { Pull } from './pull.ts';
 import { nearText, rrNo, rrOwner, source as X } from './source.ts';
-import { V, byRole, levelOf, mgrs, notMine, rolesFrom, seAll } from './act.ts';
+import { V, byRole, levelOf, mgrs, runs, notMine, rolesFrom, seAll } from './act.ts';
 import { linkSr } from './act-import.ts';
 import { soonest } from './act-team.ts';
 import { HOLDS } from './act-work.ts';
@@ -543,6 +543,10 @@ export const contentAdd = def('content.add', {
     x.link = dl(d.id);
     x.line(x.p.targets?.length ? `交付火车：${x.p.targets.map(t => x.s.trains[t.trainId].name).join('、')}` : '交付火车待定');
     x.log('content', id, `添加交付内容“${x.p.name.trim()}”`, { demandId: d.id });
+    // 从某一班点进来的，接着排进那一班
+    const at = B.list(x.s.targets).filter(t => t.contentId === id && t.hint);
+    if (at.length === 1 && x.me && runs(x.s, x.me, at[0].trainId))
+      x.after((_, S) => { x.act = { label: `排入 ${S.shift(at[0].hint, 'short')}`, to: { type: 'plan.set', payload: { items: [{ targetId: at[0].id, shiftId: at[0].hint }] } } }; });
     if (x.by === d.by) tellSplit(x, d, x.p.name.trim());
     else x.tell([d.by], `研发为“${d.name}”添加了交付内容“${x.p.name.trim()}”，请确认是否需要并设置交付期望`, dl(d.id), `确认是否需要“${x.p.name.trim()}”并设置交付期望`);
     x.tell(mgrs(x.s, (x.p.targets || []).map(t => t.trainId)), `“${d.name}”新增交付内容：${x.p.name.trim()}`, dl(d.id));

@@ -119,9 +119,13 @@ t('P65 补丁的新增工作：从回执先加交付内容，带着这一班；�
   const as = st().trains[only!.trainId].managers[0], r = go(as, 'shift.patch', { trainId: only!.trainId, repairOf: only!.id }, { patchFor: '发布后追加' }), to = more(r)!;
   const id = newest('shifts', k => k.kind === '补丁').id;
   eq(to.type, 'content.add');
-  go(as, 'content.add', to.payload as never, { name: '补丁里的新工作' });
+  const added = go(as, 'content.add', to.payload as never, { name: '补丁里的新工作' });
   const g = newest('targets', () => true);
   eq([g.trainId, g.hint, g.expect, g.plan], [only!.trainId, id, null, null]);
+  const put = more(added)!;
+  eq(put.type, 'plan.set');
+  go(as, 'plan.set', put.payload as never);
+  eq(st().targets[g.id].plan, id);
   const o = C().overs('person', 't1').filter(k => S().clash(k.last.items));
   for (const k of o) for (const d of C().cal.range(k.from, k.to)) eq(S().clash(C().pday('t1', d).items), S().clash(k.last.items));
 });

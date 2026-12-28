@@ -252,6 +252,8 @@ export interface VersionPickProps {
   /** 只要正式版本：拿去查 DevOps 的，未定号的规划查不出来 */
   real?: boolean;
 }
+/** 还没点“使用”就去保存，抽屉拦下来，露出这一句 */
+const unsaved = (what: string) => <p class="cap t-warn" role="alert" hidden>{`尚未保存。请先点击“${what}”，或取消填写`}</p>;
 /** 没有正式号先规划：名字、预计号都能空着 */
 const Draft = ({ comp, onUse, onShut }: { comp: string; onUse: (d: { name: string; guess: string }) => void; onShut: () => void }) => {
   const [name, setName] = useState(''), [guess, setGuess] = useState(''), use = () => onUse({ name: name.trim(), guess: guess.trim() });
@@ -272,6 +274,7 @@ const Draft = ({ comp, onUse, onShut }: { comp: string; onUse: (d: { name: strin
         spellcheck={false} onInput={(e) => setGuess(e.currentTarget.value)} onKeyDown={key}
       />
       <p class="cap">可先排期和安排人员，其他班次也可共用。确定正式版本后一起更新</p>
+      {unsaved('使用该规划')}
       <div class="r">
         <Btn sm pri onClick={use}>使用该规划</Btn>
         <Btn sm quiet onClick={onShut}>取消</Btn>
@@ -306,6 +309,7 @@ const Hand = ({ comp, componentId, from, onUse, onShut }: {
       )}
       {twin && <p class="cap t-warn">{sp(`看板中已有相近的版本号 ${twin.no}，请确认是否为同一版本`)}</p>}
       {example && <p class="cap">{'DevOps 中的写法示例：'}<span class="code">{example}</span></p>}
+      {unsaved('使用该版本号')}
       <div class="r">
         <Btn sm pri why={text ? null : '请填写版本号'} onClick={() => onUse(text)}>使用该版本号</Btn>
         <Btn sm quiet onClick={onShut}>取消</Btn>

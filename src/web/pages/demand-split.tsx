@@ -865,7 +865,7 @@ const Goal = ({ id, targets }: { id: Id; targets: TargetRow[] }) => {
     planned.length > 0 && ['计划', set(planned)],
     ver.length > 0 && [
       '按部件版本推算',
-      ver.map((t) => h(C.ShiftTag, { key: t.id, trainId: t.trainId, name: byVer[t.id] })),
+      ver.map((t) => h(C.ShiftTag, { key: t.id, trainId: t.trainId, name: `${S().trains[t.trainId].short} · ${byVer[t.id]}` })),
       h('span', { class: 'cap' }, '未排期，且暂无有效的产品期望，截止日暂按该班次计算')
     ],
     rest.length > 0 && ['产品期望', set(rest)],
