@@ -390,6 +390,8 @@ const makeIndex = (s: State) => {
     }),
     along: once(() => open().filter(t => t.phase === '配合测试').map(idOf)),
     serving: once(() => sortBy(tasks, t => t.serves, idOf)),
+    /** 哪几条返修，修的是这个目标用着的代码 */
+    fixes: once(() => sortBy(tasks.filter(t => t.phase === '返修'), t => B.pick(s.tasks, t.fixOf)?.serves || [], idOf)),
     person: once(() => sortBy(tasks, t => touch(t, 'person'), idOf)),
     group: once(() => sortBy(tasks, t => touch(t, 'group'), idOf)),
     follow,
@@ -1186,15 +1188,8 @@ function build(s0: State, fixed: boolean, from?: { up: Core; root: Core; ts: rea
       && !(m.fixIds ? m.fixIds.includes(k.id) : k.state === '已完成' && !!k.doneOn && k.doneOn <= m.on && !k.choices?.[t.id])
     );
   };
-  const picks = once(() => {
-    const m = new Map<Id, Task[]>();
-    for (const f of B.list(s.tasks))
-      if (f.phase === '返修' && f.state !== '已取消' && (f.choices || OPEN(f)))
-        for (const i of B.pick(s.tasks, f.fixOf)?.serves || [])
-          if (!f.serves.includes(i) && !f.choices?.[i]) m.set(i, [...(m.get(i) || []), f]);
-    return m;
-  });
-  c.toPick = tid => (live(s.targets[tid]) ? picks().get(tid) || [] : []);
+  c.toPick = tid => (live(s.targets[tid]) ? (ix.fixes().get(tid) || []).map(i => T(i)!) : [])
+    .filter(f => f.state !== '已取消' && (f.choices || OPEN(f)) && !f.serves.includes(tid) && !f.choices?.[tid]);
   c.codeIn = t => !!t.merged && !c.unfixed(t).length;
   const live = c.live = t => !t.withdrawn && !t.released && !t.board;
   const okIn = c.okIn = (t, shiftId, all) => {                 // 按现在的情况，能不能随这一班
