@@ -70,7 +70,13 @@ form('work.hand', {
     return f('items', {
       label: '待确认负责组的工作',
       note: '同一部件的工作可一起选择，也可逐项调整。未处理的保留在待办中',
-      render: () => h('div', null, [...by].map(([key, rows]) => h(Bucket, {
+      render: () => h('div', null, by.size > 1 && h('div', { class: 'r wrap had-b' },
+        h('span', { class: 'cap' }, '全部设为'),
+        h(C.Select, {
+          sm: true, 'aria-label': '全部设为', hint: '选择处理方式', onChange: (x: string) => put(opts.rows.map((r) => r.id), { how: (x || null) as HandItem['how'] }),
+          options: [{ v: '', label: '暂不处理' }, { v: '登记', label: '原组已在做' }, { v: '派发', label: '派发新工作' }]
+        })
+      ), [...by].map(([key, rows]) => h(Bucket, {
         key, rows, items, groups: opts.groups, put,
         bad: pv.errors.some((e) => rows.some((r) => e.field === `items.${r.id}.groupId`))
       })))

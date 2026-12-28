@@ -85,7 +85,7 @@ export const workHand = def('work.hand', {
   // 右边写这次会登记几项、派几项、还剩几项
   extra: (c, p) => {
     const l = todo(c, p), n = (how: string) => l.filter(i => i.how === how).length;
-    return { count: { had: n('登记'), sent: n('派发'), left: openTo(c, {}).length - l.length } };
+    return { count: { had: n('登记'), sent: n('派发'), left: openTo(c, { demandId: p.demandId }).length - l.length } };
   },
   run: x => {
     const { s, S } = x, l = todo(x.c, x.p), had = l.filter(i => i.how === '登记'), sent = l.filter(i => i.how === '派发');
@@ -110,7 +110,7 @@ export const workHand = def('work.hand', {
     }
     x.title = [had.length && `已登记 ${had.length} 项原有工作`, sent.length && `已派发 ${sent.length} 项新工作`].filter(Boolean).join('，');
     x.after(c => {
-      const left = openTo(c, {}).length;
+      const left = openTo(c, { demandId: x.p.demandId }).length;
       if (left) x.line(`其余 ${left} 项归属待定，可继续登记`, 3);
     });
     if (had.length) x.line('登记的工作待组长核实投入，核实前不计入人力占用', 2);

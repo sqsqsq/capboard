@@ -3526,7 +3526,10 @@ const viewSplit = (id: Id) => {
     tg = c.targetsOfDemand(id).filter(t => c.live(t)),
     bare = tg.filter(t => !c.split(t.id) && !t.merged),
     bad = coord(c).filter(withTask).filter(q => q.t.demandId === id && ['日子', '排不开', '做晚了', '过期'].includes(q.kind)),
-    got = gs.filter(g => g.replied).length;
+    // 登记的原有工作没有派发、接单这回事，单独说
+    had = ts.filter(t => S.hand(t).code === '待核实').map(t => t.id),
+    sent = gs.filter(g => !g.taskIds.every(i => had.includes(i))),
+    got = sent.filter(g => g.replied).length;
   const rowOf = (t: Task) => Object.assign({}, task(x, t.id), {
     locked: work.started(t),
     lockText: work.started(t) ? '已开工' : '',
@@ -3561,18 +3564,19 @@ const viewSplit = (id: Id) => {
     waits: mute,
     waitText,
     rrText: d.rr || (d.kind === '需求' ? '未关联 RR' : d.kind),
-    replied: [got, gs.length],
+    replied: [got, sent.length],
     unsplit: S.unsplit(ts),
     tone: (bad.length ? 'bad' : back.length || no || bare.length ? 'warn' : wait.length ? 'idle' : gs.length ? 'ok' : 'idle') as Tone,
     line: S.sp(
       !gs.length && !no
         ? (bare.length && S.bare(...bare.map(t => t.id))) || '待分工'
         : [
-          gs.length && (
-            got === gs.length ? `已派发的 ${gs.length} 个组${gs.length > 1 ? '均' : ''}已接单`
-              : !got && wait.length ? `已派发给 ${gs.length} 个组，待回复`
-              : `已派发的 ${gs.length} 个组中 ${got} 个已接单`
+          sent.length && (
+            got === sent.length ? `已派发的 ${sent.length} 个组${sent.length > 1 ? '均' : ''}已接单`
+              : !got && wait.length ? `已派发给 ${sent.length} 个组，待回复`
+              : `已派发的 ${sent.length} 个组中 ${got} 个已接单`
           ),
+          had.length && `${had.length} 项已登记的工作待核实投入`,
           bad.length && S.join(bad.map(late), 1),
           S.unsplit(ts),
           bare.length && `${S.join(bare.map(t => S.target(t.id)), 2)}${S.bare(...bare.map(t => t.id))}`

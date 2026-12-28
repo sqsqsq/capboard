@@ -1011,7 +1011,7 @@ export interface ImpactProps { groups?: Group[]; warnings?: string[]; errors?: s
 export const Impact = ({ groups = [], warnings = [], errors = [], wait }: ImpactProps) => {
   const some = groups.filter((x) => x.rows.length);
   return (<div class="im">
-      {errors.map((t) => <div key={t} class="im-w bad"><Mark t="bad" /><span>{t}</span></div>)}
+      {[...new Set(errors)].map((t) => <div key={t} class="im-w bad"><Mark t="bad" /><span>{t}</span></div>)}
       {!errors.length && warnings.map((t) => <div key={t} class="im-w"><Mark t="warn" /><span>{t}</span></div>)}
       {wait ? <div class="im-wait">{wait}</div>
         : some.length ? some.map((x, i) => (
