@@ -723,7 +723,7 @@ export const tryShift = (c: Calc, tid: Id, id: Id, how?: '期望'): Tried => {
     t = s.targets[tid],
     to = s.shifts[id].trainId,
     now = t.plan === id,
-    c1 = now ? c : calcWith(c, [], [Object.assign({}, t, { trainId: to, plan: id, ...(to === t.trainId ? carry(s, t, id) : { merged: null }) })]);
+    c1 = now ? c : calcWith(c, [], [Object.assign({}, t, { trainId: to, plan: id, ...(to === t.trainId ? carry(s, t, id, c.work(tid)) : { merged: null }) })]);
   const S = sayer(c1),
     f = S.fit(tid).code,
     g = S.gap(tid),

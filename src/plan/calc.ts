@@ -1394,12 +1394,12 @@ export const mergeOf = (s: State, t: Target): Id | null => {
   const l = t.plans.filter(p => p.shiftId && s.shifts[p.shiftId]?.trainId === t.trainId), at = (l.findLast(p => p.on < m.on) || l[0])?.shiftId || t.plan;
   return t.misses.some(i => i.shiftId === at && i.on <= m.on) ? null : at;
 };
-/** 换到这一班以后，合入登记和测试还算不算数。先取消排期、再排到别的班次也算换；还是原来那班的都留着。试算和保存用同一份 */
-export const carry = (s: State, t: Target, shiftId: Id): Pick<Target, 'merged' | 'recheck'> => {
+/** 换到这一班以后，合入登记和测试还算不算数。先取消排期、再排到别的班次也算换；还是原来那班的都留着。试算和保存用同一份。试算一次开很多班，work 传这个目标自己的任务，不把全部任务扫一遍 */
+export const carry = (s: State, t: Target, shiftId: Id, work = B.list(s.tasks)): Pick<Target, 'merged' | 'recheck'> => {
   const same = (id: Id | null | undefined) => (id && s.shifts[id]?.trainId === t.trainId ? id : null),
     from = same(t.plan) || same(t.plans.findLast(p => same(p.shiftId))?.shiftId),
     keep = keepsMerge(s, t, shiftId),
-    tests = B.list(s.tasks).filter(k => k.phase === '测试' && k.startedOn && k.state !== '已取消' && k.serves.includes(t.id)),
+    tests = work.filter(k => k.phase === '测试' && k.startedOn && k.state !== '已取消' && k.serves.includes(t.id)),
     // 还没核实就又换一班的，测试是在更早那班做的
     old = t.recheck && !t.merged && !tests.some(k => k.startedOn! > t.recheck!.on) ? t.recheck.from : null,
     tested = !!from && from !== shiftId && !keep && (!!t.merged || tests.length > 0);
