@@ -411,7 +411,7 @@ form('shift.many', {
         f('firstOn', { kind: 'date', label: '起始日期', min: store.today(), onChange: (x) => again({ firstOn: x as Day }) }),
         f('count', { kind: 'num', label: '班次数量', unit: '个', max: 24, onChange: (x) => again({ count: x as number }) })
       ),
-      h('p', { class: 'cap' }, `${cycle === '手工' ? '该火车手工安排班次，先按每 20 个工作日一班排列' : '按火车的发布周期排列，遇休息日提前到工作日'}。修改以上任一项，将重新生成下方清单`),
+      h('p', { class: 'cap ver-many' }, `${cycle === '手工' ? '该火车手工安排班次，先按每 20 个工作日一班排列' : '按火车的发布周期排列，遇休息日提前到工作日'}。修改以上任一项，将重新生成下方清单`),
       f('rows', {
         label: `班次清单，共 ${rows.length} 个`,
         note: '不需要的取消勾选。逐班调整只影响该班次',
