@@ -345,6 +345,10 @@ export const taskWord: Record<Task['state'], string> = {
   等分配: '待分配', 等开始: '未开始', 进行中: '进行中', 等修复: '待返修', 等确认返修: '待确认返修', 已完成: '已完成', 已取消: '已取消'
 };
 
+/** 登记合入以后返修又做完了，还要再登记一次 */
+const FIXED = '修复待合入';
+/** 计划的那一班已经发布，却没登记它上车：确认上车的入口关了，只能另排 */
+export const LEFT = '计划班次已发布，待重新安排';
 const BARE = ['待分工', '开发待分工'], said = new WeakMap<Calc, Say>();
 export const sayer = (c: Calc): Say => {
   const had = said.get(c);
@@ -650,12 +654,14 @@ export const sayer = (c: Calc): Say => {
         .join(brief ? '，' : '；')
     );
   };
-  // 登记合入以后又加了开发任务的：合入记录还在，但要说清还有几项没做完。没有就是空串
+  // 登记合入以后又加了开发任务、又有返修的：合入记录还在，但要说清还差什么。没有就是空串
   S.added = tid => {
     const g = s.targets[tid],
       l = g.merged && !g.released ? c.work(tid).filter(k => isOpen(k) && ['设计', '开发'].includes(k.phase)) : [],
       un = l.filter(c.loose);
-    return l.length ? sp(`已合入，新增 ${(un.length ? un : l).length} 项开发${un.length ? '待分工' : '未完成'}`) : '';
+    if (l.length) return sp(`已合入，新增 ${(un.length ? un : l).length} 项开发${un.length ? '待分工' : '未完成'}`);
+    const fix = c.unfixed(g);
+    return !fix.length ? '' : fix.some(isOpen) ? '已合入，返修未完成' : FIXED;
   };
   S.unsized = id => `${s.tasks[id].phase}工作量待估`;
   // “现在怎样”那一列：全站只从这里取。自己答的来得及、被前面拖晚的，不算他晚
@@ -843,6 +849,8 @@ export const sayer = (c: Calc): Say => {
   S.devDone = tid => c.split(tid) && !c.work(tid).some(k => isOpen(k) && k.phase !== '测试');
   // 还没登记合入的目标现在怎样：没分工、没接单的照原来的说法
   S.mergeWord = tid => {
+    const fix = c.unfixed(s.targets[tid]);
+    if (fix.length) return fix.some(isOpen) ? '返修未完成' : FIXED;
     if (S.devDone(tid)) return '合入待确认';
     if (!c.split(tid)) return S.bare(tid);
     const l = c.work(tid).filter(k => k.phase !== '测试'), w = l.every(k => k.state === '等分配') ? S.codeWord(l.map(k => S.hand(k).code)) : '';
@@ -854,15 +862,16 @@ export const sayer = (c: Calc): Say => {
       open = w.filter(isOpen),
       has = (ph: Task['phase'], ...st: Task['state'][]) => open.some(k => k.phase === ph && st.includes(k.state));
     const r = (word: string, tone: Tone): Word => ({ word, tone });
+    const ripe = () => (!t.plan || c.shift[t.plan].seal > s.today ? r('待封版', 'ok') : s.shifts[t.plan].released ? r(LEFT, 'warn') : r('待确认上车', 'ok'));
     if (t.withdrawn) return r('已撤出', 'idle');
     if (t.released) return r('已发布', 'done');
     if (t.board) return r('已上车，待发布', 'done');
     if (!t.merged && !c.split(tid)) return r(S.bare(tid), 'idle');
-    if (!w.length) return r(t.plan && c.shift[t.plan].seal <= s.today ? '待确认上车' : '待封版', 'ok');
+    if (!w.length) return ripe();
     if (has('返修', '等确认返修')) return r('待返修', 'warn');
     if (has('返修', '进行中', '等开始')) return r('返修中', 'warn');
     if (has('测试', '进行中')) return r(open.some(k => k.phase === '测试' && k.retest && k.state === '进行中') ? '复测中' : '测试中', 'ok');
-    if (!open.length) return t.merged ? r(t.plan && c.shift[t.plan].seal <= s.today ? '待确认上车' : '待封版', 'ok') : r('已完成，合入待确认', 'ok');
+    if (!open.length) return !t.merged ? r('已完成，合入待确认', 'ok') : c.codeIn(t) ? ripe() : r(FIXED, 'warn');
     const front = ['设计', '开发'].map(p => open.filter(k => k.phase === p)).find(a => a.length);
     // 还没定人的，说卡在哪一步。只剩测试没定的，前面带上“测试”
     const stuck = (l: Task[], ph = '') => {
@@ -888,7 +897,7 @@ export const sayer = (c: Calc): Say => {
     const t = s.targets[tid], x = c.shift[shiftId], no = S.no(shiftId), out: Cause[] = [];
     const miss = t.misses.find(m => m.shiftId === shiftId);
     if (miss) return [{ code: '未上车', text: sp(`未随 ${no}上车：${miss.reason}`) }];
-    if (t.merged) return [];
+    if (c.codeIn(t)) return s.shifts[shiftId].released ? [{ code: '未上车', text: sp(`${no}已发布，没有登记上车，待重新安排`) }] : [];
     const links = c.linksOfTarget(tid).filter(
       l => l.runBad && l.ready && l.by && l.ready > (l.needId ? l.by : c.codeBy(shiftId, B.pick(s.tasks, l.taskIds[0])?.componentId))
     );
@@ -915,7 +924,7 @@ export const sayer = (c: Calc): Say => {
           )
         });
     }
-    if (x.seal < s.today) out.unshift({ code: '已封版', text: sp(`${no}已于 ${md(x.seal)}封版，${S.devDone(tid) ? '代码合入待确认' : '开发未完成'}`) });
+    if (x.seal < s.today) out.unshift({ code: '已封版', text: sp(`${no}已于 ${md(x.seal)}封版，${t.merged ? S.mergeWord(tid) : S.devDone(tid) ? '代码合入待确认' : '开发未完成'}`) });
     return out;
   };
   // 共用工作或依赖的上游叫什么
@@ -1096,7 +1105,9 @@ export const sayer = (c: Calc): Say => {
         { kind: 'task', id: k.id },
         c.loose(k) ? { type: 'work.split', payload: { demandId: d.id, taskId: k.id } } : null
       );
-    if (!t.merged)
+    if (S.added(tid) === FIXED)
+      add('合入后新增', FIXED, '返修已完成，还没随合入登记', 'warn', mgrs(s, [t.trainId]), { kind: 'target', id: tid }, { type: 'target.merge', payload: { targetIds: [tid] } });
+    if (!c.codeIn(t))
       for (const l of c.linksOfTarget(tid)) {
         const n = B.pick(s.needs, l.needId),
           up = l.taskIds.map(id => s.tasks[id]),
@@ -1208,13 +1219,13 @@ export const sayer = (c: Calc): Say => {
     if (t.plan) {
       const sh = c.shift[t.plan], sureOpen = open.filter(k => !c.guessy(k)), last = B.max(sureOpen.map(k => c.task[k.id].end));
       const latest = sureOpen.find(k => c.task[k.id].end === last);
-      if (t.merged && latest && last && last > sh.seal)
+      if (c.codeIn(t) && latest && last && last > sh.seal)
         add('测试晚于封版', '代码已合入，测试未完成', `测试预计 ${md(last)}完成，封版日为 ${md(sh.seal)}。不影响上车`, 'warn', byRole(s, '测试经理'), {
           kind: 'task',
           id: latest.id
         });
       else if (
-        !t.merged && x.forecast === t.plan && sureOpen.length && sureOpen.some(k => c.task[k.id].end === sh.seal && k.phase === '测试')
+        !c.codeIn(t) && x.forecast === t.plan && sureOpen.length && sureOpen.some(k => c.task[k.id].end === sh.seal && k.phase === '测试')
       ) add('没有余量', '时间无余量', `预计于封版当日（${md(sh.seal)}）完成`, 'warn', sureOpen.map(k => k.ownerId).slice(0, 1), { kind: 'target', id: tid });
       if (d.kind === '需求' && !d.rr)
         add(
@@ -1315,6 +1326,7 @@ export const sayer = (c: Calc): Say => {
       );
     }
     if (S.added(tid)) return r('有风险', '有风险', `有风险：${S.added(tid)}`, 'warn');
+    if (t.merged && c.shift[t.plan].seal < s.today) return r('有风险', '待确认上车', `${no}已于 ${md(c.shift[t.plan].seal)}封版，代码已合入，待确认上车`, 'warn');
     if (t.merged && !S.risks(tid).some(k => k.code === '没有 RR'))
       return r('赶得上', '预计按期', `预计按期，随 ${no}发布，代码已合入${c.work(tid).some(k => k.phase === '测试' && isOpen(k)) ? '，测试未完成' : ''}`, 'ok');
     const last = c.shift[t.plan].seal === s.today && !t.merged;
@@ -1372,6 +1384,7 @@ export const sayer = (c: Calc): Say => {
       const top = S.codeWord(wait.map(k => S.hand(k).code));
       return wait.length ? `${wait.filter(k => S.codeWord([S.hand(k).code]) === top).length} 项任务${top}` : '';
     }
+    if (S.fit(tid).word === '待确认上车') return '待确认上车';
     const k = topRisk(tid);
     if (!k) return `今日封版，${S.mergeWord(tid)}`;
     const l = c.link(k.linkId), away = k.title === '请假与工作冲突';

@@ -31,7 +31,7 @@ const KINDS: Record<string, readonly string[]> = {
   released: ['shift.release', 'shift.report'],
   'work-reply': ['work.split', 'work.hand', 'work.check', 'work.ask', 'work.reply'],
   ready: ['task.finish', 'test.pass'],
-  rework: ['test.reject', 'fix.confirm'],
+  rework: ['test.reject', 'fix.confirm', 'fix.choose'],
   'source-changed': ['import.rr', 'import.version', 'source.refresh', 'scope.set', 'up.bind', 'diff.handle'],
 };
 const byType = new Map(Object.entries(KINDS).flatMap(([kind, types]) => types.map((type) => [type, kind])));

@@ -332,7 +332,11 @@ const shiftBody = <V extends ShiftVals, O>(trainId: (v: V) => Id, extra?: Body<V
   const own = !!v.seal, { set } = ctx;
   return [
     extra && extra(f, v, ctx),
-    row(f('no', { label: '班次号', placeholder: '例如 9.3.5' }), f('release', { kind: 'date', label: '发布日', min: store.today() })),
+    row(
+      f('no', { label: '班次号', placeholder: '例如 9.3.5' }),
+      // 补丁哪天发还要走线下的流程，这里只是研发自己的安排
+      f('release', { kind: 'date', label: '发布日', note: 'patchFor' in v ? '研发拟安排' : undefined, min: store.today() })
+    ),
     h('div', { class: 'ver-mini' }, h(Line, { trainId: trainId(v), v })),
     f('seal', {
       label: '封版日',
@@ -475,7 +479,7 @@ form('shift.patch', {
   after: added,
   body: shiftBody<ValsOf<'shift.patch'>, OptsOf<'shift.patch'>>(
     (v) => v.trainId,
-    (f, v, { opts, set }) => f('repairOf', {
+    (f, v, { opts, set }) => [f('repairOf', {
       label: '修复班次',
       hint: (opts.bases.find((b) => b.id === v.repairOf) || { released: true }).released ? '' : '该班次尚未发布，补丁班次须排在其后',
       render: (p) => h(C.Select, {
@@ -485,10 +489,19 @@ form('shift.patch', {
         onChange: (x) => {
           const id = x === '-' ? null : x;
           const n = id && act.form('shift.patch', { trainId: v.trainId, repairOf: id }).vals;
-          set(n ? { repairOf: id, no: n.no, release: n.release } : { repairOf: null });
+          set(n ? { repairOf: id, no: n.no, release: n.release, patchFor: n.patchFor } : { repairOf: null });
         }
       })
-    })
+    }), v.repairOf && f('patchFor', {
+      label: '补丁类型',
+      hint: '已有返修由原开发继续，新增工作需分工后由组长安排',
+      render: () => h(C.Seg<string>, {
+        label: '补丁类型',
+        value: v.patchFor || '',
+        options: ['原班不上车', '原班带缺陷', '发布后追加'].map((k) => ({ v: k, label: k })),
+        onChange: (patchFor) => set({ patchFor: patchFor as typeof v.patchFor })
+      })
+    })]
   )
 });
 

@@ -164,7 +164,7 @@ function Contents({ d }: { d: ShiftPage }) {
     ),
     h(C.Bulk, { n: picked.length, unit: '个目标', onClear: () => setSel([]) },
       h(C.Act, { type: 'plan.set', payload: { items: picked.map((targetId) => ({ targetId })) }, sm: true }, '调整计划'),
-      h(C.Act, { type: 'target.merge', payload: { targetIds: picked.filter((i) => !store.state.targets[i].merged) }, sm: true, pri: true },
+      h(C.Act, { type: 'target.merge', payload: { targetIds: picked.filter((i) => !groups.some((g) => g[2].some((t) => t.id === i && t.merged))) }, sm: true, pri: true },
         '登记合入'
       )
     ),
@@ -444,7 +444,7 @@ function Shift({ id, tab = '' }: { id: Id; tab?: string }) {
       obj: h('span', { class: 'ver-obj' }, h(C.Train, { color: d.color, name: d.train, shift: `· ${d.no}` })),
       crumb: [
         h(C.ByWhom, { id: d.trainId }),
-        d.patch && h(C.Tag, { tone: 'dash' }, d.repairOf ? `补丁，修复 ${d.repairOf.name}` : '补丁'),
+        d.patch && h(C.Tag, { tone: 'dash' }, d.repairOf ? `补丁，修复 ${d.repairOf.name}${d.patchFor ? `，${d.patchFor}` : ''}` : '补丁'),
         d.custom && !d.patch && h(C.Tag, { tone: 'line' }, '日期单独设置')
       ],
       say: lead,

@@ -3,7 +3,7 @@ import * as B from './base.ts';
 import { limitsNow, meNow, now as cbNow, stateNow } from './ctx.ts';
 import { q as Q } from './registry.ts';
 import { calc, isOpen, tooLong } from './calc.ts';
-import { sayer, sp, testOrder } from './say.ts';
+import { LEFT, sayer, sp, testOrder, type Word } from './say.ts';
 import { linked, nearText, pull, rrOwner, source, ver, who } from './source.ts';
 import { act, btn, homeFor, levelOf, manages, mgrs, notMine, runs } from './act.ts';
 import { shiftOpts, tryShift, tryShifts, upstreamOpts } from './act-demand.ts';
@@ -11,8 +11,8 @@ import { diffNeed, diffTargets, diffWho, shiftLeft, verUse } from './act-import.
 import { levelRows, ready } from './ready.ts';
 import { boardList, flying, handOver, moveItems, moveShifts, toBoard, trainUsed } from './act-version.ts';
 import { candidates, fullShort } from './act-team.ts';
-import { exec } from './act-exec.ts';
-import { askOf, coord, ests, helpAct, helpOf, helper, saySaid, splitAdd, trial, unanswered, wantRow, whyOf, work } from './act-work.ts';
+import { exec, toChoose } from './act-exec.ts';
+import { askOf, askedFor, coord, ests, helpAct, helpOf, helper, saySaid, splitAdd, trial, unanswered, wantRow, wantsOf, whyOf, work } from './act-work.ts';
 import { home, workLine } from './home.ts';
 import { boss, bossPlan } from './home-boss.ts';
 import type { BusyItem, Calc, DayLoad, DepLink, Want } from './calc.ts';
@@ -216,6 +216,7 @@ const task = once(self, (x, id) => {
     }
     if (!['等确认返修'].includes(t.state)) put(more, b('task.cancel'));
   }
+  if (toChoose(c, t, S).length) put(exec, ...[b('fix.choose')].filter(a => a.ok));
   // 做完了能补、能改实际工作量；开始了的，5 级能更正日子。办不了的不摆
   put(
     more,
@@ -250,7 +251,7 @@ const task = once(self, (x, id) => {
     needs = open ? c.needsOf(t).map(w => wantRow(S, w, t)) : [],
     must = open ? c.wantBy(t) : null;
   const left = open ? c.leftNow(t) : 0,
-    maybe = ((t.suggest || {}).maybe || []).map(k => s.tasks[k]).filter(k => k && k.state !== '已取消' && !k.arNos.length);
+    maybe = ((t.suggest || {}).maybe || []).map(k => s.tasks[k]).filter(k => k && k.state !== '已取消');
   return {
     id,
     name: S.task(id),
@@ -368,9 +369,9 @@ const target = once(self, (x, id) => {
   if (live) {
     // 需求、排期、版本三处先摆的都是第一个：没加任务的先加任务，做完了的先记合入，别的先排期、改计划。没做完的，“记合入”往后放
     const bare = !c.split(id) && !t.merged,
-      done = !t.merged && c.split(id) && work.every(k => !isOpen(k)),
+      done = !c.codeIn(t) && c.split(id) && work.every(k => !isOpen(k)),
       P = b('plan.set', { items: [{ targetId: id }] }),
-      M = b('target.merge', { targetIds: [id], undo: !!t.merged }),
+      M = b('target.merge', { targetIds: [id], undo: !!t.merged && c.unfixed(t).every(isOpen) }),
       E = b('target.expect', { targetId: id }),
       W = b('target.withdraw', { targetId: id });
     acts.push(...(bare ? [b('work.split', { demandId: d.id, contentId: t.contentId }), P, E, M, W] : done ? [M, P, E, W] : [P, E, M, W]));
@@ -421,7 +422,7 @@ const target = once(self, (x, id) => {
     step: S.step(id),
     gap: S.gap(id),
     changed: t.plans.length > 1,
-    merged: !!t.merged,
+    merged: c.codeIn(t),
     mergeText: t.merged ? S.added(id) || '已合入' : S.mergeWord(id),
     mergedOn: t.merged ? t.merged.on : null,
     boarded: t.board ? t.board.shiftId : null,
@@ -859,7 +860,7 @@ const actual = (c: Calc, id: Id) => {
     to: open.length ? c.today : B.max(w.map(k => k.doneOn)),
     n: open.length,
     on: c.shift[id].seal >= c.today && ts.some(
-      t => !t.released && !t.misses.some(m => m.shiftId === id) && begun(t).length > 0 && (!t.merged || c.work(t.id).some(isOpen))
+      t => !t.released && !t.misses.some(m => m.shiftId === id) && begun(t).length > 0 && (!c.codeIn(t) || c.work(t.id).some(isOpen))
     )
   };
 };
@@ -903,6 +904,7 @@ const shift = once(self, (x, id) => {
     color: tr.color,
     kind: k.kind,
     patch: k.kind === '补丁',
+    patchFor: k.patchFor || '',
     repairOf: k.repairOf ? { id: k.repairOf, name: S.shift(k.repairOf) } : null,
     start,
     actual: actual(c, id),
@@ -1007,7 +1009,8 @@ const viewShift = (id: Id) => {
       items: list.map(t => target(x, t.id))
     });
   const mine = live.filter(t => t.plan === id),
-    missed = (t: Target) => t.misses.some(m => m.shiftId === id),
+    // 发布的时候漏了登记的，也是没上车
+    missed = (t: Target) => t.misses.some(m => m.shiftId === id) || (!!k.released && t.plan === id && c.live(t)),
     // 原来排在这一班、后来改走的：封版以前改的计划，和没上车以后改的。发布以后也留着
     gone = all.filter(t => t.plan !== id && at(t) !== id && (missed(t) || t.plans.some(p => p.shiftId === id))),
     wish = (l: readonly Target[]) => {
@@ -1022,9 +1025,9 @@ const viewShift = (id: Id) => {
   const groups = [
     G('late', '计划本班次，预计延期', mine.filter(t => !missed(t) && c.target[t.id].forecast !== id)),
     ...([['dev', '开发未完成', false], ['open', '合入待确认', true]] as const).map(
-      ([k, w, done]) => G(k, w, mine.filter(t => !t.merged && !missed(t) && c.target[t.id].forecast === id && S.devDone(t.id) === done))
+      ([k, w, done]) => G(k, w, mine.filter(t => !c.codeIn(t) && !missed(t) && c.target[t.id].forecast === id && S.devDone(t.id) === done))
     ),
-    G('merged', '已合入，待确认上车', mine.filter(t => t.merged && !missed(t))),
+    G('merged', '已合入，待确认上车', mine.filter(t => c.codeIn(t) && !missed(t))),
     G('board', '已上车', all.filter(t => t.board && !t.released && at(t) === id)),
     G('done', '已发布', all.filter(t => t.released && at(t) === id)),
     G('missed', '未上车，后续班次待定', live.filter(t => missed(t) && t.plan === id)),
@@ -1037,9 +1040,9 @@ const viewShift = (id: Id) => {
     const d = c.demandOf(t.id), no = d.kind === '需求' && !d.rr;
     return {
       target: target(x, t.id),
-      merged: !!t.merged,
-      ok: !!t.merged && !no,
-      reason: no ? '未关联 RR，须先关联再确认上车' : t.merged ? '' : S.mergeWord(t.id),
+      merged: c.codeIn(t),
+      ok: c.codeIn(t) && !no,
+      reason: no ? '未关联 RR，须先关联再确认上车' : c.codeIn(t) ? '' : S.mergeWord(t.id),
       extra: t.plan !== id,
       warn: S.sp(c.work(t.id).filter(isOpen).map(w => S.task(w.id)).join('、'))
     };
@@ -1920,7 +1923,7 @@ const viewRoom = ({ items, trainId, trainIds }: OfTrain & { items?: { targetId: 
 export const nearSeal = (c: Calc, id: Id | null | undefined): boolean => !!id && c.cal.gap(c.today, c.shift[id].seal) <= 3;
 export const unmergedText = (c: Calc, ts: readonly Target[]): string => {
   const S = sayer(c), words = ts.map(t => S.mergeWord(t.id));
-  return ['合入待确认', '开发未完成', '待接单', '待分工', '开发待分工']
+  return ['合入待确认', '修复待合入', '返修未完成', '开发未完成', '待接单', '待分工', '开发待分工']
     .map(w => {
       const l = ts.filter((t, i) => words[i] === w);
       return l.length ? `${S.join(B.uniq(l.map(t => c.s.contents[t.contentId].name)), 2)}：${w}` : '';
@@ -1952,7 +1955,7 @@ export const sealTodo = (c: Calc): SealTodo[] => {
       return `${l.slice(0, 2).join('、')}${l.length > 2 ? '等' : ''}`;
     };
   for (const k of B.list(s.shifts).filter(k => ahead(k) && s.trains[k.trainId].status !== '归档').sort(B.by(k => c.shift[k.id].seal))) {
-    const y = c.shift[k.id], on = boardOf(c, k.id), ok = on.filter(t => t.merged), no = on.filter(t => !t.merged), near = nearSeal(c, k.id);
+    const y = c.shift[k.id], on = boardOf(c, k.id), ok = on.filter(c.codeIn), no = on.filter(t => !c.codeIn(t)), near = nearSeal(c, k.id);
     const add = (rank: number, code: SealTodo['code'], id: string, title: string, why: string, tone: Tone, act: SealTodo['act'], n: number) => out.push(
       {
         rank, code,
@@ -2015,7 +2018,7 @@ export const sealTodo = (c: Calc): SealTodo[] => {
       why: ts.length === 1
         ? S.sp(
           [
-            ts[0].misses.at(-1)?.reason,
+            ts[0].misses.at(-1)?.reason || (s.shifts[id].released && LEFT),
             next ? `下一候选班次 ${S.no(next)}` : '后续班次待安排'
           ]
             .filter(Boolean)
@@ -2274,7 +2277,11 @@ const srRow = (x: Look, r: Sr) => {
         test: source.names(a.test).join('、'),
         peopleText: source.peopleText(s, a) || '未填写人员',
         workText: source.workText(a),
-        tasks: ts.map(t => ({ id: t.id, name: S.task(t.id), stateText: S.taskState(t).word, tone: S.taskState(t).tone, people: S.who(t) }))
+        // 几张 AR 挂在一条任务上的，做完的那张单独写已完成，不等整条
+        tasks: ts.map(t => {
+          const { word, tone }: Word = t.arDone?.[a.no] ? { word: '已完成', tone: 'done' } : S.taskState(t);
+          return { id: t.id, name: S.task(t.id), stateText: word, tone, people: S.who(t) };
+        })
       };
     })
   };
@@ -2328,7 +2335,7 @@ const viewDemand = (id: Id) => {
   // 组里说的日子对不上、经理在协调的：和首页、“需要协调的”同一个来源。管这几列的人看到办法，别人看到谁在协调
   for (const q of coord(c).filter(withTask)) {
     if (!q.miss.length || (q.t.demandId !== id && !q.miss.some(w => tids.includes(w.targetId!)))) continue;
-    const own = !!me && q.trainIds.some(i => runs(s, me, i)), asked = q.ask && q.ask.on === c.today, who = mgrs(s, q.trainIds);
+    const own = !!me && q.trainIds.some(i => runs(s, me, i)), asked = !!q.t.asks?.some(a => !a.done && a.on === c.today && askedFor(s, q.t, me)(a)), who = mgrs(s, q.trainIds);
     add(
       '要协调',
       `${S.group(q.t.groupId)}${c.said(q.t) ? '回复' : '预计'} ${S.date(q.end)}${S.can(q.t)}，${S.join(q.miss.map(w => S.late(w, q.t)), 2)}`,
@@ -3625,7 +3632,7 @@ const viewReplies = ({ groupId, trainIds }: { groupId?: Id | null; trainIds?: re
     in1 = (t: Task) => !trainIds || at(t).some(i => !i || trainIds.includes(i));
   // 请过还没回的、过期的、晚了的在前，再按哪天要
   const key = (t: Task): Pile => B.pick<Pile>({ 等接单: 'wait', 待核实: 'staff', 等定人: 'staff', 过期: 'staff' }, S.hand(t).code) || 'set',
-    ord = (t: Task) => (askOf(c, t) ? '0' : S.hand(t).code === '过期' ? '1' : S.hand(t).late ? '2' : '3') + (c.wantBy(t) || '9'),
+    ord = (t: Task) => (askOf(c, t) ? '0' : S.hand(t).code === '过期' ? '1' : S.hand(t).late ? '2' : '3') + (B.min(wantsOf(c, t).map(w => w.by)) || '9'),
     rows = all.filter(in1).sort(B.by(ord));
   // 等回复的，照现在的人手一条接一条试算；试的是整组的单子，筛火车不影响
   const asks = all.filter(t => key(t) === 'wait').sort(B.by(ord)),
@@ -3738,7 +3745,7 @@ export const coordRow = (x: Look, q: Coord, ok: (trainId: Id) => boolean) => {
     by = B.min(own.map(w => w.by)),
     g = q.groupIds ? S.join(q.groupIds.map(S.group), 2) : t && S.group(t.groupId),
     leadName = q.leads || t && (S.leadOf(t.groupId)?.name || S.leadAway(t.groupId)),
-    last = t && t.asks.at(-1),
+    last = t && (t.asks.findLast(askedFor(s, t, me)) || t.asks.at(-1)),
     on = t && (t.reply !== null || t.state !== '等分配'),
     h = t && by && on ? helper(c, t, by) : null,
     own1 = !!t && (q.groupIds || [t.groupId]).every(g => B.pick(s.groups, g)?.leadId === me.id);
@@ -3820,7 +3827,8 @@ export const coordRow = (x: Look, q: Coord, ok: (trainId: Id) => boolean) => {
         to
       }
       : null;
-  const today = last && c.today < c.cal.next(last.on),
+  // 别的列的经理请过的写在说明里，不挡本人再请
+  const today = last && (askedFor(s, t!, me)(last) || !askAct?.ok) && c.today < c.cal.next(last.on),
     said = t && t.reply && t.reply.how === '接' && t.reply.reason ? S.replyText(t.reply, t) : '',
     askText = last && S.sp(
       `${S.date(last.on)}已${S.askWord(last, g || '')}${!last.nudge && !last.redo && last.wantBy ? `至 ${S.date(last.wantBy)}` : ''}`

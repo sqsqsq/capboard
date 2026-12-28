@@ -114,6 +114,8 @@ const labels: Record<string, string> = {
   status: '状态',
   no: '名称',
   base: '发布日',
+  patchFor: '补丁类型',
+  arDone: 'AR 完成日期',
   maps: '部件版本',
   full: '全量测试和修复',
   devGroups: '开发负责组',
