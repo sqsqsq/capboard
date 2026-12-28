@@ -67,6 +67,10 @@
 - **WHEN** 一个目标挂几张 SR，只有一张改了；另一个 SR 只有一部分 AR 改了
 - **THEN** 前者拆开，任务跟着单据走；后者不拆，写明原因
 
+#### Scenario: P66 两列先后拆
+- **WHEN** 两列火车先后拆出同一批 SR
+- **THEN** 放在同一项交付内容下；SE 选过的沿用跟着带过去
+
 ## MODIFIED Requirements
 
 ### Requirement: 照实说全不全
