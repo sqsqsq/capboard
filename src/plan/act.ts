@@ -20,7 +20,7 @@ import type { Bad, Fields } from './fields.ts';
 import type { Item } from './home.ts';
 import type { AnyDef, Args, FormOf, Full } from './registry.ts';
 import type {
-  Act, Can, Day, FieldError, Id, Impact, Link, LoadMove, LogLine, Next, Notice, Person, Role, RoleLevels, Run, Say, Sim, State, Task
+  Act, Can, Day, Demand, FieldError, Id, Impact, Link, LoadMove, LogLine, Next, Notice, Person, Role, RoleLevels, Run, Say, Sim, State, Task
 } from './types.ts';
 export type { Run } from './types.ts';
 
@@ -55,7 +55,11 @@ export const assigner = (s: State, gid: Id | null | undefined, by: Id | null = n
 export const linksAll = (s: State, me: Person | null | undefined): boolean => (
   levelOf(me) >= 5 || (levelOf(me) >= 4 && (me!.roles.includes('开发经理') || B.list(s.trains).some(t => t.managers.includes(me!.id))))
 );
-export const seAll = (s: State): Id[] => B.uniq([...byRole(s, 'SE 组长'), ...byRole(s, 'SE')]);   // 能分工的几个人，谁先办都行
+// 能分工的几个人，谁先办都行。需求指定了 SE 的只找这一位；他停用了、不再是 SE 了，照没指定的办
+export const seAll = (s: State, d?: Demand | null): Id[] => {
+  const l = B.uniq([...byRole(s, 'SE 组长'), ...byRole(s, 'SE')]), id = d?.seId;
+  return id && l.includes(id) ? [id] : l;
+};
 /** 一格可以直接写，也可以写怎么算 */
 const val = <A extends unknown[], T extends string | number | boolean | undefined>(f: T | ((...a: A) => T), ...a: A): T => (
   typeof f === 'function' ? f(...a) : f
@@ -239,7 +243,8 @@ export const diff = (a: Calc, b: Calc): Impact => {
           : over[0] ? (kind === 'groups' ? '，人力充足' : '，不再超出上限')
           : '';
         const men = (v: number) => `${B.num(v / 100)} 人`,
-          each = g.from === g.to ? '' : '每天';
+          each = g.from === g.to ? '' : '每天',
+          long = kind === 'people' && over[1] && g.n > 1 ? `（共 ${g.n} 个工作日）` : '';
         const said = rest && y.leave ? `请假${y.used ? `，期间仍安排 ${y.used}% 的工作` : ''}`
           : rest ? `取消请假${y.used ? `，已排 ${y.used}%` : ''}`
           : kind === 'groups' ? `${each}${same ? `已排 ${men(y.used)}` : `投入 ${men(x.used)} → ${men(y.used)}`}${tail}`
@@ -251,8 +256,9 @@ export const diff = (a: Calc, b: Calc): Impact => {
           to: g.to,
           load: [pc(x), pc(y)],
           over,
+          n: g.n,
           leave: !!y.leave,
-          text: sp(`${name(id)}：${Z.range(g.from, g.to)}${said}`)
+          text: sp(`${name(id)}：${Z.range(g.from, g.to)}${long}${said}`)
         });
       }
     }

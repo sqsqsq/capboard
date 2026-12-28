@@ -1,5 +1,5 @@
 // 开发经理的工作台：上面每列火车几个班次，下面要跟进的事。数全从 q.boss 拿；点开一件事，安排从 q.bossPlan 拿，都在原地换。
-import { store } from '../ui/store.ts';
+import { act, store } from '../ui/store.ts';
 import { say } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
 import { U } from '../ui/base.tsx';
@@ -81,7 +81,7 @@ const Train = ({ t, at, tone, pick }: { t: BossTrain; at?: At; tone: (id: Id) =>
       ? h('div', { class: 'bs-cs', style: { '--n': t.shifts.length } },
         t.shifts.map((k) => h(Cell, { key: k.shiftId, k, pick, on: at?.k === 'shift' && at.id === k.shiftId, tone: tone(k.shiftId) }))
       )
-      : h('p', { class: 'mut bs-0' }, '暂无后续班次')
+      : h('p', { class: 'mut bs-0' }, '暂无后续班次', ' ', !t.state && act.can('shift.many', { trainId: t.id }).ok && h(C.Act, { type: 'shift.many', payload: { trainId: t.id }, sm: true }, '批量新增班次'))
   );
 };
 

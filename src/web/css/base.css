@@ -536,6 +536,8 @@ dialog { color: inherit; }
 .dw-im { margin-top: 24px; } .dw-im > h3 { font-size: var(--f2); margin-bottom: 8px; }
 .dw-f { display: flex; align-items: center; gap: var(--s2); padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); min-height: 60px; } .dw-f .sp { font-size: var(--f2); color: var(--ink-2); } .dw-lost { padding-left: 20px; color: var(--ink); text-wrap: pretty; }
 .dw-now, .dw-form > .note { margin-bottom: 20px; }
+/* 窄窗口放不下两列：影响接在内容下面，跟着一起滚 */
+@media (max-width: 899px) { .dw.wide .dw-b { grid-template-columns: minmax(0, 1fr); } .dw.wide .dw-im { margin-top: 24px; position: static; } }
 
 /* ───────── 浮层、提示 ───────── */
 .pop { position: relative; display: inline-flex; }

@@ -177,6 +177,8 @@ export interface Shift {
   /** 补丁班次修的是哪一班 */
   repairOf: Id | null;
   full: ShiftFull[];
+  /** 全量测试最近一次是谁安排的 */
+  fullBy?: Id;
   /** planned：确认发布时原定的发布日；defects：发布后缺陷条数；testPd：全量测试实际人天 */
   released: { on: Day; by: Id; reason: string; planned?: Day; defects?: number; testPd?: number } | null;
   /** 不发车：不能排目标，日历上还看得到 */
@@ -213,6 +215,8 @@ export interface Demand {
   end?: { kind: '取消' | '关闭'; on: Day; by: Id | null; reason: string };
   /** 退回补充；重新提交就去掉这个字段 */
   back?: { on: Day; by: Id | null; reason: string };
+  /** 指定由哪位 SE 分工；没有就是请 SE 组长安排 */
+  seId?: Id;
   /** 整体预估人天，只核对、不占人 */
   pd?: number;
 }
@@ -754,7 +758,7 @@ export interface TaskMove {
   text: string;
 }
 /** 一个人或一个组连着几天的投入变了。load 是百分比 */
-export interface LoadMove { id: Id; name: string; from: Day; to: Day; load: Two<number>; over: Two<number>; leave: boolean; text: string }
+export interface LoadMove { id: Id; name: string; from: Day; to: Day; load: Two<number>; over: Two<number>; /** 几个工作日 */ n: number; leave: boolean; text: string }
 /** 一份工作：哪天要、哪天好变了 */
 export interface NeedMove {
   id: Id;

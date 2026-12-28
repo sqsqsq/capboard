@@ -4,9 +4,9 @@ import * as B from './base.ts';
 import { started, stateNow } from './ctx.ts';
 import { calc, isOpen } from './calc.ts';
 import { ver } from './source.ts';
-import { assigner, byRole, levelOf, mgrs } from './act.ts';
+import { assigner, byRole, levelOf, mgrs, seAll } from './act.ts';
 import { exec } from './act-exec.ts';
-import type { Calc, DayLoad, DepLink, Stretch, TaskDates, Want } from './calc.ts';
+import type { BusyItem, Calc, DayLoad, DepLink, Stretch, TaskDates, Want } from './calc.ts';
 import type { Ask, Day, Demand, Id, Link, Need, Other, Person, Reply, ShiftRule, State, Target, Task, Train, TrainRule } from './types.ts';
 
 /** 颜色的意思：ok 绿、bad 红、warn 黄、idle 灰、done 已过去、back 退回 */
@@ -144,6 +144,12 @@ export interface Say extends Words {
   assign(gid: Id | null): string;
   toAssign(gid: Id | null): string;
   leadOf(gid: Id | null): Person | null;
+  /** 这项工作现在找谁：负责人，没定人的是组长，没分工的是 SE */
+  whose(t: Task): string;
+  /** 这条需求的分工等谁：指定的 SE，没指定的是 SE 组长 */
+  seOf(did: Id): Id[];
+  /** 几班的全量测试（开发修复）、需求外工作凑到一起超的：是哪几件。手上有任务的是空串 */
+  clash(items: readonly BusyItem[]): string;
   leadAway(gid: Id | null): string;
   late(w: Pick<Want, 'shiftId' | 'late'>, t?: Task | null): string;
   askWord(a: Pick<Ask, 'nudge' | 'redo'>, g: string): string;
@@ -514,6 +520,23 @@ export const sayer = (c: Calc): Say => {
     const p = B.pick(s.people, groupOf(gid)?.leadId);
     return p && p.active ? p : null;
   };
+  S.seOf = did => {
+    const l = seAll(s, s.demands[did]), lead = byRole(s, 'SE 组长');
+    return l.length > 1 && lead.length ? lead : l;
+  };
+  S.whose = t => (
+    t.ownerId ? S.person(t.ownerId)
+      : !t.groupId || S.hand(t).code === '退回' ? F.join(S.seOf(t.demandId).map(S.person), 2)
+      : S.leadOf(t.groupId) ? S.person(S.leadOf(t.groupId)!.id) : S.group(t.groupId)
+  );
+  S.clash = items => {
+    if (items.some(i => i.taskId) || !items.some(i => i.shiftId)) return '';
+    const at = (kind: string) => B.uniq(items.filter(i => i.shiftId && i.kind === kind).map(i => S.shift(i.shiftId!, 'short')));
+    return sp(`${[
+      ...['全量测试', '开发修复'].flatMap(k => (at(k).length ? `${at(k).join('、')} 的${k}` : [])),
+      ...(items.some(i => !i.shiftId) ? ['需求外工作'] : [])
+    ].join('和')}重叠`);
+  };
   // 组长不在：请假到哪天，或者没有组长
   S.leadAway = gid => {
     const p = S.leadOf(gid), l = p && c.leave(p.id, s.today);
@@ -557,10 +580,15 @@ export const sayer = (c: Calc): Say => {
       boss = p && levelOf(p, s.roleLevels) < 3 ? [assigner(s, t.groupId)] : lead,
       a = t.reply,
       se = () => {
+        const [own] = seAll(s, s.demands[t.demandId]);
+        if (own && own === s.demands[t.demandId]?.seId) return [own];
         const q = B.pick(s.people, t.by);
         return q && q.active && q.roles.some(k => ['SE', 'SE 组长'].includes(k)) ? [q.id] : byRole(s, 'SE');
       };
-    if (!t.groupId) return r('等分工', '待分工', 'idle', byRole(s, 'SE'), { whoText: 'SE' });
+    if (!t.groupId) {
+      const l = seAll(s, s.demands[t.demandId]), own = !!l[0] && l[0] === s.demands[t.demandId]?.seId;
+      return r('等分工', '待分工', 'idle', own ? l : byRole(s, 'SE'), own ? {} : { whoText: 'SE' });
+    }
     if (a && a.how === '退回') return r('退回', `已退回：${a.reason}`, 'warn', se());
     if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', boss);
     if (a === null && ['开发', '测试'].includes(t.phase))

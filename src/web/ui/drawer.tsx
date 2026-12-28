@@ -41,7 +41,7 @@ const REDDEN = ['text', 'area', 'num', 'pct', 'date', 'select'];
 
 type Was<T> = [was: T | null, now: T | null];
 interface ImTarget { name: string; plan: Was<Id>; forecast: Was<Id>; fit?: Was<string>; fitText: Was<string>; text?: string }
-interface ImLoad { name: string; from?: Day; to: Day; load: Was<number>; over?: [number, number] | null; text: string }
+interface ImLoad { name: string; from?: Day; to: Day; load: Was<number>; over?: [number, number] | null; n?: number; text: string }
 interface ImTask { name: string; end: Was<Day>; guess?: boolean }
 interface ImNeed { name: string; due?: string; must: Was<Day>; status?: string | null; note?: string; text?: string }
 
@@ -49,7 +49,8 @@ interface ImNeed { name: string; due?: string; must: Was<Day>; status?: string |
 const lane = (id: Id | null) => store.state.shifts[id ?? '']?.trainId;
 const pct = (n: number | null) => (n == null ? null : n + '%');
 const on = (d: Day | null) => d && cn(d);
-const when = (p: ImLoad) => p.from && span(p.from, p.to);
+// 超出上限的写明共几个工作日
+const when = (p: ImLoad) => p.from && `${span(p.from, p.to)}${p.over?.[1] && (p.n ?? 0) > 1 ? say.sp(`，共 ${p.n} 个工作日`) : ''}`;
 const targetRow = (t: ImTarget): GroupRow => {
   const planned = t.plan[0] !== t.plan[1], [a, b] = planned ? t.plan : t.forecast, moved = lane(a) && lane(b) && lane(a) !== lane(b);
   const fit = !!t.fit && t.fit[0] !== t.fit[1],

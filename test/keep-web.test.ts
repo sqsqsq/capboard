@@ -61,7 +61,7 @@ test('H-61 R-22 测试开始以后，配合测试的人看到的是配合测试�
 
 test('V-19 还不能开始的任务写在等哪几项、各自哪天完成；做完的写实际做完那天', async (t) => {
   const b = await board(t), wait = mine(b, 't1').waiting.find(({ id }: Row) => id === 'K103');
-  assert.deepEqual(wait.waits.map(({ text }: Row) => text), ['等待 Android 多端同步开发，预计 3 月 10 日完成', '等待同步接口开发，预计 3 月 12 日完成']);
+  assert.deepEqual(wait.waits.map(({ text }: Row) => text), ['等待 Android 多端同步开发，预计 3 月 10 日完成，由开发 1 负责', '等待同步接口开发，预计 3 月 12 日完成，由开发 4 负责']);
   await b.to('2027-03-08');
   await b.go('dev4', 'task.finish', { taskId: 'K104' });
   assert.deepEqual(mine(b, 't1').waiting.find(({ id }: Row) => id === 'K103').waits.map(({ id }: Row) => id), ['K102']);

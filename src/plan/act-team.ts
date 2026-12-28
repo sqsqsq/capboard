@@ -1550,6 +1550,8 @@ const fullState = (c: Calc, S: Say, id: Id, rows: Row[]) => {
         groupId: r.groupId,
         kind, pd, got,
         gap: short,
+        // 按空闲选人是 5% 一档、最少 10%，凑出来的零头不算多
+        extra: head || got - pd <= ds.length * .1 + .05 ? 0 : Math.round((got - pd) * 10) / 10,
         fill: fillFull(c, id, r.groupId, pd, kind),
         text: S.sp(head ? '按人数安排，不指定具体人员' : !(r.people || []).length ? '待分配人员' : `已安排 ${B.num(got)} 人天，${S.fullLack(short) || '已满足'}`)
       };
@@ -1684,7 +1686,10 @@ export const fullSet = def('full.set', {
       text = (l: Target[]) => S.join(l.map(t => S0.target(t.id)), 3);
     const risk = ts.filter(t => c0.okIn(t, p.shiftId, true) && !c.okIn(t, p.shiftId, true));
     return {
-      needReason: ts.length ? '该班次已有排期，请填写调整日期的原因' : '',
+      // 总工作量改小，缺口就没了：是真的不用测这么多，还是补不上人，要写清楚
+      needReason: ts.length ? '该班次已有排期，请填写调整日期的原因'
+        : b.testPd < a.testPd ? S.sp(`全量测试总工作量 ${B.num(a.testPd)} → ${B.num(b.testPd)} 人天，请填写下调的原因`)
+        : '',
       errors: [
         ...FULL.map(q => (
           (p[q.f] ?? null) !== null && goodFull(p, q) === null
@@ -1716,7 +1721,10 @@ export const fullSet = def('full.set', {
         moved ? `封版日 ${S0.date(a.seal)} → ${S0.date(b.seal)}${ts.length ? `，影响已安排的 ${ts.length} 个交付目标：${text(ts)}` : ''}，保存后通知火车管理人` : null,
         risk.length ? `调整后预计延期：${text(risk)}` : null,
         F.gap && b.testFrom ? F.text : null,
-        ...F.rows.map((r, i) => (r.gap && rows[i].people.length ? `${S.group(r.groupId)}：${r.text}` : null))
+        ...F.rows.map((r, i) => (r.gap && rows[i].people.length ? `${S.group(r.groupId)}：${r.text}` : null)),
+        ...F.rows.map(r => (
+          r.extra ? `${S.group(r.groupId)}：人员投入合计 ${B.num(r.got)} 人天，比本组的 ${B.num(r.pd)} 人天多 ${B.num(r.extra)} 人天，可降低投入比例或增加本组工作量` : null
+        ))
       ]
     };
   },
@@ -1732,6 +1740,7 @@ export const fullSet = def('full.set', {
     k.full = (x.p.rows || k.full).filter(r => r.pd > 0).map(
       r => ({ groupId: r.groupId, kind: r.kind || '全量测试', pd: r.pd, people: r.people || [] })
     );
+    if (x.by) k.fullBy = x.by;
     const now = B.uniq(k.full.flatMap(r => r.people.map(q => q.id)));
     x.focus = now;
     x.link = { kind: 'shift', id: k.id };
@@ -1757,7 +1766,7 @@ export const fullSet = def('full.set', {
     const at: Link = { kind: 'shift', id: k.id },
       ts = a.seal !== b.seal ? plannedOn(x.c, k.id) : [],
       seal = a.seal !== b.seal ? `封版日 ${x.S.date(a.seal)} → ${x.S.date(b.seal)}` : '';
-    x.line([...ch, seal].filter(Boolean).join('，'));
+    x.line([...ch, seal, b.testPd < a.testPd && x.reason ? `下调原因：${x.reason}` : ''].filter(Boolean).join('，'));
     if (ts.length) x.line(`影响已安排的 ${ts.length} 个交付目标：${x.S.join(ts.map(t => x.S.target(t.id)), 3)}`);
     x.tell(mgrs(x.s, [k.trainId]), `全量测试安排已调整：${x.S.shift(k.id)}，${[...ch, seal].filter(Boolean).join('，')}`, at);
     tellDates(x, [k.id]);

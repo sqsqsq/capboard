@@ -1296,7 +1296,10 @@ export const shiftEdit = def('shift.edit', {
         y && y.seal < c.today && y.seal !== x.seal ? { field: 'release', text: '封版日不能早于今日' } : null
       ],
       warnings: y ? shWarn(c, { ...p, no: p.no ?? k.no, release: y.release }, k.trainId, k.id, over) : [],
-      needReason: has && y && (y.seal !== x.seal || y.release !== x.release) ? '该班次已有排期，请填写调整日期的原因' : ''
+      // 总工作量改小和在“安排全量测试”里改小是一回事
+      needReason: has && y && (y.seal !== x.seal || y.release !== x.release) ? '该班次已有排期，请填写调整日期的原因'
+        : y && k.full.length && y.testPd < x.testPd ? `全量测试总工作量 ${B.num(x.testPd)} → ${B.num(y.testPd)} 人天，请填写下调的原因`
+        : ''
     };
   },
   from: (c, p) => {

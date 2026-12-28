@@ -223,6 +223,8 @@ const build = (x: Look) => {
   },
     isLate = (i: Id) => c.live(T(i)) && !!T(i).plan && c.target[i].forecast !== T(i).plan,
     leads = (g: Id | null) => !!g && B.pick(s.groups, g)?.leadId === me.id,
+    // 等谁分工：退回产品补充的是产品，指定了 SE 的是他，没指定的是 SE 组长
+    seIs = (ds: readonly Id[]) => S.join(ones(ds.flatMap(d => (s.demands[d].back ? [s.demands[d].by] : S.seOf(d)))).map(S.person), 2) || 'SE 组',
     whoIs = (g: Id | null) => (S.leadOf(g) ? `${S.group(g)} · ${S.person(S.leadOf(g)!.id)}` : S.group(g));
 
   /* ---------- 看得见的班次：没发布的都算。过了发布日、一个目标都没有的，只在班次页标着（H-68） ---------- */
@@ -622,7 +624,7 @@ const build = (x: Look) => {
       node: by ? (node.length > 1 ? '就绪' : node[0]) : '封版',
       title: what,
       why: by ? `${S.date(by)}前须就绪，分工后才能估算完成日期` : '分工后才能估算完成日期',
-      who: S.join(ones(l.map(t => (isSE(B.pick(s.people, t.by)) ? S.person(t.by) : 'SE 组'))), 2),
+      who: s.demands[d].seId ? seIs([d]) : S.join(ones(l.map(t => (isSE(B.pick(s.people, t.by)) ? S.person(t.by) : seIs([d])))), 2),
       aims: ids,
       hits: bySeal(ids.map(at)).map(k => {
         const g = ids.filter(i => at(i) === k), b = B.min(wants.filter(w => g.includes(w.targetId!)).map(w => w.by));
@@ -641,7 +643,7 @@ const build = (x: Look) => {
       tab: now,
       title: `${many ? `${l.length} 个目标` : S.target(l[0])}${S.bare(...l)}`,
       why: '分工后才能估算完成日期',
-      who: 'SE 组',
+      who: seIs(ones(l.map(i => c.demandOf(i).id))),
       aims: l,
       ids: l,
       hits: bySeal(l.map(at)).map(k => {
@@ -651,7 +653,7 @@ const build = (x: Look) => {
       word: isSE(me) ? '分工' : '看分工',
       plan: many,
       act: to(l),
-      on: h => solo(h, { ids: h.aims, plan: h.aims.length > 1, act: to(h.aims) })
+      on: h => solo(h, { ids: h.aims, who: seIs(ones(h.aims.map(i => c.demandOf(i).id))), plan: h.aims.length > 1, act: to(h.aims) })
     });
   }
 
@@ -729,6 +731,8 @@ const build = (x: Look) => {
   const workIn = (p: Id, o: Stretch) => ones(c.cal.range(o.from, o.to).flatMap(d => c.pday(p, d).items.map(i => i.taskId)))
     .map(i => s.tasks[i])
     .filter(t => isOpen(t) && goals(t).length);
+  // 手上没有任务、只是几班的全量测试凑到一起的：我管的、还没发布的那几班
+  const fullIn = (o: Stretch) => (S.clash(o.last.items) ? bySeal(o.last.items.map(i => i.shiftId)).filter(k => pool.has(k)) : []);
   // 已经过去的工作日，连着今天往前数有几天实际超
   const streak = (p: Id) => {
     let n = 0;
@@ -737,11 +741,11 @@ const build = (x: Look) => {
   };
   // 本组谁在超的那几天有空余，接得下其中任何一项。只用占用做加减，说的是那几天，不是整项
   const spare = (p: Person, o: Stretch): Id[] => {
-    const days = c.cal.range(B.max(o.from, today)!, o.to), items = days.flatMap(d => c.pday(p.id, d).items).filter(i => i.taskId && isOpen(s.tasks[i.taskId]));
+    const days = c.cal.range(B.max(o.from, today)!, o.to), items = days.flatMap(d => c.pday(p.id, d).items).filter(i => (i.taskId ? isOpen(s.tasks[i.taskId]) : i.shiftId));
     return !p.groupId ? [] : c.members(p.groupId).filter(q => q.id !== p.id).filter(q =>
-      ones(items.map(i => i.taskId)).some(t =>
+      ones(items.map(i => i.taskId || i.shiftId)).some(t =>
         days.every(d => {
-          const i = c.pday(p.id, d).items.find(i => i.taskId === t), y = c.pday(q.id, d);
+          const i = c.pday(p.id, d).items.find(i => (i.taskId || i.shiftId) === t), y = c.pday(q.id, d);
           return !i || (!y.leave && y.used + i.ratio <= y.cap);
         })
       )
@@ -757,14 +761,15 @@ const build = (x: Look) => {
           return k && pool.has(k) ? [{ k, i, dev, by: c.needsOf(t).find(w => w.targetId === i)?.by || seal(k) }] : [];
         });
       }).sort(B.by(w => (w.dev ? 0 : 1) + w.by + seal(w.k)));
-    return { k: ws[0]?.k || null, all: ones(ws.map(w => w.k)), aims: ones(l.flatMap(goals)) };
+    const full = l.length ? [] : fullIn(o);
+    return { k: ws[0]?.k || full[0] || null, all: ones([...ws.map(w => w.k), ...full]), aims: ones(l.flatMap(goals)) };
   };
   interface Loaded { p: Person; o: Stretch; tab: Tab; span: string; note: string; own?: Item; free: Id[]; more: Stretch[] }
   const load = B.list(s.people).flatMap((p): Loaded[] => {
-    const all = c.overs('person', p.id).filter(o => workIn(p.id, o).length),
+    const all = c.overs('person', p.id).filter(o => workIn(p.id, o).length || fullIn(o).length),
       now = all.find(o => o.from <= c.cal.from(today) && o.to >= today),
       o = now || all[0],
-      own = home.todo.find(i => i.id === `person:${p.id}` && i.act && i.act.ok !== false),
+      own = [...home.todo, ...home.watch].find(i => i.id === `person:${p.id}` && i.act && i.act.ok !== false),
       eased = rows.find(r => r.helper?.out === p.id && r.helper.eased.length);
     if (!o) return [];
     if (own) used.add(own.id);
@@ -779,12 +784,12 @@ const build = (x: Look) => {
       more: all.slice(all.indexOf(o) + 1),
       span: S.range(o.from, o.to),
       // 轮到我的写为什么轮到：已超几天，或者本组没有人能接。请假也一样
-      note: `${o.last.leave ? '请假' : ''}${n >= 2 ? `，已超 ${n} 个工作日` : ''}${free.length ? `，本组有人有空余${tab === 'wait' ? '，请组长先调' : ''}` : '，本组这几天没有人能再接一项'}`
+      note: `${o.last.leave ? '请假' : ''}${n >= 2 ? `，已超 ${n} 个工作日` : ''}${free.length ? `，本组有人有空余${tab === 'wait' ? '，请组长先调' : ''}` : '，本组这几天没有人能再接一项'}${(w => (w ? `。${o.n > 1 ? `共 ${o.n} 个工作日，` : ''}${w}` : ''))(S.clash(o.last.items))}`
     }];
   });
   const overWord = (q: Loaded) => (q.o.last.leave ? `${q.p.name}请假期间仍有 ${q.o.last.items.length} 项工作` : `${q.p.name} 已排 ${q.o.last.used}%`),
     busyDay = (q: Loaded) => sp(
-      `${q.p.name} ${S.range(q.o.from, q.o.to)}：${q.o.last.items.slice().sort((a, b) => b.ratio - a.ratio).map(i => `${i.taskId ? S.taskFull(i.taskId) : i.kind || '其他工作'} ${i.ratio}%`).join('、')}`
+      `${q.p.name} ${S.range(q.o.from, q.o.to)}：${q.o.last.items.slice().sort((a, b) => b.ratio - a.ratio).map(i => `${i.taskId ? S.taskFull(i.taskId) : i.shiftId ? `${S.shift(i.shiftId, 'short')} 的${i.kind}` : i.kind || '其他工作'} ${i.ratio}%`).join('、')}`
     ),
     packs = new Map<string, Loaded[]>();
   for (const q of load)
@@ -1143,9 +1148,9 @@ const build = (x: Look) => {
   for (const i of of('train').filter(i => i.act))
     put('train', i.id, [i.id], {
       tab: 'later',
-      title: i.title.split('：')[0] + '可归档',
-      why: '交付目标已处理完毕，归档后仍可查看历史记录',
-      act: btn('train.archive', i.act!.payload, '归档')
+      ...(i.act!.type === 'train.archive'
+        ? { title: i.title.split('：')[0] + '可归档', why: '交付目标已处理完毕，归档后仍可查看历史记录', act: btn('train.archive', i.act!.payload, '归档') }
+        : { title: i.title, why: i.why, act: btn(i.act!.type, i.act!.payload) })
     });
 
   /* ---- 兼任的：同一项任务、同一个目标上面已经有了，下面不再列；那条的动作在这一行或它的安排里 ---- */

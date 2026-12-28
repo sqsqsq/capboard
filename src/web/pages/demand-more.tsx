@@ -133,11 +133,13 @@ export function endActs(id: Id, had: { type: string }[]) {
   const p = { demandId: id }, me = store.me();
   // 平时归本人办的、这一条办不了：也留着，锁上，悬停写原因和找谁
   const mine = (a: { type: string; label: string }) => (
-    me.level >= (a.type === 'demand.back' ? 3 : 4) || (a.label === '取消需求' && demandOf(id)!.by === me.id)
+    // 只有 SE 组长、开发经理能指定，别人不摆
+    a.type !== 'demand.se' && me.level >= (a.type === 'demand.back' ? 3 : 4) || (a.label === '取消需求' && demandOf(id)!.by === me.id)
   );
   return actsOf(demandOf(id)!.end
     ? [['demand.reopen', p, '恢复需求']]
     : [
+      ['demand.se', p, demandOf(id)!.seId ? '改派 SE' : '指定 SE'],
       ['demand.back', p, '退回补充'],
       ['demand.end', { ...p, kind: '关闭' }, '关闭需求'],
       ['demand.end', { ...p, kind: '取消' }, '取消需求'],

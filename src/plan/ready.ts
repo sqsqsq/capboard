@@ -163,7 +163,8 @@ function steps(c: Calc, me: Person | null, sourceLine: string): Step[] {
 
   const shifts = (): Now => {
     const to: Link = { page: 'version', params: {} };
-    const add = (t: Train) => act('shift.add', { trainId: t.id }), all = running.map((t) => ({ t, ...runway(c, t.id) }));
+    // 一班都没有的，一次建几班
+    const add = (t: Train) => act(c.shiftsOf(t.id).length ? 'shift.add' : 'shift.many', { trainId: t.id }), all = running.map((t) => ({ t, ...runway(c, t.id) }));
     // 看的人办得了的排在前面，说的和按钮就是同一列
     const short = all.filter((k) => k.need > k.has).sort((a, b) => +add(b.t).ok - +add(a.t).ok);
     if (!running.length) return { later: '新建火车后再安排' };
@@ -322,6 +323,7 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '刷新和核对 DevOps 数据', ops: ['source.refresh', 'diff.handle'] },
     { say: '明确、移除依赖', ops: ['need.refine', 'need.remove'] },
     { say: '研发分工（SE）', own: true, ops: ['work.split', 'work.hand', 'up.bind'] },
+    { say: '退回指定由本人分工的需求', own: true, ops: ['demand.back'] },
     { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off', 'comp.ask'] }
   ],
   3: [
@@ -332,6 +334,7 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '登记请假和需求外工作', ops: ['leave.add', 'leave.edit', 'leave.remove', 'other.add', 'other.edit', 'other.remove'] },
     { say: '维护人员名单和组', ops: ['person.add', 'person.edit', 'group.edit', 'apply.keep'] },
     { say: '退回需求', ops: ['demand.back'] },
+    { say: '指定、改派负责分工的 SE（SE 组长、开发经理）', ops: ['demand.se'] },
     { say: '安排全量测试，确认年度测试安排', ops: ['full.set', ['train.confirm', { part: 'tests' }]] },
     { say: '接单由负责组的组长办理', own: true, ops: ['work.reply'] }
   ],

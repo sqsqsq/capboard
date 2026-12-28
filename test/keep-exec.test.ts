@@ -104,7 +104,7 @@ test('V-07 需求外工作已占 60%，再排 50%：不写原因不能存；写�
   await b.go('dlb', 'other.add', {}, { name: '公共事务', personId: 'dev10', ratio: 60, from: '2027-03-04', to: '2027-03-12' });
   await b.no(/请填写原因/, 'dlb', 'task.assign', { taskId: 'K1302' }, set);
   const saved = await b.go('dlb', 'task.assign', { taskId: 'K1302' }, { ...set, reason: '赶封版' });
-  assert.match(saved.changes.join('；'), /开发 10：3 月 4～9 日每天投入 60% → 110%，超出上限 10 个百分点/);
+  assert.match(saved.changes.join('；'), /开发 10：3 月 4～9 日（共 4 个工作日）每天投入 60% → 110%，超出上限 10 个百分点/);
   assert.deepEqual(b.see('dlb', (q) => q.person('dev10').overs.map(({ over, items }: { over: number; items: { name: string }[] }) => [over, items.map(({ name }) => name).toSorted()])), [[10, ['公共事务', '隐私授权接口开发'].toSorted()]]);
   assert.deepEqual(b.c.overs('group', 'gsv'), []);
   assert.ok((await b.logs('task', 'K1302')).some(({ reason, by }) => reason === '赶封版' && by === 'dlb'));
@@ -163,7 +163,7 @@ test('X-02 C-03 C-04 C-07 全量测试 3 天改成 5 天：预览就写出封版
 
 test('L3 X-01 开发剩余改长，后面的测试被推到测试 2 已排满的那几天：回执写出是谁、哪几天、超多少，测试组长收到通知', async (t) => {
   const b = await board(t), { changes, notices } = await b.go('dev3', 'task.left', { taskId: 'K301' }, { left: 3, reason: '接口要改' });
-  assert.ok(changes.includes('测试 2：3 月 19～22 日每天投入 100% → 200%，超出上限 100 个百分点'), changes.join('\n'));
+  assert.ok(changes.includes('测试 2：3 月 19～22 日（共 2 个工作日）每天投入 100% → 200%，超出上限 100 个百分点'), changes.join('\n'));
   assert.ok(changes.includes('消息置顶与免打扰 · iOS 主线：预计 9.1 → 9.2'));
   assert.deepEqual([span(b, 'K302'), b.used('t2', '2027-03-19')], [['2027-03-19', '2027-03-22'], 200]);
   assert.ok(notices.some(({ to }) => to === 'tl'));

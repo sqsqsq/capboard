@@ -46,17 +46,20 @@ const assignWord = (d?: DemandView) => {
   const m = uniq(toAssign(d).map((t) => ((store.state.groups[(store.state.tasks[t.id] || {}).groupId ?? ''] || {}).mode === '人数')));
   return m.length > 1 ? '处理' : m[0] ? '安排人数' : '分配人员';
 };
+// 分工等谁：指定的 SE，没指定的是 SE 组长
+const seText = (id: Id) => say.join(say.seOf(id).map(say.person), 2) || 'SE ';
 export const waitFor = (a: Do, d?: DemandView) => {
   const st = store.state,
     k = st.tasks[a.payload.taskId as Id],
     lead = (g: Id | null) => (st.people[(st.groups[g ?? ''] || {}).leadId ?? ''] || {}).name,
-    by = d && d.head.byId ? d.head.by : '产品';
+    by = d && d.head.byId ? d.head.by : '产品',
+    se = d ? seText(d.head.id) : 'SE ';
   const [who, what] = ({
     'plan.set': [few(role('开发经理'), '开发经理'), '排期'],
     'task.assign': [d ? uniq(toAssign(d).map((t) => lead((st.tasks[t.id] || {}).groupId)).filter(Boolean)).join('、') : '', assignWord(d)],
-    'work.split': ['SE ', '分工'],
+    'work.split': [se, '分工'],
     'target.expect': [by, '设置交付期望'],
-    'need.refine': ['SE ', '明确依赖项'],
+    'need.refine': [se, '明确依赖项'],
     'demand.owner': ['开发经理', '指定产品负责人'],
     'content.add': [by, '添加交付内容'],
     'demand.edit': [by, '确认范围']
@@ -70,14 +73,14 @@ export const waitFor = (a: Do, d?: DemandView) => {
 };
 // 还差的一步：能办的放按钮，办不了的写等谁。没分工、退回、等回复、没分人，各等各的人
 const LABEL: Record<string, string> = { 没加任务: '分工', 没分工: '分工', 退回: '调整分工' },
-  WAIT: Record<string, string> = { 没加任务: '待 SE 分工', 没分工: '待 SE 分工', 退回: '待 SE 调整分工' };
+  WAIT: Record<string, string> = { 没加任务: '分工', 没分工: '分工', 退回: '调整分工' };
 const Step = ({ a, d, code = '', who }: { a: Do; d: DemandView; code?: string; who?: string }) => (
   cbAct.can(a.type, a.payload).ok
     ? h(C.Act, {
       act: { ...a, label: LABEL[code] || (a.type === 'work.reply' ? '接单' : a.label) || cbAct.name(a.type, a.payload) },
       sm: true
     })
-    : h('span', { class: 'mut' }, code === '等回复' ? sp(`待${who || '组长'}回复`) : WAIT[code] || waitFor(a, d))
+    : h('span', { class: 'mut' }, code === '等回复' ? sp(`待${who || '组长'}回复`) : WAIT[code] ? sp(`待${seText(d.head.id)}${WAIT[code]}`) : waitFor(a, d))
 );
 const sp = (t: string) => say.sp(t);
 const uniq = <T,>(a: T[]) => [...new Set(a)];
@@ -208,6 +211,7 @@ export const One = (p: OneProps) => {
           '指定'
         )
       ),
+    state.seId && !state.end && !state.track && h('span', null, sp(`由${say.person(state.seId)}分工`)),
     tab !== 'work' && ['赶不上', '有风险'].includes(f.kind) && !n.unplanned && h('span', null, d.progress.allOn),
     tab !== 'work' && d.head.desc && h('span', { class: 'demand-desc', ...U.tip(d.head.desc) }, h('span', null, d.head.desc))
   );
