@@ -253,13 +253,15 @@ function Versions({ d }: { d: ShiftPage }) {
     imp = no !== null && inHand(d.trainId) && ifCan(findAct(d.acts, 'import.version')),
     n = d.comps.length,
     none = d.comps.filter((x) => !x.chosen).length,
+    // 未定号的规划拿去 DevOps 查不出来
+    real = d.comps.some((x) => x.chosen && !x.draft),
     srs = (x: Comp) => ((d.versions || []).find((v) => v.versionId === x.versionId) || { srs: [] }).srs;
   return h('section', { class: 'panel ver-vers' },
     n > 0 && h('div', { class: 'panel-h' },
       h('h3', null, `本班次共 ${n} 个部件`),
       h('span', { class: 'cap' }, none === n ? `版本${n > 1 ? '均' : ''}待选择，不影响分工和接单` : none ? `${none} 个部件的版本待选择` : '版本均已选择'),
       h('span', { class: 'sp' }),
-      imp && none < n && (no ? h(C.Btn, { sm: true, why: no }, '按部件版本引入') : h(C.Act, { act: imp, sm: true }, '按部件版本引入')),
+      imp && real && (no ? h(C.Btn, { sm: true, why: no }, '按部件版本引入') : h(C.Act, { act: imp, sm: true }, '按部件版本引入')),
       map && h(C.Act, { act: map, sm: true })
     ),
     h(C.Table<Comp & { id: Id }>, {
@@ -322,7 +324,7 @@ function Versions({ d }: { d: ShiftPage }) {
     }),
     no
       && imp
-      && none < n
+      && real
       && h('div', { class: 'panel-f r' }, h('span', null, no), h('span', { class: 'sp' }), h(C.Go, { href: '#/import' }, '前往引入'))
   );
 }

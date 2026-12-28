@@ -271,7 +271,7 @@ const Draft = ({ comp, onUse, onShut }: { comp: string; onUse: (d: { name: strin
         class="in code" type="text" value={guess} aria-label={sp(`${comp} 的预计版本号`)} placeholder="预计版本号，可不填" maxLength={100} autocomplete="off"
         spellcheck={false} onInput={(e) => setGuess(e.currentTarget.value)} onKeyDown={key}
       />
-      <p class="cap">可以先排期、分工和安排人员。其他班次也能选这份规划，确定正式版本时一起更新。预计版本号仅作提示</p>
+      <p class="cap">可先排期和安排人员，其他班次也可共用。确定正式版本后一起更新</p>
       <div class="r">
         <Btn sm pri onClick={use}>使用该规划</Btn>
         <Btn sm quiet onClick={onShut}>取消</Btn>

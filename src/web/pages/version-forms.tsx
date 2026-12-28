@@ -710,11 +710,11 @@ form('ver.settle', {
         h('h4', null, sp(`部件版本不变的任务，共 ${opts.stay.length} 项`)),
         opts.stay.map((t) => h('div', { key: t.id, class: 'cap' }, sp(`${t.name}：${t.text}`)))
       ),
-      h(C.Check, {
+      h('div', { class: 'ver-part' }, h(C.Check, {
         checked: !!v.none,
         label: '解除关联，版本恢复为待选择',
         onChange: (on: boolean) => set({ none: on, versionId: null, no: null, srcId: null })
-      })
+      }))
     ];
   }
 });

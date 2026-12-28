@@ -1493,7 +1493,7 @@ const mapParts = (c: Calc, S: Say, p: OfShift, me: Person | null) => {
       B.list(c.s.tasks).some(t => t.reply && t.reply.how === '接' && isOpen(t) && t.serves.some(i => c.wantShift(i).shiftId === k.id))
         && '已接单的任务'
     ].flatMap(t => (t ? S.sp(t) : [])),
-    next: k.maps.some(m => m.versionId) ? btn(c, me, 'import.version', { shiftId: k.id }, { label: '按部件版本引入' }) : null
+    next: ver.of(k, c.s).length ? btn(c, me, 'import.version', { shiftId: k.id }, { label: '按部件版本引入' }) : null
   };
 };
 // 还空着版本的任务，它给的几班选的是同一个版本，就自己写上；选得不一样，留给 SE 选
@@ -1673,7 +1673,7 @@ export const versionMap = def('version.map', {
         more = me && noMaps(c).find(q => q.id !== k.id && runs(x.s, me, q.trainId) && c.shift[q.id].seal >= c.shift[k.id].seal);
       if (more) x.act = { label: `继续选择：${S.shift(more.id, 'short')}`, to: { type: 'version.map', payload: { shiftId: more.id } } };
       // 选了版本就能去查这一班有哪些需求；后面还有班次要选的，两个按钮并排
-      if (got.length && act.can('import.version', { shiftId: k.id }).ok)
+      if (got.length && ver.of(k, x.s).length && act.can('import.version', { shiftId: k.id }).ok)
         x[more ? 'act2' : 'act'] = { label: '按本班版本查需求', to: { type: 'import.version', payload: { shiftId: k.id, now: true } } };
       for (const m of k.maps) {
         const comp = m.componentId, w0 = lead0.find(z => z.componentId === comp) || { lead: null };
