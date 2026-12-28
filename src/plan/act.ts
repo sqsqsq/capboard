@@ -793,6 +793,7 @@ function simulate(type: string, payload: unknown, me: Person | null, final = fal
       title: S1.sp(x.title),
       tone: x.tone || 'ok',
       act: x.act,
+      ...(x.act2 && { act2: x.act2 }),
       changes, next, notified,
       notifiedText: notified.length ? S1.sp(`已通知：${S1.people(notified)}`) : '',
       impact,

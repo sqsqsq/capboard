@@ -279,7 +279,7 @@ function Shell() {
               <div class={cx('rc-lane', bar && 'bar')} ref={lane} key={slip.key}>
                 <div class="rc-wrap" tabIndex={-1}>
                   <Receipt
-                    title={slip.title} tone={slip.tone} act={slipAct(slip)} changes={slip.changes} next={steps(slip)}
+                    title={slip.title} tone={slip.tone} act={slipAct(slip)} act2={slip.act2 && slipAct({ ...slip, act: slip.act2 })} changes={slip.changes} next={steps(slip)}
                     notified={slip.notified?.map(personName)} onClose={() => receipt(null)} mini={bar}
                   />
                 </div>

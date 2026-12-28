@@ -2,7 +2,7 @@
 // 插件给什么都不信：只抄认得的字段，对不上的丢掉并降结论，绝不把“没取全”读成“取全了”。
 import type { IncomingMessage } from 'node:http';
 import {
-  ABILITIES, blank, type Ability, type Answer, type Comp, type Item, type Params, type Result, type Row, type Ver, type Who, type Why
+  ABILITIES, blank, type Ability, type Answer, type Comp, type Item, type Params, type Reason, type Result, type Row, type Ver, type Who, type Why
 } from '../../plan/pull.ts';
 
 /** 每次调用的第二个参数。 */
@@ -25,6 +25,10 @@ export interface SourceAnswer {
   missing?: { no?: string; why?: 'denied' | 'failed' | 'notFound' | 'offline' }[];
   total?: number;
   next?: string;
+  /** 2.1.0 起可选：清单为什么不全、不准。只认这三个，中文怎么说由看板定；不写照旧。 */
+  reason?: 'notReady' | 'stale' | 'updateFailed';
+  /** 2.1.0 起可选：这份清单是什么时候生成的（ISO 时间）。 */
+  asOf?: string;
 }
 
 type Ref = { id: string | null; name: string };
@@ -35,6 +39,8 @@ export interface SourceProvider {
   name?: string;
   /** 一个 RR 号的例子，要查得到的，例如 RR-1103。输入框照它提示；人填的号大小写、空格、横线不一样时，照它的写法改。 */
   example?: string;
+  /** 2.1.0 起可选：一个完整版本号的例子，照平台上的写法。只作填写提示，不拿它校验或改写。 */
+  versionExample?: string;
   limits?: { batch?: number; parallel?: number; timeoutMs?: number };
   findComponents?(query: { text: string }, call: SourceCall): Reply;
   listVersions?(query: { component: Ref }, call: SourceCall): Reply;
@@ -48,7 +54,7 @@ export interface SourceProvider {
   getWork?(query: { nos: string[] }, call: SourceCall): Reply;
 }
 
-export type Method = Exclude<keyof SourceProvider, 'name' | 'example' | 'limits'>;
+export type Method = Exclude<keyof SourceProvider, 'name' | 'example' | 'versionExample' | 'limits'>;
 export const METHODS: Record<Ability, Method> = {
   搜部件: 'findComponents',
   列版本: 'listVersions',
@@ -83,6 +89,7 @@ const RESULT: Record<string, Result> = {
   denied: '没权限',
   offline: '没连上'
 };
+const REASON: Record<string, Reason> = { notReady: '清单没生成', stale: '清单过期', updateFailed: '清单更新失败' };
 const WHY: Record<string, Why> = { denied: '没权限', failed: '没取到', notFound: '没查到', offline: '没连上' };
 const LONGEST = 500;
 const record = (value: unknown): Record<string, unknown> | undefined => (
@@ -96,6 +103,13 @@ const own = <T>(table: Record<string, T>, key: unknown): T | undefined => (
 export function textOf(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return typeof value === 'string' ? value.trim().slice(0, LONGEST) : undefined;
+}
+/** 清单的生成时间：写成本机的“年-月-日 时:分”。认不出的不算给了。 */
+function timeOf(value: unknown): string | undefined {
+  const at = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? new Date(value) : undefined;
+  if (!at || isNaN(+at)) return undefined;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 /** 编号、标识：空的不算，太长的不算（截断了就成了另一个）；和对象自带的名字重的（__proto__、constructor）也不算，看板拿编号当键。 */
 export function keyText(value: unknown): string | undefined {
@@ -246,6 +260,9 @@ export function read(
     return one ? [{ no: keyText(one.no) ?? null, why: own(WHY, one.why) ?? '没取到' as Why }] : [];
   });
   const total = Number.isSafeInteger(from.total) && (from.total as number) >= 0 ? from.total as number : null;
+  const reason = own(REASON, from.reason), asOf = timeOf(from.asOf);
+  if (from.reason !== undefined && !reason) note('reason 认不得，当没写');
+  if (from.asOf !== undefined && !asOf) note('asOf 不是 ISO 时间，当没写');
   const next = typeof from.next === 'string' && from.next && from.next.length <= 4000 ? from.next : undefined;
   // 说得比给得多的，往保守里改。丢掉的记成“少了一条”：翻到后面几页也不会忘
   const lost = list.length - spare - good.length;
@@ -260,5 +277,5 @@ export function read(
   }
   if (['没权限', '没连上'].includes(result) && items.length) result = '取到一部分';
   if (lost || (result === '取全了' && missing.length)) result = '取到一部分';
-  return { result, items, missing, total, more: !!next || result === '没连上', ...(next ? { next } : {}) };
+  return { result, items, missing, total, more: !!next || result === '没连上', ...(next ? { next } : {}), ...(reason ? { reason } : {}), ...(asOf ? { asOf } : {}) };
 }

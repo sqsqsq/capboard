@@ -12,53 +12,12 @@ import { q as Q } from '../src/plan/query.ts';
 import { rrExample, rrNo, source as X } from '../src/plan/source.ts';
 import type { Ar, Sr, State } from '../src/plan/types.ts';
 import type { SourceProvider } from '../src/server/source/contract.ts';
+import { board, start, type Body } from './support/board.ts';
 import { bookOf, named, office } from './support/excel.ts';
 import { asker, fileOf, flat, noDash, noDocs, papers, scene, serve, type Paper } from './support/source.ts';
 
-const start = sceneData('m1').state;
-type Body = Record<string, unknown>;
 const NEW = { isNew: true };
 
-/** 一个看板：查、办、存。存的是 JSON 再读出来的改动，和服务端写入一样。 */
-function board(source: SourceProvider | undefined, { on = true, me: who = 'se1', bare = false, from = start } = {}) {
-  let state: State = { ...structuredClone(from), sourceOn: on };
-  if (bare) noDocs(state);
-  let { service } = serve(source);
-  const ctx = (): Ctx => ({ state, me: state.people[who], platform: service.platform, pulls: service.pullsOf(who) });
-  const how = () => ({ ctx: ctx(), asker: { ...asker, id: who } });
-  const save = (type: string, payload: object, pull?: PullWire, set: object = {}) => within(ctx(), () => {
-    const given = { ...payload, ...(pull ? { pullId: pull.id } : {}) };
-    const result = simulate(type, { ...act.form(type, given).vals, ...set }, state.people[who], true);
-    if (!result.ok) assert.fail(`${type} 没过：${JSON.stringify(result.errors)}`);
-    state = applyChanges(state, JSON.parse(JSON.stringify(diffState(state, result.state))) as Change[]);
-    logs.push(...result.logs.map(({ text }) => text));
-    return result.receipt as { title: string; changes: string[] };
-  });
-  const logs: string[] = [];
-  return {
-    get state() { return state; },
-    logs, ctx,
-    preview: (type: string, payload: object, pull?: PullWire) => within(ctx(), () => {
-      const given = { ...payload, ...(pull ? { pullId: pull.id } : {}) };
-      return act.preview(type, { ...act.form(type, given).vals });
-    }),
-    can: (type: string, payload: object = {}, as = who) => within({ ...ctx(), me: state.people[as] }, () => act.can(type, payload)),
-    swap(next: SourceProvider) { ({ service } = serve(next)); },
-    query: (kind: string, body: Body) => service.query(kind, body, how()),
-    file: (list: object[], use: 'import' | 'refresh' = 'import') => service.file('单据.json', fileOf(list), use, how()),
-    save,
-    async bring(type: string, kind: string, body: Body, set?: object) {
-      const pull = await service.query(kind, body, how());
-      return save(type, kind === 'rr' ? { rrNo: body.no } : body, pull, set);
-    },
-    rr: (wire: PullWire) => within(ctx(), () => X.lookupRR(calc(state), unpackPull(wire))),
-    versions: (wire: PullWire) => within(ctx(), () => X.lookupVersions(calc(state), unpackPull(wire))),
-    /** 需求、SR、AR、没取消的任务各几条。 */
-    count: () => [state.demands, state.srs, state.ars]
-      .map((table) => Object.keys(table).length)
-      .concat(Object.values(state.tasks).filter((task) => task.state !== '已取消').length),
-  };
-}
 /** 样例带进来的单据本身的样子，不管谁、哪天、哪一份取的。 */
 const docs = (state: State) => {
   const mine = <T extends Sr | Ar>(table: Record<string, T>) => Object.values(table)
@@ -2055,7 +2014,7 @@ const full = ({ contents, targets, srs, tasks }: State, id: string) => {
 const homeOf = ({ srs, demands }: State, no: string) => demands[srs[no].demandId ?? '']?.rr;
 const on = ({ srs, targets }: State, no: string) => srs[no].serve.map((id) => targets[id].trainId);
 const askOf = (b: ReturnType<typeof board>, type: string, payload: object, pull: PullWire) => (
-  within(b.ctx(), () => act.form(type, { ...payload, pullId: pull.id })) as unknown as { vals: { serveTrains: Record<string, string[]> }; opts: { serveOf: object; ars: { no: string; candidates: { id: string }[] }[] } }
+  within(b.ctx(), () => act.form(type, { ...payload, pullId: pull.id })) as unknown as { vals: { serveTrains: Record<string, string[]> }; opts: { serveOf: object; ars: { no: string; candidates: { id: string; also?: string }[] }[] } }
 );
 /** 引入甲，再引入乙，SR 改挂到乙，照 how 处理。serve 是甲的 SR 引入时定的火车 */
 const split = async (one: ReturnType<typeof twins>, from: Paper[], to: Paper[], sr: string, how: string, serve: object, name = 'RR9001') => {
@@ -2114,7 +2073,8 @@ test('B13 仍归甲的 SR 下新来的 AR 只对甲的任务：不挂到乙的�
       if (own) hand('T-jia', id);
       one.link([...pair('iOS', 'RR9001'), { ...noIds(FAR)[2], no: 'AR-9020' }]);
       const { form, save } = await bringYi(b, way, 'iOS'), was = full(b.state, id);
-      assert.deepEqual(form.opts.ars.find(({ no }) => no === 'AR-9020')?.candidates.map((task) => task.id), own ? ['T-jia'] : [], say);
+      assert.deepEqual(form.opts.ars.find(({ no }) => no === 'AR-9020')?.candidates.filter(({ also }) => !also).map((task) => task.id), own ? ['T-jia'] : [], say);
+      assert.ok(form.opts.ars.find(({ no }) => no === 'AR-9020')?.candidates.every((task) => b.state.tasks[task.id].demandId === id), say);
       assert.throws(() => save({ bind: { 'AR-9020': 'T-yi' } }), /不能关联所选任务/, say);
       save();
       const task = byAr(b.state, 'AR-9020');

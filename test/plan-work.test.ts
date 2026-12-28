@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   C, CB, D, F, G, J, S, T, act, end, eq, fc, fresh, go, has, list, lookVer, more, no, noBadText, ok, once, own, part, st, t, used, type Case
 } from './support/plan-check.ts';
+import { newVers } from './support/plan-samples.ts';
 import type { Day, FieldError, Id, Phase, Reply, State, Task } from '../src/plan/types.ts';
 import {
   both, CLOUD, coord, errText, home, m, MAIN, missing, need, ONE, others, reply, run, said, SCENES, sync, SYNC_NAME, syncTest, syncTests,
@@ -1086,21 +1087,20 @@ t('加 17 引入带出来的测试按部件带，全登记完再带一次；先�
     t = two(p!.name);
   eq([t!.suggest!.groupId, t!.suggest!.names, t!.groupId], ['gtb', [p!.name], null]);
 });
-// 选版本的地方，后登记的排在前面。平台列表新的在前，所以倒过来登记
-t('加 18 更新版本候选：收完以后排头是平台上最新的那个，看板上原来有的不动', () => {
+t('加 18 更新版本候选：勾了的才登记，看板上原来有的不动', () => {
   fresh();
   go('se1', 'comp.add', {}, { name: 'CloudH' });
   const id = list(st().components).find(k => k.name === 'CloudH')!.id,
     of = (i: Id) => list(st().versions).filter(v => v.componentId === i),
     upd = (i: Id) => {
       CB.store.setMe('se1');
-      const p = { pullId: CB.pull.vers([i]).id }, l = CB.act.form('dir.refresh', p).opts.rows.map(r => r.no);
-      go('se1', 'dir.refresh', p);
+      const p = { pullId: CB.pull.vers([i]).id }, l = CB.act.form('dir.refresh', p).opts.rows.map(r => r.no), picks = newVers(p.pullId);
+      if (picks.length) go('se1', 'dir.refresh', { ...p, picks });
       return l;
     };
   const l = upd(id);
   ok(l.length > 60, String(l.length));
-  eq(of(id).map(v => v.no).reverse(), l);
+  eq(CB.q.options('partVersions', id).map(v => v.no), l, '从新到旧，和查到的次序一样');
   upd(id);
   eq(of(id).length, l.length);
   const e = list(st().components).find(k => k.name === 'CloudE')!.id, was = of(e).map(v => v.id);

@@ -693,7 +693,7 @@ const paper = (c: Calc, q: Pull): Paper => {
 };
 // 文件里用不了的行，文件那一格下面逐行写了，这里不再说一遍
 const EMPTY: Slip = { manage: [], bind: {}, content: {} };
-const soft = (L: LookupRR | LookupVersions) => [L.stale || null, ...(P.get(L.pullId)?.args.file ? [] : L.gaps)];
+const soft = (L: LookupRR | LookupVersions) => [L.stale || null, ...(P.get(L.pullId) ? X.vagueComps(ctxNow().state, P.get(L.pullId)!) : []), ...(P.get(L.pullId)?.args.file ? [] : L.gaps)];
 // 一份文件能有上千条，逐条写就把别的挤没了；每一条的原因，待核实那一段里有
 const few = (l: string[]) => (l.length > 5 ? [...l.slice(0, 3), sp(`另有 ${l.length - 3} 条上级待核实`)] : l);
 // 单号要产品来关联：开发经理点一下就提醒，一天一次
@@ -1779,7 +1779,13 @@ export const compEdit = def('comp.edit', {
   }
 });
 // 把取到的版本候选存进看板：手填过的补上标识，没有的加上。不带进任何需求
-const DIR = { ...PULL, /** 只差大小写、空格的，由人说是不是它：平台标识或版本号 → 是 */ same: map(flag, text(200), MANY) };
+const DIR = {
+  ...PULL,
+  /** 勾了要登记的那几个，没勾的一个都不写。键是 dirRows 给的 key，带着部件：两个部件可以有同一个版本号 */
+  picks: list(text(500), MANY),
+  /** 只差大小写、空格的，由人说是不是它：key → 是 */
+  same: map(flag, text(500), MANY)
+};
 const dirRows = (c: Calc, p: Pulled) => {
   const q = P.get(p.pullId);
   return !q || q.kind !== '版本'
@@ -1790,21 +1796,40 @@ const dirRows = (c: Calc, p: Pulled) => {
         f = k ? ver.find(c.s, { componentId: k.id, no, srcId: id }) : { hit: null, like: null };
       return [
         {
+          key: `${of.id || of.name}|${id || no}`,
           id, no,
           component: of.name,
           comp: of,
-          state: !f.hit ? (f.like ? '像' : '新的') : f.hit.srcId || !id ? '已有' : '补标识',
-          like: f.like ? { id: f.like.id, no: f.like.no } : null
+          // 同一个标识、名称不一样了：看板的不跟着改，只写出来
+          state: !f.hit ? (f.like ? '像' : '新的') : f.hit.no !== no ? '改名' : f.hit.srcId || !id ? '已有' : '补标识',
+          like: f.like ? { id: f.like.id, no: f.like.no } : f.hit && f.hit.no !== no ? { id: f.hit.id, no: f.hit.no } : null,
+          off: !!f.hit?.off
         }
       ];
-    });
+    }).sort((a, b) => (a.component === b.component ? B.verDesc(a.no, b.no) : 0));
 };
-const sameAs = (p: In<typeof DIR>, r: { id: string | null; no: string }): boolean => !!p.same?.[r.id || r.no];
-const NO_DIR: Partial<Record<Pull['result'], string>> = {
-  确实没有: 'DevOps 确认没有版本',
-  没连上: '无法连接 DevOps，请稍后再试，或手动填写版本号',
-  没权限: '当前账号无权查看所选部件的版本，可手动填写版本号',
-  没有这项能力: '当前接入方式不提供版本列表，可手动填写版本号'
+type DirRow = NonNullable<ReturnType<typeof dirRows>>[number];
+const toAdd = (r: DirRow): boolean => r.state === '新的' || r.state === '像' || r.state === '补标识';
+const chosen = (c: Calc, p: In<typeof DIR>): DirRow[] => {
+  const on = new Set(p.picks || []);
+  return (dirRows(c, p) || []).filter(r => toAdd(r) && on.has(r.key));
+};
+const sameAs = (p: In<typeof DIR>, r: DirRow): boolean => !!p.same?.[r.key];
+/** 每个部件的清单取得怎么样，和看板登记过、这次没查到的 */
+const dirComps = (c: Calc, p: Pulled) => {
+  const q = P.get(p.pullId), rows = dirRows(c, p) || [];
+  return (q?.kind === '版本' && q.args.comps || []).map(of => {
+    const a = X.answerOf(q!, of), mine = comp.find(c.s, { srcId: of.id, name: of.name, project: of.project }), l = rows.filter(r => r.comp === of);
+    const seen = new Set(l.map(r => r.no));
+    return {
+      name: of.name,
+      say: a ? X.listSay('版本', a, l.length, !of.id) : null,
+      // 不是取全的，没查到说明不了什么，就不写
+      unseen: a?.result === '取全了' && !a.reason && mine
+        ? B.list(c.s.versions).filter(v => v.componentId === mine.id && v.srcId && !seen.has(v.no) && !l.some(r => r.like?.id === v.id)).map(v => v.no)
+        : []
+    };
+  });
 };
 export const dirRefresh = def('dir.refresh', {
   ...SEER,
@@ -1812,27 +1837,29 @@ export const dirRefresh = def('dir.refresh', {
   name: '更新可选版本',
   gate: () => X.barred('dir.refresh'),
   form: (c, p) => ({
-    now: ['仅更新看板中可选择的部件版本，不引入需求'],
-    vals: { pullId: p.pullId || null, same: p.same || {} },
-    opts: { rows: (dirRows(c, p) || []).map(({ comp, ...r }) => r), result: P.get(p.pullId)?.result || null }
+    now: ['勾选的版本登记到看板，供各班次选择。不改变任何班次、任务和需求'],
+    vals: { pullId: p.pullId || null, picks: p.picks || [], same: p.same || {} },
+    opts: { rows: (dirRows(c, p) || []).map(({ comp, ...r }) => r), comps: dirComps(c, p), result: P.get(p.pullId)?.result || null, more: !!P.get(p.pullId)?.more }
   }),
   check: (c, p) => {
-    const l = dirRows(c, p), q = P.get(p.pullId);
+    const l = dirRows(c, p), q = P.get(p.pullId), on = chosen(c, p), to = on.filter(r => r.like && sameAs(p, r)).map(r => r.like!.id);
     return {
       errors: [
         !l || !q ? { field: 'pullId', text: '请先从 DevOps 获取版本' }
-          : !l.length ? { field: 'pullId', text: NO_DIR[q.result] || '本次未查到版本，请核对部件名称，或手动填写版本号' }
+          : !l.length ? { field: 'pullId', text: dirComps(c, p).map(k => k.say && `${k.say.text}。${k.say.next}`).find(Boolean) || '本次未查到版本' }
+          : !l.some(toAdd) ? { field: 'picks', text: '本次查到的版本均已登记，无需更新' }
+          : !on.length ? { field: 'picks', text: '请勾选要登记的版本' }
+          : new Set(to).size < to.length ? { field: 'picks', text: '两个不同的版本不能都认作看板中的同一个版本' }
           : null
       ],
-      warnings: (l || []).map(r => (r.like && !sameAs(p, r) ? `${r.component} ${r.no} 与看板中的 ${r.like.no} 相近。如为同一版本，请勾选；未勾选则按两个版本保存` : null))
+      warnings: on.map(r => (r.like && !sameAs(p, r) ? `${r.component} ${r.no} 与看板中的 ${r.like.no} 相近。如为同一版本，请勾选；未勾选则按两个版本保存` : null))
     };
   },
   run: x => {
     let add = 0, fix = 0;
     const fresh: Record<Id, string[]> = {};
-    const l = dirRows(x.c, x.p) || [],
-      cidOf = (r: typeof l[number]) => comp.put(x, { srcId: r.comp.id, name: r.comp.name, project: r.comp.project }, '平台');
-    l.forEach(cidOf);
+    const l = chosen(x.c, x.p),
+      cidOf = (r: DirRow) => comp.put(x, { srcId: r.comp.id, name: r.comp.name, project: r.comp.project }, '平台');
     for (const r of l.slice().reverse()) {
       const cid = cidOf(r), v = r.like && sameAs(x.p, r) ? x.s.versions[r.like.id] : null;
       if (v) {
@@ -1842,17 +1869,113 @@ export const dirRefresh = def('dir.refresh', {
         continue;
       }
       if (r.state === '补标识') fix++;
-      else if (r.state !== '已有') {
+      else {
         add++;
         (fresh[cid] ||= []).unshift(r.no);
       }
       ver.put(x, { componentId: cid, no: r.no, srcId: r.id }, '平台');
     }
-    x.title = add || fix ? `已更新可选版本，新增 ${add} 个` : '本次查询未发现新增版本';
+    x.title = add ? `已登记 ${add} 个可选版本` : `已将 ${fix} 个版本与 DevOps 对应`;
     for (const [cid, nos] of Object.entries(fresh))
       x.line(`${x.s.components[cid].name}：新增 ${nos.slice(0, 6).join('、')}${nos.length > 6 ? ` 等 ${nos.length} 个版本` : ''}`, 3);
     if (fix) x.line(`${fix} 个手动填写的版本与 DevOps 匹配，原有班次和任务不变`);
+    const rest = (dirRows(x.c, x.p) || []).filter(toAdd).length - l.length;
+    if (rest) x.line(`其余 ${rest} 个未勾选，未登记`, 9);
+    x.link = { page: 'settings', params: { tab: 'comps' } };
   },
+});
+/** 一个版本在看板上用在哪 */
+export const verUse = (c: Calc, versionId: Id) => {
+  const s = c.s, docs = [...B.list(s.srs), ...B.list(s.ars)].filter(r => r.versionId === versionId).length,
+    shifts = ver.shifts(s, versionId), tasks = B.list(s.tasks).filter(t => t.versionId === versionId && t.state !== '已取消').length;
+  return { shifts, text: [shifts.length && `${shifts.length} 个班次`, tasks && `${tasks} 项任务`, docs && `${docs} 条单据`].filter(Boolean).join('、') };
+};
+export const verOff = def('ver.off', {
+  ...SEER,
+  in: { versionId: must(id('versions')), /** 恢复 */ back: flag },
+  name: (_c, p) => (p.back ? '恢复备选' : '移出备选'),
+  gate: (c, p) => {
+    const v = c.s.versions[p.versionId];
+    return !!v.off === !!p.back ? null : p.back ? '该版本已在备选中' : '该版本已移出备选';
+  },
+  form: (c, p, S) => {
+    const use = verUse(c, p.versionId);
+    return {
+      title: `${p.back ? '恢复备选' : '移出备选'}：${S.version(p.versionId)}`,
+      now: p.back
+        ? ['恢复后，选择部件版本时会再次列出']
+        : ['移出后，选择部件版本时不再列出，可随时恢复', use.text ? `仍用于${use.text}，均不变` : '目前没有班次、任务和单据使用'],
+      vals: { versionId: p.versionId, back: !!p.back }
+    };
+  },
+  run: x => {
+    const v = x.s.versions[x.p.versionId], name = x.S.version(v.id), what = x.p.back ? '恢复备选' : '移出备选';
+    if (x.p.back) delete v.off;
+    else v.off = { by: x.by, on: x.today };
+    x.title = `已${what}：${name}`;
+    const use = verUse(x.c, v.id);
+    if (!x.p.back && use.text) x.line(`仍用于${use.text}，均不变`, 9);
+    x.link = { page: 'settings', params: { tab: 'comps' } };
+    x.log('comp', v.componentId, `${what}：${name}`);
+  }
+});
+// 看板上手填的部件，补上它在平台上的标识和所属项目。只补空的，已经有的不改
+const LINK = { componentId: must(id('components')), ...PULL, /** 选的是查到的哪一个：linkRows 给的 key */ key: text(700) };
+const linkRows = (c: Calc, p: Partial<In<typeof LINK>>) => {
+  const q = P.get(p.pullId), mine = B.pick(c.s.components, p.componentId);
+  if (q?.kind !== '部件' || !mine) return [];
+  return (q.items as { id: string | null; name: string; project?: string }[]).map(one => {
+    const { linked } = X.twinOf(c.s, one), other = linked && linked.id !== mine.id ? linked : null, project = one.project || '';
+    return {
+      key: `${one.id ?? ''}|${one.name}|${project}`,
+      id: one.id, name: one.name, project,
+      why: other ? `已关联看板中的“${other.name}”${other.project ? `（${other.project}）` : ''}` : one.id ? '' : 'DevOps 未提供标识，不能关联',
+      diff: [
+        one.name !== mine.name ? `名称不同：看板为“${mine.name}”，关联后不变` : '',
+        project && mine.project && project !== mine.project ? `所属项目不同：看板为“${mine.project}”，关联后不变` : ''
+      ].filter(Boolean),
+      same: one.name === mine.name
+    };
+  }).sort((a, b) => +b.same - +a.same);
+};
+export const compLink = def('comp.link', {
+  ...SEER,
+  in: LINK,
+  name: '关联 DevOps',
+  gate: (c, p) => (B.pick(c.s.components, p.componentId)?.srcId ? '该部件已关联 DevOps' : X.barred('comp.link')),
+  form: (c, p) => {
+    const q = P.get(p.pullId), a = q?.kind === '部件' ? [...q.said.values()][0] : null, rows = linkRows(c, p);
+    return {
+      title: `关联 DevOps 部件：${c.s.components[p.componentId].name}`,
+      now: ['仅补充该部件的 DevOps 标识和空缺的所属项目。名称、负责组、版本、班次和任务均不变'],
+      vals: { componentId: p.componentId, pullId: p.pullId || null, key: p.key || null },
+      opts: { rows, say: a ? X.listSay('部件', a, rows.length) : null }
+    };
+  },
+  check: (c, p) => {
+    const rows = linkRows(c, p), one = rows.find(r => r.key === p.key);
+    return {
+      errors: [
+        !P.get(p.pullId) ? { field: 'pullId', text: '请先查询 DevOps 部件' }
+          : !one ? { field: 'key', text: rows.length ? '请选择对应的 DevOps 部件' : '本次未查到部件，请更换名称后重试' }
+          : one.why ? { field: 'key', text: one.why }
+          : null
+      ],
+      warnings: one?.diff ?? []
+    };
+  },
+  run: x => {
+    const k = x.s.components[x.p.componentId], one = linkRows(x.c, x.p).find(r => r.key === x.p.key)!, fill = !k.project && one.project;
+    k.srcId = one.id;
+    if (fill) k.project = one.project;
+    x.newId = k.id;
+    x.title = `已关联 DevOps 部件：${k.name}`;
+    if (fill) x.line(`所属项目补充为“${one.project}”`);
+    for (const t of one.diff) x.line(t);
+    x.line('已有版本、班次、任务和负责组不变', 9);
+    x.link = { page: 'settings', params: { tab: 'comps' } };
+    x.log('comp', k.id, `关联 DevOps 部件“${one.name}”${fill ? `，所属项目补充为“${one.project}”` : ''}`);
+  }
 });
 
 /* ---------- 处理平台的变化 ---------- */

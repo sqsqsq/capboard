@@ -1033,6 +1033,7 @@ export interface ReceiptProps {
   tone?: string;
   /** 顺着往下办的一个按钮，比如“在时间轴上看” */
   act?: { label: string; onClick?: () => void } | null;
+  act2?: ReceiptProps['act'];
   onClose?: () => void;
   /** 一开始就缩成一行 */
   mini?: boolean;
@@ -1042,7 +1043,7 @@ export interface ReceiptProps {
 // 不推内容：标题右边空着就放那儿，不然靠右盖在标题下面，左边的筛选露着。点别处、往下滚、或者几秒没人看，就缩成一行，什么都不挡。
 // 几秒：带按钮的 8 秒，鼠标在上面、离它 120px 以内、焦点在里面都不收，免得正要点它自己跑了；没有按钮的 4 秒。
 // 压住了别的能点的，一律 4 秒，鼠标真的移到它上面才不收
-export const Receipt = ({ title, changes: lines = [], next = [], notified = [], tone = 'ok', act, onClose, mini }: ReceiptProps) => {
+export const Receipt = ({ title, changes: lines = [], next = [], notified = [], tone = 'ok', act, act2, onClose, mini }: ReceiptProps) => {
   const local: string = say.local, here = lines.includes(local), changes = lines.filter((t) => t !== local); // “不会修改 DevOps”单独一行，不收起
   const [all, setAll] = useState(false), [small, setSmall] = useState(!!mini), box = useRef<HTMLDivElement>(null);
   const room = next.length ? 1 : 2,
@@ -1088,7 +1089,7 @@ export const Receipt = ({ title, changes: lines = [], next = [], notified = [], 
   }, [small]);
   const mark = tone === 'ok' ? <span class="rc-i">{icon('check', 14, 2)}</span> : <Mark t={tone === 'warn' ? 'warn' : 'out'} size={20} />,
     x = onClose && <IconBtn icon="x" label="关闭回执" sm onClick={onClose} />,
-    go = act && <Btn sm onClick={act.onClick}>{act.label}</Btn>,
+    go = act && <>{act2 && <Btn sm onClick={act2.onClick}>{act2.label}</Btn>}<Btn sm onClick={act.onClick}>{act.label}</Btn></>,
     copy = full && <Copy quiet text={() => [title, ...changes, ...next].join('\n')} />;
   if (small) return (<div class={cx('rc small', tone)} role="status">
         {mark}

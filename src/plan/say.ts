@@ -387,7 +387,7 @@ export const sayer = (c: Calc): Say => {
   };
   S.version = id => {
     const v = B.pick(s.versions, id);
-    return v ? `${s.components[v.componentId].name} ${v.no}` : id;
+    return v ? B.verName(s.components[v.componentId].name, v.no) : id;
   };
   S.content = id => s.contents[id].name;
   S.target = id => {

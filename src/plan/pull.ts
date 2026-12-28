@@ -12,6 +12,8 @@ export type Result = '取全了' | '取到一部分' | '说不准全不全' | '�
 export type Why = '没权限' | '没取到' | '没查到' | '没连上';
 /** 没连上的具体原因，给日志和排查用；页面上都按“没连上”说。 */
 export type Fault = '超时' | '出错' | '内容不对';
+/** 来源自己说的：清单为什么不能全信 */
+export type Reason = '清单没生成' | '清单过期' | '清单更新失败';
 
 export interface Who { name: string; empNo?: string }
 
@@ -50,6 +52,9 @@ export interface Answer {
   more: boolean;
   next?: string;
   fault?: Fault;
+  reason?: Reason;
+  /** 清单的生成时间，只显示 */
+  asOf?: string;
 }
 
 export interface Params {
@@ -177,7 +182,9 @@ export function join(had: Answer, now: Answer): Answer {
     result, items, missing, total,
     more: now.more,
     ...(now.next ?? (now.fault ? had.next : undefined) ? { next: now.next ?? had.next } : {}),
-    ...(now.fault ? { fault: now.fault } : {})
+    ...(now.fault ? { fault: now.fault } : {}),
+    ...(now.reason ?? had.reason ? { reason: now.reason ?? had.reason } : {}),
+    ...(now.asOf ?? had.asOf ? { asOf: now.asOf ?? had.asOf } : {})
   };
 }
 

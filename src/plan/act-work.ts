@@ -119,7 +119,7 @@ const inComp = (c: Calc, ts: Target[], compId: Id) => ts.filter(t => carried(c, 
 const manned = (t: Task) => t.state === '等开始';                  // 组长定了人、还没开工
 const compName = (s: State, id: Id | null): string => B.pick(s.components, id)?.name || '';
 const verText = (s: State, id: Id | null): string => (
-  id && s.versions[id] ? sp(`${compName(s, s.versions[id].componentId)} ${s.versions[id].no}`) : ''
+  id && s.versions[id] ? sp(B.verName(compName(s, s.versions[id].componentId), s.versions[id].no)) : ''
 );
 
 // 一项内容能选哪些部件：这几列这一班带的、平台上这条需求用到的、已经分过的

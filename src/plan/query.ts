@@ -7,7 +7,7 @@ import { sayer, sp, testOrder } from './say.ts';
 import { linked, nearText, pull, rrOwner, source, ver, who } from './source.ts';
 import { act, btn, homeFor, levelOf, manages, mgrs, notMine, runs } from './act.ts';
 import { shiftOpts, tryShift, tryShifts, upstreamOpts } from './act-demand.ts';
-import { diffNeed, diffTargets, diffWho } from './act-import.ts';
+import { diffNeed, diffTargets, diffWho, verUse } from './act-import.ts';
 import { levelRows, ready } from './ready.ts';
 import { boardList, flying, handOver, moveItems, moveShifts, toBoard, trainUsed } from './act-version.ts';
 import { candidates, fullShort } from './act-team.ts';
@@ -711,7 +711,7 @@ const compsAt = (x: Look, id: Id) => {
       versionId: v,
       no: v ? s.versions[v].no : '',
       chosen: !!v,
-      text: v ? S.sp(`${q.name} ${s.versions[v].no}`) : S.sp(`${q.name}：待选择版本`),
+      text: v ? S.sp(B.verName(q.name, s.versions[v].no)) : S.sp(`${q.name}：待选择版本`),
       lead: c.lead(id, i),
       own: (k.maps.find(m => m.componentId === i) || { lead: null }).lead !== null,
       codeBy: by,
@@ -3184,8 +3184,9 @@ const viewSettings = () => {
       trains: B.list(s.trains).filter(t => t.status !== '归档' && t.components.includes(k.id)).map(
         t => ({ id: t.id, name: t.name, color: t.color })
       ),
-      versions: B.list(s.versions).filter(v => v.componentId === k.id).length,
-      acts: [act('comp.edit', { componentId: k.id })]
+      versions: B.list(s.versions).filter(v => v.componentId === k.id && !v.off).length,
+      off: B.list(s.versions).filter(v => v.componentId === k.id && v.off).length,
+      acts: [act('comp.edit', { componentId: k.id }), act('comp.link', { componentId: k.id })]
     })),
     acts: {
       comp: act('comp.add', {}),
@@ -3300,6 +3301,18 @@ const PICKS = {
     p => ({ id: p.id, name: p.name, groupId: p.groupId, group: p.groupId ? S.group(p.groupId) : '' })
   ),
   components: ({ s }: Look) => B.list(s.components).map(k => ({ id: k.id, name: k.name, project: k.project })),
+  /** 一个部件登记过的版本：从新到旧，各用在哪，能不能移出备选 */
+  partVersions: ({ c, s, S, me }: Look, componentId: Id) => B.list(s.versions).filter(v => v.componentId === componentId).sort((a, b) => B.verDesc(a.no, b.no)).map(v => {
+    const { shifts, text } = verUse(c, v.id);
+    return {
+      id: v.id,
+      no: v.no,
+      from: v.by === '平台' ? 'DevOps' : v.by === '文件' ? '文件' : '手动填写',
+      off: v.off ? S.sp(`${S.date(v.off.on)}移出备选`) : '',
+      use: text ? S.sp(`用于${text}${shifts.length ? `：${S.join(shifts.map(k => S.shift(k.id, 'short')), 3)}` : ''}`) : '未使用',
+      act: btn(c, me, 'ver.off', v.off ? { versionId: v.id, back: true } : { versionId: v.id })
+    };
+  }),
   versions: ({ s, S }: Look, componentId?: Id) => B.list(s.versions).filter(v => !componentId || v.componentId === componentId).map(
     v => ({ id: v.id, name: S.version(v.id) })
   ),

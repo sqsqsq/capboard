@@ -292,11 +292,14 @@ function Comps({ d }: Part) {
                 [
                   k.project || '未填写项目',
                   k.by !== '平台' && '手动添加',
-                  k.versions > 0 && sp(`${k.versions} 个版本`),
+                  d.source.on && !k.srcId && '未关联 DevOps',
                   store.state.components[k.id]?.testToo && '测试也须在就绪日前完成'
                 ]
                   .filter(Boolean)
                   .join('，')
+              ),
+              k.versions + k.off > 0 && h('button', { type: 'button', class: 'lnk', onClick: () => U.open('comp.versions', { componentId: k.id }) },
+                sp(`${k.versions} 个可选版本${k.off ? `，${k.off} 个已移出` : ''}`)
               )
             ]
           },
@@ -317,9 +320,12 @@ function Comps({ d }: Part) {
           {
             key: 'a',
             label: h('span', { class: 'vh' }, '修改'),
-            width: '92px',
+            width: '176px',
             align: 'right',
-            render: (k) => k.acts[0].ok && h(C.Act, { act: k.acts[0], sm: true }, '编辑')
+            render: (k) => k.acts[0].ok && h('span', { class: 'r' },
+              !k.srcId && k.acts[1].ok && h(C.Act, { act: k.acts[1], sm: true }, '关联 DevOps'),
+              h(C.Act, { act: k.acts[0], sm: true }, '编辑')
+            )
           },
         ],
       })
@@ -358,24 +364,81 @@ form('comp.add', compForm);
 // 改了测试的截止日，正在做的测试跟着变，要先看到是哪几条
 form('comp.edit', { ...compForm, noImpact: false, list: true });
 
-// ───── 更新可选版本：选部件，从 DevOps 获取，列出多了哪些；很像的由人说是不是同一个 ─────
-const HOW: Partial<Record<Result, string>> = {
-  取到一部分: '仅取得部分版本，未列出的版本不代表不存在',
-  说不准全不全: '数据完整性待核实',
-  确实没有: 'DevOps 确认没有版本',
-  没权限: '当前账号无权查看所选部件的版本',
-  没连上: '无法连接 DevOps，请稍后再试',
-  没有这项能力: '当前接入方式不提供版本列表，可手动填写版本号'
+// ───── 一个部件登记过哪些版本：各用在哪，不再用的移出备选，要用时恢复 ─────
+const Versions = ({ id }: { id: Id }) => {
+  const [q, setQ] = U.hooks.useState(''), all = cbQ.options('partVersions', id), hit = all.filter((v) => v.no.toLowerCase().includes(q.trim().toLowerCase()));
+  return h('div', { class: 'demand-gap' },
+    all.length > 8 && h(C.Search, { value: q, onChange: setQ, placeholder: '搜索版本号' }),
+    h('p', { class: 'cap' }, sp(q.trim() ? `匹配 ${hit.length} 个，共 ${all.length} 个版本` : `共 ${all.length} 个版本，从新到旧排列`)),
+    h('div', { class: 'team-ver' },
+      hit.map((v) => h('div', { key: v.id },
+        h('div', null, h('b', { class: 'code' }, v.no), h('div', { class: 'cap' }, [v.from, v.off].filter(Boolean).join('，'))),
+        h('div', { class: 'r' }, h('span', { class: 'cap sp' }, v.use), h(C.Act, { act: v.act, sm: true, quiet: true }))
+      ))
+    )
+  );
 };
+// 只看的抽屉，核心里没有这种操作
+U.form('comp.versions', {
+  look: ({ componentId }) => {
+    const k = store.state.components[componentId as Id];
+    return k && { title: `可选版本：${k.name}`, note: h(Versions, { id: k.id }) };
+  }
+});
+
+// ───── 关联 DevOps 部件：按名称查，选是哪一个，只补标识和空着的项目 ─────
+type LinkVals = ValsOf<'comp.link'> & { text?: string };
+form('comp.link', {
+  list: true,
+  liveOpts: true,
+  submit: '关联',
+  wait: '查询并选择 DevOps 部件后，将在此显示补充的内容。',
+  main: (v: LinkVals, { set, query, opts }) => (
+    v.pullId && opts.rows.length
+      ? null
+      : {
+        label: v.pullId ? '重新查询' : '查询 DevOps',
+        off: (v.text ?? store.state.components[v.componentId!]?.name ?? '').trim() ? null : '请填写部件名称',
+        onClick: async () => {
+          const got = await query((stop) => pull.comps((v.text ?? store.state.components[v.componentId!].name).trim(), stop));
+          if (got) set({ pullId: got.id, key: null });
+        }
+      }
+  ),
+  body: (f, v: LinkVals, { opts, set }) => [
+    f('text', {
+      label: '在 DevOps 中查询的名称',
+      render: (p) => h(C.Text, {
+        id: p.id,
+        value: v.text ?? store.state.components[v.componentId!]?.name ?? '',
+        onChange: (text: string) => set({ text, pullId: null, key: null })
+      })
+    }),
+    v.pullId && f('key', {
+      label: '对应的 DevOps 部件',
+      render: () => h('div', null,
+        opts.say && h('p', { class: 'cap' }, sp([opts.say.text, opts.say.next].filter(Boolean).join('。'))),
+        opts.rows.map((r) => h('label', { key: r.key, class: 'opt team-same' },
+          h('input', { type: 'radio', name: 'comp-link', checked: v.key === r.key, disabled: !!r.why, onChange: () => set({ key: r.key }) }),
+          h('span', null, h('b', null, r.name), h('span', { class: 'cap' }, [r.project || '未提供所属项目', r.why, ...r.diff].filter(Boolean).join('；')))
+        ))
+      )
+    })
+  ]
+});
+
+// ───── 更新可选版本：选部件，从 DevOps 获取，勾要登记的；很像的由人说是不是同一个 ─────
 type Ver = OptsOf<'dir.refresh'>['rows'][number];
-const isNew = (r: Ver) => r.state !== '已有' && (r.state !== '补标识' || !!r.id); // 平台上本来就没有标识的，补不了，算已有
-// 选了哪几个部件只有页面自己用，核心的字段表里没有
-type VerVals = ValsOf<'dir.refresh'> & { compIds?: Id[] };
+const canAdd = (r: Ver) => ['新的', '像', '补标识'].includes(r.state);
+const STATE: Record<string, string> = { 新的: '新增', 补标识: '看板已手动填写，勾选后与 DevOps 对应', 已有: '已登记' };
+// 选了哪几个部件、搜什么只有页面自己用，核心的字段表里没有
+type VerVals = ValsOf<'dir.refresh'> & { compIds?: Id[]; q?: string; n?: number };
+const ROWS = 100;
 form('dir.refresh', {
   list: true,
   liveOpts: true,
-  wait: '从 DevOps 获取版本后，将在此显示新增的版本。',
-  noImpact: true,
+  wide: true,
+  wait: '勾选要登记的版本后，将在此显示变化。',
   main: (v: VerVals, { set, query }) => (
     v.pullId
       ? null
@@ -384,27 +447,26 @@ form('dir.refresh', {
         off: (v.compIds || []).length ? null : '请先选择部件',
         onClick: async () => {
           const q = await query((stop) => pull.vers(v.compIds!, stop));
-          if (q) set({ pullId: q.id, same: {} });
+          if (q) set({ pullId: q.id, picks: [], same: {} });
         }
       }
   ),
-  submit: (v, { opts }) => {
-    const n = opts.rows.filter((r) => r.state === '新的' || (r.state === '像' && !v.same[r.id || r.no])).length, fix = opts.rows.some(isNew);
-    return n ? `添加 ${n} 个版本` : fix ? '匹配 DevOps 版本' : '确认';
-  },
-  body: (f, v: VerVals, { opts, set }) => {
-    const q = v.pullId ? pull.get(v.pullId) : undefined,
-      rows = opts.rows,
-      news = rows.filter(isNew),
-      had = rows.length - news.length,
-      same = (r: Ver) => !!v.same[r.id || r.no];
+  submit: (v) => (v.picks.length ? `登记所选 ${v.picks.length} 个版本` : '登记所选版本'),
+  body: (f, v: VerVals, { opts, set, query }) => {
+    const q = v.pullId ? pull.get(v.pullId) : undefined, rows = opts.rows, key = (v.q ?? '').trim().toLowerCase(),
+      on = new Set(v.picks), hit = rows.filter((r) => !key || `${r.component} ${r.no}`.toLowerCase().includes(key)),
+      free = hit.filter(canAdd), full = free.length > 0 && free.every((r) => on.has(r.key)), shown = hit.slice(0, v.n ?? ROWS);
+    const flip = (keys: string[], yes: boolean) => {
+      for (const k of keys) if (yes) on.add(k); else on.delete(k);
+      set({ picks: [...on] });
+    };
     return [
       f('compIds', {
         label: '部件',
         render: (p) => h(C.TagPick, {
           id: p.id,
           value: v.compIds || [],
-          onChange: (l) => set({ compIds: l, pullId: null, same: {} }),
+          onChange: (l) => set({ compIds: l, pullId: null, picks: [], same: {} }),
           options: cbQ.settings().comps.map((k) => ({ id: k.id, name: k.name, note: k.project })),
           placeholder: '添加部件'
         })
@@ -412,29 +474,62 @@ form('dir.refresh', {
       q && f('pullId', {
         label: 'DevOps 查询结果',
         render: () => h('div', null,
-          h('p', { class: 'cap' },
-            sp(
-              `${say.person(q.by)}于 ${say.date(q.on)}查询。${q.result === '取全了' ? '共' : '已取得'} ${rows.length} 个版本${had ? `，其中 ${had} 个已在看板中` : ''}`
-            )
+          h('p', { class: 'cap' }, sp(
+            `${say.person(q.by)}于 ${say.date(q.on)}查询。查到 ${rows.length} 个，已登记 ${rows.filter((r) => r.state === '已有').length} 个，可新增 ${rows.filter((r) => r.state === '新的').length} 个，相近待确认 ${rows.filter((r) => r.state === '像').length} 个`
+          )),
+          opts.comps.map((k) => [
+            k.say && (k.say.t === 'warn' || opts.comps.length > 1) && h(C.Note, { key: k.name, tone: k.say.t === 'warn' ? 'warn' : undefined },
+              sp(`${k.name}：${[k.say.text, k.say.next].filter(Boolean).join('。')}`)),
+            k.unseen.length > 0 && h('p', { class: 'cap', key: `${k.name}-` },
+              sp(`${k.name}：看板已登记的 ${say.join(k.unseen, 3)} 本次未查到，不代表已下线，看板中保留`))
+          ]),
+          opts.more && h(C.Btn, {
+            sm: true,
+            onClick: async () => {
+              const next = await query((stop) => pull.more(q.id, stop));
+              if (next) set({ pullId: next.id });
+            }
+          }, '继续获取')
+        )
+      }),
+      q && rows.length > 0 && f('picks', {
+        label: '要登记的版本',
+        note: '默认不勾选。未勾选的不登记，以后可再次获取',
+        render: () => h('div', null,
+          h('div', { class: 'bar' },
+            h(C.Search, { value: v.q ?? '', onChange: (text: string) => set({ q: text, n: ROWS }), placeholder: '搜索部件、版本号' }),
+            free.length > 0 && h(C.Btn, { sm: true, onClick: () => flip(free.map((r) => r.key), !full) },
+              full ? '取消全选' : sp(`${key ? '全选匹配的' : '全选可新增的'} ${free.length} 个`)),
+            h('span', { class: 'cap' }, sp(`已选 ${v.picks.length} 个`))
           ),
-          HOW[q.result] && h(C.Note, { tone: 'warn' }, HOW[q.result]),
-          !news.length && !HOW[q.result] && h(C.Status, { t: 'ok', text: '本次查询未发现新增版本' }),
-          news.length > 0 && h('div', { class: 'team-ver' },
-            news.map((r) => h('div', { key: r.component + r.no },
-              h('div', { class: 'num' }, h('b', null, r.no), h('div', { class: 'cap' }, r.component)),
+          h('div', { class: 'team-ver' },
+            shown.map((r) => h('div', { key: r.key },
+              h('label', { class: 'team-same' },
+                h('input', {
+                  type: 'checkbox',
+                  class: 'ck',
+                  'aria-label': `登记 ${r.component} ${r.no}`,
+                  checked: on.has(r.key),
+                  disabled: !canAdd(r),
+                  onChange: () => flip([r.key], !on.has(r.key))
+                }),
+                h('span', null, h('b', { class: 'code' }, r.no), h('span', { class: 'cap' }, r.component))
+              ),
               r.state === '像'
                 ? h('label', { class: 'team-same' },
                   h('input', {
                     type: 'checkbox',
                     class: 'ck',
-                    checked: same(r),
-                    onChange: () => set({ same: { ...v.same, [r.id || r.no]: !same(r) } })
+                    checked: !!v.same[r.key],
+                    onChange: () => set({ same: { ...v.same, [r.key]: !v.same[r.key] }, ...(on.has(r.key) ? {} : { picks: [...on, r.key] }) })
                   }),
                   h('span', null, sp(`与看板中的 ${r.like!.no} 为同一版本`))
                 )
-                : h('span', { class: 'mut' }, r.state === '新的' ? '新增' : '已匹配手动填写的版本')
+                : h('span', { class: 'mut' }, r.state === '改名' ? sp(`看板中登记为 ${r.like!.no}，不自动改名`) : `${STATE[r.state]}${r.off ? '，已移出备选' : ''}`)
             ))
-          )
+          ),
+          hit.length > shown.length && h(C.Btn, { sm: true, onClick: () => set({ n: (v.n ?? ROWS) + ROWS }) }, sp(`再显示 ${Math.min(ROWS, hit.length - shown.length)} 个，共 ${hit.length} 个`)),
+          !hit.length && h('p', { class: 'cap' }, '没有匹配的版本')
         )
       }),
     ];

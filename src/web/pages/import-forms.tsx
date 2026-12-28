@@ -304,12 +304,13 @@ function ArTo<V extends Pick<Vals, 'bind'>>({ f, v, set, row, no }: PickCtx<V> &
     (prefix && name.startsWith(prefix) && name.slice(prefix.length).replace(/^\s*·\s*/, '').trim()) || name
   );
   const bind = v.bind ?? {}, cur = bind[no] || row.pick || '';
-  const used = Object.entries(bind).filter(([key, to]) => key !== no && to !== 'new').map(([, to]) => to);
+  // 几张 AR 是同一项工作的，可以都挂到一条任务上：不藏起来，写清已经选给了哪张
+  const usedBy = (id: Id) => Object.keys(bind).filter((key) => key !== no && bind[key] === id);
   const twin = (one: Candidate) => list.filter(({ name }) => name === one.name).length > 1;
   return f(`bind.${no}`, {
     render: () => (
       <label>
-        <span class="cap">{cur === 'new' ? '新建任务' : cur ? '关联已有任务' : sp(`${list.length} 项任务可能与其对应`)}</span>
+        <span class="cap">{cur === 'new' ? '新建任务' : cur ? '关联已有任务' : sp(`${list.filter(({ also }) => !also).length} 项任务可能与其对应`)}</span>
         <C.Select
           sm
           aria-label={`${no} 对应的任务`}
@@ -317,10 +318,10 @@ function ArTo<V extends Pick<Vals, 'bind'>>({ f, v, set, row, no }: PickCtx<V> &
           hint="请选择"
           onChange={(to: To) => set({ bind: { ...bind, [no]: to } })}
           options={[
-            ...list.filter(({ id }) => id === cur || !used.includes(id)).map((one) => ({
-              v: one.id,
-              label: twin(one) ? `${short(one)}（${tasks[one.id].scope || one.text}）` : short(one),
-            })),
+            ...list.map((one) => {
+              const more = [twin(one) && (tasks[one.id].scope || one.text), one.also, usedBy(one.id).length && `本次已选给 ${usedBy(one.id).join('、')}`];
+              return { v: one.id, label: `${short(one)}${more.some(Boolean) ? `（${more.filter(Boolean).join('，')}）` : ''}` };
+            }),
             { v: 'new', label: '新建任务' },
           ]}
         />

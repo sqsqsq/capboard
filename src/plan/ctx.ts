@@ -1,6 +1,6 @@
 // 当前数据和身份。核心里所有“现在的数据、我是谁”都从这里取，不另外存。
 // 服务端每次用 within 包住一段同步代码；网页用 use 换当前数据。
-import type { Ability, Item, Params, Pull, Why } from './pull.ts';
+import type { Ability, Item, Params, Pull, Reason, Why } from './pull.ts';
 import type { Day, Id, Level, LogLine, Notice, Past, Person, PullResult, State } from './types.ts';
 
 /** 问来源的一项能力 */
@@ -20,6 +20,8 @@ export interface Answer {
   total: number | null;
   /** 接着取的记号 */
   more: string | null;
+  reason?: Reason;
+  asOf?: string;
 }
 
 /** 接的是什么来源。没有它，或者 State.sourceOn 是 false，就是没接 */
@@ -29,6 +31,8 @@ export interface Platform {
   able: readonly Able[];
   /** 一个 RR 号的例子：输入框照它提示，也照它认写法 */
   example?: string;
+  /** 平台上一个完整版本号的写法，只作提示 */
+  versionExample?: string;
   /** 当场问。只有模拟来源能这么问；真的来源由服务端先查好，放进 pulls */
   ask?(what: Able, args: Ask): Answer;
 }

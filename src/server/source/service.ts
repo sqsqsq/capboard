@@ -237,6 +237,7 @@ function allow({ me }: Ctx, type: string | undefined, payload: object): void {
 }
 
 // 一个数字都没有的认不出写法，不用
+const versionExample = ({ versionExample: at }: SourceProvider) => { const text = keyText(at); return text ? { versionExample: text } : {}; };
 const exampleOf = ({ example }: SourceProvider) => (/\d/.test(keyText(example) ?? '') ? keyText(example) : undefined);
 export interface SourceInfo { name: string; able: Ability[]; error?: string }
 
@@ -317,7 +318,7 @@ export function createSourceService({ source, info, log, now, today, totalMs }: 
       return packPull(pull);
     },
     /** 给网页和核心的 platform：接的是什么、有哪几项能力。没接、加载不了的是 undefined。 */
-    platform: source ? { key: info?.name ?? source.name ?? '来源', able: ableOf(source), example: exampleOf(source) } : undefined,
+    platform: source ? { key: info?.name ?? source.name ?? '来源', able: ableOf(source), example: exampleOf(source), ...versionExample(source) } : undefined,
     info, run, more,
     /** 一个人自己取的那些，交给 within 的 ctx.pulls。别人取的看不到：平台准不准给别人看还没有规定，先收紧。 */
     pullsOf: (personId: string | undefined): Map<string, Pull> => new Map([...kept].filter(([, pull]) => pull.by === personId)),

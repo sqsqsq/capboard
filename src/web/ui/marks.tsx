@@ -1,5 +1,6 @@
 // 带着业务数据的小件：班次标签、部件加版本、现在怎样、给谁用、归谁管、看哪几列。
 import { useState } from 'preact/hooks';
+import { verName } from '../../plan/base.ts';
 import { say, sp } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
 import type { Id, Task, Train } from '../../plan/types.ts';
@@ -44,7 +45,7 @@ export const Part = ({ id, versionId, no, name, note, col }: PartProps) => {
   const { versions, components } = store.state, v = versionId ? versions[versionId] : undefined, c = components[id || v?.componentId || ''];
   const title = c ? c.name : name, ver = v ? v.no : no;
   return (<span class={cx('pv', col && 'col', !ver && 'none')}>
-      <b class="cut" data-tip={title} data-cut>{title}</b>
+      {!(ver && title && verName(title, ver) === ver) && <b class="cut" data-tip={title} data-cut>{title}</b>}
       <span class="code">{ver || '版本待定'}</span>
       {note && <span class="cap">{note}</span>}
     </span>);

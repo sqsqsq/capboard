@@ -98,7 +98,15 @@ export interface Component {
 }
 
 /** 部件版本。no 是来源上的原文，不解析。认版本只用 source.ts 的 ver.find */
-export interface Version { id: Id; componentId: Id; no: string; srcId: string | null; by: string }
+export interface Version {
+  id: Id;
+  componentId: Id;
+  no: string;
+  srcId: string | null;
+  by: string;
+  /** 移出备选：选版本时不再列出来，用着它的班次、单据、任务都不变。没有就是能选 */
+  off?: { by: Id | null; on: Day };
+}
 
 export type Cycle =
   | { kind: '每月'; day: number }
@@ -796,6 +804,8 @@ export interface Receipt {
   tone: 'ok' | 'warn' | string;
   /** 回执上的一个按钮 */
   act: { label: string; to: Link | { type: string; payload: object } } | null;
+  /** 还能接着办的另一件，按钮放在前面那个的旁边 */
+  act2?: Receipt['act'];
   /** 带来的变化 */
   changes: string[];
   /** 接下来谁办什么 */
@@ -869,6 +879,7 @@ export interface Run<P = unknown> {
   /** 已经逐条说过的任务，后面不再说一遍 */
   told: Id[];
   act: Receipt['act'];
+  act2?: Receipt['act'];
   /** 回执“接下来”里不发给某个人、只说明归谁的话 */
   also: Next[];
 }

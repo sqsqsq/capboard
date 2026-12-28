@@ -224,6 +224,7 @@ export const ver = {
     const far = by !== '手填' ? undefined : key.srcId ? { id: key.srcId } : listed(x.s, key);
     const srcId = (far ? far.id : key.srcId) || null, { hit } = ver.find(x.s, { ...key, srcId });
     if (hit) {
+      if (by === '手填') delete hit.off;                            // 人又填了它，就是还要用
       hit.srcId = hit.srcId || srcId;
       return hit.id;
     }
@@ -430,6 +431,7 @@ const ASKS = {
   // 刷新一班还能靠按部件版本查
   'shift.refresh': { able: ['按编号看', '按版本查'], what: '按编号或按部件版本查询', use: '可用文件核对' },
   'dir.refresh': { able: ['列版本'], what: '版本列表', use: '可手动填写版本号' },
+  'comp.link': { able: ['搜部件'], what: '部件查询', use: '部件仍按名称查询，不影响使用' },
 } satisfies Record<string, { able: Able[]; what: string; use: string }>;
 /** 现在办不了的原因；能办是空串。按钮、写操作、服务端都看这一句。 */
 const barred = (ask: keyof typeof ASKS): string => {
@@ -447,9 +449,9 @@ const run = ({ kind, args }: Want, old?: Pull): Pull => {
   const pull = pullNow(pullSteps(kind, args, meta, old), ({ what, p, next }): Answer => {
     const one = able.find((name) => name === what);
     if (!one || !platform?.ask) return blank('没有这项能力');
-    const { result, items, missing, total, more } = platform.ask(one, { ...p, from: next || old?.id });
+    const { result, items, missing, total, more, reason, asOf } = platform.ask(one, { ...p, from: next || old?.id });
     const rows = items.map(({ raw, ...row }) => row) as Item[];
-    return { result, items: rows, missing: missing as Answer['missing'], total, more: !!more, ...(more ? { next: String(more) } : {}) };
+    return { result, items: rows, missing: missing as Answer['missing'], total, more: !!more, ...(more ? { next: String(more) } : {}), ...(reason && { reason }), ...(asOf && { asOf }) };
   });
   box().set(pull.id, Object.assign(pull, { side: side() }));
   return pull;
@@ -475,7 +477,7 @@ const aimOf = (s: State, id: Id): Aim => {
   return {
     comp: { id: component.srcId, name: component.name },
     ver: { id: version.srcId, no: version.no },
-    text: `${component.name} ${version.no}`,
+    text: B.verName(component.name, version.no),
   };
 };
 export type Typed = NonNullable<PullArgs['refs']>[number];
@@ -485,7 +487,7 @@ const typedOf = (s: State, ref: Typed): Aim => {
   const no = trim(ref.no), version = component && ver.find(s, { componentId: component.id, no }).hit;
   if (version) return aimOf(s, version.id);
   const name = component?.name ?? trim(ref.compText);
-  return { comp: { id: component?.srcId ?? null, name }, ver: { id: null, no }, text: `${name} ${no}` };
+  return { comp: { id: component?.srcId ?? null, name }, ver: { id: null, no }, text: B.verName(name, no) };
 };
 
 export interface AskRR { no?: string; demandId?: Id | null }
@@ -745,7 +747,7 @@ const workText = (row: Effort): string => {
   return refPd(row) ? `${row.work} 人天` : row.unit ? `${row.work} ${row.unit}` : `${row.work}（单位未注明）`;
 };
 const verText = (component: string | null | undefined, no: string | null | undefined): string => (
-  !component ? '未填写部件版本' : no ? `${component} ${no}` : `${component}（未填写版本）`
+  !component ? '未填写部件版本' : no ? B.verName(component, no) : `${component}（未填写版本）`
 );
 /** 一个 AR 都没列出来，来源又没明说没有的，写还没核实，不写 0 个。看板上登记过它的 AR 就不写。 */
 const arNote = (s: State, no: string, none: boolean | undefined, ars: readonly unknown[] = [], ups?: Set<string | null>): string => (
@@ -857,11 +859,12 @@ const rowsOf = (c: Calc) => {
 type Rows = ReturnType<typeof rowsOf>;
 
 /* ---------- AR 对看板上已有的任务 ---------- */
-export interface Match { pick: Id | 'new' | null; list: Task[] }
+export interface Match { pick: Id | 'new' | null; list: Task[]; /** 也能挂的：测试任务、已经关联了 AR 的。只供人选，不自动对上 */ also: Task[] }
 export type Matcher = (ar: { componentId: Id | null }, fits?: ((target: Target) => boolean) | null) => Match;
 /**
  * 来源上的 AR 先对看板上已有的开发任务，不另外生成一条：同一个需求、还没有 AR 号的才算，fits 限定给哪些目标做的。
- * 部件一样的最准；手加的任务没写部件，组对得上也算。一条就默认对上，几条要人选，没有就另加。一条任务只对一个 AR。
+ * 部件一样的最准；手加的任务没写部件，组对得上也算。一条就默认对上，几条要人选，没有就另加。自动对的时候一条任务只对一个 AR；
+ * 平台上几张 AR 其实是一项工作、或者 AR 对的是测试任务的，由人选（also）。
  */
 const matcher = (s: State, demandId: Id | null | undefined): Matcher => {
   const used = new Set<Id>();
@@ -878,7 +881,12 @@ const matcher = (s: State, demandId: Id | null | undefined): Matcher => {
     const near = all.filter((task) => !task.componentId && !!task.groupId && groups.includes(task.groupId));
     const sure = exact.length ? exact : near, pick = sure.length === 1 ? sure[0].id : sure.length ? null : 'new';
     if (pick && pick !== 'new') used.add(pick);
-    return { pick, list: sure.length ? [...sure, ...all.filter((task) => !sure.includes(task))] : all };
+    const list = sure.length ? [...sure, ...all.filter((task) => !sure.includes(task))] : all;
+    const also = !demandId ? [] : B.list(s.tasks).filter((task) => (
+      task.demandId === demandId && (task.phase === '开发' || task.phase === '测试') && task.state !== '已取消'
+      && (!task.componentId || task.componentId === ar.componentId) && serves(task) && !list.includes(task)
+    ));
+    return { pick, list, also };
   };
 };
 /** 一条需求只建一个 matcher：对上过的任务，不再给它的另一个 AR。 */
@@ -886,16 +894,19 @@ const matchers = (s: State) => {
   const made = new Map<Id | null, Matcher>();
   return (demandId: Id | null): Matcher => B.ensure(made, demandId, () => matcher(s, demandId));
 };
-const pickText = (S: Say, { pick, list }: Match): string => S.sp(
+const pickText = (S: Say, { pick, list }: Pick<Match, 'pick' | 'list'>): string => S.sp(
   pick === null ? `有 ${list.length} 项任务可能与之对应，请选择`
     : pick !== 'new' ? `关联已有任务“${S.task(pick)}”`
     : list.length ? `新建任务。如与“${S.task(list[0].id)}”为同一项，请改为关联该任务`
     : '新建任务',
 );
-export interface Candidate extends Ref { text: string }
-const cand = (c: Calc, { list }: Match): Candidate[] => {
-  const S: Say = sayer(c);
-  return list.map((task) => ({ id: task.id, name: S.task(task.id), text: S.sp(`${S.who(task)}，${S.taskState(task).word}`) }));
+export interface Candidate extends Ref { text: string; /** 不是自动对的那几条：测试任务，或者已经关联了 AR */ also?: string }
+const cand = (c: Calc, { list, also }: Match): Candidate[] => {
+  const S: Say = sayer(c), one = (task: Task) => ({ id: task.id, name: S.task(task.id), text: S.sp(`${S.who(task)}，${S.taskState(task).word}`) });
+  return [...list.map(one), ...also.map((task) => ({
+    ...one(task),
+    also: [task.phase === '测试' ? '测试任务' : '', task.arNos.length ? `已关联 ${S.join(task.arNos, 2)}` : ''].filter(Boolean).join('，') || '开发任务'
+  }))];
 };
 
 const srRow = (c: Calc, R: Rows, row: Row, basis: Basis, ars: ArRow[], stays: Demand | null = null): SrRow => {
@@ -1238,6 +1249,52 @@ const lookupVersions = (c: Calc, pull: Pull, match?: Record<string, Id | null> |
   };
 };
 
+/* ---------- 清单取得怎么样：结论和下一步，选版本、选部件、批量登记、关联部件都照这一句 ---------- */
+export interface ListSay { t: 'ok' | 'warn'; text: string; next: string }
+/** 一个部件的版本清单，这次是怎么答的 */
+const answerOf = (pull: Pull, { id, name }: { id?: string | null; name: string }): Answer | undefined => pull.said.get(keyOf('列版本', { comp: { id: id || null, name } }));
+/** a 是来源的回答，n 是取得几个，unlinked 是问的那个部件还没有平台标识 */
+const listSay = (what: '部件' | '版本', a: Pick<Answer, 'result' | 'more' | 'reason' | 'asOf'>, n: number, unlinked = false): ListSay => {
+  const hand = what === '部件' ? '可先在看板中新建部件，以后再关联'
+    : `可手动填写 DevOps 中的完整版本号${caps().按版本查 ? '，仍能按该版本查询单据' : ''}`;
+  const bad = (text: string, next = ''): ListSay => ({ t: 'warn', text, next: `${next}${hand}` });
+  if (a.result === '没有这项能力') return bad(`当前接入方式不提供${what}清单`);
+  if (a.result === '没连上') return bad('暂时无法连接 DevOps', '请稍后重试；');
+  if (a.result === '没权限') return bad(`当前账号无权查看${what}清单`, '请在 DevOps 中申请查看权限；');
+  const old = a.asOf ? `，清单生成于 ${a.asOf}` : '';
+  if (!n) {
+    if (a.reason === '清单没生成') return bad(`${what}清单尚未生成`, '请联系 DevOps 接入的维护人生成清单；');
+    if (a.reason === '清单更新失败') return bad(`${what}清单更新失败，本次未取得${what}${old}`, '请联系 DevOps 接入的维护人；');
+    if (a.result === '确实没有') return bad(`DevOps 确认没有匹配的${what}${old}`, what === '版本' ? '请核对部件是否对应；' : '请核对部件名称；');
+    return bad(`DevOps 未返回${what}，不能确定是没有还是看不到${old}`, what === '部件' ? '请核对部件名称和查看权限；'
+      : unlinked ? '该部件尚未关联 DevOps，请先在“设置”的部件清单中关联；' : '请核对查看权限和部件的关联；');
+  }
+  const got = `${a.result === '取全了' ? '共' : '已取得'} ${n} 个${what}${old}`;
+  if (a.reason === '清单更新失败') return bad(`${got}。清单上次更新失败，可能缺少新${what}`);
+  if (a.reason) return bad(`${got}。清单可能不是最新的`);
+  if (a.result === '取全了') return { t: 'ok', text: got, next: '' };
+  return bad(`${got}，${a.result === '取到一部分' ? '清单不完整' : '是否完整待核实'}`, a.more ? '可继续获取；' : '未列出的不代表不存在；');
+};
+/** 查到的部件对看板上的：已经关联的、只有名称一样还没关联的、看板没有的 */
+const twinOf = (s: State, x: Comp): { linked: Component | null; same: Component[] } => {
+  const all = B.list(s.components);
+  return {
+    linked: all.find((one) => (x.id ? one.srcId === x.id : one.name === x.name && one.project === (x.project ?? ''))) ?? null,
+    same: all.filter((one) => one.name === x.name && !(one.srcId && x.id))
+  };
+};
+/** 这次查到几个不同的平台部件，都对上了看板里同一个还没关联的部件：不能默认取哪一个，先要人关联 */
+const vagueComps = (s: State, pull: Pull): string[] => {
+  const seen = new Map<Id, Map<string, string>>();
+  for (const row of [...pull.sr.values(), ...pull.ar.values()]) {
+    const mine = row.comp ? comp.find(s, compKey(row)) : null;
+    if (mine && !mine.srcId && (row.compId || row.project)) B.ensure(seen, mine.id, () => new Map()).set(row.compId ?? row.project!, row.project || row.compId!);
+  }
+  return [...seen].filter(([, all]) => all.size > 1).map(([id, all]) => (
+    `DevOps 中有 ${all.size} 个名为“${s.components[id].name}”的部件（${[...all.values()].slice(0, 3).join('、')}），看板中的该部件尚未关联，请先在“设置”的部件清单中关联`
+  ));
+};
+
 /** 看板上已经知道的版本，挑着查用。没有的去列版本，或者自己填。n：看板上有几条 SR、AR 写着它。 */
 const knownVersions = (c: Calc) => {
   const s: State = c.s, S: Say = sayer(c), docs = [...B.list(s.srs), ...B.list(s.ars)];
@@ -1251,12 +1308,14 @@ const knownVersions = (c: Calc) => {
       known: true,
       shifts: ver.shifts(s, id).map((shift) => shift.id),
     }))
-    .sort(B.by('text'));
+    .sort((a, b) => (a.componentId === b.componentId ? B.verDesc(a.no, b.no) : a.text < b.text ? -1 : 1));
 };
 
 export const source = {
   names, people, peopleText, at, put, newComps, caps, linked, barred, kin, why, miss, workText, refPd, verText, arNote, matcher, pickText, cand,
   lookupRR, lookupVersions,
+  /** 平台上一个完整版本号的写法，插件给了才有，只作提示 */
+  versionExample: (): string | undefined => now().platform?.versionExample,
   versions: knownVersions,
-  back,
+  back, answerOf, listSay, twinOf, vagueComps,
 };

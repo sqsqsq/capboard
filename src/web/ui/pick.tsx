@@ -1,5 +1,6 @@
-// 能写也能挑的输入框，和用它做的：选版本、选部件、选人选火车；选组。
+// 能搜也能挑的输入框，和用它做的：选版本、选部件、选人选火车；选组。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { verDesc } from '../../plan/base.ts';
 import type { Ability, Comp, Pull, Ver } from '../../plan/pull.ts';
 import { say, sp } from '../../plan/say.ts';
 import { linked, source, ver } from '../../plan/source.ts';
@@ -7,7 +8,7 @@ import type { Id, Shift } from '../../plan/types.ts';
 import { lookTrouble } from '../client.ts';
 import { cn, cx, icon, tip, type Kids } from './kit.tsx';
 import { low, ShiftTag } from './marks.tsx';
-import { Mark } from './parts.tsx';
+import { Btn, Mark } from './parts.tsx';
 import { act, pull as asks, store } from './store.ts';
 import { tipShow } from './tips.ts';
 
@@ -27,6 +28,8 @@ interface Item {
   now?: boolean;
   /** 点了清单不收 */
   stay?: boolean;
+  /** 清单不收，也不回到开头：接着往下看 */
+  more?: boolean;
 }
 type Row = Item | false | null | undefined | '';
 interface ComboProps {
@@ -41,7 +44,7 @@ interface ComboProps {
   min?: number;
   /** 正在写的字，还没动过是空 */
   rows: (text: string | null) => Row[];
-  /** 写了、没挑就走开 */
+  /** 写了、没挑就走开。写的只是搜索词，不能当成选了什么 */
   onLeave?: (text: string) => void;
 }
 let seq = 0;
@@ -67,7 +70,9 @@ const Combo = ({ id, value = '', placeholder, label, bad, mono, rows, onLeave, m
     setOn(true);
   };
   const take = (r: Item) => {
-    if (r.stay) {
+    if (r.more) {
+      // 停在原来的位置，新列出来的头一个正好接上
+    } else if (r.stay) {
       setAt(0);
       if (menu.current) menu.current.scrollTop = 0;
     } else shut();
@@ -175,21 +180,13 @@ const Found = ({ text, q }: { text: string; q: string }) => {
 
 /* ───── 到 DevOps 查一次 ───── */
 
-// 说清谁取的、什么时候、全不全。一个都没对上的，只写未找到：多半是写法不对，或者他看不到，不能说 DevOps 里没有
-const pulled = (p: Pull, what: string, hit = p.items.length > 0): Kids => {
-  const at = `${store.state.people[p.by]?.name || ''}于 ${cn(p.on)}查询，`, n = p.items.length;
-  const wrong: Partial<Record<Pull['result'], string>> = {
-    没权限: `${at}DevOps 提示无查看权限`,
-    没连上: '无法连接 DevOps，请稍后重试',
-    没有这项能力: `DevOps 不支持查询${what}列表`
-  };
-  const got: Partial<Record<Pull['result'], string>> = {
-    取全了: `${at}共 ${n} 个`,
-    说不准全不全: `${at}已取得 ${n} 个，数据完整性待核实`,
-    取到一部分: `${at}仅取得 ${n} 个，数据不完整`
-  };
-  return sp(wrong[p.result] || (hit ? got[p.result] || `${at}已取得 ${n} 个` : '本次查询未找到匹配项，请调整关键字后重试'));
+// 说清谁取的、什么时候、全不全，下一步做什么：结论和批量登记、关联部件用同一句
+const pulled = (p: Pull, what: '部件' | '版本', unlinked = false): Kids => {
+  const { text, next } = source.listSay(what, [...p.said.values()][0] ?? p, p.items.length, unlinked);
+  return <>{sp(`${store.state.people[p.by]?.name || ''}于 ${cn(p.on)}查询：${text}`)}{next && <span class="cap cmb-n">{sp(next)}</span>}</>;
 };
+/** 一次先画多少行。都能翻到：到底了再接着列 */
+const PAGE = 50;
 interface Far { busy?: boolean; pull?: Pull; /** 看板自己没连上 */ wrong?: string }
 /** 查一次要等：查着的时候那一行写“正在查询”，换了输入框、关了抽屉就不等了 */
 const useFar = () => {
@@ -208,26 +205,25 @@ const useFar = () => {
   };
   return [far, look] as const;
 };
-const farRow = ({ busy, wrong }: Far, text: string, pick: () => void): Item => (
+const farRow = ({ busy, wrong }: Far, text: string, pick: () => void, name = '从 DevOps 查询'): Item => (
   busy
     ? { key: 'far', line: '正在查询 DevOps…' }
-    : { key: 'far', stay: true, pick, kids: <><span>从 DevOps 查询</span><span class="cap">{wrong || text}</span></> }
+    : { key: 'far', stay: true, pick, kids: <><span>{name}</span><span class="cap">{wrong || text}</span></> }
 );
 const able = (k: Ability): boolean => !!source.caps()[k];
 
-/* ───── 选版本：直接写就行，下面只列这个部件的 ───── */
+/* ───── 选版本：写字只是搜索，点了列表里的才算选。平台还没有的另走“手动填写” ───── */
 
-export interface UsedVersion { versionId: Id; no: string; by: string; i: number; /** 还在走的班用着的 */ live: Id[]; /** 发布过的班用过的 */ old: Id[] }
-/** 一个部件登记过的版本，连同哪些班在用。还在走的班用着的在前，没人用的其次，只有发布过的班用过的最后 */
+export interface UsedVersion { versionId: Id; no: string; by: string; /** 移出备选了 */ off: boolean; /** 还在走的班用着的 */ live: Id[]; /** 发布过的班用过的 */ old: Id[] }
+/** 一个部件登记过的版本，连同哪些班在用。从新到旧 */
 export const versionsOf = (componentId?: Id | null): UsedVersion[] => {
   const by: Record<Id, Shift[]> = {}, { shifts, versions } = store.state;
   for (const k of Object.values(shifts)) for (const m of k.maps) if (m.versionId) (by[m.versionId] ??= []).push(k);
-  const rank = (v: UsedVersion) => (v.live.length ? 0 : v.old.length ? 2 : 1);
   const used = (id: Id, done: boolean) => (by[id] ?? []).filter((k) => !!k.released === done).map((k) => k.id);
   return Object.values(versions)
     .filter((v) => v.componentId === componentId)
-    .map((v, i) => ({ versionId: v.id, no: v.no, by: v.by, i, live: used(v.id, false), old: used(v.id, true) }))
-    .sort((a, b) => rank(a) - rank(b) || b.i - a.i);
+    .map((v) => ({ versionId: v.id, no: v.no, by: v.by, off: !!v.off, live: used(v.id, false), old: used(v.id, true) }))
+    .sort((a, b) => verDesc(a.no, b.no));
 };
 const usedBy = (v: UsedVersion, shiftId?: Id | null): Kids => {
   const others = v.live.filter((k) => k !== shiftId);
@@ -246,73 +242,121 @@ export interface VersionPickProps {
   bad?: boolean;
   label?: string;
 }
+/** 平台上还没有、或者列不出来的版本：先看清要存什么、拿什么去查，再点使用 */
+const Hand = ({ comp, componentId, from, onUse, onShut }: {
+  comp: string; componentId?: Id | null; from: string; onUse: (no: string) => void; onShut: () => void
+}) => {
+  const [no, setNo] = useState(from), inp = useRef<HTMLInputElement>(null), text = no.trim(), like = linked();
+  useEffect(() => inp.current?.focus(), []);
+  const { hit, like: twin } = text ? ver.find(store.state, { componentId: componentId ?? null, no: text }) : { hit: null, like: null };
+  const example = source.versionExample();
+  return (<div class="vpk-h" role="group" aria-label="手动填写版本号">
+      <input
+        ref={inp} class="in code" type="text" value={no} aria-label={sp(`${comp} 的完整版本号`)} placeholder="填写完整版本号" maxLength={200} autocomplete="off"
+        spellcheck={false} onInput={(e) => setNo(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === 'Escape') onShut();
+          else if (text) onUse(text);
+        }}
+      />
+      {text && (
+        <p class="cap">
+          {hit ? '看板中已登记该版本，将直接使用：' : like.on ? '将按以下内容保存，并用它查询 DevOps：' : '将按以下内容保存：'}
+          {`部件“${comp}”，版本“`}<b class="code">{text}</b>”
+        </p>
+      )}
+      {twin && <p class="cap t-warn">{sp(`看板中已有相近的版本号 ${twin.no}，请确认是否为同一版本`)}</p>}
+      {example && <p class="cap">{'DevOps 中的写法示例：'}<span class="code">{example}</span></p>}
+      <div class="r">
+        <Btn sm pri why={text ? null : '请填写版本号'} onClick={() => onUse(text)}>使用该版本号</Btn>
+        <Btn sm quiet onClick={onShut}>取消</Btn>
+      </div>
+    </div>);
+};
 export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, bad, label }: VersionPickProps) => {
-  const [far, look] = useFar(), { pull } = far, s = store.state, live = linked().on;
-  const comp = s.components[componentId ?? '']?.name ?? '该部件', cur = value.versionId ? s.versions[value.versionId]?.no : value.no;
+  const [far, look] = useFar(), { pull } = far, s = store.state, live = linked().on, [cap, setCap] = useState(PAGE);
+  // hand 是正在手填的，left 是搜了没选就走开的字
+  const [hand, setHand] = useState<string | null>(null), [left, setLeft] = useState('');
+  const part = s.components[componentId ?? ''], comp = part?.name ?? '该部件', cur = value.versionId ? s.versions[value.versionId]?.no : value.no;
   const like = !value.versionId && value.no ? ver.find(s, { componentId: componentId ?? null, no: value.no }).like : null;
-  const set = (no: string, srcId?: string | null) => {
-    const t = no.trim(), has = versionsOf(componentId).find((v) => v.no === t);
-    onChange(!t ? {} : has ? { versionId: has.versionId } : srcId ? { no: t, srcId } : { no: t });
+  const pick = (v: PickedVersion) => {
+    setHand(null);
+    setLeft('');
+    onChange(v);
+  };
+  const use = (no: string, srcId?: string | null) => {
+    const has = versionsOf(componentId).find((v) => v.no === no);
+    pick(has ? { versionId: has.versionId } : srcId ? { no, srcId } : { no });
   };
   const rows = (text: string | null): Row[] => {
-    const all = versionsOf(componentId), typed = (text || '').trim(), fits = (no: string) => low(no).includes(low(typed));
-    const hit = typed ? all.filter((v) => fits(v.no)) : all.filter((v) => v.live.length || !v.old.length);
-    const some = hit.slice(0, 8), more = (typed ? hit.length : all.length) - some.length, exact = all.some((v) => v.no === typed);
-    // DevOps 里的也只列 8 个，没列的说清还有几个
-    const vers = (pull?.items ?? []) as Ver[],
-      list = vers.filter((x) => !all.some((v) => v.no === x.no) && fits(x.no)),
-      left = list.length - 8;
-    const know = `${comp} 已登记 ${all.length} 个版本`;
+    const typed = (text || '').trim(), mine = versionsOf(componentId), fits = (no: string) => low(no).includes(low(typed));
+    const all = mine.filter((v) => !v.off || v.versionId === value.versionId || v.no === typed), off = mine.length - all.length;
+    const vers = (pull?.items ?? []) as Ver[], news = vers.filter((x) => !mine.some((v) => v.no === x.no));
+    // 登记过的和 DevOps 的排在一起，从新到旧，各写清是哪来的、谁在用
+    const every: { no: string; v?: UsedVersion; x?: Ver }[] = [...all.map((v) => ({ no: v.no, v })), ...news.map((x) => ({ no: x.no, x }))]
+      .sort((a, b) => verDesc(a.no, b.no));
+    const hit = every.filter((k) => fits(k.no)), some = hit.slice(0, cap), more = hit.length - some.length;
     return [
-      !all.length && { key: 'h', head: sp(`${comp} 暂无已登记的版本，可直接输入版本号`) },
-      pull && { key: 'ph', head: pulled(pull, '版本', vers.some((x) => fits(x.no))) },
-      ...list.slice(0, 8).map((x) => ({
-        key: 'p' + x.no,
-        wide: x.no.length > 14,
-        pick: () => set(x.no, x.id),
-        kids: <><span class="code"><Found text={x.no} q={typed} /></span><span class="cap">来自 DevOps，看板中尚未使用</span></>
-      })),
-      left > 0 && { key: 'pm', line: sp(typed ? `另有 ${left} 个，请继续输入以缩小范围` : `已显示 8 个，另有 ${left} 个，可输入版本号查找`) },
-      all.length > 0 && {
-        key: 'h',
-        head: sp(typed ? `${know}，匹配 ${hit.length} 个` : some.length < all.length ? `${know}，优先显示未发布的版本` : know)
-      },
-      ...some.map((v) => ({
-        key: v.versionId,
-        wide: v.no.length > 15,
-        now: v.versionId === value.versionId,
-        pick: () => onChange({ versionId: v.versionId }),
-        kids: <><span class="code"><Found text={v.no} q={typed} /></span><span class="cap">{usedBy(v, shiftId)}</span></>
-      })),
-      more > 0 && { key: 'm', line: sp(typed ? `另有 ${more} 个，请继续输入以缩小范围` : `另有 ${more} 个，可输入版本号查找`) },
-      typed
-        && !exact
-        && {
-          key: 'use',
-          cut: true,
-          wide: typed.length > 10,
-          pick: () => set(typed),
-          kids: <><span class="use">{`使用“${typed}”`}</span><span class="cap">{live ? '按输入内容保存，可用于查询 DevOps' : '按输入内容保存'}</span></>
-        },
+      pull && { key: 'ph', head: pulled(pull, '版本', !part?.srcId) },
       {
+        key: 'h',
+        head: sp(!every.length ? `${comp} 暂无已登记的版本`
+          : typed ? (hit.length ? `匹配 ${hit.length} 个，共 ${every.length} 个版本` : `${every.length} 个版本中没有匹配“${typed}”的`)
+          : pull ? `${comp} 共 ${every.length} 个版本，其中 ${news.length} 个来自 DevOps，尚未登记` : `${comp} 已登记 ${every.length} 个版本`)
+      },
+      ...some.map(({ no, v, x }): Item => ({
+        key: v?.versionId ?? 'p' + (x!.id ?? no),
+        wide: no.length > 14,
+        now: !!v && v.versionId === value.versionId,
+        pick: () => (v ? pick({ versionId: v.versionId }) : use(no, x!.id)),
+        kids: <><span class="code"><Found text={no} q={typed} /></span><span class="cap">{v ? (v.off ? '已移出备选' : usedBy(v, shiftId)) : '来自 DevOps，看板中尚未使用'}</span></>
+      })),
+      more > 0 && {
+        key: 'more', more: true, pick: () => setCap(cap + PAGE),
+        kids: <><span>{sp(`再显示 ${Math.min(PAGE, more)} 个`)}</span><span class="cap">{sp(`还有 ${more} 个`)}</span></>
+      },
+      off > 0 && { key: 'off', line: sp(`另有 ${off} 个已移出备选，可在“设置”的部件清单中恢复`) },
+      live && !able('列版本') && { key: 'cant', line: sp(Object.values(source.listSay('版本', { result: '没有这项能力', more: false }, 0)).slice(1).join('。')) },
+      live && able('列版本') && pull?.more && pull.result !== '没连上' && farRow(far, '清单还有下一页', () => look((stop) => asks.more(pull.id, stop)), '继续获取'),
+      live && able('列版本') && (!pull || pull.result !== '取全了') && farRow(
+        far, '点击后查询，结果供选择', () => look((stop) => asks.vers(componentId ? [componentId] : [], stop)), pull ? '重新查询 DevOps' : undefined
+      ),
+      {
+        key: 'use',
+        cut: true,
+        pick: () => {
+          setLeft('');
+          setHand(typed);
+        },
+        kids: <><span class="use">手动填写</span><span class="cap">{typed ? sp(`以“${typed}”为基础填写完整版本号`) : '列表中没有时，填写完整版本号'}</span></>
+      },
+      // 正在搜的时候不给这一项：回车会误清空
+      !typed && {
         key: 'none',
-        cut: !typed || exact,
-        pick: () => onChange({}),
+        pick: () => pick({}),
         kids: <><span>暂不填写</span><span class="cap">可稍后补充，不影响分工和接单</span></>
       },
-      live && !able('列版本') && { key: 'cant', line: 'DevOps 不支持列出版本。输入版本号后，仍可按该版本查询' },
-      live
-        && able('列版本')
-        && (!pull || pull.result === '没连上')
-        && farRow(far, '点击后查询，结果供选择', () => look((stop) => asks.vers(componentId ? [componentId] : [], stop))),
     ];
   };
   return (<div class="vpk">
-      <Combo id={id} value={cur || ''} placeholder="版本待定" mono bad={bad} label={label || sp(`${comp} 的版本`)} rows={rows} onLeave={(t) => set(t)} />
+      <Combo
+        id={id} value={cur || ''} placeholder="版本待定" mono bad={bad} label={label || sp(`${comp} 的版本`)} rows={rows}
+        onLeave={(t) => setLeft(t.trim() === (cur ?? '') ? '' : t.trim())}
+      />
+      {left && hand === null && (
+        <div class="cap vpk-l" role="status">
+          {`“${left}”仅用于搜索，未保存。请从列表中选择，或`}
+          <button type="button" class="lnk" onClick={() => { setHand(left); setLeft(''); }}>手动填写</button>
+        </div>
+      )}
+      {hand !== null && <Hand comp={comp} componentId={componentId} from={hand} onUse={(no) => use(no)} onShut={() => setHand(null)} />}
       {like && (
         <div class="cap vpk-l">
           {`看板中已有相近的版本号 ${like.no}，`}
-          <button type="button" class="lnk" onClick={() => onChange({ versionId: like.id })}>改用该版本</button>
+          <button type="button" class="lnk" onClick={() => pick({ versionId: like.id })}>改用该版本</button>
         </div>
       )}
     </div>);
@@ -358,7 +402,7 @@ export interface PartPickProps {
   bad?: boolean;
 }
 export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索部件，例如 Cloud', id, bad }: PartPickProps) => {
-  const [far, look] = useFar(), can = act.can('comp.add', {}), [wrong, setWrong] = useState('');
+  const [far, look] = useFar(), can = act.can('comp.add', {}), [wrong, setWrong] = useState(''), [cap, setCap] = useState(PAGE);
   const add = (k: NewComp) => addComp(k).then(
     (i) => {
       setWrong('');
@@ -366,6 +410,12 @@ export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索�
     },
     (e: Error) => setWrong(e.message)
   );
+  // 看板里已有同名、还没关联的：补上关联，不再建一个
+  const link = async (componentId: Id, x: Comp, pullId: string) => {
+    const r = await act.commit('comp.link', { componentId, pullId, key: `${x.id ?? ''}|${x.name}|${x.project || ''}` });
+    setWrong(r.ok ? '' : r.trouble.text);
+    if (r.ok && !except.includes(componentId)) onPick(componentId);
+  };
   const rows = (text: string | null): Row[] => {
     const typed = (text || '').trim(),
       fits = (c: { name: string; project?: string }) => low(c.name + (c.project ?? '')).includes(low(typed));
@@ -373,7 +423,7 @@ export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索�
     const pull = far.pull && low(typed).includes(low(far.pull.args.text)) ? far.pull : null, all = Object.values(store.state.components);
     const hit = all.filter((c) => !except.includes(c.id) && fits(c)),
       at = Object.fromEntries(hit.map((c) => [c.id, usersOf(c.id, trainId)]));
-    const a = hit.filter((c) => at[c.id].length).slice(0, 5), b = hit.filter((c) => !at[c.id].length).slice(0, 7 - a.length);
+    const a = hit.filter((c) => at[c.id].length).slice(0, cap), b = hit.filter((c) => !at[c.id].length).slice(0, cap - a.length);
     const more = hit.length - a.length - b.length, had = typed ? all.find((c) => c.name === typed) : undefined;
     const row = (c: { id: Id; name: string }, note: string): Item => ({
       key: c.id,
@@ -381,8 +431,11 @@ export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索�
       pick: () => onPick(c.id),
       kids: <><b><Found text={c.name} q={typed} /></b><span class="cap">{note}</span></>
     });
-    const known = (x: Comp) => all.some((c) => c.srcId === x.id || (c.name === x.name && c.project === x.project));
-    const list = pull && typed ? (pull.items as Comp[]).filter((x) => !known(x) && fits(x)) : [];
+    // 已经关联的，上面看板那一段里就有。同名、还没关联、项目不冲突的，选了就是给它补上关联
+    const list = pull && typed ? (pull.items as Comp[]).filter(fits).flatMap((x) => {
+      const { linked: done, same } = source.twinOf(store.state, x);
+      return done ? [] : [{ x, mine: x.id ? same.filter((c) => !c.srcId && (!c.project || !x.project || c.project === x.project)) : [] }];
+    }) : [];
     return [
       a.length > 0 && { key: 'h1', head: '其他火车正在使用' },
       ...a.map((c) => row(c, sp(`${at[c.id].slice(0, 3).join('、')} 正在使用${c.project ? `，${c.project}` : ''}`))),
@@ -390,15 +443,20 @@ export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索�
       ...b.map((c) => row(c, c.project || '所属项目待填写')),
       !hit.length && !had && { key: 'no', line: typed ? `部件清单中未找到“${typed}”` : '清单中的部件均已添加' },
       had && except.includes(had.id) && { key: 'had', line: sp(`${had.name} 已添加`) },
-      more > 0 && { key: 'm', line: sp(`另有 ${more} 个，${typed ? '请继续输入以缩小范围' : '可输入名称查找'}`) },
+      more > 0 && {
+        key: 'm', more: true, pick: () => setCap(cap + PAGE),
+        kids: <><span>{sp(`再显示 ${Math.min(PAGE, more)} 个`)}</span><span class="cap">{sp(`还有 ${more} 个，也可输入名称查找`)}</span></>
+      },
       pull && typed && { key: 'ph', cut: true, line: pulled(pull, '部件') },
-      ...list.slice(0, 6).map((x) => ({
-        key: 'p' + x.id,
-        wide: true,
-        pick: () => add({ name: x.name, project: x.project, srcId: x.id }),
-        kids: <><b><Found text={x.name} q={typed} /></b><span class="cap">{sp(`${x.project}，选择后加入看板的部件清单`)}</span></>
-      })),
-      list.length > 6 && { key: 'pm', line: sp(`另有 ${list.length - 6} 个，请继续输入以缩小范围`) },
+      ...list.slice(0, cap).map(({ x, mine }): Item => {
+        const kids = (note: string) => <><b><Found text={x.name} q={typed} /></b><span class="cap">{sp(`${x.project || 'DevOps 未提供所属项目'}，${note}`)}</span></>;
+        const key = `p${x.id}|${x.name}|${x.project}`;
+        if (mine.length > 1) return { key, line: sp(`${x.name}（${x.project || '项目未知'}）：看板中有 ${mine.length} 个同名部件，请先在“设置”的部件清单中关联`) };
+        if (mine.length) return { key, wide: true, pick: () => void link(mine[0].id, x, pull!.id), kids: kids(`与看板中的同名部件关联${mine[0].project || !x.project ? '' : '，并补充所属项目'}`) };
+        return { key, wide: true, pick: () => add({ name: x.name, project: x.project, srcId: x.id }), kids: kids('选择后加入看板的部件清单') };
+      }),
+      list.length > cap && { key: 'pm', line: sp(`另有 ${list.length - cap} 个，请继续输入以缩小范围`) },
+      pull?.more && pull.result !== '没连上' && typed && farRow(far, '清单还有下一页', () => look((stop) => asks.more(pull.id, stop)), '继续获取'),
       typed
         && !had
         && can.ok
@@ -410,6 +468,7 @@ export const PartPick = ({ onPick, except = [], trainId, placeholder = '搜索�
           kids: <><span class="use">{`新建部件“${typed}”`}</span><span class="cap">加入看板的部件清单，所属项目可稍后填写</span></>
         },
       typed && !had && !can.ok && can.reason && { key: 'add', cut: true, line: sp(`无法新建部件：${can.reason}`) },
+      typed && linked().on && !able('搜部件') && { key: 'cant', line: '当前接入方式不提供部件查询，请从部件清单选择或新建部件' },
       typed && (!pull || pull.result === '没连上') && able('搜部件') && farRow(far, '点击后查询', () => look((stop) => asks.comps(typed, stop))),
     ];
   };

@@ -1287,6 +1287,8 @@ const PARTS = {
   ),
   /** 相近的版本号确认过了，就是另一个版本 */
   keep: flag,
+  /** 还写着旧版本的任务里，勾了要一起改的 */
+  retask: many(ref('tasks'), 1000),
   /** 从某个部件的就绪天数点进来的，先带上 */
   componentId: ref('components'),
   lead: num(0, 20)
@@ -1351,6 +1353,21 @@ const fillVer = (x: Run, k: Shift) => {
       });
   if (hit.length) x.line(`已为 ${hit.length} 项任务填写部件版本`, 3);
 };
+// 给这一班做、版本却和这一班选的不一样的任务。可能是有意留着的，只列出来，勾了才改
+const oddTasks = (c: Calc, S: Say, shiftId: Id, maps: readonly ShiftMap[]) => {
+  const now = new Map(maps.flatMap(m => (m.versionId ? [[m.componentId, m.versionId] as const] : [])));
+  return B.list(c.s.tasks).flatMap(t => {
+    const to = t.componentId ? now.get(t.componentId) : undefined;
+    if (!isOpen(t) || !t.versionId || !to || t.versionId === to) return [];
+    const at = B.uniq(t.serves.map(i => c.s.targets[i]).filter(g => g && c.live(g)).map(g => c.wantShift(g.id).shiftId));
+    if (!at.includes(shiftId)) return [];
+    const also = at.filter(i => i && i !== shiftId && work.verOf(c.s, i, t.componentId) === t.versionId);
+    return [{
+      id: t.id, name: S.taskFull(t.id), to,
+      text: S.sp(`${S.who(t)}，${S.taskState(t).word}，当前为 ${c.s.versions[t.versionId].no}${also.length ? `，${also.map(i => S.shift(i, 'short')).join('、')}仍使用该版本` : ''}`)
+    }];
+  });
+};
 // 近 60 个工作日内封版、部件版本还没选全的班次，先封版的在前。首页和准备清单用同一个数、同一句话（N-09）
 export const noMapsText = (n: number): string => `近 ${AHEAD} 个工作日内有 ${n} 个班次未选择部件版本`;
 export const noMaps = (c: Calc) => B.list(c.s.shifts)
@@ -1379,14 +1396,15 @@ export const versionMap = def('version.map', {
           versionId: m.versionId,
           no: '',
           lead: p.componentId === m.componentId && p.lead !== undefined ? p.lead : m.lead
-        }))
+        })),
+        retask: p.retask || []
       },
       opts: {
         comps: k.maps.map(m => m.componentId).map(id => ({
           componentId: id,
           name: nameOf(c.s, id),
           project: B.pick(c.s.components, id)?.project || '',
-          versions: B.list(c.s.versions).filter(v => v.componentId === id).map(v => ({
+          versions: B.list(c.s.versions).filter(v => v.componentId === id && !v.off).map(v => ({
             versionId: v.id,
             no: v.no,
             by: v.by,
@@ -1402,7 +1420,7 @@ export const versionMap = def('version.map', {
             no: v.no,
             shifts: ver.shifts(c.s, v.id).filter(q => q.id !== k.id).map(q => S.shift(q.id, 'short'))
           }))
-          .sort(B.by('name')),
+          .sort((a, b) => (a.componentId === b.componentId ? B.verDesc(a.no, b.no) : a.name < b.name ? -1 : 1)),
         components: B.list(c.s.components).map(q => ({ id: q.id, name: q.name, project: q.project })),
         defaultLead: c.shift[k.id].lead
       },
@@ -1440,6 +1458,11 @@ export const versionMap = def('version.map', {
   // parts：右边分段写的。各部件哪天好、和谁共用、哪些不跟着变、下一步去平台查漏
   extra: (c, p, S, r, me) => ({
     parts: r ? mapParts(r.c, r.S, p, me) : null,
+    // 空着版本、保存后自动补上的，和写着别的版本、要人勾的
+    fill: r ? B.list(r.x.s.tasks).filter(t => t.versionId && !c.s.tasks[t.id]?.versionId).map(
+      t => ({ id: t.id, name: S.taskFull(t.id), text: S.sp(`填写为 ${r.x.s.versions[t.versionId!].no}`) })
+    ) : [],
+    odd: r ? oddTasks(c, S, p.shiftId, r.x.s.shifts[p.shiftId].maps) : [],
     like: Object.fromEntries(
       (p.rows || [])
         .map((r, i) => [
@@ -1471,10 +1494,21 @@ export const versionMap = def('version.map', {
       x.line(`${x.S.shift(k.id)}待选择：${bare.map(i => nameOf(x.s, i)).join('、')}`, 3);
     }
     fillVer(x, k);
+    const retask = new Set(x.p.retask || []), odd = oddTasks(x.c, x.S, k.id, k.maps);
+    for (const t of odd.filter(t => retask.has(t.id))) {
+      x.s.tasks[t.id].versionId = t.to;
+      x.log('task', t.id, `部件版本改为 ${x.s.versions[t.to].no}`, { demandId: x.s.tasks[t.id].demandId });
+    }
+    const did = odd.filter(t => retask.has(t.id)).length, stay = odd.length - did;
+    if (did) x.line(`${did} 项任务的部件版本改为本班版本，计划和投入不变`, 3);
+    if (stay) x.line(`${stay} 项任务仍使用原来的部件版本`, 4);
     x.after((c, S) => {
       const me = x.me,
         more = me && noMaps(c).find(q => q.id !== k.id && runs(x.s, me, q.trainId) && c.shift[q.id].seal >= c.shift[k.id].seal);
       if (more) x.act = { label: `继续选择：${S.shift(more.id, 'short')}`, to: { type: 'version.map', payload: { shiftId: more.id } } };
+      // 选了版本就能去查这一班有哪些需求；后面还有班次要选的，两个按钮并排
+      if (got.length && act.can('import.version', { shiftId: k.id }).ok)
+        x[more ? 'act2' : 'act'] = { label: '按本班版本查需求', to: { type: 'import.version', payload: { shiftId: k.id, now: true } } };
       for (const m of k.maps) {
         const comp = m.componentId, w0 = lead0.find(z => z.componentId === comp) || { lead: null };
         if (!m.versionId) {

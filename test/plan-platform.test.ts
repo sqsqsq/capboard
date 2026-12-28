@@ -2,6 +2,7 @@
 import {
   C, CB, D, J, T, eq, fresh, go, has, list, lookRR, lookVer, no, noBadText, ok, plans, st, t, type Change, type Seen
 } from './support/plan-check.ts';
+import { newVers } from './support/plan-samples.ts';
 import { objs } from './support/plan-line.ts';
 import type { Row, Ver } from '../src/plan/pull.ts';
 import type { Id, Receipt, State } from '../src/plan/types.ts';
@@ -93,7 +94,9 @@ t('N11 列不出版本：手填部件和版本照样查得到，A、B 共用一�
   const mine = () => list(st().versions).filter(v => v.no === '3.0.31.100').map(v => v.id), was = mine();
   eq(was.length, 1);
   CB.store.setSourceMode('normal');
-  go('se1', 'dir.refresh', { pullId: CB.pull.vers([st().versions[was[0]].componentId]).id });
+  st().versions[was[0]].srcId = null;
+  const pullId = CB.pull.vers([st().versions[was[0]].componentId]).id;
+  go('se1', 'dir.refresh', { pullId, picks: newVers(pullId) });
   eq(mine(), was, '以后对上平台的，不多出一条');
   ok(st().versions[was[0]].srcId);
 });
@@ -437,7 +440,7 @@ t('X2 说不清全不全：引入、关联、刷新、选版本走一遍，没�
   const q = CB.pull.vers(['c-cle']);
   eq([q.result, q.items.length], ['说不准全不全', 3]);
   eq(CB.pull.comps('Cloud').result, '说不准全不全');
-  ok(go('se1', 'dir.refresh', { pullId: q.id }));
+  ok(go('se1', 'dir.refresh', { pullId: q.id, picks: newVers(q.id).slice(0, 1) }));
 });
 t('第 12 节第 2 行 看不到 RR 自己，也列一次下级；先登记号，刷新带得进来', () => {
   for (const [m, w] of [['noauth', '当前账号无权查看'], ['unsure', '未查到']]) {
@@ -771,7 +774,7 @@ t('J-14～J-16、J-23、J-24、J-26 手填的认得回来，编号不挑格式�
   const p = { pullId: CB.pull.vers([cs]).id }, like = CB.act.form('dir.refresh', p).opts.rows.find(r => r.no === '1.0.199.399')!;
   eq([like.state, like.like!.id], ['像', 'v-cle-1.0.199.399']);
   const n = list(st().versions).length, add = CB.act.form('dir.refresh', p).opts.rows.filter(r => r.state === '新的').length;
-  go('se1', 'dir.refresh', p, { same: { [like.id!]: true } });
+  go('se1', 'dir.refresh', { ...p, picks: newVers(p.pullId) }, { same: { [like.key]: true } });
   eq(list(st().versions).length, n + add, '点了是同一个的不多一条');
   ok(st().versions['v-cle-1.0.199.399'].srcId && st().shifts['ta-3'].maps.some(m => m.versionId === 'v-cle-1.0.199.399'), '班次还指着它');
   fresh();

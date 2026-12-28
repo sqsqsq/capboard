@@ -217,6 +217,7 @@ export interface Slip {
   /** 刚办的那一条 */
   link?: Link | null;
   act?: { label: string; onClick?(): void; to?: Partial<Record<'type' | 'page' | 'kind' | 'id', string>> & Vals } | null;
+  act2?: Slip['act'];
 }
 let slip: (Slip & { at: string; key: number }) | null = null;
 /** 给了就换上，null 是收起，不给是问现在有没有。只在办这件事的那一页、那个身份、那一天；内容在通知和改动记录里都有 */

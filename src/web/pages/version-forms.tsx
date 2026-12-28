@@ -434,6 +434,7 @@ form('version.map', {
     const rows: MapRow[] = v.rows || [],
       k = store.state.shifts[v.shiftId],
       t = store.state.trains[k.trainId],
+      odd = pv.odd || [],
       usual = (opts.comps || []).map((x) => x.componentId),
       off = v.off || {};
     const ids = [...new Set([...usual, ...rows.flatMap((r) => r.componentId || []), ...Object.keys(off)])],
@@ -503,6 +504,28 @@ form('version.map', {
           sp(`仅添加到本班次。如后续班次均需使用，请在${t.name}页面加入常用部件。`)
         )
       ),
+      pv.fill && pv.fill.length > 0 && h('div', { class: 'ver-part' },
+        h('h4', null, sp(`保存后自动填写版本的任务，共 ${pv.fill.length} 项`), h('small', null, '这些任务的部件版本为空，且只用于使用该版本的班次')),
+        pv.fill.slice(0, 20).map((t) => h('div', { key: t.id, class: 'cap' }, sp(`${t.name}：${t.text}`))),
+        pv.fill.length > 20 && h('div', { class: 'cap' }, sp(`另有 ${pv.fill.length - 20} 项`))
+      ),
+      odd.length > 0 && f('retask', {
+        label: sp(`仍使用其他版本的任务，共 ${odd.length} 项`),
+        note: '可能是有意保留的，默认不改。勾选后，部件版本改为本班版本，计划、人员和投入不变',
+        render: () => h('div', null,
+          odd.length > 1 && h(C.Btn, {
+            sm: true,
+            onClick: () => set({ retask: odd.every((t) => v.retask?.includes(t.id)) ? [] : odd.map((t) => t.id) })
+          }, odd.every((t) => v.retask?.includes(t.id)) ? '取消全选' : '全选'),
+          odd.map((t) => h(C.Check, {
+            key: t.id,
+            label: t.name,
+            sub: t.text,
+            checked: !!v.retask?.includes(t.id),
+            onChange: (on: boolean) => set({ retask: on ? [...v.retask || [], t.id] : (v.retask || []).filter((i) => i !== t.id) })
+          }))
+        )
+      }),
     ];
   },
   impact: (pv, v) => {

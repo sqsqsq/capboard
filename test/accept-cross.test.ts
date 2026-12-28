@@ -55,11 +55,12 @@ test('权限：每种操作让差一级的人去办，都拦住；批量里夹�
   // 每一级找一个和这些对象都不沾边的人
   await b.go('管理员', 'person.add', {}, { name: '旁人 0', roles: [], groupId: null });
   await b.go('SE 1', 'comp.add', {}, { name: '部件甲' });
+  await b.go('开发经理甲', 'version.map', { shiftId: a1.id }, { rows: [{ componentId: list(b.state.components)[0].id, versionId: null, no: '1.0.1', lead: null }] });
   const stranger = ['V778', '产品甲', '开发 1', '测试经理甲', '开发经理乙'], pid = b.id('开发 11');
   b.login.set('V778', 'V778');
   const payload: Json = {
     demandId: up.id, demandIds: [up.id], contentId: contentsOf(b, one.id)[0].id, targetId: ga.id, targetIds: [ga.id], trainId: A, shiftId: a1.id, taskId: work.id, taskIds: [work.id], needId: need.id,
-    personId: pid, leaveId: b.state.people[pid].leaves[0].id, otherId: list(b.state.others)[0].id, groupId: byName(b.state.groups, '云服务组').id, applyId: list(b.state.applies).find((k) => k.status === '待批')!.id, componentId: list(b.state.components)[0].id,
+    personId: pid, leaveId: b.state.people[pid].leaves[0].id, otherId: list(b.state.others)[0].id, groupId: byName(b.state.groups, '云服务组').id, applyId: list(b.state.applies).find((k) => k.status === '待批')!.id, componentId: list(b.state.components)[0].id, versionId: list(b.state.versions)[0].id,
     kind: '取消', scope: 'all', on: true, levels: { 开发: 5 }, order: [], roles: ['管理员'], items: [{ targetId: ga.id, taskId: work.id, shiftId: a1.id, how: '上车' }], nos: ['SR-1'], reason: '试试', name: '试试', date: '2027-03-06',
   };
   // 更正记录要的 kind、id 和别的不一样，单给一份真的

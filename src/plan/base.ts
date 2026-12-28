@@ -9,6 +9,22 @@ export const list = <T>(o: Record<string, T> | null | undefined): T[] => Object.
 export const uniq = <T>(a: readonly T[]): T[] => [...new Set(a)];
 /** 能比大小的东西：日子、名字、个数、真假 */
 type Rank = string | number | boolean | null | undefined;
+/** 部件和版本号连起来写。平台的版本名里常常已经带着部件名，就不再写一遍；只管显示，存的、查的都是版本原文 */
+export const verName = (component: string, no: string): string => (
+  component && no.toLowerCase().startsWith(component.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(no.slice(component.length)) ? no : `${component} ${no}`
+);
+/** 版本号从新到旧：比第一段带点的数字，一段一段按数比，缺的一段算更旧。没有这样一段的排在后面，保持原来的次序。只排次序，不拆不改 */
+export const verDesc = (a: string, b: string): number => {
+  const [x, y] = [a, b].map(no => /\d+(?:\.\d+)+/.exec(no)?.[0].split('.').map(n => n.replace(/^0+(?=\d)/, '')));
+  if (!x || !y) return x ? -1 : y ? 1 : 0;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const [p, q] = [x[i], y[i]];
+    if (p === q) continue;
+    if (p === undefined || q === undefined) return p === undefined ? 1 : -1;
+    return p.length === q.length ? (p < q ? 1 : -1) : q.length - p.length;   // 位数再多也不丢精度
+  }
+  return 0;
+};
 /** k 是字段名，或者怎么算 */
 export const by = <T>(k: keyof T | ((x: T) => Rank), desc?: boolean) => (a: T, b: T): number => {
   const f = typeof k === 'function' ? k : (x: T) => x[k];

@@ -11,6 +11,10 @@ export const split1 = () => {
   ok(link);
   return newest('tasks', k => k.name === '8.x 多语言').id;
 };
+/** 这次查到的、看板上还没有的，全勾上 */
+export const newVers = (pullId: string): string[] => (
+  CB.act.form('dir.refresh', { pullId }).opts.rows.filter(r => ['新的', '像', '补标识'].includes(r.state)).map(r => r.key)
+);
 /** 起点（或者先准备、再返回起点），和在预填上改什么（或者照预填算出改什么）。用的时候按名字取，参数已经在每一行上对过 */
 type Sample = [start?: Form['vals'] | (() => Form['vals']), set?: object | ((vals: any) => object)];
 /** 写的时候每一行按那种操作的参数查，一种都不能少 */
@@ -23,7 +27,16 @@ export const EACH = {
     },
     { demandId: 'D1' }
   ],
-  'dir.refresh': [() => ({ pullId: CB.pull.vers(['c-and']).id })],
+  'dir.refresh': [() => {
+    const pullId = CB.pull.vers(['c-cle']).id;
+    return { pullId, picks: newVers(pullId) };
+  }],
+  'comp.link': [() => {
+    CB.store.state.components['c-afb'].srcId = null;
+    const pull = CB.pull.comps('AndroidForB');
+    return { componentId: 'c-afb', pullId: pull.id, key: CB.act.form('comp.link', { componentId: 'c-afb', pullId: pull.id }).opts.rows[0].key };
+  }],
+  'ver.off': [{ versionId: 'v-cle-1.0.199.399' }],
   'work.split': [
     { demandId: 'D11', targetIds: ['T113'] },
     () => ({ rows: [{ contentId: G('T113').contentId, phase: '开发', groupId: 'gcl', name: '8.x 多语言', targetIds: ['T113'] }] })
