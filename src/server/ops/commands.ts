@@ -261,8 +261,9 @@ export async function testAll(entry: string): Promise<void> {
     });
     const output: Buffer[] = [];
     for (const stream of [child.stdout!, child.stderr!]) stream.on('data', (chunk: Buffer) => output.push(chunk));
-    const [code] = await once(child, 'close');
-    if (code !== 0) failed.push(file);
+    const [code, signal] = await once(child, 'close');
+    // 1 是有测试没过；别的是进程自己崩了，写出代码才查得清
+    if (code !== 0) failed.push(code === 1 ? file : `${file}（进程异常退出，代码 ${code ?? signal}）`);
     process.stdout.write(`\n${file}\n${Buffer.concat(output).toString('utf8')}`);
   };
   // 留一个核给别的程序；再多也不超过 8 个，免得把机器占满
