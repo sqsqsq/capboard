@@ -4,6 +4,7 @@ import { act as plan } from '../src/plan/act.ts';
 import { within } from '../src/plan/ctx.ts';
 import { def } from '../src/plan/registry.ts';
 import type { Group } from '../src/plan/types.ts';
+import { VERSION } from '../src/version.ts';
 import { board } from './support/keep.ts';
 import { startServer } from './support/server.ts';
 
@@ -237,7 +238,7 @@ test('6.1 F-55 没有的地址 404；1.x 的接口说清已升级，旧命令行
   );
   const old = await s.call('/api/v1/items', 'pm1');
   assert.deepEqual([old.status, old.body.error.code], [410, 'UPGRADED']);
-  assert.equal((await s.call('/api/v1/version')).body.version, '2.0.0');
+  assert.equal((await s.call('/api/v1/version')).body.version, VERSION);
   assert.equal((await s.call('/api/v1/health')).status, 200);
   const health = await s.call('/health');
   assert.deepEqual([health.body.schemaVersion, health.body.writable], [4, true]);

@@ -66,6 +66,8 @@ const Combo = ({ id, value = '', placeholder, label, bad, mono, rows, onLeave, m
   };
   const open = () => {
     if (on) return;
+    // 接着打字是换掉原来的，不是插在中间
+    inp.current?.select();
     setAt(Math.max(0, list().filter((r) => r.pick).findIndex((r) => r.now)));
     setOn(true);
   };

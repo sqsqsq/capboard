@@ -39,7 +39,8 @@ export function board(source: SourceProvider | undefined, { on = true, me: who =
     }),
     can: (type: string, payload: object = {}, as = who) => within({ ...ctx(), me: state.people[as] }, () => act.can(type, payload)),
     swap(next: SourceProvider) { ({ service } = serve(next)); },
-    query: (kind: string, body: Body) => service.query(kind, body, how()),
+    // 网页拿到的是 JSON 再读出来的
+    query: async (kind: string, body: Body): Promise<PullWire> => JSON.parse(JSON.stringify(await service.query(kind, body, how()))),
     file: (list: object[], use: 'import' | 'refresh' = 'import') => service.file('单据.json', fileOf(list), use, how()),
     save,
     async bring(type: string, kind: string, body: Body, set?: object) {

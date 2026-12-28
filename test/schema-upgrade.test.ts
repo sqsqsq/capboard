@@ -15,6 +15,7 @@ import { replay } from '../src/data/replay.ts';
 import type { Entry } from '../src/data/store.ts';
 import { readConfig } from '../src/server/config.ts';
 import { manualBackup, selfcheck, verify } from '../src/server/ops/commands.ts';
+import { VERSION } from '../src/version.ts';
 import { calculate, d1Entries, oldD1, schema2D1 } from './support/d1.ts';
 import { tempDir } from './support/server.ts';
 
@@ -121,7 +122,7 @@ test('F-62 / F-67 / O-13 / O-18 / C-16 serve 把 1.x 的库升到 4 并打印备
     assert.ok(logs.some((name) => readFileSync(join(data, 'logs', name), 'utf8').includes(JSON.stringify(line).slice(1, -1))));
     const read = async (origin: string, path_: string) => (await fetch(`${origin}/api/v2${path_}`)).json();
     const info = await read(first.origin, '/version');
-    assert.deepEqual([info.version, info.schemaVersion], ['2.0.0', 4]);
+    assert.deepEqual([info.version, info.schemaVersion], [VERSION, 4]);
     const whole = await read(first.origin, '/state');
     assert.equal(whole.state.roleLevels.测试, 3, '库里改过的等级照旧，不拿配置里的默认值盖掉');
     assert.equal(whole.state.roleLevels.开发, 2);

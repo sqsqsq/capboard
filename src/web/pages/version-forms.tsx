@@ -509,7 +509,7 @@ form('version.map', {
         pv.fill.slice(0, 20).map((t) => h('div', { key: t.id, class: 'cap' }, sp(`${t.name}：${t.text}`))),
         pv.fill.length > 20 && h('div', { class: 'cap' }, sp(`另有 ${pv.fill.length - 20} 项`))
       ),
-      odd.length > 0 && f('retask', {
+      odd.length > 0 && h('div', { class: 'ver-part' }, f('retask', {
         label: sp(`仍使用其他版本的任务，共 ${odd.length} 项`),
         note: '可能是有意保留的，默认不改。勾选后，部件版本改为本班版本，计划、人员和投入不变',
         render: () => h('div', null,
@@ -525,7 +525,7 @@ form('version.map', {
             onChange: (on: boolean) => set({ retask: on ? [...v.retask || [], t.id] : (v.retask || []).filter((i) => i !== t.id) })
           }))
         )
-      }),
+      })),
     ];
   },
   impact: (pv, v) => {

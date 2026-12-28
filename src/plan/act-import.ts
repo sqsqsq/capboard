@@ -1819,7 +1819,7 @@ const sameAs = (p: In<typeof DIR>, r: DirRow): boolean => !!p.same?.[r.key];
 const dirComps = (c: Calc, p: Pulled) => {
   const q = P.get(p.pullId), rows = dirRows(c, p) || [];
   return (q?.kind === '版本' && q.args.comps || []).map(of => {
-    const a = X.answerOf(q!, of), mine = comp.find(c.s, { srcId: of.id, name: of.name, project: of.project }), l = rows.filter(r => r.comp === of);
+    const a = X.answerOf(q!, of), mine = comp.find(c.s, { srcId: of.id, name: of.name, project: of.project }), l = rows.filter(r => (r.comp.id || r.comp.name) === (of.id || of.name) && r.comp.project === of.project);
     const seen = new Set(l.map(r => r.no));
     return {
       name: of.name,

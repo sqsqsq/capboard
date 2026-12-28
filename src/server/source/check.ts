@@ -71,6 +71,7 @@ export async function checkSource(
       failed ? '不行' : ' 行 ',
       `${answer.result}${fault ?? ''}，取到 ${answer.items.length} 条${total}，${Date.now() - began} 毫秒`
     );
+    if (answer.reason) hint(`页面会写“${answer.reason}”${answer.asOf ? `，清单时间 ${answer.asOf}` : ''}`);
     if (failed) {
       bad++;
       down.add(what);
@@ -82,6 +83,7 @@ export async function checkSource(
   const nos = (answer?: Answer) => (answer?.items as Row[] | undefined ?? []).map((row) => row.no);
 
   print(`只读来源：${info?.name ?? source.name ?? 'DevOps'}，写了 ${able.length} 项能力（共 ${ABILITIES.length} 项，都是可选的）`);
+  if (source.versionExample) print(`手动填写版本号时的示例：${source.versionExample}`);
   await go('看RR', input.rr ? { no: input.rr } : undefined, '加 --rr <RR 号>');
   const srs = await go('列SR', input.rr ? { no: input.rr } : undefined, '加 --rr <RR 号>');
   let comp = input.component ? { id: null as string | null, name: input.component } : undefined,

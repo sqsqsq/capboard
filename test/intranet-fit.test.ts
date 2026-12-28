@@ -84,6 +84,7 @@ test('C05 同一个标识改了名：只写出来，不改看板的，也不多�
   b.save('dir.refresh', {}, pull, { picks: rowsOf(b, pull).map((r) => r.key) });
   assert.equal(b.state.versions[mine].no, '1.0.199.399');
   assert.ok(!noOf(b, CLE).includes('1.0.199.400'));
+  assert.equal(within(b.ctx(), () => (act.form('dir.refresh', { pullId: pull.id }).opts as { comps: { say: { text: string } }[] }).comps[0].say.text), '共 2 个版本');
   const unseen = (pulled: PullWire) => within(b.ctx(), () => (act.form('dir.refresh', { pullId: pulled.id }).opts as { comps: { unseen: string[] }[] }).comps[0].unseen);
   assert.ok(unseen(pull).length > 0 && !unseen(pull).includes('1.0.199.399'));
   b.swap(dir(() => ({ status: 'unknown', items: [{ id: 'x-1', name: '9.9.9' }] })));

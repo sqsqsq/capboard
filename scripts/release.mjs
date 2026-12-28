@@ -60,7 +60,7 @@ export function verifyOutside(target) {
 }
 
 /** docs/ 取当前提交里的内容，不从工作区拷：换行和 core.autocrlf 无关。 */
-function exportDocs(root, target) {
+export function exportDocs(root, target) {
   const git = (args, input) => execFileSync('git', args, { cwd: root, input, maxBuffer: 1 << 30 });
   const paths = git(['ls-files', '-z', 'docs']).toString('utf8').split('\0').filter(Boolean);
   const output = git(['cat-file', '--batch'], Buffer.from(paths.map((path) => `HEAD:${path}\n`).join(''), 'utf8'));
