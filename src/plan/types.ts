@@ -106,6 +106,8 @@ export interface Version {
   by: string;
   /** 移出备选：选版本时不再列出来，用着它的班次、单据、任务都不变。没有就是能选 */
   off?: { by: Id | null; on: Day };
+  /** 还没有正式号，先照它安排：no 是规划名加“（未定号）”，guess 是预计的号，只作提示，不拿去查平台。确定正式版本以后这一条就没了 */
+  draft?: { guess?: string };
 }
 
 export type Cycle =

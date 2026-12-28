@@ -2,13 +2,14 @@
 import { shiftDates } from '../../plan/act-version.ts';
 import { q } from '../../plan/query.ts';
 import { say } from '../../plan/say.ts';
+import { source } from '../../plan/source.ts';
 import type { Day, Id, Preview as Pv } from '../../plan/types.ts';
-import type { Done } from '../client.ts';
+import { lookTrouble, type Done } from '../client.ts';
 import { U } from '../ui/base.tsx';
 import type { Kids } from '../ui/kit.tsx';
 import type { BatchValue } from '../ui/parts.tsx';
 import type { FormDef, GroupRow } from '../ui/stack.ts';
-import { act, store } from '../ui/store.ts';
+import { act, pull as ask, store } from '../ui/store.ts';
 import '../ui/shell.tsx';
 import { Fold } from './fold.tsx';
 import { form, type FormCtx, type OptsOf, type Put, type ValsOf } from './forms.ts';
@@ -501,11 +502,11 @@ form('version.map', {
   wait: '修正左侧有误的部件版本后，将在此显示影响。',
   submit: (v) => {
     const rows: MapRow[] = v.rows || [];
-    const n = rows.filter((r) => r.versionId || r.no).length, was = (store.state.shifts[v.shiftId] || { maps: [] }).maps;
+    const n = rows.filter((r) => r.versionId || r.no || r.draft).length, was = (store.state.shifts[v.shiftId] || { maps: [] }).maps;
     if (
       n
       && rows.length === was.length
-      && rows.every((r) => !r.no && was.some((m) => m.componentId === r.componentId && m.versionId === r.versionId))
+      && rows.every((r) => !r.no && !r.draft && was.some((m) => m.componentId === r.componentId && m.versionId === r.versionId))
     ) return '保存';
     return n ? `保存 ${n} 个部件版本` : '保存部件清单';
   },
@@ -547,8 +548,9 @@ form('version.map', {
               id: p.id,
               componentId: id,
               shiftId: v.shiftId,
-              value: { versionId: r.versionId, no: r.no },
-              onChange: (x) => put(id, { versionId: null, no: undefined, srcId: undefined, ...x })
+              plan: true,
+              value: { versionId: r.versionId, no: r.no, draft: r.draft },
+              onChange: (x) => put(id, { versionId: null, no: undefined, srcId: undefined, draft: undefined, ...x })
             })
           })
           : h('span', { class: 'cap' }, '本班次不包含'),
@@ -635,6 +637,86 @@ form('version.map', {
     ];
   },
   // 同一列后面还有没选版本的班次，接着选
+});
+
+/** 几个号下面各有哪些单据，放在一起比。只查看，不登记也不引入 */
+const Compare = ({ componentId, nos }: { componentId: Id; nos: string[] }) => {
+  const [got, set] = useState<{ busy?: boolean; wrong?: string; key?: string; rows?: { no: string; ids: string[]; text: string }[] }>({}), key = nos.join('\n');
+  const look = async () => {
+    set({ busy: true });
+    try {
+      const pull = await ask.versions({ refs: nos.map((no) => ({ componentId, compText: store.state.components[componentId].name, no })) });
+      const all = [...pull.sr.values(), ...pull.ar.values()];
+      set({
+        key,
+        rows: nos.map((no) => {
+          const hit = all.filter((x) => x.ver === no);
+          return { no, ids: hit.map((x) => x.no), text: hit.length ? `${hit.length} 条单据：${say.join(hit.map((x) => `${x.no} ${x.name}`), 4)}` : '未查到单据' };
+        })
+      });
+    } catch (e) {
+      set({ wrong: lookTrouble(e as Error).text });
+    }
+  };
+  if (!nos.length || !source.linked().on || !source.caps().按版本查) return null;
+  return h('div', { class: 'ver-part' },
+    h('div', { class: 'r wrap' },
+      h(C.Btn, { sm: true, busy: got.busy, onClick: look }, `核对 ${nos.join('、')} 的单据`),
+      h('span', { class: 'cap' }, got.wrong || '从 DevOps 查询，仅供核对，不会引入')
+    ),
+    got.key === key && got.rows?.map((x) => h('p', { key: x.no, class: 'cap' }, h('b', { class: 'code' }, x.no), sp(`　${x.text}`)))
+  );
+};
+form('ver.settle', {
+  wide: true,
+  liveOpts: true,
+  wait: '选择版本后，将在此显示影响。',
+  submit: (v, { opts }) => (v.none ? '解除关联' : opts.draft ? '确定正式版本' : '更正版本'),
+  reasons: ['DevOps 中的版本号有变化', '原先选择有误', '计划调整'],
+  body: (f, v, { opts, set }) => {
+    const chosen = v.versionId ? store.state.versions[v.versionId]?.no : v.no, n = opts.shared.length;
+    return [
+      !v.none && f('versionId', {
+        label: opts.draft ? '正式版本号' : '更正为',
+        note: opts.guess ? sp(`规划时预计 ${opts.guess}，请以 DevOps 中的单据为准`) : undefined,
+        render: (p) => h(C.VersionPick, {
+          id: p.id, bad: p.bad, real: true, componentId: v.componentId, shiftId: v.shiftId, value: { versionId: v.versionId, no: v.no },
+          onChange: (x) => set({ versionId: null, no: null, srcId: null, ...x })
+        })
+      }),
+      !v.none && h(Compare, { componentId: v.componentId, nos: [...new Set([opts.guess, chosen].flatMap((x) => x || []))] }),
+      n > 1 && f('all', {
+        label: '调整范围',
+        render: () => h(C.Seg, {
+          'aria-label': '调整范围',
+          value: v.all ? 'all' : 'one',
+          onChange: (x) => set({ all: x === 'all' }),
+          options: [
+            { v: 'all', label: sp(opts.draft && !v.none ? `原规划，共用的 ${n} 个班次一起更新` : `共用的 ${n} 个班次`) },
+            { v: 'one', label: '仅本班次' }
+          ]
+        })
+      }),
+      h('div', { class: 'ver-part' },
+        h('h4', null, sp(n > 1 ? `共用该版本的班次，共 ${n} 个` : '使用该版本的班次')),
+        opts.shared.map((k) => h('div', { key: k.id, class: 'cap' }, sp(`${k.name}：${k.text}${v.all || k.mine ? '' : '，保持不变'}`)))
+      ),
+      opts.tasks.length > 0 && h('div', { class: 'ver-part' },
+        h('h4', null, sp(`同步更新部件版本的任务，共 ${opts.tasks.length} 项`), h('small', null, '计划、人员和投入不变')),
+        opts.tasks.slice(0, 20).map((t) => h('div', { key: t.id, class: 'cap' }, sp(`${t.name}：${t.text}`))),
+        opts.tasks.length > 20 && h('div', { class: 'cap' }, sp(`另有 ${opts.tasks.length - 20} 项`))
+      ),
+      opts.stay.length > 0 && h('div', { class: 'ver-part' },
+        h('h4', null, sp(`部件版本不变的任务，共 ${opts.stay.length} 项`)),
+        opts.stay.map((t) => h('div', { key: t.id, class: 'cap' }, sp(`${t.name}：${t.text}`)))
+      ),
+      h(C.Check, {
+        checked: !!v.none,
+        label: '解除关联，版本恢复为待选择',
+        onChange: (on: boolean) => set({ none: on, versionId: null, no: null, srcId: null })
+      })
+    ];
+  }
 });
 
 // ───── 排期、改计划 ─────

@@ -233,7 +233,11 @@ const usedBy = (v: UsedVersion, shiftId?: Id | null): Kids => {
   return v.live.length ? '本班次当前使用' : v.old.length ? `${say.shift(v.old.at(-1), 'short')}曾使用，已发布` : '暂无班次使用';
 };
 /** 看板里有的给 versionId；没有的给 no，从 DevOps 选的再带 srcId；空的是先不填 */
-export interface PickedVersion { versionId?: Id | null; no?: string | null; srcId?: string | null }
+export interface PickedVersion {
+  versionId?: Id | null; no?: string | null; srcId?: string | null;
+  /** 还没有正式号，先建一份规划。只有 plan 的地方会给 */
+  draft?: { name?: string | null; guess?: string | null } | null;
+}
 export interface VersionPickProps {
   componentId?: Id | null;
   value?: PickedVersion;
@@ -243,7 +247,37 @@ export interface VersionPickProps {
   id?: string;
   bad?: boolean;
   label?: string;
+  /** 可以先用规划，以后再确定正式版本 */
+  plan?: boolean;
+  /** 只要正式版本：拿去查 DevOps 的，未定号的规划查不出来 */
+  real?: boolean;
 }
+/** 没有正式号先规划：名字、预计号都能空着 */
+const Draft = ({ comp, onUse, onShut }: { comp: string; onUse: (d: { name: string; guess: string }) => void; onShut: () => void }) => {
+  const [name, setName] = useState(''), [guess, setGuess] = useState(''), use = () => onUse({ name: name.trim(), guess: guess.trim() });
+  const key = (e: KeyboardEvent) => {
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') onShut();
+    else use();
+  };
+  return (<div class="vpk-h" role="group" aria-label="先用规划版本">
+      <input
+        class="in" type="text" value={name} aria-label={sp(`${comp} 的规划名称`)} placeholder="规划名称，可不填" maxLength={40} autocomplete="off"
+        onInput={(e) => setName(e.currentTarget.value)} onKeyDown={key}
+      />
+      <input
+        class="in code" type="text" value={guess} aria-label={sp(`${comp} 的预计版本号`)} placeholder="预计版本号，可不填" maxLength={100} autocomplete="off"
+        spellcheck={false} onInput={(e) => setGuess(e.currentTarget.value)} onKeyDown={key}
+      />
+      <p class="cap">可以先排期、分工和安排人员。其他班次也能选这份规划，确定正式版本时一起更新。预计版本号仅作提示</p>
+      <div class="r">
+        <Btn sm pri onClick={use}>使用该规划</Btn>
+        <Btn sm quiet onClick={onShut}>取消</Btn>
+      </div>
+    </div>);
+};
 /** 平台上还没有、或者列不出来的版本：先看清要存什么、拿什么去查，再点使用 */
 const Hand = ({ comp, componentId, from, onUse, onShut }: {
   comp: string; componentId?: Id | null; from: string; onUse: (no: string) => void; onShut: () => void
@@ -278,14 +312,16 @@ const Hand = ({ comp, componentId, from, onUse, onShut }: {
       </div>
     </div>);
 };
-export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, bad, label }: VersionPickProps) => {
+export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, bad, label, plan, real }: VersionPickProps) => {
   const [far, look] = useFar(), { pull } = far, s = store.state, live = linked().on, [cap, setCap] = useState(PAGE);
   // hand 是正在手填的，left 是搜了没选就走开的字
-  const [hand, setHand] = useState<string | null>(null), [left, setLeft] = useState('');
-  const part = s.components[componentId ?? ''], comp = part?.name ?? '该部件', cur = value.versionId ? s.versions[value.versionId]?.no : value.no;
+  const [hand, setHand] = useState<string | null>(null), [left, setLeft] = useState(''), [draft, setDraft] = useState(false);
+  const part = s.components[componentId ?? ''], comp = part?.name ?? '该部件';
+  const cur = value.versionId ? s.versions[value.versionId]?.no : value.draft ? sp(`${value.draft.name || '新规划'}（未定号）`) : value.no;
   const like = !value.versionId && value.no ? ver.find(s, { componentId: componentId ?? null, no: value.no }).like : null;
   const pick = (v: PickedVersion) => {
     setHand(null);
+    setDraft(false);
     setLeft('');
     onChange(v);
   };
@@ -294,7 +330,7 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
     pick(has ? { versionId: has.versionId } : srcId ? { no, srcId } : { no });
   };
   const rows = (text: string | null): Row[] => {
-    const typed = (text || '').trim(), mine = versionsOf(componentId), fits = (no: string) => low(no).includes(low(typed));
+    const typed = (text || '').trim(), mine = versionsOf(componentId).filter((v) => !real || !s.versions[v.versionId]?.draft), fits = (no: string) => low(no).includes(low(typed));
     const all = mine.filter((v) => !v.off || v.versionId === value.versionId || v.no === typed), off = mine.length - all.length;
     const vers = (pull?.items ?? []) as Ver[], news = vers.filter((x) => !mine.some((v) => v.no === x.no));
     // 登记过的和 DevOps 的排在一起，从新到旧，各写清是哪来的、谁在用
@@ -314,7 +350,7 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
         wide: no.length > 14,
         now: !!v && v.versionId === value.versionId,
         pick: () => (v ? pick({ versionId: v.versionId }) : use(no, x!.id)),
-        kids: <><span class="code"><Found text={no} q={typed} /></span><span class="cap">{v ? (v.off ? '已移出备选' : usedBy(v, shiftId)) : '来自 DevOps，看板中尚未使用'}</span></>
+        kids: <><span class="code"><Found text={no} q={typed} /></span><span class="cap">{v ? (v.off ? '已移出备选' : <>{s.versions[v.versionId]?.draft?.guess ? `预计 ${s.versions[v.versionId].draft!.guess}，` : ''}{usedBy(v, shiftId)}</>) : '来自 DevOps，看板中尚未使用'}</span></>
       })),
       more > 0 && {
         key: 'more', more: true, pick: () => setCap(cap + PAGE),
@@ -331,9 +367,19 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
         cut: true,
         pick: () => {
           setLeft('');
+          setDraft(false);
           setHand(typed);
         },
         kids: <><span class="use">手动填写</span><span class="cap">{typed ? sp(`以“${typed}”为基础填写完整版本号`) : '列表中没有时，填写完整版本号'}</span></>
+      },
+      plan && {
+        key: 'draft',
+        pick: () => {
+          setLeft('');
+          setHand(null);
+          setDraft(true);
+        },
+        kids: <><span class="use">先用规划版本</span><span class="cap">正式版本号未确定时使用，之后再确定</span></>
       },
       // 正在搜的时候不给这一项：回车会误清空
       !typed && {
@@ -348,7 +394,8 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
         id={id} value={cur || ''} placeholder="版本待定" mono bad={bad} label={label || sp(`${comp} 的版本`)} rows={rows}
         onLeave={(t) => setLeft(t.trim() === (cur ?? '') ? '' : t.trim())}
       />
-      {left && hand === null && (
+      {draft && <Draft comp={comp} onUse={(d) => pick({ draft: d })} onShut={() => setDraft(false)} />}
+      {left && hand === null && !draft && (
         <div class="cap vpk-l" role="status">
           {`“${left}”仅用于搜索，未保存。请从列表中选择，或`}
           <button type="button" class="lnk" onClick={() => { setHand(left); setLeft(''); }}>手动填写</button>

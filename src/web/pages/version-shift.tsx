@@ -284,7 +284,8 @@ function Versions({ d }: { d: ShiftPage }) {
           label: '部件版本',
           render: (x) => [
             h(C.Part, { id: x.componentId, versionId: x.versionId }),
-            h('div', { class: 'cap' }, x.project),
+            h('div', { class: 'cap' }, [x.project, x.guess && `预计 ${x.guess}`].filter(Boolean).join('，')),
+            ifCan(x.settle) && h(C.Act, { act: x.settle!, sm: true, quiet: !x.draft }),
             h(C.TwinNote, { componentId: x.componentId, versionId: x.versionId })
           ]
         },

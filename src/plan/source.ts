@@ -235,8 +235,8 @@ export const ver = {
   shifts: (s: State, id: Id | null): Shift[] => (
     id ? B.list(s.shifts).filter((shift) => shift.maps.some((map) => map.versionId === id)) : []
   ),
-  /** 这一班选好了的版本。部件带着、版本还没选的不算。 */
-  of: (shift: Shift): Id[] => shift.maps.flatMap((map) => map.versionId ?? []),
+  /** 这一班选好了的正式版本。部件带着、版本还没选的，和未定号的规划，都不算：拿去问平台问不出来。 */
+  of: (shift: Shift, s: State = stateNow()): Id[] => shift.maps.flatMap((map) => (map.versionId && !s.versions[map.versionId]?.draft ? map.versionId : [])),
   /** 现在还有哪几列在用。 */
   trains: (s: State, id: Id | null): Id[] => B.uniq(ver.shifts(s, id).filter((shift) => !shift.released).map((shift) => shift.trainId)),
 };
@@ -1299,6 +1299,7 @@ const vagueComps = (s: State, pull: Pull): string[] => {
 const knownVersions = (c: Calc) => {
   const s: State = c.s, S: Say = sayer(c), docs = [...B.list(s.srs), ...B.list(s.ars)];
   return B.list(s.versions)
+    .filter(({ draft }) => !draft)
     .map(({ id, componentId, no }) => ({
       id,
       project: s.components[componentId]?.project ?? '',

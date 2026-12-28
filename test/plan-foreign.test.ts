@@ -92,6 +92,7 @@ const VARIANTS: Record<string, Json[]> = {
     .map((one, n, all) => ({ items: all.slice(0, n + 1) })),
   'shift.report': [{ defects: 3 }],
   'target.merge': [{ targetIds: ['T211'] }],
+  'ver.settle': [true, false].map((all) => ({ no: '9.9.9', all })),
   'work.ask': [{ taskIds: ['K2101'] }]
 };
 /** 从哪里点开：每种对象各来几个 */
@@ -105,6 +106,8 @@ const opens = (s: State): Json[] => [
   { diffId: 'X-q1' },
   { demandId: s.contents[s.targets.T211.contentId].demandId },
   { demandId: 'XD' },
+  ...Object.values(s.shifts).filter((k) => !k.released && ['ta', 'tb'].includes(k.trainId)).flatMap((k) => k.maps.filter((m) => m.versionId).slice(0, 1)
+    .map(({ componentId }) => ({ shiftId: k.id, componentId }))).slice(0, 3),
   { taskId: Object.values(s.tasks).find((t) => t.serves.includes('T211'))!.id }
 ];
 const byTrain = Object.entries(defs).filter(([, def]) => def.train).map(([type]) => type), done = new Set<string>();

@@ -70,3 +70,40 @@ test('P03 部件关联的组：开发经理都能改，组长只能改自己带�
   const asked = se.save('comp.ask', payload, undefined, { groupId: other.id, reason: '云侧也要改' });
   assert.match(asked.title, new RegExp(other.name));
 });
+
+test('P04 规划版本：没有号也能用、能共用；定号时一起换，或者只换本班；更正和解除先列出班次和任务', () => {
+  const b = board(undefined, { me: 'dm' }), comp = Object.values(b.state.components)[0].id, no = (id: Id) => {
+    const v = b.state.shifts[id].maps.find((m) => m.componentId === comp)?.versionId;
+    return v ? b.state.versions[v].no : null;
+  };
+  const make = (name: string) => {
+    b.save('train.add', {}, undefined, { name, later: true });
+    const { id } = last(b.state.trains);
+    b.save('shift.many', { trainId: id, firstNo: '1.0', count: 1 });
+    return shifts(b, id)[0].id;
+  };
+  const [one, two] = ['甲线', '乙线'].map(make), map = (shiftId: Id, row: Body) => b.save('version.map', { shiftId }, undefined, { rows: [{ componentId: comp, versionId: null, lead: null, ...row }] });
+  map(one, { draft: { guess: '9.3.0.399' } });
+  const plan = last(b.state.versions);
+  assert.deepEqual([plan.no, plan.draft], ['规划 1（未定号）', { guess: '9.3.0.399' }], '名字和预计号都能空着');
+  map(two, { versionId: plan.id });
+  // 任务也能写规划，定号时跟着换
+  const task = Object.values(b.state.tasks).find((t) => t.componentId === comp && t.state === '进行中')!;
+  Object.assign(b.state.tasks[task.id], { versionId: plan.id });
+  // 只换一班，不动另一班
+  b.save('ver.settle', { shiftId: two, componentId: comp }, undefined, { all: false, no: '9.3.0.401' });
+  assert.deepEqual([no(one), no(two), b.state.tasks[task.id].versionId], ['规划 1（未定号）', '9.3.0.401', plan.id]);
+  map(two, { versionId: plan.id });
+  const { opts } = within(b.ctx(), () => act.form('ver.settle', { shiftId: one, componentId: comp })) as unknown as { opts: { shared: { id: Id }[]; tasks: { id: Id }[] } };
+  assert.deepEqual([opts.shared.map((k) => k.id).sort(), opts.tasks.map((t) => t.id)], [[one, two].sort(), [task.id]]);
+  const before = structuredClone(b.state.tasks[task.id].segs);
+  b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { no: '9.3.0.400' });
+  assert.deepEqual([no(one), no(two), b.state.versions[plan.id]], ['9.3.0.400', '9.3.0.400', undefined], '规划没人用了就不留着');
+  assert.equal(b.state.versions[b.state.tasks[task.id].versionId!].no, '9.3.0.400');
+  assert.deepEqual(b.state.tasks[task.id].segs, before, '计划和人员不变');
+  // 正式版本的更正和解除要写原因，默认只动本班
+  assert.throws(() => b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { none: true, reason: '' }));
+  b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { none: true, reason: '选错了' });
+  assert.deepEqual([no(one), no(two)], [null, '9.3.0.400']);
+  assert.deepEqual(b.state.shifts[one].maps.map((m) => m.componentId), [comp], '部件还在，只是版本待选择');
+});

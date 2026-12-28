@@ -98,6 +98,7 @@ export const EACH = {
   'shift.edit': [{ shiftId: 'am-9.4' }, { release: D(4, 27), reason: '让开假期' }],
   'shift.remove': [{ shiftId: 'im-9.4' }],
   'version.map': [{ shiftId: 'am-9.5' }, { rows: [{ componentId: 'c-and', no: 'V9.5', lead: null }] }],
+  'ver.settle': [{ shiftId: 'am-9.4', componentId: 'c-and' }, { no: '9.4.1', reason: '平台上的号改了' }],
   'plan.order': [{}, v => ({ order: v.order.slice().reverse() })],
   'shift.board': [
     () => {

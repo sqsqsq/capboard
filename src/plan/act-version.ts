@@ -1424,7 +1424,11 @@ export const shiftOff = def('shift.off', {
 const PARTS = {
   ...ON,
   rows: fill(
-    many(obj({ componentId: ref('components'), versionId: ref('versions'), no: text(200), lead: num(0, 20), srcId: text(200) }), 200),
+    many(obj({
+      componentId: ref('components'), versionId: ref('versions'), no: text(200), lead: num(0, 20), srcId: text(200),
+      /** 还没有正式号，先建一份规划。名字和预计号都可以空着 */
+      draft: obj({ name: text(40), guess: text(100) })
+    }), 200),
     '请选择部件'
   ),
   /** 相近的版本号确认过了，就是另一个版本 */
@@ -1440,6 +1444,23 @@ type Part = NonNullable<Parts['rows']>[number];
 const compOf = (s: State, r: Part): Id | undefined => r.componentId || B.pick(s.versions, r.versionId)?.componentId,
   compsFor = (s: State, p: Parts) => B.uniq((p.rows || []).flatMap(r => compOf(s, r) || [])),
   keyOf = (s: State, r: Part) => ({ componentId: compOf(s, r) || null, no: r.no || '', srcId: r.srcId });
+/** 新的规划叫什么。带着“（未定号）”，不会和平台的号混；没起名的编个序号 */
+const draftNo = (s: State, componentId: Id, name: Maybe<string>): string => {
+  const has = (no: string) => B.list(s.versions).some(v => v.componentId === componentId && v.no === no), of = (n: string) => `${n}（未定号）`;
+  const own = (name || '').trim();
+  if (own) return of(own);
+  let i = 1;
+  while (has(of(`规划 ${i}`))) i++;
+  return of(`规划 ${i}`);
+};
+const isDraft = (s: State, id: Maybe<Id>): boolean => !!B.pick(s.versions, id)?.draft;
+const newDraft = (x: Run, componentId: Id, d: NonNullable<Part['draft']>): Id => {
+  const no = draftNo(x.s, componentId, d.name), had = B.list(x.s.versions).find(v => v.componentId === componentId && v.no === no), guess = (d.guess || '').trim();
+  if (had) return had.id;
+  const id = x.id('V');
+  x.s.versions[id] = { id, componentId, no, srcId: null, by: '规划', draft: guess ? { guess } : {} };
+  return id;
+};
 const mapParts = (c: Calc, S: Say, p: OfShift, me: Person | null) => {
   const k = c.s.shifts[p.shiftId],
     on = (m: ShiftMap) => c.codeBy(k.id, m.componentId),
@@ -1517,7 +1538,8 @@ export const noMaps = (c: Calc) => B.list(c.s.shifts)
     !k.released
     && !k.off
     && c.s.trains[k.trainId].status === '运行'
-    && (!k.maps.length || k.maps.some(m => !m.versionId))
+    // 未定号的规划先用着；快封版了还没定，和没选一样要办
+    && (!k.maps.length || k.maps.some(m => !m.versionId || (isDraft(c.s, m.versionId) && c.shift[k.id].seal <= c.cal.add(c.today, 10))))
     && c.shift[k.id].seal <= c.cal.add(c.today, AHEAD)
   )
   .sort(B.by(k => c.shift[k.id].seal));
@@ -1624,7 +1646,7 @@ export const versionMap = def('version.map', {
       const componentId = compOf(x.s, r)!;                         // 检查过了，每一行都有部件
       return {
         componentId,
-        versionId: r.versionId || (/\S/.test(r.no || '') ? ver.put(x, { ...keyOf(x.s, r), componentId }, '手填') : null),
+        versionId: r.versionId || (/\S/.test(r.no || '') ? ver.put(x, { ...keyOf(x.s, r), componentId }, '手填') : r.draft ? newDraft(x, componentId, r.draft) : null),
         lead: r.lead ?? null
       };
     });
@@ -1678,6 +1700,102 @@ export const versionMap = def('version.map', {
       'shift', k.id,
       `调整 ${k.no} 的部件版本：${k.maps.map(m => `${nameOf(x.s, m.componentId)}${m.versionId ? ` ${x.s.versions[m.versionId].no}` : '（版本待选择）'}`).join('、') || '无'}`
     );
+  }
+});
+
+/* ---------- 规划换成正式版本、更正、解除 ---------- */
+const SETTLE = {
+  ...ON,
+  componentId: must(ref('components')),
+  /** 换成哪个。都空着、none 勾了，是解除：部件还带着，版本待选择 */
+  versionId: ref('versions'), no: text(200), srcId: text(200),
+  none: flag,
+  /** 共用同一份的几班一起换；不勾只换本班 */
+  all: flag,
+  keep: flag
+};
+type Settle = Args<typeof SETTLE>;
+const settleOf = (c: Calc, p: Settle, me: Person | null) => {
+  const k = SH(c, p), from = work.verOf(c.s, k.id, p.componentId), draft = isDraft(c.s, from),
+    share = ver.shifts(c.s, from).filter(q => q.id === k.id || draft || !q.released).sort(B.by(q => c.shift[q.id].release)),
+    all = p.all ?? draft,
+    on = all ? share : [k], ids = on.map(q => q.id),
+    // 只换本班时，还给别的班做着的任务不动：一份工作只写一个版本
+    tasks = from ? B.list(c.s.tasks).filter(t => t.versionId === from && t.state !== '已取消' && (draft || isOpen(t))) : [],
+    at = (t: Task) => B.uniq(t.serves.map(i => c.s.targets[i]).filter(Boolean).flatMap(g => g.released?.shiftId || g.board?.shiftId || c.wantShift(g.id).shiftId || [])),
+    mine = tasks.filter(t => (all ? draft || !at(t).length || at(t).some(i => ids.includes(i)) : at(t).length > 0 && at(t).every(i => i === k.id))),
+    stay = all ? [] : tasks.filter(t => at(t).includes(k.id) && !mine.includes(t)),
+    others = share.filter(q => q.id !== k.id),
+    // 规划是大家说好共用的，定号一次办完，告诉别的管理人；正式版本要改到别人的火车，得他自己改
+    foreign = draft ? [] : B.uniq(on.map(q => q.trainId)).filter(i => notMine(c.s, me, i));
+  return { k, from, draft, share, all, on, mine, stay, others, foreign };
+};
+export const verSettle = def('ver.settle', {
+  in: SETTLE,
+  name: (c, p) => (p.none ? '解除版本关联' : isDraft(c.s, work.verOf(c.s, p.shiftId ?? null, p.componentId ?? null)) ? '确定正式版本' : '更正部件版本'),
+  need: 4,
+  train: ofShift,
+  gate: (c, p) => {
+    const k = SH(c, p);
+    return k.released ? '班次已发布，不能调整部件版本' : !work.verOf(c.s, k.id, p.componentId) ? '该部件尚未选择版本' : null;
+  },
+  form: (c, p, S, me) => {
+    const { k, from, draft, share, all, mine, stay } = settleOf(c, p, me), v = c.s.versions[from!];
+    return {
+      title: `${act.name('ver.settle', p)}：${nameOf(c.s, p.componentId)}`,
+      now: [S.sp(`${S.shift(k.id)}当前为 ${v.no}${v.draft?.guess ? `，预计 ${v.draft.guess}` : ''}`)],
+      vals: { versionId: p.versionId ?? null, no: p.no ?? null, srcId: p.srcId ?? null, none: !!p.none, all, reason: '' },
+      opts: {
+        draft,
+        guess: v.draft?.guess || '',
+        component: nameOf(c.s, p.componentId),
+        shared: share.map(q => ({ id: q.id, name: S.shift(q.id), mine: q.id === k.id, text: S.sp(`${S.date(c.codeBy(q.id, p.componentId))}前就绪${q.released ? '，已发布' : ''}`) })),
+        tasks: mine.map(t => ({ id: t.id, name: S.taskFull(t.id), text: S.sp(`${S.who(t)}，${S.taskState(t).word}`) })),
+        stay: stay.map(t => ({ id: t.id, name: S.taskFull(t.id), text: S.sp(`${S.who(t)}，还用于其他班次`) }))
+      }
+    };
+  },
+  check: (c, p, S, me) => {
+    const { from, draft, foreign } = settleOf(c, p, me), no = (p.no || '').trim(),
+      key = { componentId: p.componentId, no, srcId: p.srcId }, like = no && !p.versionId && !p.keep ? ver.find(c.s, key) : null,
+      to = p.versionId || (no ? ver.find(c.s, key).hit?.id : null), v = B.pick(c.s.versions, p.versionId);
+    return {
+      errors: [
+        !p.none && !p.versionId && !no ? { field: 'versionId', text: draft ? '请选择或填写正式版本号' : '请选择或填写版本号' } : null,
+        v && v.componentId !== p.componentId ? { field: 'versionId', text: '版本与部件不匹配，请重新选择' } : null,
+        !p.none && to && to === from ? { field: 'versionId', text: '与当前版本相同，无需调整' } : null,
+        !p.none && draft && (p.all ?? draft) && v?.draft ? { field: 'versionId', text: '请选择正式版本号' } : null,
+        like && !like.hit && like.like ? { field: 'versionId', text: `已有相近版本 ${like.like.no}，请确认是否为同一版本` } : null,
+        ...foreign.map(i => ({ field: 'all', text: `${notMine(c.s, me, i)}。可仅调整本班次，其他班次请其管理人处理` }))
+      ],
+      needReason: draft && !p.none ? '' : '请填写调整原因'
+    };
+  },
+  run: x => {
+    const p = x.p, { k, from, draft, all, on, mine, stay, others } = settleOf(x.c, p, x.me), was = x.s.versions[from!].no,
+      to = p.none ? null : p.versionId || ver.put(x, { componentId: p.componentId, no: (p.no || '').trim(), srcId: p.srcId }, '手填'),
+      now = to ? x.s.versions[to].no : '待选择', part = nameOf(x.s, p.componentId);
+    for (const { id } of on) for (const m of x.s.shifts[id].maps) if (m.versionId === from) m.versionId = to;
+    for (const { id } of mine) {
+      const t = x.s.tasks[id];
+      t.versionId = to;
+      x.log('task', id, `部件版本由 ${was} 改为 ${now}`, { demandId: t.demandId });
+    }
+    // 规划没人用了就收掉，不留在备选里
+    if (draft && !ver.shifts(x.s, from).length && !B.list(x.s.tasks).some(t => t.versionId === from)) delete x.s.versions[from!];
+    x.title = p.none ? `已解除版本关联：${part}` : draft ? `已确定正式版本：${part} ${now}` : `已更正部件版本：${part} ${now}`;
+    x.link = sl(k.id);
+    x.after((c, S) => {
+      for (const q of on) x.line(`${S.shift(q.id)}：${was} → ${now}，${S.date(c.codeBy(q.id, p.componentId))}前就绪`);
+    });
+    if (mine.length) x.line(`${mine.length} 项任务的部件版本同步调整，计划、人员和投入不变`, 3);
+    if (stay.length) x.line(`${stay.length} 项任务还用于其他班次，部件版本不变`, 4);
+    if (!all && others.length) x.line(`${x.S.join(others.map(q => x.S.shift(q.id)), 3)}仍为 ${was}`, 4);
+    for (const q of on) {
+      x.log('shift', q.id, `${part} 由 ${was} 改为 ${now}${x.reason ? `，原因：${x.reason}` : ''}`);
+      if (q.trainId !== k.trainId) x.tell(mgrs(x.s, [q.trainId]), `部件版本已调整：${x.S.shift(q.id)}的${part}由 ${was} 改为 ${now}`, sl(q.id));
+    }
+    if (to && act.can('import.version', { shiftId: k.id }).ok) x.act = { label: '按本班版本查需求', to: { type: 'import.version', payload: { shiftId: k.id, now: true } } };
   }
 });
 

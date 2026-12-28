@@ -341,7 +341,7 @@ export const DOES: Record<Level, readonly Does[]> = {
       say: '管理本人负责的火车，包括班次、排期、合入、上车和发布',
       ops: [
         'train.edit', 'train.scope', 'train.stop', 'train.resume', 'train.archive', 'train.remove', 'target.migrate',
-        'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map',
+        'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map', 'ver.settle',
         'plan.order', 'plan.set', 'target.merge', 'shift.board', 'shift.release', 'shift.report', 'work.ask'
       ]
     },

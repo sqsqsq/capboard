@@ -737,7 +737,7 @@ function Vers({ ids, refs, onChange }: { ids: Id[]; refs: Typed[]; onChange: (to
           ? (
             <>
               <b class="cut">{components[part].name}</b>
-              <C.VersionPick componentId={part} value={{}} onChange={add} />
+              <C.VersionPick real componentId={part} value={{}} onChange={add} />
               {remove('更换部件', () => setPart(null))}
             </>
           )

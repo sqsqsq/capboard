@@ -388,7 +388,7 @@ const sameThing = (c: Calc, a: Link | null | undefined, b: Link | null | undefin
 };
 // 不是组长的人动了组里的任务：改了什么，现在来不来得及。TOUCH 以外的操作自己会告诉组长
 // 改一列火车的班次、部件版本、常用部件、管理人：告诉这一列其余的管理人。刚加进来的另有一句，不重复
-const SHARE = ['train.edit', 'train.scope', 'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'version.map'];
+const SHARE = ['train.edit', 'train.scope', 'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'version.map', 'ver.settle'];
 const shared = (c: Calc, c1: Calc, S1: Say, me: Person, logs: LogLine[]) => {
   const ls = logs.filter(l => ['train', 'shift'].includes(l.kind)), l = ls.find(l => l.kind === 'train') || ls[0];
   if (!l) return null;
