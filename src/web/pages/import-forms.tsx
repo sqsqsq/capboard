@@ -843,16 +843,16 @@ function Pool({ groups, v, set, need, must, mine, card }: {
       {many && (
         <div class="r wrap demand-gap">
           <input
-            class="in sm" type="search" style={{ width: '220px' }} aria-label="搜索单据" placeholder="RR、SR、AR 号或名称"
+            class="in sm" type="search" style={{ width: '190px' }} aria-label="搜索单据" placeholder="RR、SR、AR 号或名称"
             value={text} onInput={(event) => { setText(event.currentTarget.value); setN(STEP); }}
           />
           {parts.length > 1 && (
-            <span style={{ width: '190px' }}>
+            <span style={{ width: '136px' }}>
               <C.Select sm aria-label="按部件筛选" value={part || 'all'} onChange={(to: string) => { setPart(to === 'all' ? '' : to); setN(STEP); }}
                 options={[{ v: 'all', label: '全部部件' }, ...parts.map((one) => ({ v: one, label: one }))]} />
             </span>
           )}
-          <span style={{ width: '190px' }}>
+          <span style={{ width: '136px' }}>
             <C.Select sm aria-label="按状态筛选" value={kind || 'all'} onChange={(to: string) => { setKind(to === 'all' ? '' : to as Kind); setN(STEP); }}
               options={[{ v: 'all', label: `全部状态（${groups.length}）` }, ...KINDS.flatMap(({ k, name }) => {
                 const m = all.filter((one) => one.k === k).length;
@@ -1219,7 +1219,7 @@ U.form('diff.handle', {
     const pick = (how: string) => set({ how, also: also.filter((one) => one.on && one.hows.includes(how)).map(({ id }) => id) });
     const { from, to, no } = query.diffs({}).find(({ id }: { id: Id }) => id === payload.diffId) ?? {};
     return [
-      from && to && (
+      from && to && !payload.moves && (
         <div class="demand-from">
           <span class="cap">DevOps</span>
           <C.Diff from={blank(from)} to={blank(to)} />

@@ -1733,7 +1733,7 @@ const setOne = (x: Run, t: Target, shiftId: Id | null) => {
   if (!t.firstPlan) t.firstPlan = { shiftId, release, on: x.today, by: x.by };
 };
 interface PlanItem { targetId: Id; shiftId?: Id | null }
-const LOTS = 8;
+const LOTS = 5;
 /** c 是这一步才新建的目标用的：x.c 里还没有它们，传重算过的 */
 export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
   const S = c === x.c ? x.S : sayer(c);
