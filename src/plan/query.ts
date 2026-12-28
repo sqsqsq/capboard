@@ -1309,12 +1309,7 @@ const viewMigration = ({ trainId, toTrainId, toShiftId, items }: {
       dup = toTrainId && c.targetsOf(t.contentId).some(k => k.trainId === toTrainId && !k.withdrawn),
       at = i.shiftId === undefined ? toShiftId : i.shiftId,
       no = t.board ? '已上车，须保留至发布' : '';
-    const vs = at ? s.shifts[at].maps.map(m => m.versionId) : [],
-      mis = at
-        ? B.list(s.srs)
-          .filter(r => r.serve.includes(t.id) && ver.trains(s, r.versionId).length === 1 && !vs.includes(r.versionId))
-          .map(r => `${r.no} 仍为 ${r.verText}`)
-        : [];
+    const mis = at ? S.stale(t.id, at) : [];
     return {
       targetId: t.id,
       target: target(x, t.id),

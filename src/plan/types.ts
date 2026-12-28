@@ -259,6 +259,8 @@ export interface Target {
   hint?: Id | null;
   /** 从别的火车迁过来的 */
   moves?: { from: Id; to: Id; plan: Id | null; on: Day; by: Id; reason: string }[];
+  /** 随 DevOps 改挂的版本换了班，原来的测试结论要在新班核实。from 是原来那班，登记合入时去掉 */
+  recheck?: { from: Id; on: Day; by: Id | null };
   /** 撤出过又加回来的 */
   outs?: { on: Day; by: Id; reason: string; back: Day; backBy: Id }[];
 }

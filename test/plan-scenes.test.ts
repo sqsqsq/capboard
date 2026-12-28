@@ -363,7 +363,9 @@ t('B06 版本、负责人、工作量变了：只更新参考，计划、日历�
   const df = list(st().diffs).filter(q => q.status === '等处理').map(q => q.kind);
   ok(df.includes('版本') && df.includes('没有对应班次') && df.includes('人员'));
   go('dm', 'diff.handle', { diffId: F().diff('SR-2204') }, { how: '改计划' });
-  eq([G('T3').plan, G('T3').firstPlan!.shiftId], ['am-9.4', 'am-9.3'], '人确认了才改计划');
+  // T3 里还有没改版的 SR-2203：它留在原来那班，改了版的 SR-2204 拆出来单独改班，首次计划带过去
+  const g = G(st().srs['SR-2204'].serve[0]);
+  eq([g.plan, g.firstPlan!.shiftId, G('T3').plan, st().srs['SR-2203'].serve.includes('T3')], ['am-9.4', 'am-9.3', 'am-9.3', true], '人确认了才改计划');
 });
 t('B07 平台的日期、状态、评审一概不取', () => {
   fresh('newAr');
