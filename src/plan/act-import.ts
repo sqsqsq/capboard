@@ -1124,7 +1124,7 @@ export const importVersion = def('import.version', {
       if (!loose && !x.c.s.demands[d.id]) bare.push(d.name);
     }
     if (y !== x) {
-      if (fresh.length) x.line(`新增 ${fresh.length} 条需求：${namesOf(fresh)}`);
+      if (fresh.length) x.line(`新增 ${fresh.length} 条需求：${x.S.join(fresh.map(d => d.name), 3)}`);
       if (tot.tasks) x.line(`新增 ${madeText(tot)}，待 SE 分工`);
       bagLines(x, bag);
     }
@@ -1141,9 +1141,10 @@ export const importVersion = def('import.version', {
       const rest = setLeft(x, q, at, L);
       if (x.p.keepPlan) keepPlan(x, at, L, m);
       else if (tot.sr + tot.ar) x.line('未确认为原计划，新增内容待评估后再排期', 6);
+      if (made1.length) x.act ||= { label: '查看分工', to: { page: 'demand', params: { id: made1[0].id, tab: 'work' } } };
       if (rest) {
         x.line(`还有 ${rest} 个 SR 未定，可稍后继续处理`, 2);
-        if (x.act) x.act2 = x.act;
+        x.act2 = x.act;
         x.act = { label: `继续处理其余 ${rest} 项`, to: { type: 'import.version', payload: { shiftId: at, now: true } } };
       }
     }
@@ -2199,7 +2200,7 @@ interface Step { q: Diff; shiftId: Id | null; whole: boolean }
 /** 一个目标怎么改。take 是要单独拆出去的 SR，空的就是整个改；rest 是没改版的 SR */
 interface Go { t: Target; shiftId: Id; qs: Diff[]; take: string[]; rest: string[] }
 const stepsOf = (c: Calc, p: In<typeof DEAL>): Step[] => {
-  const all: NonNullable<typeof p.moves> = p.moves?.length ? p.moves : [{ diffId: p.diffId, shiftId: p.shiftId }];
+  const all: NonNullable<typeof p.moves> = p.moves ?? [{ diffId: p.diffId, shiftId: p.shiftId }];
   return [...all, ...(p.also || []).map(diffId => ({ diffId, shiftId: null, whole: false }))]
     .map(m => ({ q: c.s.diffs[m.diffId], shiftId: m.shiftId || c.s.diffs[m.diffId].shiftId, whole: !!m.whole }));
 };
@@ -2277,7 +2278,7 @@ const peers = (s: State, q: Diff): Diff[] => {
     : [];
 };
 const movesErr = (c: Calc, p: In<typeof DEAL>, S: Say, me: Person | null): FieldError[] => {
-  const main = Q(c, p), kin = [main, ...peers(c.s, main)], seen = new Set<Id>(), bad: FieldError[] = [];
+  const main = Q(c, p), kin = [main, ...peers(c.s, main)], seen = new Set<Id>(), bad: FieldError[] = p.moves && !p.moves.length ? [{ field: 'moves', text: '请至少选择一项' }] : [];
   for (const m of p.moves || []) {
     const q = c.s.diffs[m.diffId], at = `moves.${m.diffId}`;
     if (seen.has(q.id)) bad.push({ field: at, text: `${q.no} 重复选择` });
@@ -2296,7 +2297,7 @@ const movesErr = (c: Calc, p: In<typeof DEAL>, S: Say, me: Person | null): Field
       to.set(targetId, k);
     }
   const { goes, held } = goesOf(c, steps), text = goes.length ? planErr(c, goes.map(g => ({ targetId: g.t.id, shiftId: g.shiftId })), S, me) : [...held.values()][0] || '计划未变化，请选择维持当前计划';
-  return text ? [{ field: p.moves?.length ? 'moves' : 'how', text }] : [];
+  return text ? [{ field: p.moves ? 'moves' : 'how', text }] : [];
 };
 // 保存以前要看到的：哪几项没办成、哪几个目标要拆、单据的新版本和选的班次对不上
 const movesWarn = (c: Calc, p: In<typeof DEAL>, S: Say): string[] => {
@@ -2430,6 +2431,7 @@ export const diffHandle = def('diff.handle', {
       hows = howsOf(c, q).filter(h => !howErr(c, q, h.id, S, me)),
       batch = hows.some(h => h.id === '改计划') ? [q, ...peers(c.s, q)] : [],
       shifts = batch.length ? shiftsFor(c, q) : [],
+      many = batch.length > 1 && (p.moves?.length || 0) > 1,
       to = (d: Diff) => (shifts.some(k => k.id === d.shiftId) ? d.shiftId : null),
       sr = newSrForm(c, q, p),
       also = alsoRows(c, q, S, me),
@@ -2437,8 +2439,8 @@ export const diffHandle = def('diff.handle', {
       // SR 原来的上级和现在的只差写法：可能只是平台改了写法，不替人选
       like = q.kind === '归属' && !!c.s.srs[q.no] && !!q.from && !!q.to && rrKey(q.from) === rrKey(q.to);
     return {
-      title: q.title,
-      now: [q.text, like ? `两个号只差写法，也可能是 DevOps 改了写法。如为同一需求，请用“按 RR 引入”查询 ${q.to} 并确认` : null, on.length ? `涉及的交付目标：${on.map(t => S.target(t.id)).join('、')}` : null],
+      title: many ? S.sp(`批量核对版本变化：${S.train(q.trainId!)}，${p.moves!.length} 项`) : q.title,
+      now: many ? [] : [q.text, like ? `两个号只差写法，也可能是 DevOps 改了写法。如为同一需求，请用“按 RR 引入”查询 ${q.to} 并确认` : null, on.length ? `涉及的交付目标：${on.map(t => S.target(t.id)).join('、')}` : null],
       vals: {
         how: like ? null : batch.length && p.moves ? '改计划' : hows[0].id,
         reason: q.kind === '版本' ? `DevOps 中的部件版本已改为 ${q.to}` : '',
@@ -2450,7 +2452,7 @@ export const diffHandle = def('diff.handle', {
       opts: {
         hows: hows.map(h => ({ ...h, label: diffHow(h.label) })),
         also,
-        shifts,
+        shifts: shifts.map(k => ({ id: k.id, text: S.sp(`${k.short}（${S.date(k.release)}发布）`) })),
         /** 能一批办的几条。mix：目标里还有没改版的单据，不勾整体迁移会怎样 */
         batch: batch.map(d => {
           const on = diffTargets(c.s, d).filter(t => c.live(t)), at = to(d) || shifts.find(k => on.some(t => t.plan !== k.id))?.id || null,
@@ -2469,7 +2471,7 @@ export const diffHandle = def('diff.handle', {
   },
   extra: (c, p) => (p.how === '放进内容' ? toPick(bindErr(c, p).length) : {}),
   check: (c, p, S, me) => {
-    const q = Q(c, p), bad = howErr(c, q, p.how, S, me), move = p.how === '改计划' && !bad, also = alsoErr(c, p, S, me), errs = move || p.moves?.length ? movesErr(c, p, S, me) : [];
+    const q = Q(c, p), bad = howErr(c, q, p.how, S, me), move = p.how === '改计划' && !bad, also = alsoErr(c, p, S, me), errs = move || p.moves ? movesErr(c, p, S, me) : [];
     return {
       errors: [
         ...bindErr(c, p),
@@ -2501,7 +2503,7 @@ export const diffHandle = def('diff.handle', {
       : all.length > 1 ? `已处理 ${q.no} 在 ${all.length} 列火车上的变化` : `已处理：${diffHow(labels[0])}`;
     if (held.size) x.tone = 'warn';
     if (all.length > 1 && !batch) all.forEach((k, i) => x.line(`${k.trainId ? x.S.train(k.trainId) : k.title}：${diffHow(labels[i])}`));
-    x.link = q.demandId ? dl(q.demandId) : null;
+    x.link = batch && how === '改计划' && steps[0].shiftId ? { kind: 'shift', id: steps[0].shiftId } : q.demandId ? dl(q.demandId) : null;
     all.forEach((k, i) => x.log('diff', k.id, `${k.title}：${diffHow(labels[i])}`, { demandId: k.demandId }));
   },
 });

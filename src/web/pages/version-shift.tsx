@@ -330,11 +330,14 @@ function Versions({ d }: { d: ShiftPage }) {
       h('span', { class: 'sp' }),
       imp && !no && h(C.Act, { act: { ...imp, payload: { ...imp.payload, now: true } }, sm: true }, d.undecided > 0 ? '继续处理' : '调整')
     ),
-    d.outs.length > 0 && h('ul', { class: 'ver-ul' },
-      d.outs.map((r) => h('li', { key: r.no },
-        h('span', { class: 'code' }, r.no),
-        h('span', null, r.name, h('span', { class: r.stale ? 't-warn' : 'cap' }, `　${r.rrNo}，${r.text}`))
-      ))
+    d.outs.length > 0 && h('details', { class: 'panel-f' },
+      h('summary', null, '查看不计入本班次的 SR'),
+      h('ul', { class: 'ver-ul' },
+        d.outs.map((r) => h('li', { key: r.no },
+          h('span', { class: 'code' }, r.no),
+          h('span', null, r.name, h('span', { class: r.stale ? 't-warn' : 'cap' }, `　${r.rrNo}，${r.text}`))
+        ))
+      )
     ),
     no
       && imp

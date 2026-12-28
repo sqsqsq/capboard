@@ -76,6 +76,7 @@ test('P41 整批改班要拦的：同一目标选两个班、别的火车的班�
   await refresh(b, docs(3, [1, 2, 3]));
   const l = left(b), one = { diffId: l[0].id, shiftId: 'ta-4' }, say = (moves: Body[]) => look(b, 'diff.handle', { diffId: l[0].id }, { how: '改计划', moves, reason: '试' }).errors;
   assert.match(say([one, one])[0], /SR-7701 重复选择/);
+  assert.match(say([])[0], /请至少选择一项/);
   assert.match(say([one, { diffId: l[1].id, shiftId: 'tb-4' }])[0], /请选择该火车的班次/);
   b.save('diff.handle', { diffId: l[0].id }, undefined, { how: '改计划', moves: [{ diffId: l[1].id, shiftId: 'ta-5' }], reason: '试' });
   assert.deepEqual([1, 2, 3].map((i) => targetOf(b, i).plan), ['ta-3', 'ta-5', 'ta-3']);
@@ -212,7 +213,7 @@ test('P47 一次引入两百条：变更、通知和“接下来”按问题合�
   const r = within(b.ctx(), () => simulate('import.version', { ...act.form('import.version', { ...ask, pullId: pull.id }).vals, byId: 'pm1', keepPlan: true }, b.state.people.dma, true));
   assert.ok(r.ok && performance.now() - from < 8000, `用了 ${Math.round(performance.now() - from)} 毫秒`);
   assert.ok(r.receipt.changes.length <= 12, r.receipt.changes.join('\n'));
-  assert.match(r.receipt.changes.join('；'), /新增 200 条需求：“试点需求 1”“试点需求 2”等 200 条需求.*200 个交付目标的计划由未排期改为/);
+  assert.match(r.receipt.changes.join('；'), /新增 200 条需求：试点需求 1、试点需求 2、试点需求 3 等 200 个.*200 个交付目标的计划由未排期改为/);
   const pm = r.notices.filter((k) => k.to === 'pm1');
   assert.deepEqual([pm.length, pm[0].text.length < 200], [1, true], JSON.stringify(pm));
 });
