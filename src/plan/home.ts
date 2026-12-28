@@ -6,7 +6,8 @@ import { assigner, assigners, btn, levelOf, mgrs, runs } from './act.ts';
 import { diffWho } from './act-import.ts';
 import { flying, noMaps, noMapsText } from './act-version.ts';
 import { fullOwners } from './act-team.ts';
-import { askOf, coord, early, unanswered } from './act-work.ts';
+import { askOf, askedFor, coord, early, unanswered, wantsOf } from './act-work.ts';
+import { toChoose } from './act-exec.ts';
 import { handlers, ungrouped } from './act-join.ts';
 import { fullSoon, look, nearSeal, q as cbQ, sealTodo, setup, targetsOn, withTask } from './query.ts';
 import { boss, isBoss } from './home-boss.ts';
@@ -458,6 +459,20 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         ['work.split', { demandId: t.demandId }],
         tk(t.id)
       );
+    // 一份代码几班共用，一班退回了：别的班带不带修复要由人选
+    for (const t of B.list(s.tasks).filter(t => t.phase === '返修')) {
+      const l = toChoose(c, t, S);
+      if (l.length)
+        D(
+          12, 'choose',
+          `choose:${t.id}`,
+          `${S.taskFull(t.id)}：${l.length} 个班次待选择是否带修复`,
+          `${B.uniq(l.map(o => (p => (p ? S.shift(p) : `${S.targetShort(o.targetId)}（未排期）`))(s.targets[o.targetId].plan))).join('、')}共用这份代码，请选择沿用原代码或带修复再测`,
+          'warn',
+          ['fix.choose', { taskId: t.id }],
+          tk(t.id)
+        );
+    }
   }
   /* 来源变化：按谁能处理分给谁 */
   const lead = B.list(s.groups).filter(g => g.leadId === me.id);
@@ -497,14 +512,14 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       busy = at('doing');
     const gt = tasks.filter(t => t.groupId === g.id && (mine || ['等定人', '过期'].includes(hand(t).code))),
       un = gt.filter(t => ['等定人', '过期'].includes(hand(t).code)),
-      by = (t: Task) => c.wantBy(t),
+      by = (t: Task) => B.min(wantsOf(c, t).map(w => w.by)),
       urgent = (t: Task) => by(t) || '9',
       sorted = un.slice().sort(B.by(t => urgent(t) + (t.canOn ? 0 : 1) + String(s.order.indexOf(t.demandId)).padStart(3, '0')));
     const fresh = new Map<Id, Task[]>();
     for (const t of gt.filter(t => hand(t).code === '等接单')) B.ensure(fresh, t.demandId, () => []).push(t);
     for (const [did, l] of fresh) {
       const d1 = B.min(l.map(by)),
-        w = l.flatMap(t => c.needsOf(t)),
+        w = l.flatMap(t => wantsOf(c, t)),
         it = D(
           15, 'reply',
           `reply:${g.id}:${did}`,
@@ -764,7 +779,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     // 需要协调的：和版本页、排期页同一份，这里只摆结论和一个主要动作
     for (const q of coord(c).filter(q => q.trainIds.some(my))) {
       const to = q.taskId ? tk(q.taskId) : tg(q.targetIds[0]),
-        last = q.t?.asks.at(-1),
+        last = q.t?.asks.findLast(askedFor(s, q.t, me)),
         today = !!q.ask && last?.on === c.today,
         act: Do = q.t
           ? ['work.ask', q.taskIds ? { taskIds: q.taskIds } : { taskId: q.taskId }]
@@ -805,7 +820,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         ['version.map', { shiftId: k0.id }],
         sh(k0.id)
       );
-    for (const t of mineTg.filter(t => !t.merged && !nearSeal(c, t.plan) && c.split(t.id) && c.work(t.id).every(k => !isOpen(k))))
+    for (const t of mineTg.filter(t => !c.codeIn(t) && !nearSeal(c, t.plan) && c.split(t.id) && c.work(t.id).every(k => !isOpen(k))))
       D(
         12, 'merge',
         `merge:${t.id}`,

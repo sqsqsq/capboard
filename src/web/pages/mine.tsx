@@ -226,24 +226,40 @@ const impact = (pv: Preview) => {
 const today = () => store.today();
 
 form('task.start', { impact, body: (f) => f('on', { kind: 'date', label: '开始日期', max: today() }) });
+// 一条任务挂了几张 AR 的，做完哪张勾哪张，不用等整条做完
+type ArRow = { no: string; name: string; on: string | null };
+const arPick = (f: Put, rows: ArRow[], done: string[] | undefined, set: (v: string[]) => void) => rows.length > 0 && f('arDone', {
+  label: '已完成的 AR',
+  note: '选填',
+  render: (p) => h('div', { class: 'opts', id: p.id, role: 'group' },
+    rows.map((a) => {
+      const on = (done || []).includes(a.no);
+      return h('label', { key: a.no, class: 'opt demand-o' },
+        h('input', { type: 'checkbox', class: 'ck', checked: on, onChange: () => set(on ? done!.filter((i) => i !== a.no) : [...(done || []), a.no]) }),
+        h('span', null, h('b', { class: 'code' }, a.no), ' ', a.name)
+      );
+    })
+  )
+});
 // 三个数写在一行：到昨天还剩多少，今天做多少，今天以后还剩多少。只有最后一个要填
 form('task.left', {
   impact,
   submit: '更新',
   reasons: ['实际工作量超出预估', '需求有调整', '被其他工作占用'],
-  body: (f, v, { opts }) => {
+  body: (f, v, { opts, set }) => {
+    const ars = arPick(f, opts.ars, v.arDone, (arDone) => set({ arDone }));
     // 一次开着好几件时，读屏要听得出是哪一件的
     const s = opts.split, aria = `${q.task(v.taskId)!.fullName}，今日后剩余工作量`;
     if (!s)
-      return f('left', {
+      return [f('left', {
         kind: 'num',
         label: '今日后剩余工作量',
         'aria-label': aria,
         unit: '人天',
         step: 0.5,
         hint: opts.perDay ? sp(`每天投入 ${+opts.perDay.toFixed(2)} 人天。不含今日的工作量。`) : '不含今日的工作量。'
-      });
-    return f('left', {
+      }), ars];
+    return [f('left', {
       label: '剩余工作量',
       render: (p) => h('div', { class: 'eq' },
         h('span', null, h('small', null, '截至昨日剩余'), h('b', { class: 'num' }, s.yesterday)),
@@ -256,14 +272,21 @@ form('task.left', {
         )
       ),
       hint: '如与实际不符，请修改“今日后剩余”。'
-    });
+    }), ars];
   }
 });
 // 这个数只用来看估算准不准，不填不影响完成
 const spent = (f: Put, hint: string) => f('actualPd', { kind: 'num', label: '实际工作量', note: '选填', unit: '人天', step: 0.5, hint });
 form('task.finish', {
   impact,
-  body: (f, v, { opts }) => [
+  body: (f, v, { opts, set }) => [
+    opts.ars.length > 0 && f('allDone', {
+      label: '未标为完成的 AR',
+      render: () => h('div', { class: 'col' },
+        opts.ars.map((a) => h('div', { key: a.no }, h('span', { class: 'code' }, a.no), sp(a.name ? ` ${a.name}` : ''))),
+        h(C.Check, { checked: !!v.allDone, label: '以上 AR 已全部完成', onChange: (allDone) => set({ allDone }) })
+      )
+    }),
     f('on', { kind: 'date', label: '完成日期', max: today() }),
     f('note', { label: '说明', note: '选填', placeholder: '需告知测试人员的信息' }),
     spent(f, opts.spentText)
@@ -316,6 +339,44 @@ const onward = (el: Element) => {
     );
   setTimeout(() => (next.find((x) => x.isConnected) ?? box.querySelector<HTMLElement>('.dw-f .btn.pri'))?.focus(), 30);
 };
+// 测过的要另排复测，估几人天就填在那一行
+const again = (tests: { id: Id; owner: string; done: boolean }[], v: Record<Id, number> | undefined, set: (v: Record<Id, number>) => void) =>
+  tests.filter((k) => k.done).map((k) => h('label', { key: k.id, class: 'r' },
+    h('span', { class: 'mut' }, sp(`${k.owner || '测试'}复测`)),
+    h('input', {
+      class: 'in sm num',
+      type: 'number',
+      min: 0.5,
+      step: 0.5,
+      value: (v || {})[k.id] ?? 1,
+      onInput: (e) => set({ ...v, [k.id]: +e.currentTarget.value })
+    }),
+    '人天'
+  ));
+// 一份代码几班共用，一班退回返修了：别的班逐个选
+form('fix.choose', {
+  impact,
+  submit: '确定',
+  wait: '选择后，将在此显示影响。',
+  body: (f, v, { opts, set }) => f('items', {
+    label: '共用这份代码的班次',
+    render: (p) => h('div', { class: 'opts', id: p.id, role: 'group' },
+      opts.others.map((o) => {
+        const how = (v.items || []).find((i) => i.targetId === o.targetId)?.how;
+        return h('div', { key: o.targetId, class: U.cx('opt also', !o.ok && 'off') },
+          h('span', null, h('b', null, o.name), h('span', { class: 'cap' }, o.stateText)),
+          o.ok && h(C.Seg<string>, {
+            label: o.name,
+            value: how || '',
+            options: [{ v: '沿用', label: '沿用原代码' }, { v: '带修复', label: '带修复再测' }],
+            onChange: (x) => set({ items: v.items.map((i) => (i.targetId === o.targetId ? { ...i, how: x as '沿用' | '带修复' } : i)) })
+          }),
+          how === '带修复' && again(o.tests, v.retest, (retest) => set({ retest }))
+        );
+      })
+    )
+  })
+});
 form('fix.confirm', {
   impact,
   reasons: ['须在本班次封版前修复', '暂停其他任务，优先返修'],
@@ -375,21 +436,7 @@ form('fix.confirm', {
               }),
               h('span', null, h('b', null, o.name), h('span', { class: 'cap' }, o.ok ? o.stateText : o.reason))
             ),
-            on(o.targetId)
-              && o.testId
-              && o.retest
-              && h('label', { class: 'r' },
-                h('span', { class: 'mut' }, sp(`${o.tester || '测试'}复测`)),
-                h('input', {
-                  class: 'in sm num',
-                  type: 'number',
-                  min: 0.5,
-                  step: 0.5,
-                  value: (v.retest || {})[o.testId] ?? 1,
-                  onInput: (e) => set({ retest: { ...v.retest, [o.testId as Id]: +e.currentTarget.value } })
-                }),
-                '人天'
-              )
+            on(o.targetId) && again(o.tests, v.retest, (retest) => set({ retest }))
           ))
         )
       }),

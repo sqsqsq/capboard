@@ -327,11 +327,13 @@ export const wantsOf = (c: Calc, t: Task, seen: readonly Id[] = []): Want[] => {
     else if (w.by && (!out[n].by || w.by < out[n].by!)) out[n] = w;
   };
   for (const l of c.linksOfTask(t.id)) {
-    const n = !l.done && l.by && c.s.needs[l.needId!];
+    const n = !l.done && c.s.needs[l.needId!];
     if (!n) continue;
-    const end = c.endOf(t), late = l.runBad && end && end > l.by! ? B.daysBetween(l.by!, end) : 0,
-      { shiftId, basis } = c.wantShift(l.targetId);
-    put({ targetId: l.targetId, shiftId, basis, by: l.by, end, ok: end ? !late : null, late });
+    // 下游还没排期的，照它的期望班次倒推；期望也没有的，说不出哪天要
+    const { shiftId, basis } = c.wantShift(l.targetId), by = l.by || (shiftId && c.needBy(n, l.targetId, shiftId));
+    if (!by) continue;
+    const end = c.endOf(t), late = (l.runBad || !l.by) && end && end > by ? B.daysBetween(by, end) : 0;
+    put({ targetId: l.targetId, shiftId, basis, by, end, ok: end ? !late : null, late });
     // 它一完成，被挡着的那项才开始：再往后等的也算
     for (const k of n.blockTaskIds.flatMap(i => T(c, i) || []))
       if (isOpen(k) && ![t.id, ...seen].includes(k.id) && pushes(c, t, k))
@@ -362,7 +364,7 @@ const wantRow = (S: Say, w: Want, t?: Task) => ({
 const mannedText = (c: Calc, S: Say, t: Task) => S.sp(
   `${S.group(t.groupId)}已分配${S.people(t.people) || '人员'}，请${S.leadOf(t.groupId) ? S.person(lead(c.s, t.groupId)) : '组长'}先退回任务`
 );
-// 平台来的一条，可能就是已经在做的哪条：引入时认出来的，或者这条需求里同一个部件、同一种活、还没有 AR 号的。给同一列用的优先
+// 平台来的一条，可能就是已经在做的哪条：引入时认出来的，或者这条需求里同一个部件、同一种活、不是平台带来的。给同一列用的优先
 const likeOf = (c: Calc, k: Task | undefined): Task | null => {
   if (!k || k.groupId || !k.arNos.length) return null;
   const maybe: Task[] = maybeOf(c, k);
@@ -373,7 +375,7 @@ const likeOf = (c: Calc, k: Task | undefined): Task | null => {
     && q.state !== '已取消'
     && !!q.componentId
     && q.componentId === k.componentId
-    && !q.arNos.length
+    && (!q.arNos.length || !q.suggest)   // 手工建的已经对上过一张 AR，还可以再对别的
   );
   return maybe[0] || l.find(q => q.serves.some(i => k.serves.includes(i))) || l[0] || null;
 };
@@ -697,9 +699,9 @@ export const workSplit = def('work.split', {
       if (r.same) {
         const k = c.s.tasks[r.same];
         return [
-          t && k !== t && k.demandId === t.demandId && k.phase === t.phase && k.state !== '已取消' && !k.arNos.length && !started(t)
+          t && k !== t && k.demandId === t.demandId && k.phase === t.phase && k.state !== '已取消' && !started(t)
             ? null
-            : { field: f('same'), text: k.arNos.length ? '该任务已关联 AR，请选择其他任务' : '请选择本需求中同类型的任务' }
+            : { field: f('same'), text: '请选择本需求中同类型的任务' }
         ];
       }
       if (t && manned(t) && moved(ch) && levelOf(me) < 3) return [{ field: f('groupId'), text: mannedText(c, S, t) }];
@@ -957,13 +959,14 @@ export const workSplit = def('work.split', {
 /* ---------- 接单 ---------- */
 const T = (c: { s: State }, id: Id): Task => c.s.tasks[id];
 const waiting = (t: Task) => t.state === '等分配' && ['开发', '测试'].includes(t.phase) && !!t.groupId;
-// 请过、还没答的。组长又答了一次，或者现在的日子已经不晚于要的那天，就算答了
-const askOf = (c: Calc, t: Task): Ask | null => {
-  const a = (t.asks || []).filter(a => !a.done).pop();
-  if (!a) return null;
+// 请过、还没答的，要得早的在前。组长又答了一次，或者现在的日子已经不晚于要的那天，就算答了；几列的经理各要各的日子，逐条看
+const asksOf = (c: Calc, t: Task): Ask[] => {
   const end = c.endOf(t);
-  return a.wantBy && t.reply !== null && end && end <= a.wantBy ? null : a;
+  return (t.asks || []).filter(a => !a.done && !(a.wantBy && t.reply !== null && end && end <= a.wantBy))
+    .reverse()   // 同一天的、都没写日子的，后请的在前
+    .sort(B.by(a => a.wantBy || '9'));
 };
+const askOf = (c: Calc, t: Task): Ask | null => asksOf(c, t)[0] || null;
 // 定了人的，日子是排出来的：被请提前了能回一句原因，还没开始的能退回
 const canReply = (c: Calc, t: Task) =>
   waiting(t) || (manned(t) && ['开发', '测试'].includes(t.phase)) || (isOpen(t) && !!t.groupId && !!askOf(c, t));
@@ -1405,7 +1408,8 @@ const byShift = (S: Say, c: Calc, t: Task, k: Said): string[] => {
 };
 // 答复保存以后：来不来得及写进回执；晚了告诉这几列的管理人；几个组都答齐了，告诉他可以排期。点“接”和直接分人都走这里
 const answered = (x: Run, c: Calc, S: Say, done: Id[]) => {
-  const s = x.s;
+  const s = x.s, heard = (id: Id) => (o => (o ? asksOf(x.c, o).filter(a => !a.nudge) : []))(x.c.s.tasks[id]),
+    late = (id: Id, end: Day) => heard(id).filter((q, i, l) => q.wantBy && end > q.wantBy && q.by !== x.by && l.findIndex(k => k.by === q.by) === i);
   for (const id of done) {
     const t = s.tasks[id], a = t.reply;
     if (!a) continue;
@@ -1423,6 +1427,7 @@ const answered = (x: Run, c: Calc, S: Say, done: Id[]) => {
       x.line(
         `${S.task(id)}：${a.how === '退回' ? `已退回 SE，原因：${a.reason}` : `${k.text}${bad.length && own.length ? `，需${S.people(own)}协调` : ''}`}`
       );
+    if (a.how !== '退回' && end) for (const q of late(id, end)) x.line(`比${S.person(q.by)}要求的 ${S.date(q.wantBy)}晚 ${B.daysBetween(q.wantBy!, end)} 天`);
     // 答的时候前面各是哪天好
     if (a.how !== '退回' && a.readyOn && t.state === '等分配')
       a.fronts = Object.fromEntries(
@@ -1434,22 +1439,28 @@ const answered = (x: Run, c: Calc, S: Say, done: Id[]) => {
     if (a.how === '退回')
       x.tell(S.hand(t).who, `${S.group(t.groupId)}已退回任务：${S.taskFull(id)}，原因：${a.reason}`, link(id), `为“${S.task(id)}”重新分工`);
     else if (bad.length) {
-      const ask = (o => o && (a => a && !a.nudge && a)(askOf(x.c, o)))(x.c.s.tasks[id]),
+      // 同一项几列的经理都请过的，一次都答到；这一答够了的，只告诉他可按期
+      const asks = heard(id), unmet = asks.filter(k => !k.wantBy || !end || end > k.wantBy), ask = unmet[0] || null,
+        met = asks.map(k => k.by).filter(i => i !== x.by && !own.includes(i) && !unmet.some(k => k.by === i)),
         stay = ask && x.c.endOf(x.c.s.tasks[id]) === end,
         q = coord(c).find(q => q.miss.some(m => bad.some(w => w.targetId === m.targetId)));
       x.tell(
-        ask ? [...own, ask.by] : own,
+        [...own, ...unmet.map(k => k.by)],
         ask
           ? `${S.group(t.groupId)}已回复：${S.subject(t)} ${stay ? '维持' : '预计'} ${S.date(end)}${S.can(t)}，${bad.length > 1 ? bad.map(w => S.late(w, t)).join('，') : `晚 ${bad[0].late} 天`}${a.reason ? `，原因：${a.reason}` : ''}`
           : `${S.group(t.groupId)}反馈延期：${S.taskFull(id)}，${S.date(end)}${S.can(t)}，${bad.map(w => S.late(w, t)).join('，')}${a.reason ? `。原因：${a.reason}` : ''}`,
         q && q.taskId ? link(q.taskId) : link(id),
         `协调“${S.task(id)}”的就绪日`
       );
+      x.tell(met, `${S.group(t.groupId)}已回复：${S.subject(t)} 预计 ${S.date(end)}${S.can(t)}，不晚于你要求的日期${a.reason ? `。说明：${a.reason}` : ''}`, link(id));
     } else {
-      const old = x.c.s.tasks[id], q = old && askOf(x.c, old);
-      if (q && !q.nudge && q.by !== x.by && end)
+      // 各班都按期，也可能比某位经理要的那天晚：只对他说晚几天
+      if (end) for (const q of late(id, end))
+        x.tell(q.by, `${S.group(t.groupId)}已回复：${S.subject(t)} 预计 ${S.date(end)}${S.can(t)}，比你要求的 ${S.date(q.wantBy)}晚 ${B.daysBetween(q.wantBy!, end)} 天${a.reason ? `。说明：${a.reason}` : ''}`, link(id));
+      const by = heard(id).map(q => q.by).filter(i => i !== x.by && !(end && late(id, end).some(q => q.by === i)));
+      if (by.length && end)
         x.tell(
-          q.by,
+          by,
           `${S.group(t.groupId)}已回复：${S.subject(t)} 预计 ${S.date(end)}${S.can(t)}${k.unsure ? `，暂可按期，${k.unsure}` : k.needs.some(w => w.by) ? '，可按期就绪' : ''}${a.reason ? `。说明：${a.reason}` : ''}`,
           link(id)
         );
@@ -1519,7 +1530,8 @@ export const workReply = def('work.reply', {
     const ids = which(c, p, me),
       rows = trial(c, ids, p.items || []).map(q => {
         const t = T(c, q.id),
-          ask = askOf(c, t),
+          asks = asksOf(c, t),
+          ask = asks[0],
           re0 = ask && !ask.nudge && !q.fixed && t.reply ? t.reply.readyOn : null,
           re = re0 && re0 >= c.today ? re0 : null,
           w = wantsOf(c, t),
@@ -1564,6 +1576,8 @@ export const workReply = def('work.reply', {
             why: whyOf(S, c, q),
             help: q.fixed ? null : helpOf(c, q),
             asked: ask ? { text: S.sp(ask.text), wantBy: ask.wantBy, by: S.person(ask.by) } : null,
+            /** 都请过的，各要哪天都看得见，一次答完 */
+            asks: asks.map(a => ({ text: S.sp(a.text), wantBy: a.wantBy, by: S.person(a.by) })),
             was: t.reply ? S.replyText(t.reply, t) : '',
             autoOn: q.end,
             note: q.fixed ? (S.man(t.groupId) === '定人数' ? '人数已安排，日期由系统计算。如需提前，请调整人数；无法提前的，请填写原因' : '人员已分配，日期由系统计算。如需提前，请调整人员；无法提前的，请填写原因')
@@ -1763,6 +1777,12 @@ const askDue = (c: Calc, t: Task, me: Person | null) => {
 };
 // 答的日子已经过了的，不叫提前，叫重新确认
 const askWord = (c: Calc, t: Task): [string, string] => (nag(t) ? ['提醒', '回复'] : c.stale(t) ? ['请', '重新确认'] : ['请', '提前']);
+/** 替这个人请过的：本人请的，或者和他共管同一列的人请的。别的列的经理要的日子可能不一样，不算 */
+export const askedFor = (s: State, t: Task, me: Person | null | undefined) => (a: Ask): boolean => (
+  !!me && (a.by === me.id || trainsOf(s, t).some(i => [me.id, a.by].every(p => s.trains[i]?.managers.includes(p))))
+);
+// 一天只请一次
+const sentToday = (s: State, t: Task, me: Person | null | undefined, today: Day) => (t.asks || []).some(a => !a.done && a.on === today && askedFor(s, t, me)(a));
 export const workAsk = def('work.ask', {
   // all：换人的办法说全，不只说加谁
   in: { taskId: id('tasks'), taskIds: list(id('tasks')), wantBy: day, text: fill(text(60), '请填写补充说明'), all: flag },
@@ -1774,7 +1794,7 @@ export const workAsk = def('work.ask', {
   quiet: true,
   train: (c, p) => asked(c, p).map(t => trainsOf(c.s, t)),    // 一条任务给几列火车做的，管其中一列就能催
   gate: (c, p, S, me) => {
-    const l0 = asked(c, p), l = notMe(c, l0, me), today = l.filter(t => (t.asks || []).some(a => !a.done && a.on === c.today));
+    const l0 = asked(c, p), l = notMe(c, l0, me), today = l.filter(t => sentToday(c.s, t, me, c.today));
     return !l0.length ? '未找到该任务'
       : !l.length ? '该任务由本人所在组负责，可直接接单或调整人员'
       : l.every(t => !isOpen(t)) ? '任务已完成'
@@ -1827,7 +1847,7 @@ export const workAsk = def('work.ask', {
   }),
   run: x => {
     const S = x.S,
-      l = notMe(x, asked({ s: x.s }, x.p), x.me).filter(t => isOpen(t) && !(t.asks || []).some(a => !a.done && a.on === x.today)),
+      l = notMe(x, asked({ s: x.s }, x.p), x.me).filter(t => isOpen(t) && !sentToday(x.s, t, x.me, x.today)),
       by0 = askDue(x.c, asked(x.c, x.p)[0], x.me).by,
       say1 = (t => (by0 && x.p.wantBy ? t.split(S.date(by0)).join(S.date(x.p.wantBy)) : t))(x.p.text.trim()),
       nw = nag(l[0]),
@@ -1909,7 +1929,7 @@ const buildCoord = (c: Calc): Coord[] => {
     early = (t: Task) => cbEarly(c).find(q => q.taskId === t.id)?.note,
     shut = (i: Id | null) => !!i && c.shift[i].seal <= s.today,   // 封版了的不再按那一班报晚几天，去“封版了，还有几个没定”里定改到哪一班
     lateAt = (t: Task) => c.needsOf(t).filter(
-      k => k.ok === false && k.targetId && c.live(s.targets[k.targetId]) && !s.targets[k.targetId].merged && !shut(k.shiftId)
+      k => k.ok === false && k.targetId && c.live(s.targets[k.targetId]) && !c.codeIn(s.targets[k.targetId]) && !shut(k.shiftId)
     );
   // 按目标归拢：每个目标有哪几条任务赶不上
   const at = new Map<Id, LateRow[]>();
@@ -1919,7 +1939,7 @@ const buildCoord = (c: Calc): Coord[] => {
       && !c.loose(t)
       && t.phase !== '配合测试'
       && c.endOf(t)
-      && t.serves.some(i => s.targets[i] && c.live(s.targets[i]) && !s.targets[i].merged)
+      && t.serves.some(i => s.targets[i] && c.live(s.targets[i]) && !c.codeIn(s.targets[i]))
     ) for (const w of lateAt(t)) if (w.targetId) B.ensure(at, w.targetId, () => []).push({ t, w });
   const behind = (t: Task, l: LateRow[]) => l.some(k => k.t !== t && t.after.includes(k.t.id));
   // 假设前面那条按时好了，后面几条照组里的人手重排一遍：还是赶不上的，是它自己排不开，不算被前面拖的
@@ -2006,7 +2026,7 @@ const buildCoord = (c: Calc): Coord[] => {
     if (
       !c.live(g)
       || !g.plan
-      || g.merged
+      || c.codeIn(g)
       || covered.has(g.id)
       || shut(g.plan)
       || c.target[g.id].forecast === g.plan

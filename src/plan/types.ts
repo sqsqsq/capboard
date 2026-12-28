@@ -174,6 +174,8 @@ export interface Shift {
   maps: ShiftMap[];
   /** 补丁班次修的是哪一班 */
   repairOf: Id | null;
+  /** 补丁班次是为哪种情况建的，旧数据没有 */
+  patchFor?: '原班不上车' | '原班带缺陷' | '发布后追加';
   full: ShiftFull[];
   /** planned：确认发布时原定的发布日；defects：发布后缺陷条数；testPd：全量测试实际人天 */
   released: { on: Day; by: Id; reason: string; planned?: Day; defects?: number; testPd?: number } | null;
@@ -247,8 +249,8 @@ export interface Target {
   plans: PlanStep[];
   /** 哪天和产品说定的 */
   agreedOn: Day | null;
-  /** 代码已合入 */
-  merged: { on: Day; by: Id } | null;
+  /** 代码已合入。fixIds：登记的时候已经做完、随这次合入的返修；旧数据没有，按日期认 */
+  merged: { on: Day; by: Id; fixIds?: Id[] } | null;
   /** 已确认上车 */
   board: { shiftId: Id; on: Day; by: Id } | null;
   /** 没上的那几班。candId 当时建议的下一班，nextId 选定的下一班 */
@@ -412,6 +414,10 @@ export interface Task {
   suggest: Suggest | null;
   /** 返修：修的是哪条任务 */
   fixOf: Id | null;
+  /** 返修：共用这份代码的其他目标怎么办，按目标编号记。test.reject 建的返修都有它，没写到的就是还没选 */
+  choices?: Record<Id, { how: '沿用' | '带修复'; on: Day; by: Id }>;
+  /** 一条任务挂几张 AR 的，哪张哪天做完；整条做完以后以 state 为准 */
+  arDone?: Record<string, Day>;
   /** 退回、取消的原因 */
   reason: string;
   by: Id | null;

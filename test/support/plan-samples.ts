@@ -154,6 +154,13 @@ export const EACH = {
   'test.pass': [{ taskId: 'K604' }, { report: 'BG-400' }],
   'test.reject': [{ taskId: 'K604' }, v => ({ reason: '搜不到旧消息', fixIds: v.fixIds.length ? v.fixIds : ['K602'] })],
   'fix.confirm': [{ taskId: 'K803' }, { startOn: D(3, 5), reason: '挤一天' }],
+  'fix.choose': [
+    () => {
+      go('adm', 'test.reject', { taskId: 'K604' }, { reason: '搜不到旧消息', fixIds: ['K601'] });
+      return { taskId: newest('tasks', k => k.fixOf === 'K601').id };
+    },
+    v => ({ items: v.items.map(i => ({ ...i, how: '带修复' as const })) })
+  ],
   // 加入和角色等级（act-join.ts）。前三种由服务端发起，工号是登录认出来的
   'apply.submit': [{ empNo: 'demo21', name: '开发 21', roles: ['开发'], groupId: 'gcl', approveFrom: 3 }],
   'apply.withdraw': [

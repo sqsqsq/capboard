@@ -321,7 +321,7 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '按部件版本引入', ops: ['import.version', 'scope.set'] },
     { say: '刷新和核对 DevOps 数据', ops: ['source.refresh', 'diff.handle'] },
     { say: '明确、移除依赖', ops: ['need.refine', 'need.remove'] },
-    { say: '研发分工（SE）', own: true, ops: ['work.split', 'up.bind'] },
+    { say: '研发分工（SE）', own: true, ops: ['work.split', 'fix.choose', 'up.bind'] },
     { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off', 'comp.ask'] }
   ],
   3: [

@@ -342,8 +342,8 @@ export const diff = (a: Calc, b: Calc): Impact => {
     tight = worse.length ? [] : B.uniq(out.groups.filter(p => p.over[1] > p.over[0]).map(p => p.name));
   // 动到的班次上，有工作还没估的目标算不出日子，不能跟着说“不变”
   const why = (t: State['targets'][Id]) => {
-      const l = t.merged ? [] : b.work(t.id);
-      return t.merged ? ''
+      const l = b.codeIn(t) ? [] : b.work(t.id);
+      return b.codeIn(t) ? ''
         : !b.split(t.id) ? `${Z.bare(t.id)}，`
         : l.some(b.loose) ? '待分工，'
         : l.some(k => isOpen(k) && b.task[k.id].noPd) ? '工作量待估，'

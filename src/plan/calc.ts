@@ -218,6 +218,10 @@ export interface Calc {
   needBy(n: Need, tid: Id, shiftId: Id): Day;
   upTasks(n: Need): Task[];
   upTargets(n: Need): Target[];
+  /** 登记合入以后又有的返修，没做完和没随合入登记的都算。没登记过合入、已上车的是空 */
+  unfixed(t: Target): Task[];
+  /** 代码连同返修都已登记合入 */
+  codeIn(t: Target): boolean;
   /** 还没上车、没撤出的 */
   live(t: Target): boolean;
   okIn(t: Target, shiftId: Id, all?: boolean): boolean;
@@ -1170,11 +1174,20 @@ function build(s0: State, fixed: boolean, from?: { up: Core; root: Core; ts: rea
     );
   };
 
+  // 旧数据没记 fixIds：合入那天以前做完的当作已含；后来才让这个目标带上修复的不算
+  c.unfixed = t => {
+    const m = t.merged;
+    return !m || t.board || t.released ? [] : work(t.id).filter(k =>
+      k.phase === '返修'
+      && !(m.fixIds ? m.fixIds.includes(k.id) : k.state === '已完成' && !!k.doneOn && k.doneOn <= m.on && !k.choices?.[t.id])
+    );
+  };
+  c.codeIn = t => !!t.merged && !c.unfixed(t).length;
   const live = c.live = t => !t.withdrawn && !t.released && !t.board;
   const okIn = c.okIn = (t, shiftId, all) => {                 // 按现在的情况，能不能随这一班
     const sh = s.shifts[shiftId], x = c.shift[shiftId];
     if (sh.released || sh.off || t.misses.some(m => m.shiftId === shiftId)) return false;
-    if (t.merged) return true;                                 // 代码已合入：能不能上车只看这个
+    if (c.codeIn(t)) return true;                              // 代码已合入：能不能上车只看这个
     if (x.seal < today) return false;
     const late = (k: Task) => {
       const { end } = when(k.id)!;

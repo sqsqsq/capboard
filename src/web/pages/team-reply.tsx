@@ -1,5 +1,6 @@
 // 组长接单：一条活哪天能给。按期还是晚几天都是比出来的，不让组长先选是哪一种。
 // 团队页最上面那张清单、接单抽屉，都用这里的 Answer。
+import * as B from '../../plan/base.ts';
 import { act, store } from '../ui/store.ts';
 import { calc, calcFresh } from '../../plan/calc.ts';
 import { say as cbSay, sayer, sp } from '../../plan/say.ts';
@@ -414,6 +415,10 @@ const Now = ({ t }: { t: TaskRow }) => {
 // 赶得上，但后面那一步还没估：不给绿勾，也不说“按期”
 const soft = (needs?: Need[]) => (needs || []).some((n) => n.unsure && n.ok !== false);
 // 看板上的一条：任务、给谁用、几人天、照现在的人手、一个按钮
+// 几列的经理都请过的，各要哪天都摆出来，要得早的在前；一次答复全部关掉
+const openAsks = (t: TaskRow) => (t.asks || []).filter((a) => !a.done).sort((a, b) => (a.wantBy || '9').localeCompare(b.wantBy || '9'));
+const askLines = (asks: { text: string; wantBy: Day | null; by: string }[], on: Day | null | undefined) => asks.map((a, i) => h('p', { key: i, class: 'team-hint' },
+  sp(`${a.by}：${a.text}${on && a.wantBy && on > a.wantBy ? `。按 ${cbSay.date(on)}回复，晚 ${B.daysBetween(a.wantBy, on)} 天` : ''}`)));
 const Task = ({ t }: { t: TaskRow }) => h('div', { class: 'team-r-n' },
   h(C.Name, { to: ['task', t.id] }, sp(t.fullName)),
   h('div', { class: 'cap team-r-p' },
@@ -438,7 +443,7 @@ interface RowProps {
   pick: { can: boolean; on: boolean; set: (on: boolean) => void };
 }
 function Row({ t, tr, can, pick, open, onOpen, pd, onPd, ans, onAns, wait }: RowProps) {
-  const [ask] = (t.asks || []).filter((a) => !a.done),
+  const asks = openAsks(t), ask = asks[0],
     est = pdOf(t, pd),
     res: Tryout = tr ? tr.res : {},
     need = !!tr && !((est || 0) > 0),
@@ -529,7 +534,7 @@ function Row({ t, tr, can, pick, open, onOpen, pd, onPd, ans, onAns, wait }: Row
           })
       ),
       h('div', { class: cx('team-r-v', open && v.way && 'off') },
-        ask ? h('div', null, ask.line)
+        ask ? asks.map((a, i) => h('div', { key: i }, a.line))
           : tr && wait ? (
             need ? h('span', { class: 'mut' }, '填写工作量后估算')
               : tr.front ? [h(C.Status, { t: 'open', text: tr.on ? head : '就绪日待定' }), h('div', { class: 'cap' }, tr.front)]
@@ -601,7 +606,7 @@ const lateBy = (t: TaskRow) => Math.max(0, ...t.needs.map((n) => n.late || 0)),
   Due = ({ t }: { t: TaskRow }) => h(C.Status, { t: lateBy(t) ? 'bad' : 'ok', text: due(t), wrap: true });
 // 已经定了人的：日子是排出来的，要早几天就调人；做不到，回一句原因
 function Placed({ t, lead, at0 }: { t: TaskRow; lead: boolean; at0: string }) {
-  const [ask] = (t.asks || []).filter((a) => !a.done), [say, setSay] = U.useKeep<string | null>(`${at0}say:${t.id}`, null);
+  const asks = openAsks(t), ask = asks[0], [say, setSay] = U.useKeep<string | null>(`${at0}say:${t.id}`, null);
   const act = swapAct(t), can = lead && !!ask, open = can && say !== null;
   return h('div', { class: cx('team-r', open && 'open'), id: 'rp-' + t.id },
     h('div', { class: 'team-r-g' },
@@ -611,7 +616,7 @@ function Placed({ t, lead, at0 }: { t: TaskRow; lead: boolean; at0: string }) {
       h('div', { class: 'team-r-e' }, t.peopleText, h('div', { class: 'cap' }, t.leftText)),
       h('div', { class: 'team-r-v' },
         ask
-          ? [h('b', { class: lateBy(t) ? 't-bad' : null }, due(t)), h('div', { class: 'cap team-r-l' }, ask.line)]
+          ? [h('b', { class: lateBy(t) ? 't-bad' : null }, due(t)), asks.map((a, i) => h('div', { key: i, class: 'cap team-r-l' }, a.line))]
           : h(C.Now, {
             text: sp(`预计 ${cbSay.date(t.end)}完成`),
             tone: onMe([t]) ? 'bad' : 'idle',
@@ -1056,7 +1061,7 @@ U.form<Vals, OptsOf<'work.reply'>, CtxOf<'work.reply'>['pv']>('work.reply', {
           return f(`items.${k.taskId}.reason`, {
             label: v.items.length > 1 ? sp(t.fullName) : null,
             render: (p) => h('div', { class: 'team-ad' },
-              r.asked && h('p', { class: 'team-hint' }, sp(`${r.asked.by}：${r.asked.text}`)),
+              askLines(r.asks, k.readyOn),
               h('div', { class: 'team-a' },
                 h('div', null,
                   h(Due, { t }),
@@ -1095,7 +1100,7 @@ U.form<Vals, OptsOf<'work.reply'>, CtxOf<'work.reply'>['pv']>('work.reply', {
         return f(`items.${k.taskId}`, {
           label: v.items.length > 1 ? sp(t.fullName) : null,
           render: () => h('div', { class: 'team-ad' },
-            r.asked && h('p', { class: 'team-hint' }, sp(`${r.asked.by}：${r.asked.text}`)),
+            askLines(r.asks, k.readyOn),
             who
               ? h('div', { class: 'team-a' },
                 h('div', { class: 'team-a-l' },

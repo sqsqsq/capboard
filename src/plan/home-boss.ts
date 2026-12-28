@@ -322,7 +322,7 @@ const build = (x: Look) => {
   for (const i of of('board')) {
     const id = tail(i),
       ts = boardOf(c, id),
-      bad = ts.filter(t => !t.merged && !S.devDone(t.id)),
+      bad = ts.filter(t => !c.codeIn(t) && !S.devDone(t.id)),
       one = ts.length === 1 && bad.length === 1 && ts[0].id,
       day = seal(id) === today,
       shut = day ? '今天封版' : `已于 ${S.date(seal(id))}封版`,
@@ -350,7 +350,7 @@ const build = (x: Look) => {
           });
       }
     const n = [
-      [ts.filter(t => t.merged).length, '已合入'], [ts.filter(t => !t.merged && S.devDone(t.id)).length, '合入待确认'], [bad.length, '开发未完成']
+      [ts.filter(c.codeIn).length, '已合入'], [ts.filter(t => !c.codeIn(t) && S.devDone(t.id)).length, '合入待确认'], [bad.length, '开发未完成']
     ].filter(k => k[0]).map(([n, w]) => `${n} 个${w}`);
     put(one ? 'one' : 'board', i.id, [i.id], {
       tab: 'today',
@@ -378,7 +378,7 @@ const build = (x: Look) => {
   function canSave(id: Id): { t: Task; helper: Help } | null {
     const bad = c.work(id).filter(k => isOpen(k) && k.phase !== '测试' && !(c.task[k.id].end && c.task[k.id].end! <= today && !c.guessy(k))),
       t = bad[0];
-    if (T(id).merged || bad.length !== 1 || !(['进行中', '等开始'].includes(t.state) || c.said(t))) return null;
+    if (c.codeIn(T(id)) || bad.length !== 1 || !(['进行中', '等开始'].includes(t.state) || c.said(t))) return null;
     const h = helper(c, t, today);
     return h && { t, helper: h };
   }
@@ -415,7 +415,7 @@ const build = (x: Look) => {
     };
   for (const r of coord(c).filter(r => r.id.startsWith('coord:') && r.trainIds.some(my)))
     for (const w of r.miss.filter(w => mine(w.targetId))) lateOn(r.id, r.t, w, [r.id]);
-  for (const g of B.list(s.targets).filter(g => my(g.trainId) && isLate(g.id) && !g.merged && seal(g.plan!) > today && !missed(g, g.plan!))) {
+  for (const g of B.list(s.targets).filter(g => my(g.trainId) && isLate(g.id) && !c.codeIn(g) && seal(g.plan!) > today && !missed(g, g.plan!))) {
     const from = [`late:${g.id}`],
       want = (by: Day | null, end: Day | null, late: number): Want => ({ targetId: g.id, shiftId: g.plan, basis: '计划', by, end, ok: false, late }),
       causes = S.causes(g.id, g.plan!),
@@ -658,7 +658,7 @@ const build = (x: Look) => {
   /* ---- 接了单、没分人的：一个人全天做，从下一个工作日起，正好到截止日的黄，还有余量的蓝，已经不够的进今天。
      只看排进班次的目标；前一步也没分人的，跟着前一步写，它自己更急才单列 ---- */
   const unstaffed = c.open().filter(t => t.state === '等分配' && S.hand(t).code === '等定人' && !inLate.has(t.id)).flatMap(t => {
-    const ids = t.serves.filter(i => flown(i) && T(i).plan && !T(i).merged && !boarded.has(i));
+    const ids = t.serves.filter(i => flown(i) && T(i).plan && !c.codeIn(T(i)) && !boarded.has(i));
     if (!ids.length) return [];
     const wants = c.needsOf(t).filter(w => w.targetId && ids.includes(w.targetId)),
       from = B.max(next, c.canStart(t)),
@@ -961,18 +961,20 @@ const build = (x: Look) => {
   const inAll = [...pool].flatMap(kids);
   for (const t of inAll) {
     const more = S.added(t.id), k0 = at(t.id)!;
-    if (more && !c.work(t.id).some(c.loose))
+    // 修复都做完、只差再登记的，在下面“登记合入”那一行
+    const fixed = S.devDone(t.id), done = fixed && (nearSeal(c, k0) || !c.work(t.id).some(isOpen));
+    if (more && !done && !c.work(t.id).some(c.loose))
       put('added', `added:${t.id}`, [], {
         tab: 'wait',
         title: `${name(t.id)}${more}`,
-        why: '新增的开发完成以后，须重新核对合入',
-        who: S.join(ones(c.work(t.id).filter(k => isOpen(k) && ['设计', '开发'].includes(k.phase)).map(k => S.group(k.groupId))), 2),
+        why: fixed ? '返修已完成，须再次登记合入' : '新增的工作完成以后，须重新核对合入',
+        who: S.join(ones(c.work(t.id).filter(k => isOpen(k) && k.phase !== '测试').map(k => S.group(k.groupId))), 2),
         aims: [t.id],
         hits: [hit(k0, 'warn', 2, `${name(t.id)}${more}`, [t.id])],
         to: { kind: 'target', id: t.id },
         toText: '看进展'
       });
-    const tests = t.merged || t.board ? c.work(t.id).filter(k => isOpen(k) && k.phase === '测试' && !c.guessy(k)) : [],
+    const tests = c.codeIn(t) || t.board ? c.work(t.id).filter(k => isOpen(k) && k.phase === '测试' && !c.guessy(k)) : [],
       on = B.max(tests.map(k => c.task[k.id].end));
     if (on && on > seal(k0)) {
       const text = `${name(t.id)}测试晚 ${B.daysBetween(seal(k0), on)} 天`;
@@ -990,7 +992,7 @@ const build = (x: Look) => {
   }
   // 其余的风险：依赖没说清、对方没安排、到期没完成、时间无余量
   const TOLD = ['赶不上', '等返修', '人排多了', '没有 RR', '没定人', '合入后新增', '测试晚于封版'];
-  for (const t of inAll.filter(t => !t.board && !t.merged && !boarded.has(t.id) && !isLate(t.id))) {
+  for (const t of inAll.filter(t => !t.board && !c.codeIn(t) && !boarded.has(t.id) && !isLate(t.id))) {
     // 别处已经写过的先去掉，再取第一条
     const upOf = (k: Risk) => ('kind' in k.to && k.to.kind === 'task' ? k.to.id : null),
       k = S.fit(t.id).code === '有风险' && S.risks(t.id).find(k => !TOLD.includes(k.code) && !(k.code === '对方计划晚' && !c.link(k.linkId)?.runBad) && !inLate.has(upOf(k)));
@@ -1027,7 +1029,7 @@ const build = (x: Look) => {
 
   /* ---- 由我处理、一次能办完的，两件起合成一行 ---- */
   const near = of('seal')
-    .map(i => ({ i, ids: boardOf(c, tail(i)).filter(t => !t.merged && S.devDone(t.id)).map(t => t.id) }))
+    .map(i => ({ i, ids: boardOf(c, tail(i)).filter(t => !c.codeIn(t) && S.devDone(t.id)).map(t => t.id) }))
     .filter(q => q.ids.length),
     ready = ones([...of('merge').map(tail), ...near.flatMap(q => q.ids)]);
   if (ready.length) {
@@ -1226,7 +1228,7 @@ const build = (x: Look) => {
   const CELL: Cell[] = ['merged', 'check', 'doing', 'todo', 'late'],
     WORD: Record<Cell, string> = { merged: '已合入', check: '待确认上车', doing: '进行中', todo: '未开始', late: '预计延期' };
   const cellOf = (t: Target): Cell => (
-    t.board || t.merged ? 'merged'
+    t.board || c.codeIn(t) ? 'merged'
       // 封版了、开发也做完了，只等登记合入
       : t.plan && seal(t.plan) < today && S.devDone(t.id) ? 'check'
       : isLate(t.id) ? 'late'

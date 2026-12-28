@@ -30,7 +30,7 @@ const day = (s: State, told: Notice[], out: string[]) => {
       dm = mgrs(s, [k.trainId]),
       link: Link = { kind: 'shift', id: k.id },
       on: Target[] = toBoard(c, k.id),
-      no = on.filter(q => !q.merged);
+      no = on.filter(q => !c.codeIn(q));
     if (t === c.cal.add(x.seal, -1) && no.length) {
       const near = B.addDays(t, 1) === x.seal ? '明日' : `下个工作日（${S.date(x.seal)}）`,
         which = (l: Target[]) => S.join(l.map(q => S.target(q.id)), 3).replace(/等 \d+ 个$/, '等');

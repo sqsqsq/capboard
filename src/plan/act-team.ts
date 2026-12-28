@@ -565,10 +565,10 @@ const assign = (x: Run, p: Full<typeof PUT>, known = false): boolean => {
 // 平台带来的建议安排，可能就是手加过的那条：对上它，这条建议就不要了
 const maybeOf = (c: Calc, t: Task) => (t.suggest?.maybe || [])
   .map(i => c.s.tasks[i])
-  .filter(k => k && k.state !== '已取消' && !k.arNos.length);
+  .filter(k => k && k.state !== '已取消');
 const same = (x: Run, tid: Id, bid: Id) => {
   const s = x.s, t = s.tasks[tid], b = s.tasks[bid];
-  b.arNos = b.arNos.concat(t.arNos);
+  b.arNos = B.uniq(b.arNos.concat(t.arNos));
   b.srNo = b.srNo || t.srNo;
   t.state = '已取消';
   t.reason = `与“${x.S.task(b.id)}”为同一任务`;
@@ -1276,6 +1276,7 @@ export const taskSplit = def('task.split', {
           on: x.today,
           by: x.by
         };
+      delete k.arDone;   // 拆开以后哪份做哪张 AR 说不清，重新勾
       if (on && !later) {
         k.state = '进行中';
         k.startedOn = x.today;
