@@ -510,7 +510,7 @@ t('C8 撤出以后加回同一列：还是原来那个目标，期望、首次�
     ok(st().logs.some(l => l.text.includes('重新纳入：')) && st().logs.some(l => l.text.includes('撤出交付目标：')));
   }
 });
-t('C9、C10 新增的 SR 默认放进已有的内容，同名要拦；重复引入不发通知、不写“接下来”', () => {
+t('C9 新增的 SR 默认放进已有的内容，同名要拦；重复引入不发通知、不写“接下来”', () => {
   fresh();
   go('pm1', 'import.rr', { rrNo: 'RR-1120' }, {});
   const d = list(st().demands).find(q => q.rr === 'RR-1120')!.id,
