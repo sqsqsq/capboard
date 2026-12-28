@@ -102,7 +102,8 @@ test('P04 规划版本：没有号也能用、能共用；定号时一起换，�
   assert.equal(b.state.versions[b.state.tasks[task.id].versionId!].no, '9.3.0.400');
   assert.deepEqual(b.state.tasks[task.id].segs, before, '计划和人员不变');
   // 正式版本的更正和解除要写原因，默认只动本班
-  assert.throws(() => b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { none: true, reason: '' }));
+  const why = (set: Body) => within(b.ctx(), () => act.preview('ver.settle', { ...act.form('ver.settle', { shiftId: one, componentId: comp }).vals, ...set }).needReason);
+  assert.equal(why({ none: true }), '请填写调整原因');
   b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { none: true, reason: '选错了' });
   assert.deepEqual([no(one), no(two)], [null, '9.3.0.400']);
   assert.deepEqual(b.state.shifts[one].maps.map((m) => m.componentId), [comp], '部件还在，只是版本待选择');
