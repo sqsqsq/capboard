@@ -220,6 +220,8 @@ export interface Calc {
   upTargets(n: Need): Target[];
   /** 登记合入以后又有的返修，没做完和没随合入登记的都算。没登记过合入、已上车的是空 */
   unfixed(t: Target): Task[];
+  /** 共用的代码在别的班次退回返修，这个目标还没选带不带修复的那几条返修 */
+  toPick(tid: Id): Task[];
   /** 代码连同返修都已登记合入 */
   codeIn(t: Target): boolean;
   /** 还没上车、没撤出的 */
@@ -1049,10 +1051,12 @@ function build(s0: State, fixed: boolean, from?: { up: Core; root: Core; ts: rea
     }
     return out;
   };
+  // 几班的全量测试叠在一起的，换了哪几班就分开写；掺着任务的不算
+  const clash = (l: readonly BusyItem[]) => (l.some(i => i.taskId) ? '' : B.uniq(l.map(i => i.shiftId || '')).sort().join(' '));
   const horizon = c.horizon = cal.add(today, 60);
   c.overs = (who, id) => c.spans(
     cal.range(today, horizon).map(d => (who === 'person' ? c.pday : c.gday)(id, d)).filter(d => d.over > 0),
-    (a, b) => a.used === b.used && a.cap === b.cap
+    (a, b) => a.used === b.used && a.cap === b.cap && clash(a.items) === clash(b.items)
   );
 
   /* ---------- 交付目标：需要哪天就绪、预计哪一班 ---------- */
@@ -1182,6 +1186,15 @@ function build(s0: State, fixed: boolean, from?: { up: Core; root: Core; ts: rea
       && !(m.fixIds ? m.fixIds.includes(k.id) : k.state === '已完成' && !!k.doneOn && k.doneOn <= m.on && !k.choices?.[t.id])
     );
   };
+  const picks = once(() => {
+    const m = new Map<Id, Task[]>();
+    for (const f of B.list(s.tasks))
+      if (f.phase === '返修' && f.state !== '已取消' && (f.choices || OPEN(f)))
+        for (const i of B.pick(s.tasks, f.fixOf)?.serves || [])
+          if (!f.serves.includes(i) && !f.choices?.[i]) m.set(i, [...(m.get(i) || []), f]);
+    return m;
+  });
+  c.toPick = tid => (live(s.targets[tid]) ? picks().get(tid) || [] : []);
   c.codeIn = t => !!t.merged && !c.unfixed(t).length;
   const live = c.live = t => !t.withdrawn && !t.released && !t.board;
   const okIn = c.okIn = (t, shiftId, all) => {                 // 按现在的情况，能不能随这一班

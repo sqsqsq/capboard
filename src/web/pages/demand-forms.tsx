@@ -224,7 +224,7 @@ form('demand.create', {
         label: '研发分工',
         value: v.seId || 'none',
         onChange: (x: Id) => set({ seId: x === 'none' ? null : x }),
-        options: [{ v: 'none', label: '请 SE 组长安排' }, ...opts.ses.map((x) => ({ v: x.id, label: x.name }))]
+        options: [{ v: 'none', label: '不指定，由 SE 组长安排或 SE 接手' }, ...opts.ses.map((x) => ({ v: x.id, label: x.name }))]
       }),
       !v.noTrain && !v.track && f('scopeTBD', { kind: 'check', text: '范围待确认', sub: '提交后标记为“范围待确认”，确认后可编辑' }),
       // 改成只跟踪，选过的交付火车一起去掉

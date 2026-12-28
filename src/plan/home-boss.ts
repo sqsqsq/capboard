@@ -8,7 +8,7 @@ import { act, btn as cbBtn, runs, type Btn } from './act.ts';
 import { flying as cbFlying, noMaps, AHEAD } from './act-version.ts';
 import { exec } from './act-exec.ts';
 import { fullOwners } from './act-team.ts';
-import { askOf, coord, helpAct, helper, pushes, unanswered, wantRow, wantsOf, type Coord, type Help, type Quiet, unsure } from './act-work.ts';
+import { askOf, askedFor, coord, helpAct, helper, pushes, unanswered, wantRow, wantsOf, type Coord, type Help, type Quiet, unsure } from './act-work.ts';
 import { ahead, boardOf, coordRow, full as fullOf, look, nearSeal, once, targetsOn, wishIn, type Look } from './query.ts';
 import type { BusyItem, Calc, Stretch, Want } from './calc.ts';
 import type { Day, Id, Link, Person, Shift, Target, Task } from './types.ts';
@@ -298,7 +298,7 @@ const build = (x: Look) => {
 
   // 请过以后：今天必须有结果的留在今天，其余下一个工作日再看
   const asked = (t: Task | null) => {
-    const a = t?.asks.at(-1);
+    const a = t?.asks.findLast(askedFor(s, t, me));   // 别的火车的经理请的是他要的日子，不算我请过
     return a && today < c.cal.next(a.on) && (askOf(c, t!) || !t!.reply) ? a : null;
   },
     askedText = (t: Task, stay: boolean) => (a => (
@@ -991,7 +991,7 @@ const build = (x: Look) => {
         tab: 'wait',
         title: `${name(t.id)}${more}`,
         why: fixed ? '返修已完成，须再次登记合入' : '新增的工作完成以后，须重新核对合入',
-        who: S.join(ones(c.work(t.id).filter(k => isOpen(k) && k.phase !== '测试').map(k => S.group(k.groupId))), 2),
+        who: S.join(ones(c.work(t.id).filter(k => isOpen(k) && (fixed || k.phase !== '测试')).map(k => S.group(k.groupId))), 2),
         aims: [t.id],
         hits: [hit(k0, 'warn', 2, `${name(t.id)}${more}`, [t.id])],
         to: { kind: 'target', id: t.id },
@@ -1015,7 +1015,7 @@ const build = (x: Look) => {
   }
   // 其余的风险：依赖没说清、对方没安排、到期没完成、时间无余量
   const TOLD = ['赶不上', '等返修', '人排多了', '没有 RR', '没定人', '合入后新增', '测试晚于封版'];
-  for (const t of inAll.filter(t => !t.board && !c.codeIn(t) && !boarded.has(t.id) && !isLate(t.id))) {
+  for (const t of inAll.filter(t => !t.board && (!c.codeIn(t) || c.toPick(t.id).length) && !boarded.has(t.id) && !isLate(t.id))) {
     // 别处已经写过的先去掉，再取第一条
     const upOf = (k: Risk) => ('kind' in k.to && k.to.kind === 'task' ? k.to.id : null),
       k = S.fit(t.id).code === '有风险' && S.risks(t.id).find(k => !TOLD.includes(k.code) && !(k.code === '对方计划晚' && !c.link(k.linkId)?.runBad) && !inLate.has(upOf(k)));

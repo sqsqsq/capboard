@@ -138,7 +138,7 @@ t('P37 补丁：写明是哪种情况，日期写研发拟安排，原班已发�
   eq([kind('am-9.2'), kind('am-9.3')], ['发布后追加', '原班不上车']);
   const n = [list(st().targets).length, list(st().tasks).length],
     r = go('dm', 'shift.patch', { trainId: 'am', repairOf: 'am-9.3' }, { patchFor: '原班带缺陷' }), text = r.changes.join('\n');
-  for (const w of ['研发拟安排', '原班带缺陷', '已有返修由原开发继续，新增工作需分工后由组长安排']) has(text, w);
+  for (const w of ['研发拟安排', '原班带缺陷', '已有返修由原开发继续。新增工作先添加交付内容并排入本班，分工后由组长安排']) has(text, w);
   ok(r.act && 'payload' in r.act.to && act('dm', r.act.to.type, r.act.to.payload).errors.every(e => !e.text.includes('权限')));
   eq([newest('shifts', k => k.kind === '补丁').patchFor, list(st().targets).length, list(st().tasks).length], ['原班带缺陷', ...n]);
 });

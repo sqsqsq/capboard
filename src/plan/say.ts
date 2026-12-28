@@ -44,6 +44,7 @@ export interface Cause {
 
 export type RiskCode = '赶不上'
   | '合入后新增'
+  | '待选修复'
   | '还没说清依赖'
   | '对方没安排'
   | '对方计划晚'
@@ -1105,6 +1106,13 @@ export const sayer = (c: Calc): Say => {
         { kind: 'task', id: k.id },
         c.loose(k) ? { type: 'work.split', payload: { demandId: d.id, taskId: k.id } } : null
       );
+    const pick = c.toPick(tid)[0];
+    if (pick)
+      add(
+        '待选修复', '待选择是否带修复',
+        `${S.task(pick.fixOf || pick.id)}已在其他班次退回返修，本班共用这份代码，待 SE 选择是否带修复`,
+        'warn', byRole(s, 'SE'), { kind: 'task', id: pick.id }, { type: 'fix.choose', payload: { taskId: pick.id } }
+      );
     if (S.added(tid) === FIXED)
       add('合入后新增', FIXED, '返修已完成，还没随合入登记', 'warn', mgrs(s, [t.trainId]), { kind: 'target', id: tid }, { type: 'target.merge', payload: { targetIds: [tid] } });
     if (!c.codeIn(t))
@@ -1206,7 +1214,7 @@ export const sayer = (c: Calc): Say => {
             );
           }
         }
-    if (t.recheck && t.plan !== t.recheck.from) {
+    if (t.recheck && !t.merged && t.plan !== t.recheck.from) {
       const leads = w.filter(k => k.phase === '测试').map(k => leadId(k.groupId)).filter(i => !!i);
       add(
         '测试待核实', '原测试结论待核实',
@@ -1327,6 +1335,8 @@ export const sayer = (c: Calc): Say => {
     }
     if (S.added(tid)) return r('有风险', '有风险', `有风险：${S.added(tid)}`, 'warn');
     if (t.merged && c.shift[t.plan].seal < s.today) return r('有风险', '待确认上车', `${no}已于 ${md(c.shift[t.plan].seal)}封版，代码已合入，待确认上车`, 'warn');
+    const pick = S.risks(tid).find(k => k.code === '待选修复');
+    if (t.merged && pick) return r('有风险', '有风险', `有风险：${pick.text}`, 'warn');
     if (t.merged && !S.risks(tid).some(k => k.code === '没有 RR'))
       return r('赶得上', '预计按期', `预计按期，随 ${no}发布，代码已合入${c.work(tid).some(k => k.phase === '测试' && isOpen(k)) ? '，测试未完成' : ''}`, 'ok');
     const last = c.shift[t.plan].seal === s.today && !t.merged;

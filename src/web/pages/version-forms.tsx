@@ -451,7 +451,8 @@ form('shift.many', {
             ] })
           );
         }))
-      })
+      }),
+      pv.warnings.length > 0 && h('div', { class: 'im', role: 'status' }, pv.warnings.map((t) => h('div', { key: t, class: 'im-w' }, h(C.Mark, { t: 'warn' }), h('span', null, t))))
     ];
   }
 });

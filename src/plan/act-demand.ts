@@ -114,7 +114,7 @@ const newContent = (x: Run, demandId: Id, name: string, extra?: Partial<Content>
   return id;
 };
 /** 要不要上一列火车，想要哪一班或者哪天以前 */
-const WANT = obj({ trainId: fill(ref('trains'), '请选择火车'), shiftId: ref('shifts'), date: day });
+const WANT = obj({ trainId: fill(ref('trains'), '请选择火车'), shiftId: ref('shifts'), date: day, /** 从哪一班点进来的：排期时先选好它，不算产品期望 */ hint: ref('shifts') });
 type Want = NonNullable<Args<typeof CONTENT_ADD>['targets']>[number];
 const targetErr = (c: Calc, list: Want[] | null | undefined, field: string): Err => {
   const S = sayer(c), seen = new Set();
@@ -124,7 +124,7 @@ const targetErr = (c: Calc, list: Want[] | null | undefined, field: string): Err
     if (seen.has(t.trainId)) return { field, text: `${tr.name}重复选择，同一项内容在一列火车上只能有一个交付目标` };
     seen.add(t.trainId);
     if (tr.status !== '运行') return { field, text: `${tr.name}已${tr.status}，不能新增交付目标` };
-    if (t.shiftId && c.s.shifts[t.shiftId].trainId !== t.trainId) return { field, text: `期望班次不属于${tr.name}，请重新选择` };
+    if ([t.shiftId, t.hint].some(i => i && c.s.shifts[i].trainId !== t.trainId)) return { field, text: `期望班次不属于${tr.name}，请重新选择` };
     if (t.shiftId && c.s.shifts[t.shiftId].released) return { field, text: `${S.shift(t.shiftId)}已发布，请选择后续班次` };
     if (t.shiftId && c.s.shifts[t.shiftId].off) return { field, text: `${S.shift(t.shiftId)}不发车，请选择其他班次` };
   }
@@ -257,7 +257,7 @@ export const demandCreate = def('demand.create', {
     if (p.urgent === '紧急' || p.urgent === '固定日期') x.line(`紧急程度：${p.urgent}，${str(p.urgentWhy)}`);
     if (kind === '需求' && !x.s.demands[id].rr && !p.track) x.line('暂未关联 RR，不影响分工和开发，封版前须关联');
     x.log('demand', id, `提出${kind}${x.s.demands[id].rr ? `，${x.s.demands[id].rr}` : ''}`, { demandId: id });
-    if (!p.track) x.line(p.seId ? `由${x.S.person(p.seId)}分工` : '由 SE 组长安排分工');
+    if (!p.track) x.line(p.seId ? `由${x.S.person(p.seId)}分工` : '未指定 SE：由 SE 组长安排，或任一 SE 接手分工');
     if (p.track) x.tell(seAll(x.s), `${kind}已登记：${name}，只跟踪、不排期`, dl(id));
     else x.tell(seAll(x.s, x.s.demands[id]), `${kind}待分工：${name}，由${x.S.person(x.by)}提出`, dl(id), `为“${name}”分工`);
     x.tell(mgrs(x.s, cs.flatMap(k => (k.targets || []).map(t => t.trainId))), `${x.S.person(x.by)}提出了${kind}：${name}`, dl(id));
@@ -519,7 +519,7 @@ export const contentAdd = def('content.add', {
   form: (c, p, S, me) => ({
     title: `添加交付内容：${D(c, p).name}`,
     now: [`现有内容：${c.contentsOf(p.demandId).map(k => `“${k.name}”`).join('、')}`],
-    vals: { name: '', targets: [], srNos: [] },
+    vals: { name: '', targets: p.targets || [], srNos: [] },
     opts: { trains: trains(c), srs: srOpts(c, p.demandId, null), isProduct: !!me && (me.roles.includes('产品') || D(c, p).by === me.id) },
     note: '已交付的内容不受影响'
   }),

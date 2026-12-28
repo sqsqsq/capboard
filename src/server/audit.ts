@@ -110,6 +110,7 @@ const labels: Record<string, string> = {
   leadId: '组长',
   leaves: '请假',
   managers: '管理人',
+  seId: '负责分工的 SE',
   components: '常用部件',
   status: '状态',
   no: '名称',
@@ -203,6 +204,7 @@ const refs: Record<string, string> = {
   by: 'people',
   people: 'people',
   managers: 'people',
+  seId: 'people',
   components: 'components',
   after: 'tasks',
   devGroups: 'groups',
@@ -305,7 +307,7 @@ function changeLines(
           after: now[one] == null ? none : show(one, now[one])
         }));
       }
-      const label = table === 'roleLevels' ? key : Object.hasOwn(labels, key) ? labels[key] : undefined;
+      const label = table === 'roleLevels' ? key : table === 'versions' && key === 'off' ? '移出备选' : Object.hasOwn(labels, key) ? labels[key] : undefined;
       if (!label) return [];
       return [{ name: head, label, before: show(key, before), after: show(key, after) }];
     };

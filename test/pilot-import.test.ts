@@ -107,7 +107,11 @@ test('P43 换班后原来的合入不算数，做过测试的提示重新核实�
   const t = targetOf(b, 1);
   assert.deepEqual([t.merged, t.recheck?.from, say(1).includes('原测试结论待核实')], [null, 'ta-3', true]);
   b.save('target.merge', { targetIds: [t.id] });
-  assert.deepEqual([targetOf(b, 1).recheck, say(1).includes('原测试结论待核实')], [undefined, false]);
+  assert.equal(say(1).includes('原测试结论待核实'), false);
+  // 登记错了撤销，还要核实
+  b.save('target.merge', { targetIds: [t.id], undo: true }, undefined, { reason: '点错了' });
+  assert.equal(say(1).includes('原测试结论待核实'), true);
+  b.save('target.merge', { targetIds: [t.id] });
 
   // 第 2 项只在看板上改班，单据还挂着旧版
   const items = [{ targetId: targetOf(b, 2).id, shiftId: 'ta-4' }];

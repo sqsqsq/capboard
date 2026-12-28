@@ -570,6 +570,9 @@ const same = (x: Run, tid: Id, bid: Id) => {
   const s = x.s, t = s.tasks[tid], b = s.tasks[bid];
   b.arNos = B.uniq(b.arNos.concat(t.arNos));
   b.srNo = b.srNo || t.srNo;
+  // 它服务的目标由已有的这条接着做，不然那几个目标就少了一项工作
+  const more = t.serves.filter(i => !b.serves.includes(i));
+  b.serves = B.uniq([...b.serves, ...t.serves]);
   t.state = '已取消';
   t.reason = `与“${x.S.task(b.id)}”为同一任务`;
   t.doneOn = x.today;
@@ -578,6 +581,7 @@ const same = (x: Run, tid: Id, bid: Id) => {
   work.relink(s, b.serves);
   x.focus.push(...b.people);
   x.line(`${t.arNos.join('、')} 已匹配现有任务“${x.S.task(b.id)}”，人员、投入和进度不变，未新增任务`);
+  if (more.length) x.line(`“${x.S.task(b.id)}”同时用于${more.map(i => x.S.target(i)).join('、')}`);
   x.log('task', b.id, `将 ${t.arNos.join('、')} 匹配到已有任务“${x.S.task(b.id)}”`, { demandId: b.demandId });
 };
 // 再加一个人到哪天：组里要真有人空着才算得数，没有就说从哪天起才有

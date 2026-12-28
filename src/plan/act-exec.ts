@@ -105,7 +105,7 @@ export const taskStart = def('task.start', {
       title: `${act.name('task.start', p)}：${S.taskFull(t.id)}`,
       now: [
         `${S.who(t)}，每天投入 ${t.ratio}%，共 ${B.num(t.retest ? t.left : t.pd)} 人天`,
-        t.retest && t.reason ? `上一轮退回原因：${t.reason}` : null,
+        t.retest && t.reason ? `${failed(c.s, t) ? '上一轮' : '共用代码'}退回原因：${t.reason}` : null,
         i.start && `原安排：${S.range(i.start, i.end)}`
       ],
       vals: { on: c.today }
@@ -231,6 +231,8 @@ const waitLines = (s: State, S: Say, t: Task, rest: Task[]) => {
   ];
 };
 // 一条任务做完以后，谁能接着办
+/** 这条测试自己退回过；没有的，是共用的代码在别的班次退回，跟着复测 */
+export const failed = (s: State, t: Task) => B.list(s.rounds).some(r => r.testId === t.id && r.result === '退回');
 export const handOver = (x: Run, t: Task) => {
   const s = x.s, S = x.S;
   const rest = waits(s, t);
@@ -266,7 +268,7 @@ export const handOver = (x: Run, t: Task) => {
     else if (k.state === '等开始')
       x.tell(
         boss(s, k),
-        again ? `返修已完成，可开始复测：${S.task(k.id)}。上一轮退回原因：${k.reason}` : `${S.point(t) === '联调' ? '前序开发已完成' : '已提测'}，可开始测试：${S.task(k.id)}`,
+        again ? `返修已完成，可开始复测：${S.task(k.id)}。${failed(s, k) ? '上一轮' : '共用代码'}退回原因：${k.reason}` : `${S.point(t) === '联调' ? '前序开发已完成' : '已提测'}，可开始测试：${S.task(k.id)}`,
         link(k),
         `${again ? '开始复测' : '开始测试'}：${S.task(k.id)}`
       );
@@ -374,7 +376,7 @@ export const testPass = def('test.pass', {
     const t = T(c, p), n = roundsOf(c.s, t).length + 1;
     return {
       title: `测试通过：${S.taskFull(t.id)}`,
-      now: [`第 ${n} 轮测试${t.reason ? `，上一轮退回原因：${t.reason}` : ''}`, `测试范围：${t.serves.map(i => S.target(i)).join('、')}`],
+      now: [`第 ${n} 轮测试${t.reason ? `，${failed(c.s, t) ? '上一轮' : '共用代码'}退回原因：${t.reason}` : ''}`, `测试范围：${t.serves.map(i => S.target(i)).join('、')}`],
       vals: { on: c.today, report: '', scope: '全部', actualPd: null as number | null },
       opts: { spentText: spentText(c, t) }
     };
@@ -526,6 +528,7 @@ export const testReject = def('test.reject', {
         what = `“${x.S.task(k.id)}”测试已退回，同一份代码还用于`;
       for (const g of on) x.tell(mgrs(s, [g.trainId]), `${what}${x.S.target(g.id)}，该目标已上车。退回原因：${why}。请确认本班是否受影响`, { kind: 'target', id: g.id });
       if (free.length) {
+        x.tell(mgrs(s, free.map(g => g.trainId)), `${what}${free.map(g => x.S.target(g.id)).join('、')}，由 SE 选择是否带修复。退回原因：${why}`, { kind: 'task', id: n });
         const se = B.pick(s.people, k.by);
         x.tell(se?.active && se.roles.includes('SE') ? [se.id] : byRole(s, 'SE'), `${what}${free.map(g => x.S.target(g.id)).join('、')}，请选择是否带修复`, { kind: 'task', id: n }, `选择“${x.S.task(k.id)}”的其他班次是否带修复`);
         x.line(`${free.map(g => x.S.targetShort(g.id)).join('、')}共用这份代码，由 SE 选择沿用原代码或带修复再测`);
@@ -590,7 +593,8 @@ type Other = ReturnType<typeof others>[number];
 // 开发确认返修时顺带勾的：SE 已经定了沿用的不能改
 const free = (c: Calc, f: Task, S: Say) => others(c, f, S).map(o => (o.ok && o.how ? { ...o, ok: false, reason: 'SE 已选择沿用原代码' } : o));
 // 返修拆给几个人的，选一次，几份一起
-const twins = (s: State, f: Task): Task[] => (f.splitFrom ? B.list(s.tasks).filter(k => k.splitFrom === f.splitFrom && k.state !== '已取消') : [f]);
+const rootId = (s: State, t: Task): Id => (t.splitFrom ? s.tasks[t.splitFrom] ? rootId(s, s.tasks[t.splitFrom]) : t.splitFrom : t.id);
+const twins = (s: State, f: Task): Task[] => (f.splitFrom ? (r => B.list(s.tasks).filter(k => k.splitFrom && k.state !== '已取消' && rootId(s, k) === r))(rootId(s, f)) : [f]);
 const chose = (x: Run, t: Task, tid: Id, how: '沿用' | '带修复') => {
   for (const k of twins(x.s, t)) {
     (k.choices ||= {})[tid] = { how, on: x.today, by: x.me!.id };
@@ -603,12 +607,13 @@ export const toChoose = (c: Calc, f: Task, S: Say) => (
 );
 const retestOf = (os: readonly Other[]) => Object.fromEntries(os.filter(o => o.ok).flatMap(o => o.tests.filter(k => k.done).map(k => [k.id, 1]))) as Record<Id, number>;
 // 这一列也带上修复：正在测的停下来等，测完的另排复测，没开始的多等一条。返修早已做完的不用再等
-const carry = (x: Run, t: Task, o: Other, retest: Readonly<Record<Id, number | null>>) => {
+// all 是这次一起选了带修复的。同一条测试还测着别的班次、那一班不带修复的，拆开：那一班接着测，这一班另排
+const carry = (x: Run, t: Task, o: Other, retest: Readonly<Record<Id, number | null>>, all: readonly Id[]) => {
   const s = x.s, S = x.S, g = s.targets[o.targetId], fixes = twins(s, t), ids = fixes.map(k => k.id), open = fixes.some(isOpen);
   chose(x, t, g.id, '带修复');
   for (const { id, done } of o.tests) {
-    const k = s.tasks[id];
-    if (done) {
+    const k = s.tasks[id], part = !done && k.serves.some(i => i !== g.id && !fixes.some(f => f.serves.includes(i)) && !all.includes(i));
+    if (done || part) {
       const n = x.id('K'), pd = retest[k.id] || 1;
       s.tasks[n] = Object.assign(B.clone(k), {
         id: n,
@@ -631,7 +636,8 @@ const carry = (x: Run, t: Task, o: Other, retest: Readonly<Record<Id, number | n
         by: x.by
       });
       delete s.tasks[n].arDone;
-      x.line(`${o.name}：保留已通过的测试记录，另行安排 ${B.num(pd)} 人天复测`);
+      if (part) k.serves = k.serves.filter(i => i !== g.id);
+      x.line(part ? `${o.name}：测试单独安排，${B.num(pd)} 人天，返修完成后进行。${S.task(k.id)}继续用于其他班次` : `${o.name}：保留已通过的测试记录，另行安排 ${B.num(pd)} 人天复测`);
     } else {
       k.after = B.uniq([...k.after, ...ids]);
       if (k.state === '进行中' && open) {
@@ -689,10 +695,11 @@ export const fixChoose = def('fix.choose', {
   },
   run: x => {
     const t = T(x, x.p), os = others(x.c, x.c.s.tasks[t.id], x.S), done: string[] = [];
-    for (const i of x.p.items || []) {
+    const its = [...new Map((x.p.items || []).map(i => [i.targetId, i])).values()], all = its.filter(i => i.how === '带修复').map(i => i.targetId);
+    for (const i of its) {
       const o = os.find(k => k.targetId === i.targetId)!;
       if (!i.how || i.how === o.how) continue;
-      if (i.how === '带修复') carry(x, t, o, x.p.retest || {});
+      if (i.how === '带修复') carry(x, t, o, x.p.retest || {}, all);
       else {
         chose(x, t, o.targetId, '沿用');
         x.line(`${o.name}：沿用原代码，任务和计划不变`);
@@ -780,9 +787,10 @@ export const fixConfirm = def('fix.confirm', {
       t.leftFrom = x.today;
       t.segs = [seg(t, x.today)];
     } else t.state = '等开始';
-    for (const id of p.alsoTargetIds || []) {
+    const all = B.uniq(p.alsoTargetIds || []);
+    for (const id of all) {
       const o = os.find(k => k.targetId === id);
-      if (o) carry(x, t, o, p.retest || {});
+      if (o) carry(x, t, o, p.retest || {}, all);
     }
     x.focus = t.people;
     x.link = link(t);

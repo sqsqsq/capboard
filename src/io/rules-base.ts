@@ -215,7 +215,8 @@ export function versionOf(x: Job, row: Row, componentId: Id, no: string): Id {
     return found.id;
   }
   const id = x.id('V');
-  x.s.versions[id] = { id, componentId, no, srcId: null, by: '文件' };
+  // 导出时还没定号的规划版本，导回来仍是规划，不能当成真版本号去查
+  x.s.versions[id] = /（未定号）$/.test(no) ? { id, componentId, no, srcId: null, by: '规划', draft: {} } : { id, componentId, no, srcId: null, by: '文件' };
   x.at.has.version.set(key, id);
   return id;
 }

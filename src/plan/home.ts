@@ -8,6 +8,7 @@ import { flying, noMaps, noMapsText } from './act-version.ts';
 import { fullOwners } from './act-team.ts';
 import { askOf, askedFor, coord, early, unanswered, unsure, wantsOf } from './act-work.ts';
 import { toChoose } from './act-exec.ts';
+import { canTake } from './act-had.ts';
 import { handlers, ungrouped } from './act-join.ts';
 import { fullSoon, look, nearSeal, q as cbQ, sealTodo, setup, targetsOn, withTask } from './query.ts';
 import { boss, isBoss } from './home-boss.ts';
@@ -201,6 +202,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       const d = c.demandOf(t.id);
       return d.back ? `待${S.asker(d)}补充` : !c.split(t.id) || l.some(k => ['等分工', '退回'].includes(hand(k).code)) ? who(S.seOf(d.id), '分工', 'SE ')
         : ask.length ? `待${S.join(B.uniq(ask.map(S.whose)), 2)}接单`
+        : l.some(unsure) ? `待${S.join(B.uniq(l.filter(unsure).map(S.whose)), 2)}核实投入`
         : who(mgrs(s, [t.trainId]), t.plan ? '协调' : '排期', '开发经理');
     };
   // 一个人哪几天排多了、差在哪几班的全量测试：共几个工作日，去哪一班调（投入最多的那一班）
@@ -457,11 +459,10 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
   if (has('SE') || has('SE 组长')) {
     const bare = new Map<Id, (Target | null)[]>(), put1 = (did: Id, t: Target | null) => void B.ensure(bare, did, () => []).push(t);
     for (const t of targets.filter(t => !c.split(t.id) && !t.merged)) put1(c.demandOf(t.id).id, t);
-    const free = tasks.filter(t => hand(t).code === '等分工');
+    const free = tasks.filter(t => hand(t).code === '等分工' || (hand(t).code === '退回' && t.arNos.length > 0)), sent = (t: Task) => hand(t).code === '退回';
     // 接管一整版时引入的工作，跨好几条需求都没定是哪个组在做：合成一件，一次登记，不逐条需求催
     const took = free.filter(t => t.arNos.length && ['开发', '测试'].includes(t.phase)), dids = B.uniq(took.map(t => t.demandId))
-        // 等产品补充的、指定了别人分工的，不归我一起定
-        .filter(d => !s.demands[d].back && (seAll(s, s.demands[d]).length > 1 || s.demands[d].seId === me.id));
+        .filter(d => canTake(s, s.demands[d], me));
     const pooled = new Set(dids.length > 3 ? dids.filter(d => free.every(t => t.demandId !== d || took.includes(t))) : []);
     if (pooled.size > 1) {
       const l = took.filter(t => pooled.has(t.demandId)), by = B.min(l.map(t => c.wantBy(t)).filter(Boolean));
@@ -469,13 +470,17 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         16, 'split',
         'split:had',
         `${l.length} 项引入的工作待确认负责组`,
-        `涉及 ${pooled.size} 条需求${by ? `，最早截止日 ${S.date(by)}` : ''}。原组已在做的登记即可，新增的再派发`,
+        `涉及 ${pooled.size} 条需求${l.some(sent) ? `，其中 ${l.filter(sent).length} 项由组长退回` : ''}${by ? `，最早截止日 ${S.date(by)}` : ''}。原组已在做的登记即可，新增的再派发`,
         by && by <= soon ? 'warn' : 'idle',
         ['work.hand', {}],
         { page: 'demands', params: {} }
       );
-      for (const d of pooled) for (const t of l.filter(t => t.demandId === d)) free.splice(free.indexOf(t), 1);
-    }
+      for (const t of l) free.splice(free.indexOf(t), 1);
+      took.length = 0;
+      took.push(...l);
+    } else took.length = 0;
+    // 没合进去的退回项，照旧一条一件
+    for (const t of free.filter(sent)) free.splice(free.indexOf(t), 1);
     for (const t of free) (t.serves.length ? t.serves : [null]).forEach(i => put1(t.demandId, B.pick(s.targets, i) || null));
     for (const [did, ts] of bare) {
       if (pooled.has(did) && pooled.size > 1) continue;
@@ -488,14 +493,14 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         w = l.map(t => c.wantShift(t.id)).filter(w => w.shiftId),
         near = w.length ? B.min(w.map(q => c.shift[q.shiftId!].seal)) : null,
         d = s.demands[did], [se] = seAll(s, d), named = !!se && se === d.seId;
-      // 退回产品补充的，等他重新提交；指定了别人分工的，SE 组长留一条能改派的，别的 SE 不看
+      // 指定了别人分工的，SE 组长留一条能改派的，别的 SE 不看；退回产品补充的，等他重新提交
+      if (named && se !== me.id && !has('SE 组长')) continue;
       if (d.back) {
         W(17, 'splitwait', `split:${did}`, `${d.name} · 已退回，待${S.asker(d)}补充`, `退回原因：${d.back.reason}，重新提交后继续分工`, 'idle', null, dl(did));
         continue;
       }
       if (named && se !== me.id) {
-        if (has('SE 组长'))
-          W(17, 'splitwait', `split:${did}`, `${d.name} · 待${S.person(se)}分工`, near ? `用于${S.join(B.uniq(w.map(q => S.shift(q.shiftId))), 2)}，${S.date(near)}封版` : '分工后才能估算可排的班次', 'idle', ['demand.se', { demandId: did }], dl(did));
+        W(17, 'splitwait', `split:${did}`, `${d.name} · 待${S.person(se)}分工`, near ? `用于${S.join(B.uniq(w.map(q => S.shift(q.shiftId))), 2)}，${S.date(near)}封版` : '分工后才能估算可排的班次', 'idle', ['demand.se', { demandId: did }], dl(did));
         continue;
       }
       const it = D(
@@ -520,7 +525,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       );
       if (it && has('SE 组长')) it.acts.push(...[btn(c, me, 'demand.se', { demandId: did })].filter(b => b.ok));
     }
-    for (const t of tasks.filter(t => hand(t).code === '退回' && (hand(t).who.includes(me.id) || !has('SE'))))
+    for (const t of tasks.filter(t => hand(t).code === '退回' && !took.includes(t) && (hand(t).who.includes(me.id) || !has('SE'))))
       D(
         12, 'back',
         `back:${t.id}`,
@@ -613,7 +618,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         16, 'staff',
         `had:${g.id}`,
         had.length === 1 ? `${S.taskFull(had[0].id)}：投入待核实` : `${S.group(g.id)}：${had.length} 项已登记的工作待核实投入`,
-        '无需接单。请安排剩余工作、确认已完成，或退回 SE',
+        `无需接单。请安排剩余工作、确认已完成，或退回 SE${(d => (d ? `。最早截止日 ${S.date(d)}` : ''))(B.min(had.map(t => c.wantBy(t)).filter(Boolean)))}`,
         'warn',
         ['work.check', had.length === 1 ? { taskIds: [had[0].id] } : { groupId: g.id }],
         had.length === 1 ? tk(had[0].id) : { kind: 'group', id: g.id },
@@ -814,7 +819,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         W(
           12, 'back',
           `back:${b.task.id}`,
-          `${b.task.fullName}：已退回，待返修`,
+          `${b.task.fullName}：${b.shared ? '共用代码返修，待复测' : '已退回，待返修'}`,
           `退回原因：${b.reason}${b.fixers.length ? `。${B.uniq(b.fixers.map(f => (f.stateText === '待确认返修' ? `待${/待定$/.test(f.name) ? '返修负责人' : f.name}确认返修安排` : `${f.name}${f.stateText}`))).join('，')}` : ''}`,
           'warn', null,
           tk(b.task.id),
@@ -850,7 +855,14 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         if (full) W(11, 'gover', `person:${p.id}`, ...over2(S.overText(p.id, o), full.text), 'bad', full.act, { kind: 'person', id: p.id }, tests);
       }
     if (has('测试经理')) for (const o of q.clash) W(11, 'gover', `gover:${o.text}`, o.text, '多个班次的测试时间重叠，请协调错开', 'bad', null, tests);
-    const un = q.unassigned;
+    const un = q.unassigned, had = tasks.filter(t => t.phase === '测试' && unsure(t));
+    if (has('测试经理') && had.length)
+      W(
+        20, 'un', 'had:test',
+        `${had.length} 项已登记的测试待核实投入`,
+        S.join(B.uniq(had.map(t => t.groupId!)).map(g => `${S.group(g)} ${had.filter(t => t.groupId === g).length} 项，待${S.leadOf(g) ? S.person(S.leadOf(g)!.id) : '组长'}核实`), 3).replaceAll('、', '；'),
+        'idle', null, tests
+      );
     if (has('测试经理') && un.length)
       W(
         20, 'un', 'un:test',

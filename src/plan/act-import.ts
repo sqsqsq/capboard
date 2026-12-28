@@ -2516,7 +2516,10 @@ const docsOf = (s: State, k: Task) => B.uniq([k.srNo, ...k.arNos.map(no => B.pic
 // 只给这几个 SR 做的任务跟着走；共用的和没写单据的（多半是测试）两边都算，任务还是同一条，投入只算一次
 const splitOff = (x: Run, g: Go, made: Map<string, Id>): Id => {
   const { s } = x, t = s.targets[g.t.id], old = s.contents[t.contentId],
-    contentId = B.ensure(made, `${old.id}|${g.take.join()}`, () => newContent(x, old.demandId, `${old.name}（${x.S.join(g.take, 2)}）`, { by: old.by, needTest: old.needTest })),
+    name = `${old.name}（${x.S.join(g.take, 2)}）`,
+    // 另一列火车先拆过同一批的，放进那一项，不再另起一个同名的
+    had = B.list(s.contents).find(k => k.demandId === old.demandId && k.name === name && !B.list(s.targets).some(i => i.contentId === k.id && i.trainId === t.trainId)),
+    contentId = B.ensure(made, `${old.id}|${g.take.join()}`, () => had?.id || newContent(x, old.demandId, name, { by: old.by, needTest: old.needTest })),
     id = newTarget(x, contentId, t.trainId),
     swap = (l: Id[]) => l.map(i => (i === t.id ? id : i));
   Object.assign(s.targets[id], B.clone({ ...t, id, contentId, merged: null }));
@@ -2530,6 +2533,7 @@ const splitOff = (x: Run, g: Go, made: Map<string, Id>): Id => {
     if (own && own === docs.length) k.serves = swap(k.serves);
     else if (own || !docs.length) k.serves.push(id);
   }
+  for (const k of B.list(s.tasks)) if (k.choices?.[t.id]) k.choices[id] = { ...k.choices[t.id] };
   for (const n of B.list(s.needs)) if (n.downTargetIds.includes(t.id)) n.downTargetIds.push(id);
   for (const d of B.list(s.diffs)) if (g.take.includes(srUp(s, d.no)?.no || '')) d.targetIds = swap(d.targetIds);
   x.line(`${x.S.join(g.take, 3)} 拆为单独的交付内容“${s.contents[contentId].name}”，${x.S.join(g.rest, 3)} 仍在${t.plan ? ` ${x.S.no(t.plan)}` : '原目标'}`, 1);

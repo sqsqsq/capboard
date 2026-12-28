@@ -106,7 +106,7 @@ test('P54 提需求时可以直接交给一位 SE：只通知他、只有他的�
   const lead = Object.values(b.state.people).find((p) => p.active && p.roles.includes('SE 组长'))!.id;
   const mine = (k: B, me: Id) => look(k.state, me).all.filter((i) => i.title.startsWith('消息多端同步'));
 
-  assert.ok(b.save('demand.create', {}, undefined, NEW).changes.includes('由 SE 组长安排分工'));
+  assert.ok(b.save('demand.create', {}, undefined, NEW).changes.includes('未指定 SE：由 SE 组长安排，或任一 SE 接手分工'));
   assert.equal(made(b).seId, undefined);
   assert.deepEqual(mine(b, lead)[0].acts.map((x) => x.type), ['work.split', 'demand.se']);
   assert.equal(mine(b, 'se1').length, 1, '没指定的，SE 都能分');
@@ -186,5 +186,5 @@ test('P59 窄窗口里宽抽屉排成一列；提需求的表单能选由谁分�
   assert.ok(at > css.indexOf('.dw.wide .dw-im {'), '要写在两列的后面才盖得住');
   const pages = await startPages(t);
   await pages.as('pm1');
-  assert.match(pages.form('demand.create', {}).text, /请 SE 组长安排/);
+  assert.match(pages.form('demand.create', {}).text, /不指定，由 SE 组长安排或 SE 接手/);
 });

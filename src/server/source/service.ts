@@ -191,7 +191,7 @@ const ROUTES: Record<string, (body: Body, state: State) => Asked> = {
   versions({ shiftId, versionIds, refs }, { shifts, versions }) {
     const asked = {
       shiftId: shiftId == null ? null : has(shifts, shiftId) ? shiftId : badRequest('没有这个班次'),
-      versionIds: listOf(versionIds, 'versionIds').map((id) => (has(versions, id) ? id : badRequest('没有这个部件版本'))),
+      versionIds: listOf(versionIds, 'versionIds').map((id) => (has(versions, id) ? id : badRequest('没有这个部件版本'))).filter((id) => !versions[id].draft),
       refs: listOf(refs, 'refs').map((ref) => {
         const { componentId, compText, no } = Object(ref) as Body;
         return { componentId: textOf(componentId), compText: textOf(compText) ?? '', no: some(no, '请填写版本号') };

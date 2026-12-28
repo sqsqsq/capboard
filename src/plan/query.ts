@@ -11,7 +11,7 @@ import { diffNeed, diffTargets, diffWho, shiftLeft, verUse } from './act-import.
 import { levelRows, ready } from './ready.ts';
 import { boardList, flying, handOver, moveItems, moveShifts, toBoard, trainUsed } from './act-version.ts';
 import { candidates, fullShort } from './act-team.ts';
-import { exec, toChoose } from './act-exec.ts';
+import { exec, failed, toChoose } from './act-exec.ts';
 import { askOf, askedFor, coord, ests, helpAct, helpOf, helper, saySaid, splitAdd, trial, unanswered, wantRow, wantsOf, whyOf, work } from './act-work.ts';
 import { home, workLine } from './home.ts';
 import { boss, bossPlan } from './home-boss.ts';
@@ -2906,6 +2906,7 @@ const viewTests = () => {
         back: back.map(t => ({
           task: task(x, t.id),
           reason: t.reason,
+          shared: !failed(s, t),
           fixers: t.after.map(i => s.tasks[i]).filter(q => q && q.phase === '返修' && isOpen(q)).map(
             q => ({ id: q.id, name: S.owner(q), stateText: S.taskState(q).word, end: c.guessy(q) ? null : c.task[q.id].end })
           )
@@ -3508,7 +3509,7 @@ const groupsAt = (x: Look, ts: readonly Task[], tid?: Id) => B.uniq(
     tone: (w ? w.tone : slow ? 'bad' : open.length ? 'ok' : 'done') as Tone,
     mark: (w ? w.mark : slow ? 'bad' : '') as Hand['mark'] | '',
     readyOn: on,
-    replied: !w || !['等接单', '退回'].includes(w.code),
+    replied: !h.some(k => ['等接单', '退回', '待核实'].includes(k.code)),
     taskIds: l.map(t => t.id)
   };
 });

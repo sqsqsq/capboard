@@ -2,12 +2,13 @@
 import * as B from './base.ts';
 import { day, fill, id, list, must, num, obj, text, word } from './fields.ts';
 import { def } from './registry.ts';
-import { V, act, linksAll, mgrs } from './act.ts';
+import { isOpen } from './calc.ts';
+import { V, act, linksAll, mgrs, seAll } from './act.ts';
 import { begin, kit, sugIds } from './act-team.ts';
 import { handOver } from './act-exec.ts';
 import { KIND, unsure, work } from './act-work.ts';
 import type { Args } from './registry.ts';
-import type { Calc, FieldError, Id, Link, Person, Say, Task } from './types.ts';
+import type { Calc, Demand, FieldError, Id, Link, Person, Say, State, Task } from './types.ts';
 
 const link = (id: Id): Link => ({ kind: 'task', id });
 const MANY = 1000;
@@ -20,8 +21,10 @@ const HAND = {
   items: fill(list(obj({ taskId: must(id('tasks')), groupId: id('groups'), how: word('登记', '派发') }), MANY))
 };
 type Hand = Args<typeof HAND>;
-const openTo = (c: Calc, p: Hand): Task[] => B.list(c.s.tasks).filter(t =>
-  c.loose(t) && ['开发', '测试'].includes(t.phase) && (!p.demandId || t.demandId === p.demandId) && (!p.taskIds || p.taskIds.includes(t.id)));
+/** 归不归我一起定：等产品补充的、指定了别人分工的不算 */
+export const canTake = (s: State, d: Demand, me: Person | null) => !d.back && (l => l.length !== 1 || l[0] !== d.seId || l[0] === me?.id)(seAll(s, d));
+const openTo = (c: Calc, p: Hand, me: Person | null): Task[] => B.list(c.s.tasks).filter(t =>
+  c.loose(t) && ['开发', '测试'].includes(t.phase) && (p.demandId ? t.demandId === p.demandId : p.taskIds ? p.taskIds.includes(t.id) : canTake(c.s, c.s.demands[t.demandId], me)));
 /** 这条能给哪几个组：部件关联的；一个都没关联，或者能管关联的人，就是同类的全部 */
 const groupsFor = (c: Calc, t: Task, me: Person | null): Id[] => {
   const kind = KIND[t.phase], own = t.componentId ? work.groupsOf(c.s, t.componentId, kind) : [];
@@ -36,9 +39,9 @@ export const workHand = def('work.hand', {
   in: HAND,
   name: '登记已有分工',
   need: 3,
-  gate: (c, p) => (openTo(c, p).length || p.items?.length ? null : '暂无待分工的任务'),
+  gate: (c, p, _S, me) => (openTo(c, p, me).length || p.items?.length ? null : '暂无待分工的任务'),
   form: (c, p, S, me) => {
-    const ts = openTo(c, p);
+    const ts = openTo(c, p, me);
     return {
       title: p.demandId ? `登记已有分工：${c.s.demands[p.demandId].name}` : '登记已有分工',
       vals: {
@@ -83,9 +86,9 @@ export const workHand = def('work.hand', {
     };
   },
   // 右边写这次会登记几项、派几项、还剩几项
-  extra: (c, p) => {
+  extra: (c, p, _S, _r, me) => {
     const l = todo(c, p), n = (how: string) => l.filter(i => i.how === how).length;
-    return { count: { had: n('登记'), sent: n('派发'), left: openTo(c, { demandId: p.demandId }).length - l.length } };
+    return { count: { had: n('登记'), sent: n('派发'), left: openTo(c, { demandId: p.demandId }, me).length - l.length } };
   },
   run: x => {
     const { s, S } = x, l = todo(x.c, x.p), had = l.filter(i => i.how === '登记'), sent = l.filter(i => i.how === '派发');
@@ -104,18 +107,18 @@ export const workHand = def('work.hand', {
     for (const g of B.uniq(l.flatMap(i => i.groupId || []))) {
       const own = had.filter(i => i.groupId === g), fresh = sent.filter(i => i.groupId === g), to = s.groups[g].leadId;
       x.line(`${S.group(g)}：${[own.length && `登记 ${own.length} 项`, fresh.length && `派发 ${fresh.length} 项`].filter(Boolean).join('，')}`);
-      if (own.length) x.tell(to, `已登记${S.group(g)}原有的 ${own.length} 项工作，无需接单，请核实剩余投入`, { kind: 'group', id: g }, '核实投入');
+      if (own.length) x.tell(to, `已登记${S.group(g)}原有的 ${own.length} 项工作，无需接单，请核实剩余投入`, own.length === 1 ? link(own[0].taskId) : { kind: 'group', id: g }, '核实投入');
       if (fresh.length)
         x.tell(to, `新任务待接单：${fresh.length === 1 ? S.taskFull(fresh[0].taskId) : `共 ${fresh.length} 项`}，请回复预计就绪日`, link(fresh[0].taskId), '接单并回复预计就绪日');
     }
     x.title = [had.length && `已登记 ${had.length} 项原有工作`, sent.length && `已派发 ${sent.length} 项新工作`].filter(Boolean).join('，');
     x.after(c => {
-      const left = openTo(c, { demandId: x.p.demandId }).length;
+      const left = openTo(c, { demandId: x.p.demandId }, x.me).length;
       if (left) x.line(`其余 ${left} 项归属待定，可继续登记`, 3);
     });
     if (had.length) x.line('登记的工作待组长核实投入，核实前不计入人力占用', 2);
     x.link = x.p.demandId ? { kind: 'demand', id: x.p.demandId } : { page: 'home', params: {} };
-    if (act.can('work.hand', x.p.demandId ? { demandId: x.p.demandId } : {}).ok && openTo(x.c, x.p).length > l.length)
+    if (act.can('work.hand', x.p.demandId ? { demandId: x.p.demandId } : {}).ok && openTo(x.c, x.p, x.me).length > l.length)
       x.act = { label: '继续登记', to: { type: 'work.hand', payload: x.p.demandId ? { demandId: x.p.demandId } : {} } };
   }
 });
@@ -141,8 +144,10 @@ type Row = NonNullable<Check['items']>[number];
 const mine = (c: Calc, p: Check, me: Person | null): Task[] => B.list(c.s.tasks).filter(t => unsure(t) && (
   p.taskIds ? p.taskIds.includes(t.id) : p.groupId ? t.groupId === p.groupId : !!me && B.pick(c.s.groups, t.groupId)?.leadId === me.id));
 const twins = (c: Calc, t: Task) => (t.arNos.length
-  ? B.list(c.s.tasks).filter(k => k.id !== t.id && k.demandId === t.demandId && k.phase === t.phase && k.groupId === t.groupId && k.state !== '已取消' && !unsure(k))
+  ? B.list(c.s.tasks).filter(k => k.id !== t.id && k.demandId === t.demandId && k.phase === t.phase && k.groupId === t.groupId && (!k.componentId || !t.componentId || k.componentId === t.componentId) && k.state !== '已取消' && !unsure(k))
   : []);
+/** 测试的前序还在做的。同样待核实的不算：多半早做完了，只是还没登记，提醒一句 */
+const undone = (c: Calc, t: Task) => (t.phase === '测试' ? t.after.map(i => c.s.tasks[i]).filter(k => k && isOpen(k) && !unsure(k)) : []);
 const done = (c: Calc, p: Check) => (p.items || []).filter(i => i.how && B.pick(c.s.tasks, i.taskId) && unsure(c.s.tasks[i.taskId]));
 const seatOf = (c: Calc, i: Row) => {
   const t = c.s.tasks[i.taskId], people = i.people || [];
@@ -185,18 +190,20 @@ export const workCheck = def('work.check', {
       errors: [
         l.length ? null : { field: 'items', text: '请至少核实一项' },
         ...l.flatMap((i): (FieldError | null)[] => {
-          const t = c.s.tasks[i.taskId], f = (k: string) => `items.${t.id}.${k}`;
+          const t = c.s.tasks[i.taskId], f = (k: string) => `items.${t.id}.${k}`, before = i.how === '做完' || i.startedOn ? undone(c, t) : [];
           if (i.how === '退回') return [i.reason?.trim() ? null : { field: f('reason'), text: '请填写退回原因，供 SE 重新分工' }];
           if (i.how === '做完') return [
-            V.date(i.on, f('on'), '请填写完成日期') || (i.on! > c.today ? { field: f('on'), text: '完成日期不能晚于今日' } : null)
+            V.date(i.on, f('on'), '请填写完成日期') || (i.on! > c.today ? { field: f('on'), text: '完成日期不能晚于今日' } : null),
+            before.length ? { field: f('on'), text: S.sp(`前序任务尚未完成：${before.map(k => S.task(k.id)).join('、')}，测试不能登记为已完成`) } : null
           ];
           if (i.how === '关联') return [
             !i.sameId ? { field: f('sameId'), text: '请选择已有任务' }
-              : twins(c, t).some(k => k.id === i.sameId) ? null : { field: f('sameId'), text: '请选择本需求中同类型、同组的任务' }
+              : twins(c, t).some(k => k.id === i.sameId) ? null : { field: f('sameId'), text: '请选择本需求中同类型、同部件、同组的任务' }
           ];
           return [
             ...(i.startedOn
               ? [
+                before.length ? { field: f('startedOn'), text: S.sp(`前序任务尚未完成：${before.map(k => S.task(k.id)).join('、')}`) } : null,
                 i.startedOn > c.today ? { field: f('startedOn'), text: '实际开始日不能晚于今日' } : null,
                 i.startedOn < c.s.calendar.range.from ? { field: f('startedOn'), text: `实际开始日不能早于工作日历的起始日 ${S.date(c.s.calendar.range.from)}` } : null
               ]
@@ -206,7 +213,13 @@ export const workCheck = def('work.check', {
           ];
         })
       ],
-      warnings: [gone ? `${gone} 项已由他人处理，本次跳过` : null]
+      warnings: [
+        gone ? `${gone} 项已由他人处理，本次跳过` : null,
+        ...l.filter(i => i.how === '做完' || i.startedOn).map(i => {
+          const t = c.s.tasks[i.taskId], w = t.phase === '测试' ? t.after.map(k => c.s.tasks[k]).filter(k => k && unsure(k)) : [];
+          return w.length ? S.sp(`${S.task(t.id)}的前序开发尚未核实投入：${w.map(k => S.task(k.id)).join('、')}。请确认所测代码已完成`) : null;
+        })
+      ]
     };
   },
   loadOf: x => {

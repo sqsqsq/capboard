@@ -1225,14 +1225,14 @@ export const shiftPatch = def('shift.patch', {
     x.line('后续常规班次日期不变', 9);
     if (b) {
       x.line(`修复班次：${b.no}${p.patchFor ? `，${p.patchFor}` : ''}`);
-      x.line('已有返修由原开发继续，新增工作需分工后由组长安排', 8);
+      x.line('已有返修由原开发继续。新增工作先添加交付内容并排入本班，分工后由组长安排', 8);
       // 补丁班次只建日期，内容要人接着定：原班没上车的先改排过来，只涉及一条需求的去分工，别的先核对部件版本
       const at = (t: Target) => (t.board || t.released)?.shiftId ?? t.plan,
         ts = B.list(x.s.targets).filter(t => !t.withdrawn && at(t) === b.id),
         left = ts.filter(t => x.c.live(t) && x.c.target[t.id].forecast !== b.id),
         ds = B.uniq(ts.map(t => x.c.demandOf(t.id).id)), no = p.no.trim();
       x.act = p.patchFor === '原班不上车' && left.length ? { label: sp(`将预计延期的目标改排到 ${no}`), to: { type: 'plan.set', payload: { items: left.map(t => ({ targetId: t.id, shiftId: id })) } } }
-        : ds.length === 1 ? { label: '为新增工作分工', to: { type: 'work.split', payload: { demandId: ds[0] } } }
+        : ds.length === 1 ? { label: '为新增工作添加交付内容', to: { type: 'content.add', payload: { demandId: ds[0], targets: [{ trainId: p.trainId, hint: id }] } } }
         : { label: '核对部件版本', to: { type: 'version.map', payload: { shiftId: id } } };
     }
     x.log('shift', id, `新增补丁班次 ${p.no}${b ? `，修复 ${b.no}` : ''}`);
@@ -1559,6 +1559,9 @@ const picked = (l: ShiftMap[]) => l.length > 0 && l.every(m => m.versionId);
 // 等着关联班次的变化，版本关联到这一班了：目标都在本班的就办完了；还排在别的班的，转成“版本”变化接着等人改计划。
 // 别的列的那几条不动，它们等各自的管理人
 const settleDiffs = (x: Run, k: Shift, S: Say) => {
+  // 换了版本，按原来版本查到的“还有几项未定”不再算数，等再查一次
+  const vers = (l: readonly ShiftMap[] = []) => l.map(m => m.versionId || '').sort().join(), at = B.pick(x.s.refresh.at || {}, `shift:${k.id}`);
+  if (at?.left && vers(x.c.s.shifts[k.id]?.maps) !== vers(k.maps)) delete at.left;
   let n = 0;
   for (const q of B.list(x.s.diffs)) {
     if (q.kind !== '没有对应班次' || !['等处理', '稍后'].includes(q.status) || q.trainId !== k.trainId || !k.maps.some(m => m.versionId && m.versionId === q.versionId)) continue;
@@ -2209,7 +2212,6 @@ export const targetMerge = def('target.merge', {
     for (const id of x.p.targetIds) {
       const t = x.s.targets[id];
       t.merged = x.p.undo ? null : mergedNow(x, id);
-      delete t.recheck;
       x.log('target', id, `${x.p.undo ? '撤销合入登记' : '登记代码已合入'}：${x.S.target(id)}`, { demandId: x.c.demandOf(id).id });
     }
     x.title =
@@ -2330,7 +2332,7 @@ export const shiftBoard = def('shift.board', {
       item = (t: Target): Pick1 => Object.assign(
         {
           targetId: t.id,
-          how: !p.pick && c.codeIn(t) && !noRR(c, t.id) && !S.added(t.id) ? '上车' : '先不定',
+          how: !p.pick && c.codeIn(t) && !noRR(c, t.id) && !S.added(t.id) && !c.toPick(t.id).length ? '上车' : '先不定',
           nextId: null,
           candId: nextFor(c, t, p.shiftId)
         },
@@ -2357,10 +2359,11 @@ export const shiftBoard = def('shift.board', {
         ...boardErr(c, p, S, [...on, ...off], nx)
       ],
       warnings: on.flatMap(i => {
-        const t = c.s.targets[i.targetId], o = openNames(c, S, t.id);
-        return !o.length
-          ? []
-          : [c.codeIn(t) ? `${S.target(t.id)}仍有未完成任务：${o.join('、')}。不影响上车，任务仍须完成` : `${S.target(t.id)}仍有未完成任务：${o.join('、')}。请确认所需代码已全部合入`];
+        const t = c.s.targets[i.targetId], o = openNames(c, S, t.id), pick = S.risks(t.id).find(k => k.code === '待选修复');
+        return [
+          ...(pick ? [`${S.target(t.id)}：${pick.text}。现在上车即按不带修复发布`] : []),
+          ...(!o.length ? [] : [c.codeIn(t) ? `${S.target(t.id)}仍有未完成任务：${o.join('、')}。不影响上车，任务仍须完成` : `${S.target(t.id)}仍有未完成任务：${o.join('、')}。请确认所需代码已全部合入`])
+        ];
       }),
       needReason: off.length ? '请填写本班不上车的原因，适用于本次标记的全部目标' : ''
     };
