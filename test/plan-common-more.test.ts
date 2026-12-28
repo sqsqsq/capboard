@@ -304,7 +304,7 @@ t('R1～R8 首页的字：标题、说明不超长，晚几天只说一遍，要
         for (const i of show(h[k])) {
           const at = `${sc} ${p.name}：${i.title}｜${i.why}`, late = `${i.title}；${i.why}`.match(/晚 \d+ (?:个工作日|天)/g) || [];
           ok(i.title.length <= 34, `标题 ${i.title.length} 字，${at}`);
-          ok(i.why.length <= 60, `说明 ${i.why.length} 字，${at}`);
+          ok(i.why.length <= (({ late: 66, need: 78 } as Record<string, number>)[i.code] ?? 60), `说明 ${i.why.length} 字，${at}`);
           eq(new Set(late).size, late.length, at);
           ok(!/(?<!不受)影响(?![：上使])/.test(at), at);
           if (k === 'watch') ok(i.tone !== 'ok', at);

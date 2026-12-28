@@ -119,6 +119,7 @@ export const EACH = {
     },
     v => ({ items: v.items.map(i => ({ ...i, byId: 'pm1' })) })
   ],
+  'demand.se': [{ demandId: 'D1' }, { seId: 'se1' }],
   'plan.set': [{ items: [{ targetId: 'T111', shiftId: 'am-9.4' }] }],
   'target.merge': [{ targetIds: ['T72'] }],
   'shift.release': [

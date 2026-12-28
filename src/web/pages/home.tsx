@@ -91,6 +91,7 @@ function Home({ boss }: { boss: BossView | null }) {
     T = U.useTrains('home'),
     near = dates(work, T, M.done),
     watch = H.watch,
+    crew = H.doing.filter((t) => t.code === 'crew'), // 排进全量测试的，和任务摆在一起
     today = store.today();
   // 在做的都摆出来（最多五条），没摆的在右上角写清在干什么：摆的加写的，正好是手上全部
   const off = hand.filter((t) => !some.includes(t)),
@@ -135,7 +136,7 @@ function Home({ boss }: { boss: BossView | null }) {
       : h('span', { class: 'mut nw' }, t.participant ? '参与中' : t.stateText)
   });
   const count = H.todo.reduce((n, t) => n + 1 + (t.more || 0), 0);
-  if (boss && !H.todo.length && !some.length && !watch.length && !wants.length) return h(Boss, { b: boss });
+  if (boss && !H.todo.length && !some.length && !crew.length && !watch.length && !wants.length) return h(Boss, { b: boss });
   return [
     boss
       ? [
@@ -200,13 +201,14 @@ function Home({ boss }: { boss: BossView | null }) {
               })
           ))
         ),
-        some.length > 0 && h('section', { class: 'panel', 'aria-label': '我的任务' },
+        some.length + crew.length > 0 && h('section', { class: 'panel', 'aria-label': '我的任务' },
           h('div', { class: 'panel-h' },
             h('h3', null, '我的任务'),
             h('span', { class: 'sp' }),
             h(C.Go, { href: U.href('mine') }, rest ? `另有 ${rest}` : '查看我的任务')
           ),
-          some.map(row)
+          some.map(row),
+          crew.map((t) => h(C.Todo, { key: t.id, tone: t.tone, title: t.title, why: h(C.Clip, { text: end(t) }), actions: h(C.Go, { href: U.hrefOf(t.to) }, goText(t.to)) }))
         ),
         watch.length > 0 && h('section', { class: 'panel', 'aria-label': '需关注' },
           h('div', { class: 'panel-h' }, h('h3', null, '需关注')),
@@ -236,6 +238,7 @@ function Home({ boss }: { boss: BossView | null }) {
         ),
         !H.todo.length
           && !some.length
+          && !crew.length
           && !watch.length
           && !boss
           && h('section', { class: 'panel' },

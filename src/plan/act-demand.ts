@@ -170,7 +170,9 @@ const CREATE = {
   /** 大概的工作量，只用来估最早能赶上哪一班，不存 */
   rough: obj({ dev: num(0, 200), test: num(0, 200) }),
   pd: num(0, 9999),
-  contents: many(obj({ name: text(), targets: many(WANT, 100) }), 100)
+  contents: many(obj({ name: text(), targets: many(WANT, 100) }), 100),
+  /** 直接交给哪位 SE；空着是请 SE 组长安排 */
+  seId: ref('people')
 };
 type Create = Args<typeof CREATE>;
 export const demandCreate = def('demand.create', {
@@ -193,11 +195,12 @@ export const demandCreate = def('demand.create', {
         urgentWhy: '',
         rough: null,
         pd: null,
-        contents: [{ name: '', targets: [] }]
+        contents: [{ name: '', targets: [] }],
+        seId: null
       },
       p
     ),
-    opts: { kinds: KINDS, urgents: URGENT, trains: trains(c) },
+    opts: { kinds: KINDS, urgents: URGENT, trains: trains(c), ses: ses(c) },
     note: '填写名称即可提交，其他信息可后续补充'
   }),
   check: (c, p) => ({
@@ -216,6 +219,7 @@ export const demandCreate = def('demand.create', {
         p.noTrain ? p.dueOn : (p.contents || []).some(k => (k.targets || []).some(t => t.shiftId || t.date))
       ),
       pdErr(p.pd),
+      seErr(c, p.seId),
       [p.rough?.dev, p.rough?.test].some(k => k && !B.isNum(k, 0, 200)) ? { field: 'rough', text: '工作量须为 0～200 人天' } : null
     ],
     warnings: [rrNo(p.rr).odd || null]
@@ -234,7 +238,8 @@ export const demandCreate = def('demand.create', {
       dueOn: p.noTrain ? p.dueOn || null : null,
       scopeTBD: !!p.scopeTBD,
       ...(p.track ? { track: true } : {}),
-      ...(p.pd ? { pd: p.pd } : {})
+      ...(p.pd ? { pd: p.pd } : {}),
+      ...(p.seId && !p.track ? { seId: p.seId } : {})
     };
     setUrgent(x.s.demands[id], p.urgent, p.urgentWhy);
     x.s.order.push(id);
@@ -252,8 +257,9 @@ export const demandCreate = def('demand.create', {
     if (p.urgent === '紧急' || p.urgent === '固定日期') x.line(`紧急程度：${p.urgent}，${str(p.urgentWhy)}`);
     if (kind === '需求' && !x.s.demands[id].rr && !p.track) x.line('暂未关联 RR，不影响分工和开发，封版前须关联');
     x.log('demand', id, `提出${kind}${x.s.demands[id].rr ? `，${x.s.demands[id].rr}` : ''}`, { demandId: id });
+    if (!p.track) x.line(p.seId ? `由${x.S.person(p.seId)}分工` : '由 SE 组长安排分工');
     if (p.track) x.tell(seAll(x.s), `${kind}已登记：${name}，只跟踪、不排期`, dl(id));
-    else x.tell(seAll(x.s), `${kind}待分工：${name}，由${x.S.person(x.by)}提出`, dl(id), `为“${name}”分工`);
+    else x.tell(seAll(x.s, x.s.demands[id]), `${kind}待分工：${name}，由${x.S.person(x.by)}提出`, dl(id), `为“${name}”分工`);
     x.tell(mgrs(x.s, cs.flatMap(k => (k.targets || []).map(t => t.trainId))), `${x.S.person(x.by)}提出了${kind}：${name}`, dl(id));
   },
 });
@@ -341,6 +347,40 @@ export const demandOwner = def('demand.owner', {
 });
 
 const ONE = { demandId: must(ref('demands')) };
+const ses = (c: Calc) => seAll(c.s).map(id => ({ id, name: sayer(c).person(id) }));
+const seErr = (c: Calc, id: Id | null | undefined): Err => (
+  !id || seAll(c.s).includes(id) ? null : { field: 'seId', text: '请选择名单中的 SE' }
+);
+// 谁来分工。退回补充、重新提交以后还是这一位；已经分好的任务不动
+export const demandSe = def('demand.se', {
+  in: { ...ONE, seId: fill(ref('people'), '请选择 SE') },
+  name: (c, p) => (B.pick(c.s.demands, p.demandId)?.seId ? '改派 SE' : '指定 SE'),
+  need: 3,
+  roles: ['SE 组长', '开发经理'],
+  gate: (c, p) => ended(D(c, p)) || (D(c, p).track ? '该需求只跟踪、不排期，无需分工' : null),
+  form: (c, p, S) => {
+    const d = D(c, p);
+    return {
+      title: `${d.seId ? '改派' : '指定'} SE：${d.name}`,
+      now: [d.seId ? `当前由${S.person(d.seId)}分工` : '尚未指定，可由任一 SE 分工'],
+      vals: { seId: null },
+      opts: { people: ses(c).filter(k => k.id !== d.seId) }
+    };
+  },
+  check: (c, p, S) => ({
+    errors: [seErr(c, p.seId), p.seId && p.seId === D(c, p).seId ? { field: 'seId', text: `已由${S.person(p.seId)}分工，请选择其他 SE` } : null]
+  }),
+  run: x => {
+    const d = x.s.demands[x.p.demandId], was = d.seId, to = x.p.seId;
+    d.seId = to;
+    x.title = `${was ? '已改派' : '已指定'}：“${d.name}”由${x.S.person(to)}分工`;
+    x.link = dl(d.id);
+    x.line('已分好的任务不变');
+    x.log('demand', d.id, was ? `改派 SE：${x.S.person(was)} → ${x.S.person(to)}` : `指定由${x.S.person(to)}分工`, { demandId: d.id });
+    if (was) x.tell(was, `“${d.name}”改由${x.S.person(to)}分工，无需继续处理`, dl(d.id));
+    x.tell(to, `需求待分工：${d.name}，由${x.S.person(x.by)}指定给你`, dl(d.id), `为“${d.name}”分工`);
+  }
+});
 export const demandEdit = def('demand.edit', {
   in: {
     ...ONE,
@@ -430,7 +470,7 @@ export const demandEdit = def('demand.edit', {
       if (x.p.track) d.track = true;
       else delete d.track;
       ch.push(d.track ? '改为只跟踪' : '改为需要排期');
-      if (!d.track) x.tell(seAll(x.s), `需求待分工：${d.name}，已由只跟踪改为需要排期`, dl(d.id), `为“${d.name}”分工`);
+      if (!d.track) x.tell(seAll(x.s, d), `需求待分工：${d.name}，已由只跟踪改为需要排期`, dl(d.id), `为“${d.name}”分工`);
     }
     // 只用来核对，不占人
     if (x.p.pd !== undefined && (x.p.pd || undefined) !== d.pd) {
@@ -442,7 +482,7 @@ export const demandEdit = def('demand.edit', {
     if (again && was.back) {
       delete d.back;
       ch.push('重新提交');
-      x.tell([was.back.by, ...seAll(x.s)], `需求已补充并重新提交：${d.name}，待分工`, dl(d.id), `为“${d.name}”分工`);
+      x.tell([was.back.by, ...seAll(x.s, d)], `需求已补充并重新提交：${d.name}，待分工`, dl(d.id), `为“${d.name}”分工`);
     }
     const one = x.c.contentsOf(d.id);
     if (one.length === 1 && one[0].name === was.name) x.s.contents[one[0].id].name = d.name;
@@ -469,7 +509,7 @@ const srErr = (c: Calc, nos: string[] | null | undefined, did: Id, cid: Id | nul
   return bad.length ? { field: 'srNos', text: `${bad.slice(0, 3).join('、')}不属于该需求，或已关联其他交付内容` } : null;
 };
 const CONTENT_ADD = { ...ONE, name: fill(text(), '请填写内容名称'), targets: many(WANT, 100), srNos: many(ref('srs')) };
-const tellSplit = (x: Run, d: Demand, name: string) => x.tell(seAll(x.s), `交付内容待分工：${name}，属于“${d.name}”`, dl(d.id), `为“${name}”分工`);
+const tellSplit = (x: Run, d: Demand, name: string) => x.tell(seAll(x.s, d), `交付内容待分工：${name}，属于“${d.name}”`, dl(d.id), `为“${name}”分工`);
 export const contentAdd = def('content.add', {
   in: CONTENT_ADD,
   ...OWN(D),
@@ -843,6 +883,8 @@ export const demandBack = def('demand.back', {
   in: ONE,
   name: '退回补充',
   need: 3,
+  // 指定由他分工的，看了觉得说不清，自己就能退
+  own: (c, p, me) => (me && D(c, p).seId === me.id && seAll(c.s).includes(me.id) ? { level: 1 } : null),
   gate: (c, p) => {
     const d = D(c, p);
     return ended(d) || (
@@ -950,7 +992,7 @@ export const demandEnd = def('demand.end', {
     const why = x.reason ? `，原因：${x.reason}` : '', word = `需求${endWord(d)}：${d.name}`;
     x.tell(d.by, `${word}${why}`, dl(d.id));
     x.tell(mgrs(x.s, ts.map(t => t.trainId)), `${word}${why}。已撤出 ${ts.length} 个交付目标`, dl(d.id));
-    if (cancel && ks.some(k => !k.groupId)) x.tell(seAll(x.s), `${word}，无需继续分工`, dl(d.id));
+    if (cancel && ks.some(k => !k.groupId)) x.tell(seAll(x.s, d), `${word}，无需继续分工`, dl(d.id));
     for (const i of cancel ? B.uniq(waiters(x.c, x.c.s.demands[d.id])) : [])
       x.tell(x.c.demandOf(i).by, `${word}。${S.target(i)}依赖该需求，请核对`, { kind: 'target', id: i });
     x.log('demand', d.id, `${cancel ? '取消' : '关闭'}需求：${d.name}${ts.length ? `，撤出 ${ts.length} 个交付目标` : ''}`, { demandId: d.id });
@@ -977,7 +1019,7 @@ export const demandReopen = def('demand.reopen', {
     x.link = dl(d.id);
     if (n) x.line(`已撤出的 ${n} 个交付目标未恢复，需重新纳入并排期`);
     x.log('demand', d.id, `恢复需求：${d.name}`, { demandId: d.id });
-    x.tell([d.by, ...seAll(x.s)], `需求已恢复：${d.name}，原因：${x.reason}`, dl(d.id));
+    x.tell([d.by, ...seAll(x.s, d)], `需求已恢复：${d.name}，原因：${x.reason}`, dl(d.id));
   },
 });
 

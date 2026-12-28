@@ -239,7 +239,7 @@ const task = once(self, (x, id) => {
         name: S.task(k.id),
         owner: S.owner(k),
         end: c.guessy(k) ? null : c.task[k.id].end,
-        text: S.sp(`等待${S.task(k.id)}${c.guessy(k) ? `（${S.taskState(k).word}）` : `，预计 ${S.date(c.task[k.id].end)}完成`}`)
+        text: S.sp(`等待${S.task(k.id)}${c.guessy(k) ? `（${S.taskState(k).word}）` : `，预计 ${S.date(c.task[k.id].end)}完成`}${(w => (w ? `，由${w}负责` : ''))(S.whose(k))}`)
       }));
   const late = t.plan && open && !i.guess && i.end && i.end > t.plan.end! ? B.daysBetween(t.plan.end!, i.end) : 0,
     su = t.state === '等分配' && t.suggest,

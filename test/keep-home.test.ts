@@ -18,7 +18,7 @@ test('H-64 H-66 H-67 每个角色首页该办的、要留意的是哪几件，�
       todo: ['消息翻译 · 交付内容待明确', '离线消息补拉 · 未关联 RR', '消息撤回 · iOS 主线：未设置交付期望', '多语言适配 · Android 8.x 维护线：未设置交付期望'],
       watch: ['多端同步 · Android 主线：预计延期', '多语言适配 · Android 主线：未排期', '多语言适配 · iOS 主线：未排期'],
     },
-    se1: { todo: ['通讯录改版 · iOS 主线：依赖项待明确', '多语言适配 · 待分工'], watch: ['同步接口联调预计晚 3 天', '登录票据接口提测计划晚 9 天'] },
+    se1: { todo: ['通讯录改版 · iOS 主线：依赖项待明确', '多语言适配 · 待分工'], watch: ['同步接口联调预计晚 3 天（开发 4 负责）', '登录票据接口提测计划晚 9 天（开发 7 负责）'] },
     dev3: { todo: ['图片发送压缩 · 图片压缩返修：待确认'], watch: ['本人在 3 月 4～9 日已排 120%'] },
     t1: { todo: [], watch: [] },
     sel: { todo: ['消息置顶与免打扰 · Android 置顶方案设计：待分配', '多语言适配 · 待分工'], watch: ['通讯录改版 · 通讯录方案设计：尚未完成，后续任务等待中'] },
@@ -197,7 +197,7 @@ test('H-62 SE 首页：在做的设计写明哪些任务在等它；SE 组长那
 test('H-63 首页接下来的任务：前面没做完的写等哪条、预计哪天，多的折起来；没有要等的写可提前开始，到了开始那天出“可开始”，点了就是进行中', async (t) => {
   const b = await board(t), of = (who: Id, taskId: Id): Row => { const { todo, doing } = home(b, who), all = [...todo, ...doing]; return { row: all.find(({ id }: Row) => id === `task:${taskId}`), all }; };
   const wait = of('t2', 'K903'), last = wait.all.at(-1);
-  assert.deepEqual([wait.row.title, wait.row.why, wait.row.act], ['登录安全升级 · 登录安全测试：未开始', '等待登录安全开发，预计 3 月 9 日完成', null]);
+  assert.deepEqual([wait.row.title, wait.row.why, wait.row.act], ['登录安全升级 · 登录安全测试：未开始', '等待登录安全开发，预计 3 月 9 日完成，由开发 6 负责', null]);
   assert.equal(b.see('t2', (q) => q.mine().waiting.length), wait.all.length + last.more, '没列出来的几项写在“另有”里');
   assert.deepEqual([last.moreText, last.moreTo.page], [`另有 ${last.more} 项同类事项`, 'mine']);
   // 前面的晚了，等的那天跟着变
@@ -205,7 +205,7 @@ test('H-63 首页接下来的任务：前面没做完的写等哪条、预计哪
   await b.go(b.state.tasks.K902.ownerId!, 'task.left', { taskId: 'K902' }, { left: 6, reason: '接口没好' });
   const { end } = b.c.task.K902;
   assert.ok(end! > '2027-03-09');
-  assert.equal(of('t2', 'K903').row.why, `等待登录安全开发，预计 3 月 ${+end!.slice(8)} 日完成`);
+  assert.equal(of('t2', 'K903').row.why, `等待登录安全开发，预计 3 月 ${+end!.slice(8)} 日完成，由开发 6 负责`);
 
   // 前面没有要等的，没到计划日也能先开始
   const early = of('dev8', 'K1601').row;

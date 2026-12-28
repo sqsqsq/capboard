@@ -877,7 +877,7 @@ form('full.set', {
   wide: true,
   lent: ['testDays', 'testPd'],
   liveOpts: true,
-  reasons: WHY,
+  reasons: [...WHY, '测试范围缩小'],
   // 哪个组用谁、差的归谁，再写人和组会到多少
   impact: (pv, v) => {
     const who = peopleFirst((x: ValsOf<'full.set'>) => (x.rows || []).flatMap((r) => (r.people || []).map((p) => p.id)))(pv, v),

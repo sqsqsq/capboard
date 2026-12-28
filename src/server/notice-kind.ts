@@ -12,7 +12,7 @@ export const IMPORTED = 'import.data';
 const KINDS: Record<string, readonly string[]> = {
   'item-new': ['demand.create', 'content.add'],
   returned: ['demand.back'],
-  'card-changed': ['demand.edit', 'demand.owner', 'demand.bindRR', 'content.edit', 'target.expect'],
+  'card-changed': ['demand.edit', 'demand.owner', 'demand.se', 'demand.bindRR', 'content.edit', 'target.expect'],
   'train-changed': ['plan.set', 'target.migrate', 'target.withdraw', 'target.restore', 'train.stop'],
   'assign-changed': [
     'task.assign', 'task.assignMany', 'task.ratio', 'task.swap', 'task.split', 'task.replan', 'task.cancel', 'full.set', 'other.add',

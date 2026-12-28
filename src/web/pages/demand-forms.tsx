@@ -219,6 +219,13 @@ form('demand.create', {
         placeholder: rrExample(),
         onChange: (x: string) => set({ rr: x })
       }),
+      !v.track && f('seId', {
+        kind: 'select',
+        label: '研发分工',
+        value: v.seId || 'none',
+        onChange: (x: Id) => set({ seId: x === 'none' ? null : x }),
+        options: [{ v: 'none', label: '请 SE 组长安排' }, ...opts.ses.map((x) => ({ v: x.id, label: x.name }))]
+      }),
       !v.noTrain && !v.track && f('scopeTBD', { kind: 'check', text: '范围待确认', sub: '提交后标记为“范围待确认”，确认后可编辑' }),
       // 改成只跟踪，选过的交付火车一起去掉
       Extras(f, v, {
@@ -362,6 +369,18 @@ form('demand.owner', {
     }),
     void f('items', { render: () => null })
   ],
+});
+form('demand.se', {
+  list: true,
+  submit: (v, { payload }) => act.name('demand.se', payload),
+  wait: '选择 SE 后，将在此显示影响。',
+  body: (f, v, { opts, set }) => f('seId', {
+    kind: 'select',
+    label: '由哪位 SE 分工',
+    value: v.seId || 'none',
+    onChange: (x: Id) => set({ seId: x === 'none' ? null : x }),
+    options: [{ v: 'none', label: '请选择' }, ...opts.people.map((x) => ({ v: x.id, label: x.name }))]
+  }),
 });
 form('target.withdraw', { reasons: ['该火车不再交付', '已并入其他需求', '用户不再需要'], submit: '撤出' });
 

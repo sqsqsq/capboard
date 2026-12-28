@@ -2,7 +2,7 @@
 import * as B from './base.ts';
 import { isOpen, type Calc } from './calc.ts';
 import { linked, who } from './source.ts';
-import { assigner, assigners, btn, levelOf, mgrs, runs } from './act.ts';
+import { assigner, assigners, btn, levelOf, mgrs, runs, seAll } from './act.ts';
 import { diffWho } from './act-import.ts';
 import { flying, noMaps, noMapsText } from './act-version.ts';
 import { fullOwners } from './act-team.ts';
@@ -187,6 +187,26 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     soon = c.cal.add(today, 10),
     fit = (id: Id) => S.fit(id);
 
+  // 最迟哪天：这几个目标计划、期望的班次里最早封版的那一班。没有、已经封版的不写
+  const lastBy = (ts: readonly Target[]): string => {
+    const k = ts.map(t => c.wantShift(t.id)).flatMap(w => (w.shiftId && w.basis !== '版本' && c.shift[w.shiftId].seal >= c.today ? [w.shiftId] : []))
+      .sort(B.by(i => c.shift[i].seal))[0];
+    return k ? `，最迟 ${S.date(c.shift[k].seal)}（${S.no(k)} 封版）` : '';
+  },
+    names = (ids: readonly Id[]) => S.join(ids.map(S.person), 2),
+    // 这个目标现在等谁办哪一步
+    waitWho = (t: Target): string => {
+      const l = c.work(t.id).filter(isOpen), ask = l.filter(k => hand(k).code === '等接单'), who = (ids: readonly Id[], what: string, none: string) => `待${names(ids) || none}${what}`;
+      const d = c.demandOf(t.id);
+      return d.back ? `待${S.asker(d)}补充` : !c.split(t.id) || l.some(k => ['等分工', '退回'].includes(hand(k).code)) ? who(S.seOf(d.id), '分工', 'SE ')
+        : ask.length ? `待${S.join(B.uniq(ask.map(S.whose)), 2)}接单`
+        : who(mgrs(s, [t.trainId]), t.plan ? '协调' : '排期', '开发经理');
+    };
+  // 一个人哪几天排多了、差在哪几班的全量测试：共几个工作日，去哪一班调（投入最多的那一班）
+  const clashOf = (o: ReturnType<Calc['overs']>[number]) => {
+    const text = S.clash(o.last.items), most = o.last.items.filter(i => i.shiftId).sort((a, b) => b.ratio - a.ratio)[0];
+    return text ? { text: `${o.n > 1 ? `共 ${o.n} 个工作日，` : ''}${text}`, act: ['full.set', { shiftId: most.shiftId }, '调整安排'] as Do } : null;
+  };
   // “……已排 120%，超出上限 20 个百分点”：标题只留前半句，超出多少放到说明里
   const over2 = (text: string, why: string): [string, string] => {
     const i = text.indexOf('，超出');
@@ -210,17 +230,18 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     else if (m.waiting.includes(t) && t.start && !t.waits.length && t.acts.some(a => a.ok && a.type === 'task.start'))
       notes[t.id] = S.sp(`计划 ${S.date(t.start)}开始，可提前开始`);
   }
+  const dueOf = (t: (typeof m.now)[number], need: string) => `${need && `。用于 ${need}`}${t.must ? `${need ? '，' : '。'}${S.dueName(s.tasks[t.id])} ${S.date(t.must)}` : ''}`;
   for (const t of m.now) {
     const first = t.acts.find(a => a.ok),
       need = t.serves.filter(k => k.shiftId).map(k => k.shift.replace(/计划 (.+?)，预计 (.+)$/, '$1')).join('、');
     if (t.state === '等确认返修')
-      D(10, 'fix', `task:${t.id}`, `${t.fullName}：待确认`, `退回原因：${t.lastReason}`, 'warn', ['fix.confirm', { taskId: t.id }], tk(t.id), mine);
+      D(10, 'fix', `task:${t.id}`, `${t.fullName}：待确认`, `退回原因：${t.lastReason.replace(/。$/, '')}${dueOf(t, need)}`, 'warn', ['fix.confirm', { taskId: t.id }], tk(t.id), mine);
     else if (t.retest && t.state === '等开始')
       D(
         11, 'retest',
         `task:${t.id}`,
         `${t.fullName}：待复测`,
-        `上次退回原因：${t.lastReason}`,
+        `上次退回原因：${t.lastReason.replace(/。$/, '')}${dueOf(t, need)}`,
         'warn',
         ['task.start', { taskId: t.id }],
         tk(t.id),
@@ -278,8 +299,9 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       ),
       t
     );
+  const chief = S.leadOf(me.groupId);
   for (const o of m.overs.slice(0, 1))
-    W(20, 'busy', `person:${me.id}`, ...over2(o.text.replace(S.person(me.id), '本人'), '可联系组长换人或调整投入比例'), 'bad', null, {
+    W(20, 'busy', `person:${me.id}`, ...over2(o.text.replace(S.person(me.id), '本人'), chief?.id === me.id ? '请换人或调整投入比例' : `可联系${chief ? S.person(chief.id) : '组长'}换人或调整投入比例`), 'bad', null, {
       kind: 'person',
       id: me.id
     });
@@ -296,6 +318,19 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     );
   for (const t of m.joined)
     G(46, 'joined', `task:${t.id}`, `${t.fullName}：参与中`, `进度由${t.owner}更新，${t.datesText}`, 'idle', null, tk(t.id), mine);
+  // 排进全量测试的：没有任务也是手上的活。十个工作日以内开始的才写
+  const crew = B.list(s.shifts)
+    .filter(k => !k.released && !k.off && s.trains[k.trainId].status !== '归档' && c.shift[k.id].testFrom && c.shift[k.id].testFrom! <= soon && c.shift[k.id].testTo! >= c.today)
+    .flatMap(k => k.full.filter(r => r.kind === '全量测试').flatMap(r => r.people.filter(p => p.id === me.id).map(p => ({ k, r, ratio: p.ratio, on: c.shift[k.id].testFrom! <= c.today }))));
+  for (const { k, r, ratio, on } of crew)
+    G(
+      47, 'crew',
+      `crew:${k.id}`,
+      `${S.shift(k.id)}全量测试：${on ? '进行中' : '即将开始'}`,
+      `${S.range(c.shift[k.id].testFrom, c.shift[k.id].testTo)}，每天 ${ratio}%，由${k.fullBy ? S.person(k.fullBy) : S.leadOf(r.groupId) ? S.person(S.leadOf(r.groupId)!.id) : '测试组长'}安排`,
+      on ? 'ok' : 'idle', null,
+      sh(k.id)
+    );
 
   /* 自己提的需求。取消、关闭的和只跟踪的没有要办的，和需求页一样不催 */
   const owned = s.order.map(i => s.demands[i]).filter(d => d.by === me.id && !d.end && !d.track),
@@ -306,6 +341,11 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       .filter(withTask)
       .flatMap(q => q.miss.filter(w => w.targetId === id && w.late > 0 && w.end).map(w => ({ q, w })))
       .sort((a, b) => b.w.late - a.w.late)[0];
+  // 延期的等谁：正在协调的写协调到哪一步，别的写管理人
+  const waitLate = (t: Target): string => {
+    const q = coord(c).filter(withTask).find(q => q.miss.some(w => w.targetId === t.id));
+    return `。${q ? S.handling(q, mgrs(s, [t.trainId])) : `待${names(mgrs(s, [t.trainId])) || '开发经理'}协调`}`;
+  };
   // 同一条需求里，这份任务能按期给到的另外几列
   const kin = (d: Demand, q: Coord) => B.uniq(
     q.fine.map(k => s.targets[k.targetId!])
@@ -318,13 +358,13 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       bare = c.contentsOf(d.id).find(k => c.targetsOf(k.id).every(t => t.withdrawn));
     // 退回来的先照原因补，补好重新提交；这时不再另外催交付内容
     if (d.back)
-      D(10, 'back', `scope:${d.id}`, `${d.name} · 已退回，待补充`, `退回原因：${d.back.reason}`, 'warn', ['demand.edit', { demandId: d.id }], dl(d.id));
+      D(10, 'back', `scope:${d.id}`, `${d.name} · 已退回，待补充`, `退回原因：${d.back.reason}${lastBy(ts)}`, 'warn', ['demand.edit', { demandId: d.id }], dl(d.id));
     else if (d.scopeTBD || (!d.noTrain && !c.contentsOf(d.id).length))
       D(
         20, 'scope',
         `scope:${d.id}`,
         `${d.name} · 交付内容待明确`,
-        `${bare ? '' : '填写交付内容并'}选择火车后，才能安排分工和排期`,
+        `${bare ? '' : '填写交付内容并'}选择火车后，才能安排分工和排期${lastBy(ts)}`,
         'warn',
         // 已经有一项、只是没选火车的，补全它，不另加一项
         bare ? ['content.edit', { contentId: bare.id }, '选择交付火车'] : ['content.add', { demandId: d.id }],
@@ -348,7 +388,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           22, 'expect',
           `expect:${t.id}`,
           `${S.target(t.id)}：已更换火车`,
-          old.text, 'warn',
+          `${old.text}${lastBy([t])}`, 'warn',
           ['target.expect', { targetId: t.id }, '重新确认期望'],
           dl(d.id)
         );
@@ -357,13 +397,13 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           22, 'expect',
           `expect:${t.id}`,
           `${S.target(t.id)}：未设置交付期望`,
-          s.contents[t.contentId].by === d.by ? '该目标尚未排期' : `交付内容由${s.contents[t.contentId].by ? S.person(s.contents[t.contentId].by) : '研发'}添加，尚未排期`,
+          `${s.contents[t.contentId].by === d.by ? '该目标尚未排期' : `交付内容由${s.contents[t.contentId].by ? S.person(s.contents[t.contentId].by) : '研发'}添加，尚未排期`}${lastBy([t])}`,
           'idle',
           ['target.expect', { targetId: t.id }, '设置交付期望'],
           dl(d.id)
         );
       if (late)
-        W(10, 'late', `target:${t.id}`, `${S.target(t.id)}：预计延期`, S.lateWhy(t.id), 'bad', null, dl(d.id), {
+        W(10, 'late', `target:${t.id}`, `${S.target(t.id)}：预计延期`, `${S.lateWhy(t.id)}${waitLate(t)}`, 'bad', null, dl(d.id), {
           page: 'plan',
           params: { only: 'late' }
         });
@@ -382,13 +422,13 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           12, 'unplanned',
           `target:${t.id}`,
           `${S.target(t.id)}：未排期`,
-          `产品期望：${e.text}${v.earliest ? `，按当前人力最早可排 ${S.no(v.earliest)}` : ''}`,
+          `产品期望：${e.text}${v.earliest ? `，按当前人力最早可排 ${S.no(v.earliest)}` : ''}，${waitWho(t)}`,
           'idle', null,
           dl(d.id),
           { page: 'plan', params: { only: 'unplanned' } }
         );
       else if (g && g.days > 0 && !g.agreed)
-        W(11, 'gap', `target:${t.id}`, `${S.target(t.id)}：与产品期望不符`, g.text, 'warn', null, dl(d.id), {
+        W(11, 'gap', `target:${t.id}`, `${S.target(t.id)}：与产品期望不符`, `${g.text}，${waitWho(t)}`, 'warn', null, dl(d.id), {
           page: 'plan',
           params: { only: 'dispute' }
         });
@@ -402,14 +442,14 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         15, 'need',
         `need:${n.id}`,
         `${S.target(n.downTargetIds[0])}：依赖项待明确`,
-        `仅关联到 ${S.upName(n)}，尚未明确具体的 SR 或 AR${n.scope ? `。说明：${n.scope}` : ''}`,
+        `仅关联到 ${S.upName(n)}，尚未明确具体的 SR 或 AR${lastBy(n.downTargetIds.map(i => s.targets[i]).filter(cans))}${n.scope ? `。说明：${n.scope}` : ''}`,
         'warn',
         ['need.refine', { needId: n.id }],
         dl(c.demandOf(n.downTargetIds[0]).id)
       );
     for (const t of tasks.filter(t => c.linksOfTask(t.id).some(l => l.runBad || l.planBad))) {
       const w = S.lateWork(t.id), bad = c.linksOfTask(t.id).some(l => l.runBad);
-      W(15, 'shared', `need:${t.id}`, w.title, w.why, bad ? 'bad' : 'warn', null, tk(t.id));
+      W(15, 'shared', `need:${t.id}`, `${w.title}（${S.whose(t)}负责）`, w.why, bad ? 'bad' : 'warn', null, tk(t.id));
     }
   }
   /* SE、SE 组长：还没分工的一条需求一件；组里退回来的 */
@@ -426,8 +466,19 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           && B.list(s.tasks).some(t => t.demandId === did && t.groupId && t.state !== '已取消'),
         by = some && B.min(own.map(t => c.wantBy(t)).filter(Boolean)),
         w = l.map(t => c.wantShift(t.id)).filter(w => w.shiftId),
-        near = w.length ? B.min(w.map(q => c.shift[q.shiftId!].seal)) : null;
-      D(
+        near = w.length ? B.min(w.map(q => c.shift[q.shiftId!].seal)) : null,
+        d = s.demands[did], [se] = seAll(s, d), named = !!se && se === d.seId;
+      // 退回产品补充的，等他重新提交；指定了别人分工的，SE 组长留一条能改派的，别的 SE 不看
+      if (d.back) {
+        W(17, 'splitwait', `split:${did}`, `${d.name} · 已退回，待${S.asker(d)}补充`, `退回原因：${d.back.reason}，重新提交后继续分工`, 'idle', null, dl(did));
+        continue;
+      }
+      if (named && se !== me.id) {
+        if (has('SE 组长'))
+          W(17, 'splitwait', `split:${did}`, `${d.name} · 待${S.person(se)}分工`, near ? `用于${S.join(B.uniq(w.map(q => S.shift(q.shiftId))), 2)}，${S.date(near)}封版` : '分工后才能估算可排的班次', 'idle', ['demand.se', { demandId: did }], dl(did));
+        continue;
+      }
+      const it = D(
         16, 'split',
         `split:${did}`,
         `${s.demands[did].name} · ${some ? S.unsplit(own) : (!own.length && S.bare(...l.map(t => t.id))) || '待分工'}`,
@@ -447,13 +498,14 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         ],
         dl(did)
       );
+      if (it && has('SE 组长')) it.acts.push(...[btn(c, me, 'demand.se', { demandId: did })].filter(b => b.ok));
     }
     for (const t of tasks.filter(t => hand(t).code === '退回' && (hand(t).who.includes(me.id) || !has('SE'))))
       D(
         12, 'back',
         `back:${t.id}`,
         `${S.taskFull(t.id)}：${S.group(t.groupId)}已退回`,
-        `退回原因：${t.reply!.reason}`,
+        `退回原因：${t.reply!.reason}${c.wantBy(t) ? `。${S.dueName(t)} ${S.date(c.wantBy(t))}` : ''}`,
         'warn',
         ['work.split', { demandId: t.demandId }],
         tk(t.id)
@@ -616,7 +668,9 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           // 能换人的先换人；只剩配合测试的，在那一条里改参与的人；都是需求外工作的，去看这个人的安排
           const mates = o.last.items.filter(i => i.taskId),
             most = mates.filter(i => s.tasks[i.taskId!].phase !== '配合测试').sort(B.by('ratio'))[0],
-            help = most ? null : mates[0];
+            help = most ? null : mates[0],
+            full = clashOf(o),
+            fix = full && btn(c, me, full.act[0], full.act[1]).ok ? full.act : null;
           D(
             o.from <= soon ? 16 : 25,
             'over',
@@ -624,6 +678,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
             ...over2(
               S.overText(p.id, o),
               help ? `${S.taskFull(help.taskId!)}需调整参与人员`
+                : full ? full.text
                 : !most ? '均为需求外工作，请调整安排'
                 : o.last.leave ? '请换人或调整日期'
                 : `同期安排了 ${o.last.items.length} 项工作，可将其中一项换人`
@@ -631,7 +686,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
             'bad',
             most ? ['task.swap', { taskId: most.taskId, fromId: p.id }, '换人']
               : help ? ['task.assign', { taskId: help.taskId }, '调整人员']
-              : null,
+              : fix,
             { kind: 'person', id: p.id },
             busy
           );
@@ -667,7 +722,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       D(
         15, 'shared',
         `need:${t.id}`,
-        w.title, w.why,
+        `${w.title}（${S.whose(t)}负责）`, w.why,
         bad ? 'bad' : 'warn',
         bad ? ['task.ratio', { taskId: t.id }] : ['task.replan', { taskId: t.id }],
         tk(t.id),
@@ -687,7 +742,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           18, 'block',
           `block:${t.id}`,
           `${S.taskFull(t.id)}：尚未完成，后续任务等待中`,
-          `${c.guessy(t) ? '' : `预计 ${S.date(c.task[t.id].end)}完成。`}${after(w)}`,
+          `由${S.whose(t)}设计${c.guessy(t) ? '' : `，预计 ${S.date(c.task[t.id].end)}完成`}。${after(w)}`,
           'warn', null,
           tk(t.id)
         );
@@ -735,19 +790,28 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
           14, 'ready',
           `ready:${k.shift.id}`,
           `${k.shift.name}：${k.ready.length} 项任务待测试`,
-          `任务：${S.join(k.ready.map(t => t.fullName), 2)}`,
+          `任务：${S.join(k.ready.map(t => `${t.fullName}（${S.whose(s.tasks[t.id])}）`), 2)}`,
           'idle', null,
           sh(k.shift.id),
           tests
         );
     }
+    // 几班的全量测试凑到一个人身上的：组长那里有一条，测试经理也看得到
+    if (has('测试经理'))
+      for (const p of B.list(s.groups).filter(g => g.kind === '测试' && g.mode === '名单').flatMap(g => c.members(g.id))) {
+        const o = c.overs('person', p.id).find(o => clashOf(o)), full = o && clashOf(o);
+        if (full) W(11, 'gover', `person:${p.id}`, ...over2(S.overText(p.id, o), full.text), 'bad', full.act, { kind: 'person', id: p.id }, tests);
+      }
     if (has('测试经理')) for (const o of q.clash) W(11, 'gover', `gover:${o.text}`, o.text, '多个班次的测试时间重叠，请协调错开', 'bad', null, tests);
     const un = q.unassigned;
     if (has('测试经理') && un.length)
       W(
         20, 'un', 'un:test',
         `${un.length} 项测试任务待分配`,
-        `任务：${un.slice(0, 2).map(t => t.fullName).join('、')}${un.length > 2 ? '等' : ''}`,
+        S.join(B.uniq(un.map(t => t.groupId)).map(g => {
+          const n = un.filter(t => t.groupId === g).length, lead = S.leadOf(g);
+          return g ? `${S.group(g)} ${n} 项，待${lead ? S.person(lead.id) : '组长'}分配` : `${n} 项待 SE 分工`;
+        }), 3).replaceAll('、', '；'),
         'idle', null, tests
       );
   }
@@ -857,6 +921,16 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         'warn', null,
         tg(t.id)
       );
+    // 后面一班都没有的火车，新需求排不进去
+    for (const t of B.list(s.trains).filter(t => t.status === '运行' && my(t.id) && !c.shiftsOf(t.id).some(k => !k.released && !k.off && c.shift[k.id].seal >= c.today)))
+      D(
+        24, 'noshift',
+        `train:${t.id}`,
+        `${t.name}：暂无后续班次`, '新增班次后，需求才能排期',
+        'warn',
+        ['shift.many', { trainId: t.id }],
+        { kind: 'train', id: t.id }
+      );
     for (const t of B.list(s.trains).filter(t => t.status === '停用' && my(t.id))) {
       const n = flying(c, t.id).length;
       (n ? W : D)(
@@ -871,6 +945,8 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     }
   }
 
+  // 准备清单里的“后续班次”和上面缺班次的那列火车是同一件
+  const told = (k: { key: string; act: Btn | null }) => k.key === 'shifts' && !!k.act && seen.has(`train:${(k.act.payload as { trainId: Id }).trainId}`);
   /* 管理员：申请、准备清单、接入 */
   if (has('管理员')) {
     for (const t of B.list(s.trains).filter(t => t.status !== '归档' && t.managers && !mgrs(s, [t.id]).length))
@@ -888,7 +964,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
         ['apply.approve', { applyId: a.id }],
         { page: 'settings', params: { tab: 'roles' } }
       );
-    for (const k of setup(x).checklist.filter(k => !k.ok && !['managers', 'source'].includes(k.key)))
+    for (const k of setup(x).checklist.filter(k => !k.ok && !['managers', 'source'].includes(k.key) && !told(k)))
       k.act && k.act.ok
         ? D(20, 'setup', `setup:${k.key}`, k.text, k.why, 'idle', [k.act.type, k.act.payload], k.to)
         : W(20, 'setup', `setup:${k.key}`, k.text, k.why, 'idle', null, k.to);
@@ -916,7 +992,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
   }
   // 看板还没搭好：组长、经理也列自己能办的几步，搭好以后这些只留在准备清单里
   else if (levelOf(me) >= 3) {
-    const up = setup(x).checklist.filter(k => !k.ok);
+    const up = setup(x).checklist.filter(k => !k.ok && !told(k));
     if (!s.order.length || up.some(k => ['capacity', 'trains'].includes(k.key)))
       for (const k of up.filter(k => k.act?.ok))
         D(20, 'setup', k.key === 'trains' ? 'notrain' : `setup:${k.key}`, k.text, k.why, 'idle', [k.act!.type, k.act!.payload], k.to);
@@ -946,6 +1022,13 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     return [...todo, ...doing.filter(i => i.code === 'doing')].map(
       i => Object.assign(i, { code: ['doing', 'due'].includes(i.code) ? 'work' : i.code })
     );
+  // 没有要办的：自己的东西在等谁，最多写两条
+  if (!raw && !todo.length && !watch.length) {
+    const from = tasks.filter(t => t.by === me.id && ['等接单', '等定人', '过期'].includes(hand(t).code)),
+      ts = owned.flatMap(d => c.targetsOfDemand(d.id)).filter(t => cans(t) && !t.merged && !t.plan);
+    for (const t of ts.slice(0, 2)) W(31, 'await', `target:${t.id}`, `${S.target(t.id)}：未排期`, waitWho(t), 'idle', null, dl(c.demandOf(t.id).id));
+    for (const t of from.slice(0, 2 - watch.length)) W(31, 'await', `task:${t.id}`, `${S.taskFull(t.id)}：${hand(t).word}`, `待${S.whose(t)}${hand(t).code === '等接单' ? '接单' : S.assign(t.groupId)}`, 'idle', null, tk(t.id));
+  }
   // 逾期的最前，然后是今天封版、今天发布的班次，再是今天到期的；其余按轻重、封版先后。
   // 同一类最多摆两条，剩下的折起来，点了去筛好的列表；没有这样的列表就都摆出来。今天新发来的排同类第一（红的后面）、不折；只剩一件的也直接摆出来
   const first = (i: Item) => (!i.now ? 3 : i.tone === 'bad' ? 0 : ['board', 'release'].includes(i.code) ? 1 : 2);
@@ -1008,7 +1091,7 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     due,
     count: total,
     counts: { todo: total, watch: bad, doing: doing.length },
-    line: S.sp(`${workLine(m, total)}${bad ? ` · 需关注 ${bad} 项` : ''}`),
+    line: S.sp(`${workLine({ ...m, doing: [...m.doing, ...crew.filter(k => k.on)], waiting: [...m.waiting, ...crew.filter(k => !k.on)] }, total)}${bad ? ` · 需关注 ${bad} 项` : ''}`),
     todo: pack(todo),
     watch: pack(watch),
     doing: pack(doing),

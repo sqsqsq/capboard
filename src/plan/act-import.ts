@@ -618,7 +618,7 @@ const tellMade = (x: Run, d: Demand) => {
     const text = `为“${d.name}”分工`;
     x.also.push({ personId: me.id, name: me.name, text, say: x.S.sp(`${me.name}需${text}`) });
     x.act = x.act || { label: '分工', to: { page: 'demand', params: { id: d.id, tab: 'work' } } };
-  } else if (k) x.tell(seAll(x.s), `需求待分工：${d.name}，共 ${k} 项任务`, dl(d.id), `为“${d.name}”分工`);
+  } else if (k) x.tell(seAll(x.s, d), `需求待分工：${d.name}，共 ${k} 项任务`, dl(d.id), `为“${d.name}”分工`);
 };
 const cnt = (sr: number, ar: number): string => [sr && `${sr} 个 SR`, ar && `${ar} 个 AR`].filter(Boolean).join('、');
 const report = (x: Run, n: Count, d: Demand) => {
