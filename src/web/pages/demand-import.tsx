@@ -129,6 +129,20 @@ const Do = (one: DiffCard) => {
     </span>
   );
 };
+// 同一列火车、同一部件有几条版本变化的，给一个一起办的入口，进去再逐条改
+const Together = ({ rows }: { rows: DiffCard[] }) => {
+  const own = rows.filter((one) => one.batch && one.act && act.can(one.act.type, one.act.payload).ok);
+  const many = [...new Set(own.map(({ batch }) => batch))].map((name) => [name, own.filter(({ batch }) => batch === name)] as const).filter(([, list]) => list.length > 1);
+  return many.length > 0 && (
+    <div class="r wrap demand-bar1">
+      {many.map(([name, list]) => (
+        <C.Act key={name} type="diff.handle" payload={{ diffId: list[0].id, moves: list.map(({ id }) => ({ diffId: id })) }} sm>
+          {sp(`批量处理：${name}，${list.length} 项`)}
+        </C.Act>
+      ))}
+    </div>
+  );
+};
 const Changes = ({ rows, done }: { rows: DiffCard[]; done?: boolean }) => (
   <C.Table
     name={done ? 'done' : 'diffs'}
@@ -247,6 +261,7 @@ function Import() {
       {lone.length > 0 && <Orphans rows={lone} />}
       {(open.length > 0 || done.length > 0) && (
         <C.Sec title={open.length ? '待核对的变化' : '已处理的变化'} note={open.length ? '处理前，看板中的计划和分配保持不变' : ''}>
+          <Together rows={open} />
           {open.length > 0 && <section class="panel"><Changes rows={open} /></section>}
           {done.length > 0 && (
             <button type="button" class="go demand-gap" aria-expanded={more} onClick={() => setMore(!more)}>

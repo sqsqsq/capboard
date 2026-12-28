@@ -184,6 +184,8 @@ export interface Shift {
   /** 不发车：不能排目标，日历上还看得到 */
   off?: { on: Day; by: Id | null; reason: string };
   note?: string;
+  /** 按部件版本查得到、但说过不计入这一班的 SR。rrNo、verText 是当时的归属和版本，变了要重新确认；stale 是已经发现变了 */
+  outs?: Record<string, { rrNo: string; verText: string; name: string; on: Day; by: Id | null; stale?: true }>;
 }
 
 /* ---------- 需求、交付内容、交付目标 ---------- */
@@ -265,6 +267,8 @@ export interface Target {
   hint?: Id | null;
   /** 从别的火车迁过来的 */
   moves?: { from: Id; to: Id; plan: Id | null; on: Day; by: Id; reason: string }[];
+  /** 随 DevOps 改挂的版本换了班，原来的测试结论要在新班核实。from 是原来那班，登记合入时去掉 */
+  recheck?: { from: Id; on: Day; by: Id | null };
   /** 撤出过又加回来的 */
   outs?: { on: Day; by: Id; reason: string; back: Day; backBy: Id }[];
 }
@@ -572,6 +576,8 @@ export interface RefreshAt {
   via?: string;
   /** 没查到它的说法 */
   miss?: string;
+  /** 只有按班次取的才有：算这一班、当时还没纳入管理也没说不计入的 SR 号 */
+  left?: string[];
 }
 export interface RefreshRun extends Partial<RefreshAt> {
   id: Id;

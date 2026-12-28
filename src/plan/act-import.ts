@@ -6,11 +6,11 @@ import { def, defs } from './registry.ts';
 import { calcFresh, isOpen } from './calc.ts';
 import { sayer, sp } from './say.ts';
 import {
-  carries, comp, pull as P, serveFor, source as X, ver, who, type ArRow, type LookupRR, type LookupVersions, type Matcher, type NewComp, type Orphan, type Ref,
+  carries, comp, outOf, pull as P, serveFor, source as X, ver, who, type ArRow, type LookupRR, type LookupVersions, type Matcher, type NewComp, type Orphan, type Ref,
   type Gap, type Near, type RrGroup, type SrRow, nearAsk, nearText, nearWhy, rrAsk, rrExample, rrGiven, rrLikes, rrNo, rrOwner, rrSame, rrsOf, rrStray, staysIn
 } from './source.ts';
 import { V, act, byRole, levelOf, linksAll, manages, mgrs, notMine, runs, seAll } from './act.ts';
-import { OWN, autoTarget, newContent, newTarget, products, rrErr, rrLine } from './act-demand.ts';
+import { OWN, autoTarget, newContent, newTarget, products, rrErr, rrLine, shiftOpts } from './act-demand.ts';
 import { setPlan } from './act-version.ts';
 import { newTask, work } from './act-work.ts';
 import { rrKey, rrMark, type Pull, type Row, type Ver, type Why } from './pull.ts';
@@ -354,14 +354,14 @@ const autoServe = (x: Run, sr: Sr & { contentId: Id }, near?: Mates, whole?: boo
   return true;
 };
 // 把查到的 SR、AR 登记进看板；勾了的才纳入管理、生成建议安排
-interface Made { bound: number; tasks: number; tests: number; /** 这次新加的开发任务 */ devs: Id[] }
-/** 登记了几条：sr、ar 在管的，sr0、ar0 只记下来的，moved 是上级刚认清、归进来的 */
-interface Count extends Made { sr: number; ar: number; sr0: number; ar0: number; known: number; moved: number }
-const zero = (): Made => ({ bound: 0, tasks: 0, tests: 0, devs: [] });
+interface Made { bound: number; tasks: number; tests: number; /** 这次新加的开发任务 */ devs: Id[]; /** 对上了的已有任务 */ to: Id[] }
+/** 登记了几条：sr、ar 在管的，sr0、ar0 只记下来的，sr1、ar1 看板上早就有的，moved 是上级刚认清、归进来的 */
+interface Count extends Made { sr: number; ar: number; sr0: number; ar0: number; sr1: number; ar1: number; moved: number }
+const zero = (): Made => ({ bound: 0, tasks: 0, tests: 0, devs: [], to: [] });
 const register = (x: Run, d: Demand, q: Pull, srs: readonly SrRow[], p: Picks, path: 'RR' | '版本'): Count => {
   const s = x.s,
     manage = new Set(p.manage || []),
-    n: Count = { sr: 0, ar: 0, sr0: 0, ar0: 0, known: 0, moved: 0, ...zero() },
+    n: Count = { sr: 0, ar: 0, sr0: 0, ar0: 0, sr1: 0, ar1: 0, moved: 0, ...zero() },
     madeC: Record<string, Id> = {},
     todo: [Sr, Ar, Id | null][] = [];
   const one = rrSame(s, q);
@@ -383,7 +383,7 @@ const register = (x: Run, d: Demand, q: Pull, srs: readonly SrRow[], p: Picks, p
   for (const r of srs.slice().sort(B.by(r => cols(r).ask))) {   // 说得清给哪一列的先办，共用的跟着看
     const was = B.pick(s.srs, r.no), now = q.sr.get(r.no), sr = was || newSr(x, q, rowOf(q.sr, r.no), d.id);
     if (was) {
-      n.known++;
+      n.sr1++;
       if (now) unstub(x, q, sr, now);
       if (!sr.demandId) {
         intoDemand(sr, d);
@@ -428,7 +428,7 @@ const register = (x: Run, d: Demand, q: Pull, srs: readonly SrRow[], p: Picks, p
     for (const a of r.ars) {
       const had = B.pick(s.ars, a.no), ar = had || newAr(x, q, rowOf(q.ar, a.no));
       if (had) {
-        n.known++;
+        n.ar1++;
         if (ar.srNo === r.no) ar.up = '有';
       } else n[on && manage.has(a.no) ? 'ar' : 'ar0']++;
       hitBy(ar, how(ar));
@@ -470,6 +470,7 @@ const plan = (x: Run, d: Demand, sr: Sr, ar: Ar, bindId: Id | null | undefined, 
     b.arNos.push(ar.no);
     b.srNo = b.srNo || sr.no;
     n.bound++;
+    if (!n.to.includes(b.id)) n.to.push(b.id);
     x.line(`${ar.no} 关联现有任务“${x.S.task(b.id)}”，原有安排和投入不变`);
     if (!away && !sr.serve.length) sr.serve = b.serves.slice();
     return;
@@ -612,13 +613,33 @@ const asksOf = (srs: readonly SrRow[], demandId: Id | null, content: Record<stri
   r => ({ no: r.no, versionId: r.versionId, componentId: r.componentId, demandId, contentId: content[r.no] || null, ars: r.ars })
 );
 const kinOf = (c: Calc, p: Pulled, no: string, demandId?: Id | null) => X.kin(c.s, P.get(p.pullId), no, B.pick(c.s.demands, demandId)?.rr);
-const tellMade = (x: Run, d: Demand) => {
-  const k = B.list(x.s.tasks).filter(t => t.demandId === d.id && t.state === '等分配' && !t.groupId && !x.c.s.tasks[t.id]).length, me = x.me;
-  if (k && isSe(me)) {
-    const text = `为“${d.name}”分工`;
+// 一次引入几条需求的，合成一句，不逐条刷
+const tellMade = (x: Run, ds: readonly Demand[]) => {
+  const free = B.list(x.s.tasks).filter(t => t.state === '等分配' && !t.groupId && !x.c.s.tasks[t.id]),
+    l = B.uniq(ds).filter(d => free.some(t => t.demandId === d.id)), me = x.me;
+  if (!l.length) return;
+  const [{ id }] = l, text = `为${namesOf(l)}分工`;
+  if (isSe(me)) {
     x.also.push({ personId: me.id, name: me.name, text, say: x.S.sp(`${me.name}需${text}`) });
-    x.act = x.act || { label: '分工', to: { page: 'demand', params: { id: d.id, tab: 'work' } } };
-  } else if (k) x.tell(seAll(x.s, d), `需求待分工：${d.name}，共 ${k} 项任务`, dl(d.id), `为“${d.name}”分工`);
+    x.act = x.act || { label: '分工', to: { page: 'demand', params: { id, tab: 'work' } } };
+    return;
+  }
+  // 指定了 SE 的只通知这一位，其余的合成一句
+  const to = (d: Demand) => seAll(x.s, d).join();
+  for (const ids of B.uniq(l.map(to))) {
+    const ds = l.filter(d => to(d) === ids), n = free.filter(t => ds.some(d => d.id === t.demandId)).length;
+    x.tell(ids.split(','), `需求待分工：${ds.length > 1 ? namesOf(ds) : ds[0].name}，共 ${n} 项任务`, dl(ds[0].id), `为${namesOf(ds)}分工`);
+  }
+};
+const namesOf = (l: readonly Demand[]): string => (
+  l.length > 3 ? `“${l[0].name}”“${l[1].name}”等 ${l.length} 条需求` : l.map(d => `“${d.name}”`).join('')
+);
+// 新增了几个、沿用了几个、对上了哪些已有任务、有没有占人，按 RR 引入和按版本引入说法一样
+const gotLines = (x: Run, n: Count) => {
+  const old = cnt(n.sr1, n.ar1), ks = n.to.map(i => x.s.tasks[i]), pd = B.sum(ks, k => k.pd);
+  if (old) x.line(`沿用看板已有的 ${old}`, 4);
+  if (ks.length) x.line(`${n.bound} 个 AR 对应现有任务 ${ks.length} 项，${pd ? `共 ${Math.round(pd * 10) / 10} 人天` : '工作量待估'}，请 SE 核对`, 1);
+  if (n.sr + n.ar + n.tasks + n.bound) x.line('本次未新增人力占用', 7);
 };
 const cnt = (sr: number, ar: number): string => [sr && `${sr} 个 SR`, ar && `${ar} 个 AR`].filter(Boolean).join('、');
 const report = (x: Run, n: Count, d: Demand) => {
@@ -627,7 +648,8 @@ const report = (x: Run, n: Count, d: Demand) => {
   if (off) x.line(`引入，暂不纳入管理：${off}`);
   if (!bits && !off && !n.moved && B.list(x.s.srs).some(r => r.demandId === d.id)) x.line('本次查询未发现新增的 SR、AR');
   if (n.tasks) x.line(`新增 ${madeText(n)}，待 SE 分工`);
-  tellMade(x, d);
+  gotLines(x, n);
+  tellMade(x, [d]);
 };
 
 // 抽屉里带着的那一份。号改了，原来查的就不算
@@ -963,7 +985,11 @@ export const importVersion = def('import.version', {
     versionIds: list(id('versions'), 200),
     /** 手填的部件和版本 */
     refs: list(obj({ componentId: id('components'), compText: text(200), no: text(200) }), 200),
-    byId: id('people')
+    byId: id('people'),
+    /** 从一班查的：这次查到的 SR 里，哪几个不计入这一班。没给就不动 */
+    outs: list(text(200), MANY),
+    /** 这一批属于本班的原计划，引入后直接排到本班 */
+    keepPlan: flag
   },
   name: (c, p) => (fromFile(p) ? '从文件引入' : '按部件版本引入'),
   need: 2,
@@ -998,6 +1024,8 @@ export const importVersion = def('import.version', {
         match: Object.fromEntries(Object.entries(ask).map(([no, k]) => [no, was[no] || (k.need ? null : 'new')])),
         serveTrains: sv.vals,
         newComps: p.newComps || [],
+        outs: q?.args.shiftId ? (ok?.rrs || []).flatMap(g => g.srs).filter(r => r.out).map(r => r.no) : null,
+        keepPlan: false,
         ...v
       },
       opts: {
@@ -1006,6 +1034,9 @@ export const importVersion = def('import.version', {
         caps: X.caps(),
         serveOf: sv.opts,
         versions: X.versions(c),
+        /** 能不能替这一班拿主意：哪些不计入、是不是原计划 */
+        mine: !!q?.args.shiftId && !mineErr(c, q.args.shiftId, me),
+        plan: q?.args.shiftId ? planOff(c, q.args.shiftId) : '',
         match: ask,
         people: pms(c),
         ars: ok ? arPicks(ok.rrs.flatMap(g => g.srs)) : []
@@ -1017,7 +1048,7 @@ export const importVersion = def('import.version', {
     const L = lookVer(c, p);
     return toPick(L?.ok ? verErr(c, p, L).length : 0);
   },
-  check: (c, p) => {
+  check: (c, p, S, me) => {
     // 和看板上哪条分不清，列表里逐条写了，这里只说几个
     const L = lookVer(c, p), ok = L?.ok ? L : null, unsure = ok ? ok.orphans.filter(o => o.why === '分不清').length : 0;
     return {
@@ -1025,8 +1056,8 @@ export const importVersion = def('import.version', {
         ok ? null
           : fromFile(p) ? { field: 'pullId', text: noFile(p) }
           : { field: 'versionIds', text: L ? L.reason : gone(p) || '请先查询 DevOps' },
-        ok && !(p.manage || []).length && !newLone(c, ok).length ? { field: 'manage', text: '请至少勾选一项' } : null,
-        ...(ok ? verErr(c, p, ok) : []),
+        ok && !(p.manage || []).length && !newLone(c, ok).length && !outMoves(c, p, ok).length ? { field: 'manage', text: '请至少勾选一项' } : null,
+        ...(ok ? [...verErr(c, p, ok), ...outErr(c, p, ok, me)] : []),
         ...serveErr(c, p),
         byErr(c, p)
       ],
@@ -1036,10 +1067,13 @@ export const importVersion = def('import.version', {
   run: x => {
     const q = P.get(x.p.pullId), L = lookVer(x.c, x.p);
     if (!q || !L) return;                                        // check 查过了，这里一定有
-    const tot = { rr: 0, sr: 0, ar: 0, sr0: 0, ar0: 0, same: 0, moved: 0, tasks: 0, tests: 0 }, m = new Set(x.p.manage), lone = newLone(x.c, L);
+    const tot = { rr: 0, sr: 0, ar: 0, sr0: 0, ar0: 0, sr1: 0, ar1: 0, same: 0, moved: 0, ...zero() }, m = new Set(x.p.manage), lone = newLone(x.c, L);
+    const made1: Demand[] = [], fresh: Demand[] = [], bare: string[] = [];
     addComps(x, q, x.p.newComps);
     const groups = L.rrs.filter(g => g.srs.some(r => m.has(r.no) || r.ars.some(a => m.has(a.no))));
     useNo(x, groups.map(g => g.no), q);
+    // 一次引入得多的，同一种问题合成一句：哪几个的适用火车没定、哪几个要选内容，不逐条刷
+    const bag: string[] = [], y: Run = groups.length > 5 ? { ...x, line: t => { if (t) bag.push(t); } } : x;
     for (const g of groups) {
       let d = B.pick(x.s.demands, g.demand?.id), p1: Picks = x.p;
       const to = d ? null : x.p.match?.[g.no];
@@ -1073,29 +1107,49 @@ export const importVersion = def('import.version', {
         };
         x.s.order.push(id);
         newContent(x, id, d.name, { by: d.by });
-        if (d.by) x.tell(d.by, `需求已引入：${d.name}，请设置交付期望`, dl(d.id), `为“${d.name}”设置交付期望`);
+        fresh.push(d);
         x.log('demand', id, `${q.args.file ? '从文件引入' : '按部件版本引入'}，根据 SR、AR 的上级补充 ${g.no}`, { demandId: id });
         tot.rr++;
-        x.line(`新增需求“${g.name}”（${g.no}）`);
+        if (y === x) x.line(`新增需求“${g.name}”（${g.no}）`);
         x.newId = x.newId || id;
       }
-      const n = register(x, d, q, g.srs, p1, '版本');
-      for (const k of ['sr', 'ar', 'sr0', 'ar0', 'moved'] as const) tot[k] += n[k];
-      tot.tasks += n.tasks;
-      tot.tests += n.tests;
+      const n = register(y, d, q, g.srs, p1, '版本');
+      for (const k of ['sr', 'ar', 'sr0', 'ar0', 'sr1', 'ar1', 'moved', 'tasks', 'tests', 'bound'] as const) tot[k] += n[k];
+      tot.to.push(...n.to);
       if (n.tasks) {
-        x.line(`“${d.name}”新增 ${madeText(n)}，待 SE 分工`);
-        tellMade(x, d);
+        if (y === x) x.line(`“${d.name}”新增 ${madeText(n)}，待 SE 分工`);
+        made1.push(d);
       }
       const loose = B.list(x.s.targets).some(t => x.s.contents[t.contentId].demandId === d.id);
-      if (!loose && !x.c.s.demands[d.id]) x.line(`“${d.name}”的交付目标待定`);
+      if (!loose && !x.c.s.demands[d.id]) bare.push(d.name);
     }
+    if (y !== x) {
+      if (fresh.length) x.line(`新增 ${fresh.length} 条需求：${namesOf(fresh)}`);
+      if (tot.tasks) x.line(`新增 ${madeText(tot)}，待 SE 分工`);
+      bagLines(x, bag);
+    }
+    if (bare.length) x.line(`${x.S.join(bare.map(t => `“${t}”`), 3)}的交付目标待定`);
+    tellMade(x, made1);
+    if (fresh.length && x.p.byId) x.tell(x.p.byId, `需求已引入：${fresh.length > 1 ? namesOf(fresh) : fresh[0].name}，请设置交付期望`, dl(fresh[0].id), `为${namesOf(fresh)}设置交付期望`);
+    gotLines(x, tot);
     keepAll(x, q, L);
     markRr(x, q);
-    if (q.args.shiftId) took(x, q, `shift:${q.args.shiftId}`, x.S.shift(q.args.shiftId));
+    const at = q.args.shiftId;
+    if (at) {
+      setOuts(x, at, L);
+      took(x, q, `shift:${at}`, x.S.shift(at));
+      const rest = setLeft(x, q, at, L);
+      if (x.p.keepPlan) keepPlan(x, at, L, m);
+      else if (tot.sr + tot.ar) x.line('未确认为原计划，新增内容待评估后再排期', 6);
+      if (rest) {
+        x.line(`还有 ${rest} 个 SR 未定，可稍后继续处理`, 2);
+        if (x.act) x.act2 = x.act;
+        x.act = { label: `继续处理其余 ${rest} 项`, to: { type: 'import.version', payload: { shiftId: at, now: true } } };
+      }
+    }
     if (lone.length) x.line(`记录 ${lone.length} 条上级待核实的单据：${lone.slice(0, 3).map(o => o.no).join('、')}`, 5);
     if (tot.rr && !x.p.byId) x.line(`${tot.rr} 条新需求的产品负责人待定，指定后由其设置交付期望`, 3);
-    const made = cnt(tot.sr, tot.ar), off = cnt(tot.sr0, tot.ar0);
+    const made = cnt(tot.sr, tot.ar), off = cnt(tot.sr0, tot.ar0), outN = outMoves(x.c, x.p, L).length;
     if (off) x.line(`引入，暂不纳入管理：${off}`, 5);
     x.title = [
       made ? `已引入 ${made}` : [tot.rr ? `已新增 ${tot.rr} 条需求` : '', tot.same ? `已关联 ${tot.same} 条现有需求` : ''].filter(Boolean).join('，'),
@@ -1104,12 +1158,96 @@ export const importVersion = def('import.version', {
       .filter(Boolean)
       .join('，')
       || (tot.tasks ? `已新增 ${madeText(tot)}，待 SE 分工` : '')
-      || (lone.length ? `已记录 ${lone.length} 条上级待核实的单据` : off ? '已记录未勾选的单据，均未纳入管理' : '本次查询未发现新增项');
+      || (lone.length ? `已记录 ${lone.length} 条上级待核实的单据` : off ? '已记录未勾选的单据，均未纳入管理' : outN ? `已调整 ${outN} 个 SR 是否计入${x.S.shift(at!)}` : '本次查询未发现新增项');
     x.title += vague(q);
-    const sh = q.args.shiftId;
-    x.link = sh ? { kind: 'shift', id: sh } : x.newId ? dl(x.newId) : null;
+    x.link = at ? { kind: 'shift', id: at } : x.newId ? dl(x.newId) : null;
   },
 });
+
+// 替这一班拿主意的事：哪些不计入、是不是原计划。要能管这列火车，和排期同一级
+const mineErr = (c: Calc, shiftId: Id, me: Person | null): string => (
+  !me || levelOf(me) < 4 ? '仅该火车的管理人可设置' : notMine(c.s, me, c.s.shifts[shiftId].trainId)
+);
+/** 这一班还能不能排 */
+const planOff = (c: Calc, shiftId: Id): string => (
+  shiftOpts(c, c.s.shifts[shiftId].trainId).some(k => k.id === shiftId) ? '' : '该班次已封版、已发布或不发车，不能再排入'
+);
+type VerSet = Pulled & { outs?: Nos | null; keepPlan?: boolean | null; manage?: Nos | null };
+const srsIn = (L: LookupVersions) => L.rrs.flatMap(g => g.srs.map(r => ({ r, rrNo: g.no })));
+/** 不计入本班的，这次要改哪几个 */
+const outMoves = (c: Calc, p: VerSet, L: LookupVersions) => {
+  if (!p.outs || !P.get(p.pullId)?.args.shiftId) return [];
+  const on = new Set(p.outs);
+  return srsIn(L).filter(({ r }) => on.has(r.no) !== !!r.out);
+};
+const outErr = (c: Calc, p: VerSet, L: LookupVersions, me: Person | null): FieldError[] => {
+  const at = P.get(p.pullId)?.args.shiftId, manage = new Set(p.manage || []);
+  if (!at) return p.outs?.length || p.keepPlan ? [{ field: 'manage', text: '请先按班次查询，再设置是否计入该班次' }] : [];
+  const by = new Map(srsIn(L).map(({ r }) => [r.no, r])), bad = (p.outs || []).find(no => !by.has(no) || by.get(no)!.managed),
+    both = (p.outs || []).find(no => manage.has(no) || by.get(no)?.ars.some(a => manage.has(a.no)));
+  const no = outMoves(c, p, L).length || p.keepPlan ? mineErr(c, at, me) : '';
+  return [
+    bad ? { field: 'manage', text: `${bad} 已纳入管理或不在本次查询中，不能标为不计入本班次` } : null,
+    both ? { field: 'manage', text: `${both} 已勾选引入，不能同时标为不计入本班次` } : null,
+    no ? { field: p.keepPlan ? 'keepPlan' : 'manage', text: no } : null,
+    p.keepPlan && !no && planOff(c, at) ? { field: 'keepPlan', text: planOff(c, at) } : null
+  ].filter(k => k !== null);
+};
+const setOuts = (x: Run<VerSet>, shiftId: Id, L: LookupVersions) => {
+  const k = x.s.shifts[shiftId], l = outMoves(x.c, x.p, L), on = new Set(x.p.outs || []), add = l.filter(({ r }) => on.has(r.no)), back = l.filter(({ r }) => !on.has(r.no));
+  if (!l.length) return;
+  const outs = { ...k.outs };
+  for (const { r, rrNo } of add) outs[r.no] = { rrNo, verText: r.ver, name: r.name, on: x.today, by: x.by };
+  for (const { r } of back) delete outs[r.no];
+  if (Object.keys(outs).length) k.outs = outs;
+  else delete k.outs;
+  // 整条需求都不计入的，刷新时提过的“尚未引入”也不用再办
+  for (const g of L.rrs.filter(g => g.srs.every(r => on.has(r.no))))
+    for (const d of B.list(x.s.diffs)) if (d.key === `待引入|${shiftId}|${g.no}` && isLeft(d)) Object.assign(d, { status: '已处理', how: '不属于这一班，不引入', by: x.by || undefined, doneOn: x.today });
+  if (add.length) x.line(`${add.length} 个 SR 不计入${x.S.shift(shiftId)}：${x.S.join(add.map(({ r }) => r.no), 3)}`, 2);
+  if (back.length) x.line(`${back.length} 个 SR 恢复为待定：${x.S.join(back.map(({ r }) => r.no), 3)}`, 2);
+  x.log('shift', shiftId, [add.length && `不计入本班次：${add.map(({ r }) => r.no).join('、')}`, back.length && `恢复为待定：${back.map(({ r }) => r.no).join('、')}`].filter(Boolean).join('；'));
+};
+// 按班次取过一次，记下还有哪几个没定：没纳入管理、也没说不计入。没取全的，上次剩的也留着
+const setLeft = (x: Run, q: Pull, shiftId: Id, L: LookupVersions): number => {
+  const at = B.pick(x.s.refresh.at, `shift:${shiftId}`), k = x.s.shifts[shiftId], had = B.pick(x.c.s.refresh.at, `shift:${shiftId}`)?.left || [];
+  const l = srsIn(L).filter(({ r }) => r.here), now = l.filter(({ r, rrNo }) => {
+    const out = outOf(k, r, rrNo);
+    if (out === '变了') k.outs![r.no].stale = true;
+    return !out || out === '变了';
+  }).map(({ r }) => r.no);
+  if (at) at.left = B.uniq([...now, ...(q.result === '取全了' ? [] : had)]).filter(no => !x.s.srs[no]?.managed);
+  return shiftLeft(x.s, shiftId).length;
+};
+/** 这一班还有哪几个 SR 没定 */
+export const shiftLeft = (s: State, shiftId: Id): string[] => {
+  const { outs } = s.shifts[shiftId];
+  return (B.pick(s.refresh.at || {}, `shift:${shiftId}`)?.left || []).filter(no => !B.pick(s.srs, no)?.managed && (!B.pick(outs || {}, no) || outs![no].stale));
+};
+// 这一批本来就是这一班的：引入完直接排到本班。已经排在别的班的不动，列出来
+const keepPlan = (x: Run, shiftId: Id, L: LookupVersions, manage: Set<string>) => {
+  const c = calcFresh(x.s), { trainId } = x.s.shifts[shiftId],
+    ids = B.uniq(srsIn(L).filter(({ r }) => r.here && (manage.has(r.no) || r.ars.some(a => manage.has(a.no)))).flatMap(({ r }) => x.s.srs[r.no]?.serve || [])),
+    ts = ids.map(i => x.s.targets[i]).filter(t => t && t.trainId === trainId && c.live(t)),
+    go = ts.filter(t => !t.plan), other = ts.filter(t => t.plan && t.plan !== shiftId);
+  if (go.length) x.reason ||= '接管时确认为原计划';
+  setPlan(x, go.map(t => ({ targetId: t.id, shiftId })), c);
+  if (other.length) x.line(`${other.length} 个交付目标已排在其他班次，计划不变：${x.S.join(other.map(t => sayer(c).target(t.id)), 3)}`, 2);
+  if (!go.length && !other.length) x.line('没有需要排期的交付目标', 6);
+};
+const BAG: [RegExp, string][] = [
+  [/^(.*)：适用火车待选择$/, '适用火车待选择'], [/^(\S+).*：所属交付内容待 SE 选择$/, '所属交付内容待 SE 选择'],
+  [/^(\S+) 关联现有任务/, '关联现有任务，原有安排和投入不变'], [/^(\S+) 由“.*”归入/, '改归现在的需求，原需求的任务和计划不变']
+];
+const bagLines = (x: Run, bag: string[]) => {
+  const by = new Map<string, string[]>();
+  for (const t of bag) {
+    const hit = BAG.map(([re, say]) => ({ who: re.exec(t)?.[1], say })).find(k => k.who);
+    if (hit) B.ensure(by, hit.say, () => []).push(hit.who!);
+    else x.line(t, 1);
+  }
+  for (const [say, l] of by) x.line(l.length > 1 ? `${l.length} 项${say}：${x.S.join(l, 3)}` : `${l[0]}：${say}`, 1);
+};
 
 // 归哪条需求、放哪项内容。scope.set、刷新、处理变化都看它
 const srOf = (s: State, no: string | null | undefined): Sr | undefined => B.pick(s.srs, no) || B.pick(s.srs, B.pick(s.ars, no)?.srNo);
@@ -1170,7 +1308,7 @@ export const scopeSet = def('scope.set', {
     x.title = `${x.p.managed ? '已纳入管理' : '已移出管理，仍可查阅'}：${x.p.nos.join('、')}`;
     if (n.tasks) {
       x.line(`新增 ${madeText(n)}，待 SE 分工`);
-      for (const d of B.uniq(x.p.nos.flatMap(no => demandOf(s, no) || []))) tellMade(x, d);
+      tellMade(x, x.p.nos.flatMap(no => demandOf(s, no) || []));
     }
   },
 });
@@ -1633,11 +1771,11 @@ export const sourceRefresh = def('source.refresh', {
         }
     }
     bringTests(x, made);
-    if (made.tasks) for (const d of B.uniq(add.flatMap(no => demandOf(s, no) || []))) tellMade(x, d);
+    if (made.tasks) tellMade(x, add.flatMap(no => demandOf(s, no) || []));
     if (k.shiftId) {
       const L = X.lookupVersions(c, q);
       for (const g of L.rrs)
-        if (!g.demand && g.here)
+        if (!g.demand && g.here && !g.srs.every(r => r.out))
           addDiff(x, `待引入|${k.shiftId}|${g.no}`, {
             kind: '等引入',
             no: g.no,
@@ -1655,6 +1793,7 @@ export const sourceRefresh = def('source.refresh', {
       text = S.sp(bad ? `${saw}；${bad}` : k.file ? saw : q.result === '取全了' ? `已取得全部数据，${saw}` : `${saw}；${UNSURE}`);
     s.refresh.runs.unshift({ id: x.id('Q'), n: news.length, ...note(x, q, key, scope, gaps, text), by: x.by });
     s.refresh.runs.length = Math.min(s.refresh.runs.length, 20);
+    if (k.shiftId) setLeft(x, q, k.shiftId, X.lookupVersions(c, q));
     if (bad) x.tone = 'warn';
     const verb = k.file ? '核对' : '刷新';
     x.title = bad && !k.file ? `仅取得部分数据：${bad}`
@@ -2051,10 +2190,54 @@ export const diffTargets = (s: State, q: Diff): Target[] => q.targetIds.flatMap(
 const others = (s: State, q: Diff): Diff[] => (
   byTrain(q) ? B.list(s.diffs).filter(k => k.id !== q.id && k.no === q.no && byTrain(k) && isLeft(k)) : []
 );
-// 改计划改哪几个目标、到哪一班，都是这条变化自己记的，不收网页传的
-const movesOf = (c: Calc, q: Diff) => {
-  const { shiftId } = q;
-  return shiftId ? diffTargets(c.s, q).filter(t => c.live(t)).map(t => ({ targetId: t.id, shiftId })) : [];
+// 改计划改哪几个目标，是这条变化自己记的，不收网页传的。班次由人选，不选就到新版本对应的那一班
+const movesOf = (c: Calc, q: Diff, shiftId = q.shiftId) => (
+  shiftId ? diffTargets(c.s, q).filter(t => c.live(t)).map(t => ({ targetId: t.id, shiftId })) : []
+);
+/** 一条变化改到哪一班。whole：目标里还有没改版的单据，也一起改过去 */
+interface Step { q: Diff; shiftId: Id | null; whole: boolean }
+/** 一个目标怎么改。take 是要单独拆出去的 SR，空的就是整个改；rest 是没改版的 SR */
+interface Go { t: Target; shiftId: Id; qs: Diff[]; take: string[]; rest: string[] }
+const stepsOf = (c: Calc, p: In<typeof DEAL>): Step[] => {
+  const all: NonNullable<typeof p.moves> = p.moves?.length ? p.moves : [{ diffId: p.diffId, shiftId: p.shiftId }];
+  return [...all, ...(p.also || []).map(diffId => ({ diffId, shiftId: null, whole: false }))]
+    .map(m => ({ q: c.s.diffs[m.diffId], shiftId: m.shiftId || c.s.diffs[m.diffId].shiftId, whole: !!m.whole }));
+};
+const srUp = (s: State, no: string): Sr | null => B.pick(s.srs, no) || B.pick(s.srs, B.pick(s.ars, no)?.srNo) || null;
+// 一个目标挂着几张单据、只改了一部分版本的：改了的 SR 拆出来单独改班，其余留在原班。
+// 同一个 SR 下只有部分 AR 改了的拆不开，这一项先不办，写明原因，别的照办
+const goesOf = (c: Calc, steps: Step[]): { goes: Go[]; held: Map<Id, string> } => {
+  const { s } = c, held = new Map<Id, string>(), srs = B.list(s.srs).filter(r => r.managed);
+  const once = (): Go[] => {
+    const on = steps.filter(k => k.shiftId && !held.has(k.q.id)).map(k => ({ ...k, ids: movesOf(c, k.q).map(m => m.targetId) }));
+    return B.uniq(on.flatMap(k => k.ids)).flatMap((id): Go[] => {
+      const t = s.targets[id], mine = on.filter(k => k.ids.includes(id)), shiftId = mine[0].shiftId!;
+      if (t.plan === shiftId) return [];
+      const now = new Set([...s.shifts[shiftId].maps.map(m => m.versionId), ...mine.map(k => k.q.versionId)]),
+        fresh = (r: Sr | Ar) => !!r.versionId && now.has(r.versionId),
+        arsOf = (no: string) => B.list(s.ars).filter(a => a.managed && a.srNo === no && a.versionId),
+        nos = B.uniq(mine.flatMap(k => srUp(s, k.q.no)?.no || [])),
+        // SR 自己没写版本的，看它下面的 AR
+        rest = srs.filter(r => r.serve.includes(id) && !nos.includes(r.no) && !(r.versionId ? fresh(r) : arsOf(r.no).length && arsOf(r.no).every(fresh)))
+          .map(r => r.no),
+        go = { t, shiftId, qs: mine.map(k => k.q), rest };
+      if (mine.some(k => k.whole)) return [{ ...go, take: [] }];
+      for (const { q } of mine.filter(k => !s.srs[k.q.no])) {
+        const sr = srUp(s, q.no),
+          left = sr ? arsOf(sr.no).filter(a => !mine.some(k => k.q.no === a.no) && !fresh(a)) : [];
+        if (left.length) held.set(q.id, `${sr!.no} 下的 ${sayer(c).join(left.map(a => a.no), 2)}版本未变更，同一 SR 不能分到两个班次。请维持当前计划，或选择整体迁移`);
+        else if (!sr && rest.length) held.set(q.id, '未找到上级 SR，不能单独拆出。请维持当前计划，或选择整体迁移');
+      }
+      return [{ ...go, take: rest.length ? nos : [] }];
+    });
+  };
+  // 拦下一项，同一个目标里别的几项就少一张单据，重新算一遍
+  let goes = once(), n = 0;
+  while (held.size > n) {
+    n = held.size;
+    goes = once();
+  }
+  return { goes, held };
 };
 interface How { id: Deal; label: string }
 const LATER: How = { id: '稍后', label: '稍后处理' }, SEEN: How[] = [{ id: '不影响', label: '看过了，看板不改' }];
@@ -2068,15 +2251,70 @@ const HOWS: Partial<Record<DiffKind, How[]>> = {
 };
 const howsOf = (c: Calc, q: Diff): How[] => {
   if (q.kind !== '版本') return HOWS[q.kind] || [{ id: '不影响', label: '知道了' }];
-  const move: How[] = q.shiftId && movesOf(c, q).length ? [{ id: '改计划', label: `调整计划至 ${sayer(c).shift(q.shiftId, 'short')}` }] : [];
+  const move: How[] = q.shiftId && movesOf(c, q).length ? [{ id: '改计划', label: '调整计划' }] : [];
   return [{ id: '不影响', label: '计划不变' }, ...move, LATER];
 };
 /** 按这种方式处理这一条，差什么。能不能改计划，和排期用同一套检查：那一班还能不能排、归不归本人管 */
 const dealErr = (c: Calc, q: Diff, how: string | null | undefined, S: Say, me: Person | null): string => {
   if (!howsOf(c, q).some(h => h.id === how)) return '请选择处理方式';
-  if (how !== '改计划') return '';
-  const move = { items: movesOf(c, q) };
-  return defs['plan.set'].check?.(c, move, S, me).errors?.flatMap(e => (e ? [e.text] : []))[0] || '';
+  return how === '改计划' ? planErr(c, movesOf(c, q), S, me) : '';
+};
+const planErr = (c: Calc, items: { targetId: Id; shiftId: Id }[], S: Say, me: Person | null): string => (
+  defs['plan.set'].check?.(c, { items } as object, S, me).errors?.flatMap(e => (e ? [e.text] : []))[0] || ''
+);
+// 新版本对应的那一班排不了的，还可以改到这列火车后面的班次
+const shiftsFor = (c: Calc, q: Diff) => (q.trainId ? shiftOpts(c, q.trainId) : []);
+const howErr = (c: Calc, q: Diff, how: string | null | undefined, S: Say, me: Person | null): string => {
+  if (how !== '改计划' || !movesOf(c, q).length) return dealErr(c, q, how, S, me);
+  const l = shiftsFor(c, q).map(k => planErr(c, movesOf(c, q, k.id), S, me));
+  return l.some(t => !t) ? '' : l[0] || '该火车暂无可排的班次';
+};
+// 能和这一条一批办的：同一列火车、同一部件、还没办的版本变化
+const peers = (s: State, q: Diff): Diff[] => {
+  const comp = (d: Diff) => B.pick(s.versions, d.versionId)?.componentId;
+  return q.kind === '版本' && q.trainId && comp(q)
+    ? B.list(s.diffs).filter(d => d.id !== q.id && d.kind === '版本' && isLeft(d) && d.trainId === q.trainId && comp(d) === comp(q))
+    : [];
+};
+const movesErr = (c: Calc, p: In<typeof DEAL>, S: Say, me: Person | null): FieldError[] => {
+  const main = Q(c, p), kin = [main, ...peers(c.s, main)], seen = new Set<Id>(), bad: FieldError[] = [];
+  for (const m of p.moves || []) {
+    const q = c.s.diffs[m.diffId], at = `moves.${m.diffId}`;
+    if (seen.has(q.id)) bad.push({ field: at, text: `${q.no} 重复选择` });
+    else if (!kin.includes(q)) bad.push({ field: at, text: `${q.no}：该变化已处理，或不属于同一火车、同一部件，请刷新后重试` });
+    else if (!howsOf(c, q).some(h => h.id === p.how)) bad.push({ field: at, text: `${q.no}：请选择处理方式` });
+    seen.add(q.id);
+  }
+  if (bad.length || p.how !== '改计划') return bad;
+  // 一个目标只能去一班
+  const to = new Map<Id, Step>(), steps = stepsOf(c, p);
+  for (const k of steps)
+    for (const { targetId } of movesOf(c, k.q)) {
+      const old = to.get(targetId);
+      if (old && old.shiftId !== k.shiftId)
+        return [{ field: `moves.${k.q.id}`, text: `${old.q.no} 与 ${k.q.no} 属于同一交付目标“${S.target(targetId)}”，请选择相同班次` }];
+      to.set(targetId, k);
+    }
+  const { goes, held } = goesOf(c, steps), text = goes.length ? planErr(c, goes.map(g => ({ targetId: g.t.id, shiftId: g.shiftId })), S, me) : [...held.values()][0] || '计划未变化，请选择维持当前计划';
+  return text ? [{ field: p.moves?.length ? 'moves' : 'how', text }] : [];
+};
+// 保存以前要看到的：哪几项没办成、哪几个目标要拆、单据的新版本和选的班次对不上
+const movesWarn = (c: Calc, p: In<typeof DEAL>, S: Say): string[] => {
+  const steps = stepsOf(c, p), { goes, held } = goesOf(c, steps), odd = new Map<string, string[]>();
+  for (const { q, shiftId } of steps.filter(k => k.shiftId && !held.has(k.q.id))) {
+    const v = B.pick(c.s.versions, q.versionId), at = v && c.s.shifts[shiftId!].maps.find(m => m.componentId === v.componentId)?.versionId;
+    if (!v || at === v.id) continue;
+    const no = S.shift(shiftId!, 'short');
+    B.ensure(odd, `的部件版本已改为 ${v.no}，${at ? `${no}为 ${c.s.versions[at].no}` : `${no}尚未选择该部件版本`}。班次版本不变，请核对 DevOps`, () => []).push(q.no);
+  }
+  return [
+    ...[...held].map(([id, why]) => `${c.s.diffs[id].no} 本次不处理：${why}`),
+    ...goes.filter(g => g.rest.length).map(g => g.take.length
+      ? `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未变更：${S.join(g.take, 3)} 拆为单独的交付内容，改至 ${S.no(g.shiftId)}，其余保留在${g.t.plan ? ` ${S.no(g.t.plan)}` : '原目标'}`
+      : `“${S.target(g.t.id)}”中 ${S.join(g.rest, 3)} 的版本未变更，将一并改至 ${S.no(g.shiftId)}`),
+    ...[...odd].map(([t, nos]) => `${S.join(nos, 3)} ${t}`),
+    ...goes.filter(g => !g.take.length).flatMap(g => S.stale(g.t.id, g.shiftId, [...g.rest, ...g.qs.map(q => q.no)]))
+  ];
 };
 // 一起办的那几条，照样一条一条查：是同一张单据的、还没办的、那一列归本人管、能这么办
 const alsoErr = (c: Calc, p: In<typeof DEAL>, S: Say, me: Person | null): FieldError[] => {
@@ -2092,7 +2330,10 @@ const DEAL = {
   how: fill(word('不影响', '改计划', '稍后', '按新的', '保持', '放进内容', '不纳入'), '请选择处理方式'),
   /** 同一张单据别的几列的变化，一起办 */
   also: list(id('diffs'), 100),
+  /** 这一条改到哪一班；不给就是新版本对应的那一班 */
   shiftId: id('shifts'),
+  /** 同一列火车、同一部件的几条一起办，各去哪一班。给了就以它为准，要不要办 diffId 这一条也看里面有没有 */
+  moves: list(obj({ diffId: must(id('diffs')), shiftId: id('shifts'), whole: flag }), 500),
   contentId: id('contents'),
   contentName: text(200),
   bind: PICKS.bind,
@@ -2186,7 +2427,10 @@ export const diffHandle = def('diff.handle', {
   gate: (c, p) => (isLeft(Q(c, p)) ? null : '该变化已处理'),
   form: (c, p, S, me) => {
     const q = Q(c, p),
-      hows = howsOf(c, q).filter(h => !dealErr(c, q, h.id, S, me)),
+      hows = howsOf(c, q).filter(h => !howErr(c, q, h.id, S, me)),
+      batch = hows.some(h => h.id === '改计划') ? [q, ...peers(c.s, q)] : [],
+      shifts = batch.length ? shiftsFor(c, q) : [],
+      to = (d: Diff) => (shifts.some(k => k.id === d.shiftId) ? d.shiftId : null),
       sr = newSrForm(c, q, p),
       also = alsoRows(c, q, S, me),
       on = diffTargets(c.s, q),
@@ -2196,15 +2440,28 @@ export const diffHandle = def('diff.handle', {
       title: q.title,
       now: [q.text, like ? `两个号只差写法，也可能是 DevOps 改了写法。如为同一需求，请用“按 RR 引入”查询 ${q.to} 并确认` : null, on.length ? `涉及的交付目标：${on.map(t => S.target(t.id)).join('、')}` : null],
       vals: {
-        how: like ? null : hows[0].id,
+        how: like ? null : batch.length && p.moves ? '改计划' : hows[0].id,
         reason: q.kind === '版本' ? `DevOps 中的部件版本已改为 ${q.to}` : '',
-        shiftId: q.shiftId,
+        shiftId: to(q),
+        moves: batch.length ? (p.moves || [{ diffId: q.id }]).map(m => ({ diffId: m.diffId, shiftId: m.shiftId || to(c.s.diffs[m.diffId]), whole: !!m.whole })) : null,
         also: also.filter(r => r.on && r.hows.includes(hows[0].id)).map(r => r.id),
         ...sr.vals
       },
       opts: {
         hows: hows.map(h => ({ ...h, label: diffHow(h.label) })),
         also,
+        shifts,
+        /** 能一批办的几条。mix：目标里还有没改版的单据，不勾整体迁移会怎样 */
+        batch: batch.map(d => {
+          const on = diffTargets(c.s, d).filter(t => c.live(t)), at = to(d) || shifts.find(k => on.some(t => t.plan !== k.id))?.id || null,
+            one = goesOf(c, [{ q: d, shiftId: at, whole: false }]);
+          return {
+            id: d.id, no: d.no, name: srUp(c.s, d.no)?.name || '', to: d.to, shiftId: to(d),
+            targets: S.join(on.map(t => S.target(t.id)), 2),
+            plan: S.join(B.uniq(on.map(t => (t.plan ? S.no(t.plan) : '未排期'))), 2),
+            mix: S.sp(one.held.get(d.id) || (l => (l.length ? `同一目标中 ${S.join(l, 3)} 的版本未变更，保留在原班次` : ''))(B.uniq(one.goes.flatMap(g => g.rest))))
+          };
+        }),
         contents: contentsFor(c, q).map(k => ({ id: k.id, name: k.name })),
         ...sr.opts
       }
@@ -2212,34 +2469,117 @@ export const diffHandle = def('diff.handle', {
   },
   extra: (c, p) => (p.how === '放进内容' ? toPick(bindErr(c, p).length) : {}),
   check: (c, p, S, me) => {
-    const q = Q(c, p), bad = dealErr(c, q, p.how, S, me);
+    const q = Q(c, p), bad = howErr(c, q, p.how, S, me), move = p.how === '改计划' && !bad, also = alsoErr(c, p, S, me), errs = move || p.moves?.length ? movesErr(c, p, S, me) : [];
     return {
       errors: [
         ...bindErr(c, p),
         ...serveErr(c, p),
-        p.how === '改计划' && p.shiftId && p.shiftId !== q.shiftId ? { field: 'how', text: '只能调整至该变化对应的班次，请刷新后重试' } : null,
         bad ? { field: 'how', text: bad } : null,
         contentAsk(c, p),
-        ...alsoErr(c, p, S, me)
+        ...also,
+        ...(also.length ? [] : errs)
       ],
+      warnings: move && !also.length && !errs.length ? movesWarn(c, p, S) : [],
       needReason: p.how === '改计划' ? '请填写调整计划的原因' : ''
     };
   },
   run: x => {
-    const s = x.s, { how } = x.p, q = s.diffs[x.p.diffId], all = B.uniq([q.id, ...(x.p.also || [])]).map(i => s.diffs[i]);
+    const s = x.s, { how } = x.p, q = s.diffs[x.p.diffId], steps = stepsOf(x.c, x.p),
+      { goes, held } = how === '改计划' ? goesOf(x.c, steps) : { goes: [], held: new Map<Id, string>() },
+      all = B.uniq(steps.map(k => k.q.id)).filter(i => !held.has(i)).map(i => s.diffs[i]);
     const labels = all.map(k => howsOf(x.c, k).find(h => h.id === how)?.label || how);
     all.forEach(
       (k, i) => Object.assign(k, { status: how === '稍后' ? '稍后' : '已处理', how: labels[i], by: x.by || undefined, doneOn: x.today })
     );
-    if (how === '改计划') setPlan(x, all.flatMap(k => movesOf(x.c, k)));
+    if (how === '改计划') moveTo(x, goes, labels, all, steps);
+    for (const [i, why] of held) x.line(`${s.diffs[i].no} 未处理：${why}`, 1);
     if (how === '按新的') underNew(x, q);
     if (how === '放进内容') intoContent(x, q);
-    x.title = how === '稍后' ? '已标记为稍后处理，仍在“需关注”中显示' : all.length > 1 ? `已处理 ${q.no} 在 ${all.length} 列火车上的变化` : `已处理：${diffHow(labels[0])}`;
-    if (all.length > 1) all.forEach((k, i) => x.line(`${k.trainId ? x.S.train(k.trainId) : k.title}：${diffHow(labels[i])}`));
+    const batch = (x.p.moves?.length || 0) > 1;
+    x.title = how === '稍后' ? '已标记为稍后处理，仍在“需关注”中显示'
+      : batch ? `已处理 ${all.length} 项版本变化${how === '改计划' ? `：${toText(x, all, steps)}` : ''}`
+      : all.length > 1 ? `已处理 ${q.no} 在 ${all.length} 列火车上的变化` : `已处理：${diffHow(labels[0])}`;
+    if (held.size) x.tone = 'warn';
+    if (all.length > 1 && !batch) all.forEach((k, i) => x.line(`${k.trainId ? x.S.train(k.trainId) : k.title}：${diffHow(labels[i])}`));
     x.link = q.demandId ? dl(q.demandId) : null;
     all.forEach((k, i) => x.log('diff', k.id, `${k.title}：${diffHow(labels[i])}`, { demandId: k.demandId }));
   },
 });
+const toText = (x: Run, all: Diff[], steps: Step[]) => {
+  const at = B.uniq(all.map(k => steps.find(i => i.q.id === k.id)!.shiftId));
+  return x.S.join(at.map(i => `${all.filter(k => steps.find(z => z.q.id === k.id)!.shiftId === i).length} 项改至 ${x.S.no(i!)}`));
+};
+const docsOf = (s: State, k: Task) => B.uniq([k.srNo, ...k.arNos.map(no => B.pick(s.ars, no)?.srNo)].flatMap(no => no || []));
+// 改了版本的 SR 从目标里拆出来：新的交付内容和目标，期望、首次计划、改过的计划都照原来的带过去。
+// 只给这几个 SR 做的任务跟着走；共用的和没写单据的（多半是测试）两边都算，任务还是同一条，投入只算一次
+const splitOff = (x: Run, g: Go, made: Map<string, Id>): Id => {
+  const { s } = x, t = s.targets[g.t.id], old = s.contents[t.contentId],
+    contentId = B.ensure(made, `${old.id}|${g.take.join()}`, () => newContent(x, old.demandId, `${old.name}（${x.S.join(g.take, 2)}）`, { by: old.by, needTest: old.needTest })),
+    id = newTarget(x, contentId, t.trainId),
+    swap = (l: Id[]) => l.map(i => (i === t.id ? id : i));
+  Object.assign(s.targets[id], B.clone({ ...t, id, contentId, merged: null }));
+  for (const r of g.take.map(no => s.srs[no])) {
+    r.serve = swap(r.serve);
+    // 还给原来那项内容的别的火车用着，单据就还算在原来那项下面
+    if (!r.serve.some(i => s.targets[i]?.contentId === old.id)) r.contentId = contentId;
+  }
+  for (const k of B.list(s.tasks).filter(k => k.serves.includes(t.id))) {
+    const docs = docsOf(s, k), own = docs.filter(no => g.take.includes(no)).length;
+    if (own && own === docs.length) k.serves = swap(k.serves);
+    else if (own || !docs.length) k.serves.push(id);
+  }
+  for (const n of B.list(s.needs)) if (n.downTargetIds.includes(t.id)) n.downTargetIds.push(id);
+  for (const d of B.list(s.diffs)) if (g.take.includes(srUp(s, d.no)?.no || '')) d.targetIds = swap(d.targetIds);
+  x.line(`${x.S.join(g.take, 3)} 拆为单独的交付内容“${s.contents[contentId].name}”，${x.S.join(g.rest, 3)} 仍在${t.plan ? ` ${x.S.no(t.plan)}` : '原目标'}`, 1);
+  x.log('target', t.id, `拆出 ${g.take.join('、')}：版本已变更，单独改班`, { demandId: old.demandId });
+  return id;
+};
+// 改到新的班次：原班登记的合入不算数，做过测试的提示重新核实；只给这几个目标做的任务换成新版本。
+// 原班的去向、首次计划和已经做的投入都留着
+const moveTo = (x: Run, goes: Go[], labels: string[], all: Diff[], steps: Step[]) => {
+  const { s } = x, made = new Map<string, Id>(),
+    on = goes.map(g => ({ ...g, id: g.take.length ? splitOff(x, g, made) : g.t.id, was: g.t.plan })),
+    c = made.size ? calcFresh(s) : x.c, S = made.size ? sayer(c) : x.S;
+  setPlan(x, on.map(g => ({ targetId: g.id, shiftId: g.shiftId })), c);
+  const ids = on.map(g => g.id), shared = new Set<Id>();
+  let n = 0;
+  for (const g of on) {
+    const t = s.targets[g.id], tested = g.t.merged || c.work(t.id).some(k => k.phase === '测试' && k.startedOn);
+    if (g.was && tested) t.recheck = { from: g.was, on: x.today, by: x.by };
+    if (t.merged) {
+      t.merged = null;
+      x.log('target', t.id, `合入登记不随计划改至 ${S.no(g.shiftId)}，须重新登记`, { demandId: c.demandOf(t.id).id });
+    }
+    if (g.was && g.t.merged) x.line(`${S.target(t.id)}：须重新登记合入，原测试结论待核实`, 1);
+    else if (t.recheck?.on === x.today) x.line(`${S.target(t.id)}：原测试结论待核实`, 1);
+    for (const q of g.qs) {
+      const v = B.pick(s.versions, q.versionId), no = srUp(s, q.no)?.no;
+      if (!v) continue;
+      for (const k of B.list(s.tasks).filter(k => k.serves.includes(t.id) && isOpen(k) && k.componentId === v.componentId && k.versionId !== v.id)) {
+        const docs = docsOf(s, k);
+        if (docs.length && !(no && docs.includes(no))) continue;
+        if (!k.serves.every(i => ids.includes(i) || !c.live(s.targets[i])) || docs.some(d => !g.qs.some(z => srUp(s, z.no)?.no === d))) {
+          shared.add(k.id);
+          continue;
+        }
+        k.versionId = v.id;
+        n++;
+        x.log('task', k.id, `部件版本改为 ${v.no}`, { demandId: k.demandId });
+      }
+    }
+  }
+  if (n) x.line(`${n} 项任务的部件版本改为新版本，人员、日期和投入不变`, 3);
+  if (shared.size) x.line(`共用任务的部件版本不变，请核对：${S.join([...shared].map(i => S.taskFull(i)), 3)}`, 2);
+  all.forEach((k, i) => {
+    const to = steps.find(z => z.q.id === k.id)?.shiftId;
+    if (to) labels[i] = `计划改至 ${S.shift(to, 'short')}`;
+    k.how = labels[i];
+  });
+  // 随整个目标一起改过去的，目标都在它对应的那一班了，不用再办一遍
+  for (const d of B.list(s.diffs))
+    if (d.kind === '版本' && isLeft(d) && !all.includes(d) && d.targetIds.some(i => ids.includes(i)) && movesOf(c, d).every(m => s.targets[m.targetId].plan === d.shiftId))
+      Object.assign(d, { status: '已处理', how: `计划改至 ${S.shift(d.shiftId, 'short')}`, by: x.by || undefined, doneOn: x.today });
+};
 // 上级改成平台现在写的那个。新上级还没引入的，只改单据上的上级
 const underNew = (x: Run, q: Diff) => {
   const s = x.s, sr = B.pick(s.srs, q.no), to = rrOwner(s)(q.to),
@@ -2288,7 +2628,7 @@ const intoContent = (x: Run<Done<typeof DEAL>>, q: Diff) => {
   x.line(`${p.contentId ? '归入' : '新增'}交付内容“${s.contents[contentId].name}”`);
   if (n.tasks) {
     x.line(`新增 ${madeText(n)}，待 SE 分工`);
-    tellMade(x, d);
+    tellMade(x, [d]);
   }
   if (!r.serve.length && !on) x.line(`${r.name}：适用火车待选择`);
 };

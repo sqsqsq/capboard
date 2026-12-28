@@ -7,7 +7,7 @@ import { ver } from './source.ts';
 import { assigner, byRole, levelOf, mgrs, seAll } from './act.ts';
 import { exec } from './act-exec.ts';
 import type { BusyItem, Calc, DayLoad, DepLink, Stretch, TaskDates, Want } from './calc.ts';
-import type { Ask, Day, Demand, Id, Link, Need, Other, Person, Reply, ShiftRule, State, Target, Task, Train, TrainRule } from './types.ts';
+import type { Ar, Ask, Day, Demand, Id, Link, Need, Other, Person, Reply, ShiftRule, Sr, State, Target, Task, Train, TrainRule } from './types.ts';
 
 /** 颜色的意思：ok 绿、bad 红、warn 黄、idle 灰、done 已过去、back 退回 */
 export type Tone = 'ok' | 'bad' | 'warn' | 'idle' | 'done' | 'back' | '';
@@ -54,7 +54,9 @@ export type RiskCode = '赶不上'
   | '测试晚于封版'
   | '没有余量'
   | '没有 RR'
-  | '没定人';
+  | '没定人'
+  | '测试待核实'
+  | '版本未改挂';
 /** 点一下能办的事 */
 export interface Todo { type: string; payload: Record<string, unknown> }
 /** 一条风险 */
@@ -205,6 +207,8 @@ export interface Say extends Words {
   saidText(tid: Id): string;
   lack(tid: Id): string[];
   risks(tid: Id): Risk[];
+  /** 看板改了班、DevOps 里还写着别的版本的单据。给 shiftId 就按改到那一班看，no 里的是正在处理的，不算 */
+  stale(tid: Id, shiftId?: Id | null, no?: readonly string[]): string[];
   busyText(ids: Id[]): string;
   /** 需求外工作有多少：谁、几个人、每天多少；按总人天填的写总数 */
   otherSize(o: Other): string;
@@ -1018,6 +1022,30 @@ export const sayer = (c: Calc): Say => {
     return [un, ...[...at].map(([w, ps]) => ps.join('、') + w)].filter(Boolean);
   };
 
+  /* ---- 看板改了班，DevOps 单据还挂着旧版本 ---- */
+  let srsOf: Map<Id, Sr[]> | undefined;
+  S.stale = (tid, to, skip = []) => {
+    const t = s.targets[tid], at = to || t.plan;
+    // 只说改过班的：一直排在这一班的，不算“还没改过来”
+    if (!at || !(to ? t.plan !== to : t.moves?.length || t.plans.some(p => p.shiftId && p.shiftId !== at))) return [];
+    if (!srsOf) {
+      srsOf = new Map();
+      for (const r of B.list(s.srs)) if (r.managed) for (const i of r.serve) srsOf.set(i, [...(srsOf.get(i) || []), r]);
+    }
+    const maps = s.shifts[at].maps, want = (d: Sr | Ar) => maps.find(m => m.componentId === d.componentId && m.versionId && !s.versions[m.versionId].draft)?.versionId;   // 同部件才比；规划版本还没有号，没法比
+    // 这个版本正给它的另一个目标用着，单据就没有挂错
+    const used = (d: Sr | Ar, ids: Id[]) => ids.some(i => {
+      const o = B.pick(s.targets, i);
+      return !!o && i !== tid && c.live(o) && !!o.plan && s.shifts[o.plan].maps.some(m => m.versionId === d.versionId);
+    });
+    const odd = (d: Sr | Ar, ids: Id[]) => !!d.versionId && !skip.includes(d.no) && !!want(d) && want(d) !== d.versionId && !used(d, ids);
+    const srs = (srsOf.get(tid) || []).filter(r => odd(r, r.serve)),
+      // AR 和上级 SR 一起没改的，只写 SR
+      ars = c.work(tid).flatMap(k => k.arNos.map(no => ({ ar: B.pick(s.ars, no), k })))
+        .filter(({ ar, k }) => ar?.managed && !srs.some(r => r.no === ar.srNo && r.versionId === ar.versionId) && odd(ar, k.serves)).map(({ ar }) => ar!);
+    return B.uniq([...srs, ...ars]).map(d => sp(`${d.no} 在 DevOps 中仍为 ${d.verText}，${S.shift(at, 'short')}的版本为 ${s.versions[want(d)!].no}`));
+  };
+
   /* ---- 风险：一条一件事，写清晚在哪、谁能处理 ---- */
   S.risks = once(tid => {
     const t = s.targets[tid], out: Risk[] = [], d = c.demandOf(tid);
@@ -1167,6 +1195,16 @@ export const sayer = (c: Calc): Say => {
             );
           }
         }
+    if (t.recheck && t.plan !== t.recheck.from) {
+      const leads = w.filter(k => k.phase === '测试').map(k => leadId(k.groupId)).filter(i => !!i);
+      add(
+        '测试待核实', '原测试结论待核实',
+        `已由 ${S.no(t.recheck.from)}改至当前班次，请核实原测试结论是否仍有效`,
+        'warn',
+        leads.length ? leads : byRole(s, '测试经理').slice(0, 1),
+        { kind: 'target', id: tid }
+      );
+    }
     if (t.plan) {
       const sh = c.shift[t.plan], sureOpen = open.filter(k => !c.guessy(k)), last = B.max(sureOpen.map(k => c.task[k.id].end));
       const latest = sureOpen.find(k => c.task[k.id].end === last);
@@ -1201,8 +1239,12 @@ export const sayer = (c: Calc): Say => {
           payload: { taskId: k.id }
         });
     }
+    // 只是单据没跟上，不影响能不能按期：排最后，下面判断按不按期时不看它
+    const old = S.stale(tid);
+    if (old.length) add('版本未改挂', 'DevOps 中的版本未改', `${F.join(old, 2)}，请在 DevOps 中调整`, 'idle', byRole(s, 'SE').slice(0, 1), { kind: 'target', id: tid });
     return out;
   });
+  const topRisk = (tid: Id) => S.risks(tid).find(k => k.code !== '版本未改挂');
   // 一组人里谁有问题：排多了的说名字，请假那几天还排着活的带上日子
   S.busyText = ids => {
     const all = ids.map(id => ({ name: S.person(id), overs: c.overs('person', id) })),
@@ -1286,7 +1328,7 @@ export const sayer = (c: Calc): Say => {
       );
     }
     if (last) return r('有风险', '有风险', `有风险：${no}今日封版，${S.devDone(tid) ? '代码合入待确认' : '开发未完成'}`, 'warn');
-    const k = S.risks(tid)[0];
+    const k = topRisk(tid);
     if (k && k.code === '没有 RR') return r('没有 RR', k.title, `${k.title}，${k.text}`, k.tone);
     if (!k) return r('赶得上', '预计按期', `预计按期，随 ${no}发布`, 'ok');
     const l = c.link(k.linkId);
@@ -1330,7 +1372,7 @@ export const sayer = (c: Calc): Say => {
       const top = S.codeWord(wait.map(k => S.hand(k).code));
       return wait.length ? `${wait.filter(k => S.codeWord([S.hand(k).code]) === top).length} 项任务${top}` : '';
     }
-    const k = S.risks(tid)[0];
+    const k = topRisk(tid);
     if (!k) return `今日封版，${S.mergeWord(tid)}`;
     const l = c.link(k.linkId), away = k.title === '请假与工作冲突';
     const word: Partial<Record<RiskCode, string | false | undefined>> = {
@@ -1343,7 +1385,8 @@ export const sayer = (c: Calc): Say => {
       人排多了: 'id' in k.to && fit10(`${S.person(k.to.id)}${away ? '请假' : '负载超限'}`, away ? '请假与工作冲突' : '人员负载超限'),
       测试晚于封版: '测试未完成',
       没有余量: '时间无余量',
-      '没有 RR': '未关联 RR'
+      '没有 RR': '未关联 RR',
+      测试待核实: '测试待核实'
     };
     return word[k.code] || k.title;
   });

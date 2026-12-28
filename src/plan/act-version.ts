@@ -687,12 +687,8 @@ const stopErr = (c: Calc, p: Move, S: Say, me: Person | null): Err[] => {
 const verWarn = (c: Calc, p: Move, S: Say) => (p.items || []).filter(i => i.how === '迁移').flatMap(i => {
   const sh = i.shiftId === undefined ? p.toShiftId : i.shiftId;
   if (!sh) return [];
-  const vs = c.s.shifts[sh].maps.map(m => m.versionId).filter(Boolean);
-  return B.list(c.s.srs)
-    .filter(r => r.serve.includes(i.targetId) && ver.trains(c.s, r.versionId).length === 1 && !vs.includes(r.versionId))
-    .map(r =>
-      `DevOps 中 ${r.no} 仍关联 ${r.verText}，请${byRole(c.s, 'SE').length ? S.person(byRole(c.s, 'SE')[0]) : ' SE '}在 DevOps 中改为 ${S.shift(sh)}的部件版本`
-    );
+  const se = byRole(c.s, 'SE')[0];
+  return S.stale(i.targetId, sh).map(t => `${t}，请${se ? S.person(se) : ' SE '}在 DevOps 中调整`);
 });
 // 产品只指定了旧火车的班次：换了车不再有效，连同今天看到的发布日期进历史，等产品重新确认。写的是日期的不动。返回失效的那条
 const dropExpect = (x: Run, t: Target): { shiftId: Id } | null => {
@@ -1547,6 +1543,25 @@ export const noMaps = (c: Calc) => B.list(c.s.shifts)
   )
   .sort(B.by(k => c.shift[k.id].seal));
 const picked = (l: ShiftMap[]) => l.length > 0 && l.every(m => m.versionId);
+// 等着关联班次的变化，版本关联到这一班了：目标都在本班的就办完了；还排在别的班的，转成“版本”变化接着等人改计划。
+// 别的列的那几条不动，它们等各自的管理人
+const settleDiffs = (x: Run, k: Shift, S: Say) => {
+  let n = 0;
+  for (const q of B.list(x.s.diffs)) {
+    if (q.kind !== '没有对应班次' || !['等处理', '稍后'].includes(q.status) || q.trainId !== k.trainId || !k.maps.some(m => m.versionId && m.versionId === q.versionId)) continue;
+    const away = q.targetIds.map(i => x.s.targets[i]).filter(t => t && t.trainId === k.trainId && t.plan !== k.id && !t.board && !t.released && !t.withdrawn);
+    if (away.length) {
+      const plans = B.uniq(away.flatMap(t => t.plan || [])).map(i => S.shift(i, 'short'));
+      Object.assign(q, {
+        kind: '版本', shiftId: k.id, status: '等处理',
+        title: `${x.s.trains[k.trainId].name} · ${q.no} 的部件版本已变更：${q.from === '没写' ? '未填写' : q.from} → ${q.to}`,
+        text: S.sp(`${q.to} 对应 ${S.shift(k.id, 'short')}${plans.length ? `，看板计划仍为 ${plans.join('、')}` : ''}`)
+      });
+      n++;
+    } else Object.assign(q, { status: '已处理', how: `已关联 ${S.shift(k.id)}`, by: x.by || undefined, doneOn: x.today });
+  }
+  if (n) x.line(`${n} 项单据的版本变化已对应本班，看板计划未变，待核对`, 2);
+};
 export const versionMap = def('version.map', {
   in: PARTS,
   name: (c, p) => (picked(B.pick(c.s.shifts, p.shiftId)?.maps || []) ? '调整部件版本' : '选择部件版本'),
@@ -1690,14 +1705,7 @@ export const versionMap = def('version.map', {
             `${S.version(m.versionId)}：${S.date(c.codeBy(k.id, comp))}前就绪${others.length ? `，同时用于 ${others.map(q => S.shift(q.id)).join('、')}` : ''}`
           );
       }
-      for (const q of B.list(x.s.diffs))
-        // 别的列的那几条不动，它们等各自的管理人
-        if (q.kind === '没有对应班次' && q.status === '等处理' && q.trainId === k.trainId && k.maps.some(m => m.versionId === q.versionId)) {
-          q.status = '已处理';
-          q.how = `已关联 ${S.shift(k.id)}`;
-          q.by = x.me!.id;
-          q.doneOn = x.today;
-        }
+      settleDiffs(x, k, S);
     });
     x.log(
       'shift', k.id,
@@ -1790,6 +1798,7 @@ export const verSettle = def('ver.settle', {
     x.link = sl(k.id);
     x.after((c, S) => {
       for (const q of on) x.line(`${S.shift(q.id)}：${was} → ${now}，${S.date(c.codeBy(q.id, p.componentId))}前就绪`);
+      for (const q of on) settleDiffs(x, x.s.shifts[q.id], S);
     });
     if (mine.length) x.line(`${mine.length} 项任务的部件版本同步调整，计划、人员和投入不变`, 3);
     if (stay.length) x.line(`${stay.length} 项任务还用于其他班次，部件版本不变`, 4);
@@ -1846,27 +1855,39 @@ const setOne = (x: Run, t: Target, shiftId: Id | null) => {
   if (!t.firstPlan) t.firstPlan = { shiftId, release, on: x.today, by: x.by };
 };
 interface PlanItem { targetId: Id; shiftId?: Id | null }
-export const setPlan = (x: Run, items: PlanItem[]) => {
+const LOTS = 8;
+/** c 是这一步才新建的目标用的：x.c 里还没有它们，传重算过的 */
+export const setPlan = (x: Run, items: PlanItem[], c: Calc = x.c) => {
+  const S = c === x.c ? x.S : sayer(c);
+  // 一次排得多的，同一种改法合成一句，通知也合成一句，不逐个刷
+  const many = items.length > LOTS, same = new Map<string, { was: boolean; ids: Id[] }>();
   let n = 0;
   for (const i of items) {
-    const t = x.s.targets[i.targetId], was = t.plan, d = x.c.demandOf(t.id);
+    const t = x.s.targets[i.targetId], was = t.plan, d = c.demandOf(t.id);
     if (was === (i.shiftId || null)) continue;
     n++;
     setOne(x, t, i.shiftId || null);
-    const nm = x.S.target(t.id), lab = (k: Maybe<Id>) => (k ? x.S.no(k) : '未排期');
-    x.line(`${nm}：计划由${lab(was)}改为 ${lab(i.shiftId)}`);
+    const nm = S.target(t.id), lab = (k: Maybe<Id>) => (k ? S.no(k) : '未排期');
+    if (many) B.ensure(same, `${lab(was)}|${lab(i.shiftId)}`, () => ({ was: !!was, ids: [] })).ids.push(t.id);
+    else x.line(`${nm}：计划由${lab(was)}改为 ${lab(i.shiftId)}`);
     x.log('target', t.id, was ? `${i.shiftId ? '调整计划' : '取消排期'}：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `排期：${nm}，${lab(i.shiftId)}`, {
       demandId: d.id
     });
-    x.tell([d.by], was ? `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `已排期：${nm}，计划 ${lab(i.shiftId)}`, tl(t.id));
-    for (const g of B.uniq(x.c.work(t.id).filter(k => ['等定人', '过期'].includes(x.S.hand(k).code)).map(k => k.groupId)))
+    if (!many) x.tell([d.by], was ? `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}` : `已排期：${nm}，计划 ${lab(i.shiftId)}`, tl(t.id));
+    for (const g of B.uniq(c.work(t.id).filter(k => ['等定人', '过期'].includes(S.hand(k).code)).map(k => k.groupId)))
       x.tell(
         assigner(x.s, g, x.by),
-        `任务待分配：${nm}已排入 ${lab(i.shiftId)}，请为剩余任务${x.S.assign(g)}`,
+        `任务待分配：${nm}已排入 ${lab(i.shiftId)}，请为剩余任务${S.assign(g)}`,
         tl(t.id),
-        `为“${nm}”的${x.S.group(g)}任务${x.S.assign(g)}`
+        `为“${nm}”的${S.group(g)}任务${S.assign(g)}`
       );
-    if (was) x.tell(x.c.work(t.id).filter(isOpen).map(k => k.ownerId), `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}`, tl(t.id));
+    if (was) x.tell(c.work(t.id).filter(isOpen).map(k => k.ownerId), `计划已调整：${nm}，${lab(was)} → ${lab(i.shiftId)}`, tl(t.id));
+  }
+  for (const [k, { was, ids }] of same) {
+    const [from, to] = k.split('|'), by = new Map<Id, Id[]>();
+    x.line(`${ids.length} 个交付目标的计划由${from}改为 ${to}：${S.join(ids.map(S.target), 3)}`);
+    for (const i of ids) for (const p of [c.demandOf(i).by].flatMap(p => p || [])) B.ensure(by, p, () => []).push(i);
+    for (const [p, l] of by) x.tell([p], `${was ? '计划已调整' : '已排期'}：${S.join(l.map(S.target), 3)}，${was ? `${from} → ${to}` : `计划 ${to}`}`, tl(l[0]));
   }
   return n;
 };
@@ -2046,6 +2067,7 @@ export const planSet = def('plan.set', {
         );
       if (!c.split(t.id)) warn.push(`${S.target(t.id)}：${S.bare(t.id)}，暂无法估算能否按期`);
       else if (!vague && !t.plan && S.ready(t.id).lack) warn.push(`${S.target(t.id)}：${S.ready(t.id).lack}，当前日期为初步估算`);
+      if (t.plan) warn.push(...S.stale(t.id, i.shiftId));
     }
     return {
       errors: [
@@ -2169,6 +2191,7 @@ export const targetMerge = def('target.merge', {
     for (const id of x.p.targetIds) {
       const t = x.s.targets[id];
       t.merged = x.p.undo ? null : { on: x.today, by: x.me!.id };
+      delete t.recheck;
       x.log('target', id, `${x.p.undo ? '撤销合入登记' : '登记代码已合入'}：${x.S.target(id)}`, { demandId: x.c.demandOf(id).id });
     }
     x.title =

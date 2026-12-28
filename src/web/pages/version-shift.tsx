@@ -322,6 +322,20 @@ function Versions({ d }: { d: ShiftPage }) {
         },
       ],
     }),
+    (d.undecided > 0 || d.outs.length > 0) && h('div', { class: 'panel-f r' },
+      h('span', null, [
+        d.undecided > 0 && `按部件版本查得的 SR 中，还有 ${d.undecided} 项未定`,
+        d.outs.length > 0 && `${d.outs.length} 项不计入本班次`
+      ].filter(Boolean).join('；')),
+      h('span', { class: 'sp' }),
+      imp && !no && h(C.Act, { act: { ...imp, payload: { ...imp.payload, now: true } }, sm: true }, d.undecided > 0 ? '继续处理' : '调整')
+    ),
+    d.outs.length > 0 && h('ul', { class: 'ver-ul' },
+      d.outs.map((r) => h('li', { key: r.no },
+        h('span', { class: 'code' }, r.no),
+        h('span', null, r.name, h('span', { class: r.stale ? 't-warn' : 'cap' }, `　${r.rrNo}，${r.text}`))
+      ))
+    ),
     no
       && imp
       && real

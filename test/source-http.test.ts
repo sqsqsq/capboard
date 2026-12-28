@@ -221,13 +221,16 @@ test('A20 一张单据的版本变了，牵涉几列就各记一条，各等各�
   const both = await deal(s, 'dma', a.id, '改计划', { also: [b.id] });
   assert.equal(both.status, 200, JSON.stringify(both.body));
   const half = await look();
-  assert.deepEqual(half.plans, ['ta-4', 'tb-4', 'tc-3']);
+  // 甲的目标里还有一张没改版的 SR-9006：留在原来那班，改了版的拆出来单独改班
+  assert.deepEqual(half.plans, ['ta-3', 'tb-4', 'tc-3']);
+  const { targets, srs } = (await s.state('adm')).state as State, out = srs['SR-9005'].serve.map((id) => targets[id]).find(({ trainId }) => trainId === 'ta')!;
+  assert.deepEqual([out.id === 'T211', out.plan, out.firstPlan!.shiftId, srs['SR-9006'].serve], [false, 'ta-4', 'ta-3', ['T211']]);
   assert.deepEqual(half.list.map(({ status, by }) => [status, by]), [['已处理', 'dma'], ['已处理', 'dma'], ['等处理', undefined]]);
   assert.equal((await deal(s, 'dmc', c.id, '不影响')).status, 200);
   assert.deepEqual((await look()).list.map(({ status }) => status), ['已处理', '已处理', '已处理']);
 });
 
-test('处理变化：能改到哪一班、动哪几个目标由那条变化定，网页传别的不认；改归属的要求和“归入需求”一样', async (t) => {
+test('处理变化：只能改到这列火车还能排的班次，动哪几个目标由那条变化定，网页传别的不认；改归属的要求和“归入需求”一样', async (t) => {
   const s = await startServer(t, {
     prepare: (state) => {
       threeTrains(state);
@@ -270,7 +273,10 @@ test('处理变化：能改到哪一班、动哪几个目标由那条变化定�
   const was = await plans(), version = await s.store.currentVersion();
   for (const [as, diffId, how, more, status] of [
     ['dma', '一列', '改计划', { shiftId: 'tb-4' }, 422],
-    ['dma', '一列', '改计划', { shiftId: 'ta-5' }, 422],
+    ['dma', '一列', '改计划', { shiftId: 'ta-2' }, 422],         // 已经发布的班
+    ['dma', '一列', '改计划', { moves: [{ diffId: '一列', shiftId: 'tb-4' }] }, 422],
+    ['dma', '一列', '改计划', { moves: [{ diffId: '一列', shiftId: 'ta-5' }, { diffId: '迁走了', shiftId: 'tb-4' }] }, 422],   // 夹带别的火车的
+    ['dma', '一列', '不影响', { moves: [{ diffId: '一列' }, { diffId: '迁走了' }] }, 422],
     ['dma', '一列', '改计划', { also: ['迁走了'] }, 422],       // 不是同一张单据
     ['dm', '已发布', '改计划', {}, 422],
     ['dm', '没记火车', '不影响', {}, 403],
@@ -284,8 +290,10 @@ test('处理变化：能改到哪一班、动哪几个目标由那条变化定�
   }
   assert.deepEqual([await plans(), await s.store.currentVersion()], [was, version]);
   // 目标后来迁到别的火车去了，这条变化就不带它；组长、SE 能改归属
-  for (const [as, diffId, how] of [['dmb', '迁走了', '改计划'], ['se1', '归属一', '保持'], ['sel', '归属二', '保持'], ['dla', '归属三', '保持']]) {
-    const got = await deal(s, as, diffId, how);
+  for (const [as, diffId, how, more] of [
+    ['dmb', '迁走了', '改计划', { moves: [{ diffId: '迁走了', whole: true }] }], ['se1', '归属一', '保持'], ['sel', '归属二', '保持'], ['dla', '归属三', '保持']
+  ] as [string, string, string, object?][]) {
+    const got = await deal(s, as, diffId, how, more);
     assert.equal(got.status, 200, `${as} ${diffId}：${JSON.stringify(got.body)}`);
   }
   assert.deepEqual(await plans(), [was[0], 'tb-4', was[2]]);
