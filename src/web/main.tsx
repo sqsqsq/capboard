@@ -19,6 +19,7 @@ import './pages/team-reply.tsx';
 import './pages/team-tests.tsx';
 import './pages/team-person.tsx';
 import './pages/team-forms.tsx';
+import './pages/had-forms.tsx';
 import './pages/settings.tsx';
 import './pages/version.tsx';
 import './pages/version-shift.tsx';

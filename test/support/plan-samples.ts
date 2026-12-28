@@ -11,6 +11,13 @@ export const split1 = () => {
   ok(link);
   return newest('tasks', k => k.name === '8.x 多语言').id;
 };
+/** 分工时没选组的一条 */
+export const loose1 = () => {
+  ok(go('se1', 'work.split', { demandId: 'D11', targetIds: ['T113'] }, {
+    rows: [{ contentId: G('T113').contentId, phase: '开发', groupId: null, name: '原来就在做', targetIds: ['T113'], pd: 3 }]
+  }).link);
+  return newest('tasks', k => k.name === '原来就在做').id;
+};
 /** 这次查到的、看板上还没有的，全勾上 */
 export const newVers = (pullId: string): string[] => (
   CB.act.form('dir.refresh', { pullId }).opts.rows.filter(r => ['新的', '像', '补标识'].includes(r.state)).map(r => r.key)
@@ -40,6 +47,15 @@ export const EACH = {
   'work.split': [
     { demandId: 'D11', targetIds: ['T113'] },
     () => ({ rows: [{ contentId: G('T113').contentId, phase: '开发', groupId: 'gcl', name: '8.x 多语言', targetIds: ['T113'] }] })
+  ],
+  'work.hand': [() => ({ taskIds: [loose1()] }), v => ({ items: v.items.map(i => ({ ...i, groupId: 'gcl', how: '登记' as const })) })],
+  'work.check': [
+    () => {
+      const taskIds = [loose1()];
+      go('se1', 'work.hand', { taskIds, items: [{ taskId: taskIds[0], groupId: 'gcl', how: '登记' }] });
+      return { taskIds };
+    },
+    v => ({ items: v.items.map(i => ({ ...i, how: '做完' as const })) })
   ],
   'work.reply': [() => ({ taskIds: [split1()] })],
   'work.ask': [() => ({ taskId: split1() })],

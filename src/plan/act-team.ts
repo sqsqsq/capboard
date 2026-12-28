@@ -52,7 +52,7 @@ const seg: typeof exec.seg = (...a) => exec.seg(...a),
 const KIND: Record<Phase, Group['kind']> = { 设计: 'SE', 开发: '开发', 返修: '开发', 配合测试: '开发', 测试: '测试' };
 
 const namesOf = (t: Task): string[] => t.suggest?.names || [];
-const sugIds = (c: Calc, t: Task) => namesOf(t).map(n => who.find(c.s, n).id).filter(i => i !== undefined);
+export const sugIds = (c: Calc, t: Task) => namesOf(t).map(n => who.find(c.s, n).id).filter(i => i !== undefined);
 const mine = (skip: readonly Id[]) => (i: BusyItem) => i.taskId !== undefined && skip.includes(i.taskId);
 
 // 拿掉这几条以后，这个人这天还剩多少
@@ -639,7 +639,7 @@ const begunErr = (c: Calc, p: Assign, S: Say): Err[] => {
       V.pos(p.left, 'left', '请填写今日起剩余工作量')
     ];
 };
-const begin = (x: Run, t: Task, on: Day, left: number) => {
+export const begin = (x: Run, t: Task, on: Day, left: number) => {
   t.state = '进行中';
   t.startedOn = t.startedOn || on;
   t.left = left;

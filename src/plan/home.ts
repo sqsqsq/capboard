@@ -6,7 +6,7 @@ import { assigner, assigners, btn, levelOf, mgrs, runs } from './act.ts';
 import { diffWho } from './act-import.ts';
 import { flying, noMaps, noMapsText } from './act-version.ts';
 import { fullOwners } from './act-team.ts';
-import { askOf, coord, early, unanswered } from './act-work.ts';
+import { askOf, coord, early, unanswered, unsure } from './act-work.ts';
 import { handlers, ungrouped } from './act-join.ts';
 import { fullSoon, look, nearSeal, q as cbQ, sealTodo, setup, targetsOn, withTask } from './query.ts';
 import { boss, isBoss } from './home-boss.ts';
@@ -417,8 +417,25 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
     const bare = new Map<Id, (Target | null)[]>(), put1 = (did: Id, t: Target | null) => void B.ensure(bare, did, () => []).push(t);
     for (const t of targets.filter(t => !c.split(t.id) && !t.merged)) put1(c.demandOf(t.id).id, t);
     const free = tasks.filter(t => hand(t).code === '等分工');
+    // 接管一整版时引入的工作，跨好几条需求都没定是哪个组在做：合成一件，一次登记，不逐条需求催
+    const took = free.filter(t => t.arNos.length && ['开发', '测试'].includes(t.phase)), dids = B.uniq(took.map(t => t.demandId));
+    const pooled = new Set(dids.length > 3 ? dids.filter(d => free.every(t => t.demandId !== d || took.includes(t))) : []);
+    if (pooled.size > 1) {
+      const l = took.filter(t => pooled.has(t.demandId)), by = B.min(l.map(t => c.wantBy(t)).filter(Boolean));
+      D(
+        16, 'split',
+        'split:had',
+        `${l.length} 项引入的工作待确认负责组`,
+        `涉及 ${pooled.size} 条需求${by ? `，最早截止日 ${S.date(by)}` : ''}。原组已在做的登记即可，新增的再派发`,
+        by && by <= soon ? 'warn' : 'idle',
+        ['work.hand', {}],
+        { page: 'demands', params: {} }
+      );
+      for (const d of pooled) for (const t of l.filter(t => t.demandId === d)) free.splice(free.indexOf(t), 1);
+    }
     for (const t of free) (t.serves.length ? t.serves : [null]).forEach(i => put1(t.demandId, B.pick(s.targets, i) || null));
     for (const [did, ts] of bare) {
+      if (pooled.has(did) && pooled.size > 1) continue;
       const l = B.uniq(ts.filter(t => !!t) as Target[]),
         own = free.filter(t => t.demandId === did),
         some = own.length > 0
@@ -520,6 +537,19 @@ export function home(pid?: Id | null, raw?: boolean | 'rest' | 'all'): Home | It
       if (it && d1 && d1 < it.seal) it.seal = d1;
       if (it && l.some(t => t.sentOn === c.today)) it.isNew = true;
     }
+    // 接管时登记给本组的，合成一件核实
+    const had = gt.filter(t => mine && unsure(t));
+    if (had.length)
+      D(
+        16, 'staff',
+        `had:${g.id}`,
+        had.length === 1 ? `${S.taskFull(had[0].id)}：投入待核实` : `${S.group(g.id)}：${had.length} 项已登记的工作待核实投入`,
+        '无需接单。请安排剩余工作、确认已完成，或退回 SE',
+        'warn',
+        ['work.check', had.length === 1 ? { taskIds: [had[0].id] } : { groupId: g.id }],
+        had.length === 1 ? tk(had[0].id) : { kind: 'group', id: g.id },
+        staff
+      );
     // 被请提前的只出这一件，改日子、分人都在这里
     const pushed = new Set<Id>();
     for (const t of gt.filter(t => t.reply !== null || t.state !== '等分配')) {

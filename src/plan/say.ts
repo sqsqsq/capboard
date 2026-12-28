@@ -18,7 +18,7 @@ type Bits = readonly (string | false | 0 | null | undefined)[];
 /** 任务现在在谁手上 */
 export interface Hand {
   /** 内部值，只给判断用 */
-  code: '' | '等分工' | '退回' | '等接单' | '等定人' | '过期';
+  code: '' | '等分工' | '退回' | '等接单' | '待核实' | '等定人' | '过期';
   word: string;
   tone: Tone;
   /** 前面的记号：dash 虚线圈、ok 绿勾、bad 红菱、back 退回 */
@@ -562,6 +562,7 @@ export const sayer = (c: Calc): Say => {
       };
     if (!t.groupId) return r('等分工', '待分工', 'idle', byRole(s, 'SE'), { whoText: 'SE' });
     if (a && a.how === '退回') return r('退回', `已退回：${a.reason}`, 'warn', se());
+    if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', boss);
     if (a === null && ['开发', '测试'].includes(t.phase))
       return r('等接单', p ? '待接单' : `待接单，${S.leadAway(t.groupId)}`, 'idle', lead, { sub: p ? S.leadAway(t.groupId) : '' });
     if (!a) return r('等定人', S.toAssign(t.groupId), 'idle', boss);
@@ -704,8 +705,9 @@ export const sayer = (c: Calc): Say => {
         return S.join(g, 2) + (g.length > 2 ? '组' : '');
       },
       ask = of('等接单'),
+      had = of('待核实'),
       rest = open.filter(k => k.state === '等分配' && ['等定人', '过期'].includes(S.hand(k).code) && !c.said(k)),
-      first = [ask.length && `${gs(ask)}尚未回复`, S.unsplit(un), !ask.length && !un.length && rest.length && `${gs(rest)}的就绪日待定`].filter(
+      first = [ask.length && `${gs(ask)}尚未回复`, had.length && `${gs(had)}的投入待核实`, S.unsplit(un), !ask.length && !un.length && rest.length && `${gs(rest)}的就绪日待定`].filter(
         Boolean
       );
     const lack = S.bare(tid) || first.join('，');

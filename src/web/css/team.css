@@ -140,3 +140,7 @@
 .more-f + .fd-box, .more-f + .fd, .more-f + .team-m { margin-top: 20px; }
 .team-free { margin-top: var(--s3); padding: var(--s1h) var(--s4h); font-size: var(--f2); }
 .team-free p { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s4); padding: var(--s1h) 0; } .team-free p > .mut { min-width: 88px; }
+/* 接管已有工作：一个部件一段，展开后逐项；组长核实一项一行 */
+.had-b { padding: var(--s3) 0; } .had-b + .had-b { border-top: 1px solid var(--line-2); }
+.had-r { display: grid; gap: var(--s2); padding: var(--s2h) 0; border-top: 1px solid var(--line); } .had-r.off { color: var(--ink-3); } .had-r p { margin: 0; }
+.had-n { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .had-q { display: grid; gap: 2px; align-content: start; }

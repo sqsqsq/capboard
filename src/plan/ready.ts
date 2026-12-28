@@ -321,13 +321,13 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '按部件版本引入', ops: ['import.version', 'scope.set'] },
     { say: '刷新和核对 DevOps 数据', ops: ['source.refresh', 'diff.handle'] },
     { say: '明确、移除依赖', ops: ['need.refine', 'need.remove'] },
-    { say: '研发分工（SE）', own: true, ops: ['work.split', 'up.bind'] },
+    { say: '研发分工（SE）', own: true, ops: ['work.split', 'work.hand', 'up.bind'] },
     { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off', 'comp.ask'] }
   ],
   3: [
     {
       say: '处理人员分配、换人、投入和任务计划调整',
-      ops: ['task.assign', 'task.assignMany', 'task.ratio', 'task.swap', 'task.owner', 'task.split', 'task.replan', 'task.cancel']
+      ops: ['task.assign', 'task.assignMany', 'work.check', 'task.ratio', 'task.swap', 'task.owner', 'task.split', 'task.replan', 'task.cancel']
     },
     { say: '登记请假和需求外工作', ops: ['leave.add', 'leave.edit', 'leave.remove', 'other.add', 'other.edit', 'other.remove'] },
     { say: '维护人员名单和组', ops: ['person.add', 'person.edit', 'group.edit', 'apply.keep'] },

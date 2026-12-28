@@ -431,6 +431,8 @@ export interface Task {
   asks: Ask[];
   /** 哪天派给组长的 */
   sentOn?: Day | null;
+  /** 接管时登记的：本来就是这个组在做，不用接单，剩余投入等组长核实 */
+  had?: { by: Id | null; on: Day };
   /** 先后是人改过的，重新对先后时不动 */
   afterBy?: boolean;
   /** 新来的、还没估的前序：先不挂进 after，估了再挂 */

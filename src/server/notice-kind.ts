@@ -29,7 +29,7 @@ const KINDS: Record<string, readonly string[]> = {
   // 2.0.0 新的
   'item-closed': ['demand.end', 'demand.reopen'],
   released: ['shift.release', 'shift.report'],
-  'work-reply': ['work.split', 'work.ask', 'work.reply'],
+  'work-reply': ['work.split', 'work.hand', 'work.check', 'work.ask', 'work.reply'],
   ready: ['task.finish', 'test.pass'],
   rework: ['test.reject', 'fix.confirm'],
   'source-changed': ['import.rr', 'import.version', 'source.refresh', 'scope.set', 'up.bind', 'diff.handle'],

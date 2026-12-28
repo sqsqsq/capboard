@@ -8,7 +8,7 @@ import { act, btn as cbBtn, runs, type Btn } from './act.ts';
 import { flying as cbFlying, noMaps, AHEAD } from './act-version.ts';
 import { exec } from './act-exec.ts';
 import { fullOwners } from './act-team.ts';
-import { askOf, coord, helpAct, helper, pushes, unanswered, wantRow, wantsOf, type Coord, type Help, type Quiet } from './act-work.ts';
+import { askOf, coord, helpAct, helper, pushes, unanswered, wantRow, wantsOf, type Coord, type Help, type Quiet, unsure } from './act-work.ts';
 import { ahead, boardOf, coordRow, full as fullOf, look, nearSeal, once, targetsOn, wishIn, type Look } from './query.ts';
 import type { BusyItem, Calc, Stretch, Want } from './calc.ts';
 import type { Day, Id, Link, Person, Shift, Target, Task } from './types.ts';
@@ -652,6 +652,24 @@ const build = (x: Look) => {
       plan: many,
       act: to(l),
       on: h => solo(h, { ids: h.aims, plan: h.aims.length > 1, act: to(h.aims) })
+    });
+  }
+
+  /* ---- 接管时登记了原组、还没核实投入的：合成一条，算不出能不能按期，也不当成不占人 ---- */
+  const had = c.open().filter(t => unsure(t) && t.serves.some(mine));
+  if (had.length) {
+    const ids = ones(had.flatMap(t => t.serves.filter(mine))), gs = ones(had.map(t => t.groupId)), of = (l: readonly Id[]) => had.filter(t => t.serves.some(i => l.includes(i)));
+    put('wait', 'wait:had', [], {
+      tab: 'wait',
+      title: `${had.length} 项已登记工作的投入待核实`,
+      why: '原组已确定，剩余工作量和人员尚未核实，当前人力占用未包含这些工作',
+      who: gs.length > 1 ? `${S.join(gs.map(g => S.group(g)), 2)}${gs.length > 2 ? '组' : ''}的组长` : whoIs(gs[0]),
+      aims: ids,
+      ids,
+      hits: bySeal(ids.map(at)).map(k => (g => hit(k, 'warn', 1, `${of(g).length} 项投入待核实`, g))(ids.filter(i => at(i) === k))),
+      act: gs.some(leads) ? btn('work.check', { groupId: gs.find(leads) }) : null,
+      to: gs.length === 1 ? { kind: 'group', id: gs[0] } : { page: 'team', params: {} },
+      toText: '看各组'
     });
   }
 

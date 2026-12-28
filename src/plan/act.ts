@@ -12,6 +12,7 @@ import './act-import.ts';
 import './act-version.ts';
 import { dueOf } from './act-team.ts';
 import './act-exec.ts';
+import './act-had.ts';
 import { early } from './act-work.ts';
 import { seeAs } from './query.ts';
 import type { Calc, TaskDates } from './calc.ts';

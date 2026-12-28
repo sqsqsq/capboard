@@ -185,7 +185,7 @@ const task = once(self, (x, id) => {
       const h = S.hand(t).code;
       put(
         exec,
-        ...(h === '等接单' ? [btn(c, me, 'work.reply', { taskIds: [id] })] : []),
+        ...(h === '等接单' ? [btn(c, me, 'work.reply', { taskIds: [id] })] : h === '待核实' ? [btn(c, me, 'work.check', { taskIds: [id] })] : []),
         ...(['等分工', '退回'].includes(h) ? [btn(c, me, 'work.split', { demandId: t.demandId })] : [b('task.assign')])
       );
       if (t.reply && t.reply.how === '接') put(more, btn(c, me, 'work.reply', { taskIds: [id] }));
@@ -2483,6 +2483,7 @@ const viewDemand = (id: Id) => {
       b('content.add'),
       ...(d.rr ? [btn(c, me, 'source.refresh', { scope: 'rr', id: d.rr })] : d.kind === '需求' ? [b('demand.bindRR')] : []),
       b('work.split'),
+      ...(ts.some(t => c.loose(t) && t.arNos.length) ? [b('work.hand')] : []),
       btn(c, me, 'need.add', { downTargetIds: tg.filter(t => c.live(t)).slice(0, 1).map(t => t.id) })
     ]
   };
@@ -2673,7 +2674,7 @@ const groupCard = (x: Look, id: Id, w?: Win, on?: Id | null) => {
     // 升级带来的“开发（待确认）”这类组，说清从哪来、怎么收拾
     nobody && (/（待确认）$/.test(g.name) ? `1.2.0 中未写明负责组的任务放在此处${tasksIn(c, id).some(isOpen) ? '，请改派到实际的组' : ''}` : '暂无可用人力'),
     bad.length ? overLine(x, bad, w) : ov.length ? S.gOver(ov[0]) : '',
-    ...([[['等接单'], '待接单'], [['等定人', '过期'], toMan(S, id)]] as [Hand['code'][], string][]).map(([k, w]) => {
+    ...([[['等接单'], '待接单'], [['待核实'], '投入待核实'], [['等定人', '过期'], toMan(S, id)]] as [Hand['code'][], string][]).map(([k, w]) => {
       const n = un.filter(t => k.includes(S.hand(t).code)).length;
       return n ? `${n} 项${w}` : '';
     }),
@@ -3466,7 +3467,7 @@ const groupsAt = (x: Look, ts: readonly Task[], tid?: Id) => B.uniq(
     slow = w0
       ? null
       : open.flatMap(t => x.c.needsOf(t)).filter(k => k.ok === false && (!tid || k.targetId === tid)).sort((a, b) => b.late - a.late)[0],
-    w = w0 || (slow ? null : pick('等定人')),
+    w = w0 || (slow ? null : pick('待核实') || pick('等定人')),
     own = (str: string) => (
       !tid || !str
         ? str
@@ -3617,7 +3618,7 @@ const viewReplies = ({ groupId, trainIds }: { groupId?: Id | null; trainIds?: re
     },
     in1 = (t: Task) => !trainIds || at(t).some(i => !i || trainIds.includes(i));
   // 请过还没回的、过期的、晚了的在前，再按哪天要
-  const key = (t: Task): Pile => B.pick<Pile>({ 等接单: 'wait', 等定人: 'staff', 过期: 'staff' }, S.hand(t).code) || 'set',
+  const key = (t: Task): Pile => B.pick<Pile>({ 等接单: 'wait', 待核实: 'staff', 等定人: 'staff', 过期: 'staff' }, S.hand(t).code) || 'set',
     ord = (t: Task) => (askOf(c, t) ? '0' : S.hand(t).code === '过期' ? '1' : S.hand(t).late ? '2' : '3') + (c.wantBy(t) || '9'),
     rows = all.filter(in1).sort(B.by(ord));
   // 等回复的，照现在的人手一条接一条试算；试的是整组的单子，筛火车不影响

@@ -1,11 +1,13 @@
 // 2.1.0 完整版本：建车和班次、部件关联的组、规划版本、转版、引入和接管、返修去向。编号对应设计增量第 2 章的用例。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { act } from '../src/plan/act.ts';
+import { act, simulate } from '../src/plan/act.ts';
+import { unsure } from '../src/plan/act-work.ts';
 import { calc } from '../src/plan/calc.ts';
 import { within } from '../src/plan/ctx.ts';
+import { q } from '../src/plan/query.ts';
 import type { Id } from '../src/plan/types.ts';
-import { board, type Body } from './support/board.ts';
+import { board, start, type Body } from './support/board.ts';
 
 type B = ReturnType<typeof board>;
 /** 照表单填的、没通过的，给出错误 */
@@ -107,4 +109,71 @@ test('P04 规划版本：没有号也能用、能共用；定号时一起换，�
   b.save('ver.settle', { shiftId: one, componentId: comp }, undefined, { none: true, reason: '选错了' });
   assert.deepEqual([no(one), no(two)], [null, '9.3.0.400']);
   assert.deepEqual(b.state.shifts[one].maps.map((m) => m.componentId), [comp], '部件还在，只是版本待选择');
+});
+
+/** 接管一整版：200 项引入的工作，分在 10 条需求，都有 AR、没定负责组 */
+const taken = () => {
+  const s = structuredClone(start), k = Object.values(s.components).find((x) => x.devGroups.length === 1)!, blank = Object.values(s.tasks).find((t) => t.phase === '开发' && t.state === '进行中')!;
+  const goals = Object.values(s.targets).filter((t) => !t.released && !t.withdrawn && !t.board && t.plan).slice(0, 10);
+  for (let i = 0; i < 200; i++) {
+    const g = goals[i % goals.length], id = `KH${i}`;
+    s.tasks[id] = {
+      ...structuredClone(blank), id, demandId: s.contents[g.contentId].demandId, serves: [g.id], componentId: k.id, versionId: null, name: `引入 ${i}`, arNos: [`AR-H${i}`], srNo: null,
+      groupId: null, people: [], count: 0, ownerId: null, state: '等分配', reply: null, asks: [], segs: [], plan: null, firstPlan: null, plans: [], startOn: null, startedOn: null, after: [], pd: 2, left: 2, leftFrom: null, suggest: null
+    };
+  }
+  return { s, group: s.groups[k.devGroups[0]], ids: Object.keys(s.tasks).filter((i) => i.startsWith('KH')) };
+};
+const homeOf = (b: B, me: string) => within({ ...b.ctx(), me: b.state.people[me] }, () => {
+  const h = q.home(me, 'all');
+  return [...h.todo, ...h.watch];
+});
+const noticesOf = (type: string, payload: Body, b: B, set: Body) => within(b.ctx(), () => {
+  const r = simulate(type, { ...act.form(type, payload).vals, ...set }, b.ctx().me!, true);
+  assert.deepEqual(r.errors, []);
+  return r.ok ? r.notices.flatMap((n) => n.lines ?? [n.text]) : [];
+});
+
+test('P05 接管登记：200 项登记原组 20 项、另派 1 项，还剩 179 项；登记的不催接单，首页各只有一件', () => {
+  const { s, group, ids } = taken(), b = board(undefined, { from: s, me: 'se1' });
+  const mine = () => homeOf(b, 'se1').filter((i) => i.id.startsWith('split:') && /引入/.test(i.title));
+  assert.deepEqual(mine().map((i) => i.title), ['200 项引入的工作待确认负责组']);
+  assert.deepEqual(errs(b, 'work.hand', {}), ['请至少登记或派发一项'], '默认都不处理');
+  const items = ids.slice(0, 21).map((taskId, i) => ({ taskId, groupId: group.id, how: i < 20 ? '登记' : '派发' }));
+  const pv = within(b.ctx(), () => act.preview('work.hand', { items })) as unknown as { count: object };
+  assert.deepEqual(pv.count, { had: 20, sent: 1, left: Object.values(b.state.tasks).filter((t) => calc(b.state).loose(t) && ['开发', '测试'].includes(t.phase)).length - 21 });
+  const told = noticesOf('work.hand', {}, b, { items });
+  assert.deepEqual([told.filter((t) => /无需接单/.test(t)).length, told.filter((t) => /待接单/.test(t)).length], [1, 1], '一个组各说一次');
+  const made = b.save('work.hand', {}, undefined, { items });
+  assert.equal(made.title, '已登记 20 项原有工作，已派发 1 项新工作');
+  assert.deepEqual(mine().map((i) => i.title), ['179 项引入的工作待确认负责组']);
+  const lead = homeOf(b, group.leadId!).filter((i) => /KH|待核实|引入/.test(i.id + i.title)).map((i) => i.title);
+  assert.equal(lead.length, 2, lead.join('；'));
+  assert.ok(lead.some((t) => /20 项已登记的工作待核实投入/.test(t)));
+  // 别人先办了的跳过，其余照办
+  assert.match(b.save('work.hand', {}, undefined, { items: [...items.slice(0, 2), { taskId: ids[30], groupId: group.id, how: '登记' }] }).title, /已登记 1 项/);
+});
+
+test('P06 核实投入：可安排剩余、确认完成、退回；没核实的开发经理看得见，不当成不占人', () => {
+  const { s, group, ids } = taken();
+  for (const id of ids) Object.assign(s.tasks[id], { groupId: group.id, had: { by: 'se1', on: s.today } });
+  const b = board(undefined, { from: s, me: group.leadId! }), boss = Object.values(b.state.trains).find((t) => t.id === b.state.targets[s.tasks[ids[0]].serves[0]].trainId)!.managers[0];
+  const seen = () => within({ ...b.ctx(), me: b.state.people[boss] }, () => Object.values(q.boss()!.rows).flat().filter((r) => /投入待核实/.test(r.title)).map((r) => r.title));
+  assert.equal(seen().length, 1, '合成一条');
+  assert.match(seen()[0], /^\d+ 项已登记工作的投入待核实$/);
+  const person = Object.values(b.state.people).find((p) => p.active && p.groupId === group.id)!, row = (taskId: Id, how: string, more: Body = {}) => ({ taskId, how, ...more });
+  assert.deepEqual(errs(b, 'work.check', { groupId: group.id }, { items: [row(ids[0], '安排'), row(ids[1], '退回')] }).slice(0, 1), ['请填写今日起剩余工作量']);
+  b.save('work.check', { groupId: group.id }, undefined, {
+    reason: '先接上',
+    items: [
+      row(ids[0], '安排', { people: [person.id], ownerId: person.id, left: 3, ratio: 100, startedOn: '2027-03-01' }),
+      row(ids[1], '做完', { on: '2027-03-02' }), row(ids[2], '退回', { reason: '不是本组的' })
+    ]
+  });
+  const at = (i: number) => b.state.tasks[ids[i]];
+  assert.deepEqual([at(0).state, at(0).left, at(0).startedOn, at(0).people], ['进行中', 3, '2027-03-01', [person.id]]);
+  assert.deepEqual([at(1).state, at(1).doneOn], ['已完成', '2027-03-02']);
+  assert.ok(calc(b.state).loose(at(2)), '退回的回到 SE 那里');
+  assert.equal(at(2).had, undefined);
+  assert.equal(Object.values(b.state.tasks).filter(unsure).length, 197);
 });

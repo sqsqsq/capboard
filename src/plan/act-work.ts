@@ -16,7 +16,7 @@ import type {
 } from './types.ts';
 import { candidates as cbCandidates, kit, maybeOf } from './act-team.ts';
 
-const KIND: Record<Phase, string> = { 设计: 'SE', 开发: '开发', 测试: '测试', 配合测试: '开发', 返修: '开发' }, PH: Phase[] = ['设计', '开发', '测试', '配合测试'];
+export const KIND: Record<Phase, string> = { 设计: 'SE', 开发: '开发', 测试: '测试', 配合测试: '开发', 返修: '开发' }, PH: Phase[] = ['设计', '开发', '测试', '配合测试'];
 const link = (id: Id): Link => ({ kind: 'task', id }),
   dl = (id: Id): Link => ({ kind: 'demand', id }),
   lead = (s: State, gid: Id | null | undefined): Id | null => B.pick(s.groups, gid)?.leadId || null,
@@ -839,6 +839,7 @@ export const workSplit = def('work.split', {
       if (again && t.state === '等分配' && t.groupId && ['开发', '测试'].includes(t.phase)) {
         t.reply = null;
         t.asks = [];
+        delete t.had;
         sent.push(t.id);
       }
       x.line(`${S.task(t.id)}：${word.join('，') || '已更新'}`);
@@ -956,6 +957,8 @@ export const workSplit = def('work.split', {
 
 /* ---------- 接单 ---------- */
 const T = (c: { s: State }, id: Id): Task => c.s.tasks[id];
+/** 接管时登记过、还没核实投入的 */
+export const unsure = (t: Task): boolean => !!t.had && t.state === '等分配' && !t.reply;
 const waiting = (t: Task) => t.state === '等分配' && ['开发', '测试'].includes(t.phase) && !!t.groupId;
 // 请过、还没答的。组长又答了一次，或者现在的日子已经不晚于要的那天，就算答了
 const askOf = (c: Calc, t: Task): Ask | null => {

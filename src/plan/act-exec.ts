@@ -225,7 +225,7 @@ const waitLines = (s: State, S: Say, t: Task, rest: Task[]) => {
   ];
 };
 // 一条任务做完以后，谁能接着办
-const handOver = (x: Run, t: Task) => {
+export const handOver = (x: Run, t: Task) => {
   const s = x.s, S = x.S;
   const rest = waits(s, t);
   if (rest.length) {

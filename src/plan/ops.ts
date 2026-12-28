@@ -8,6 +8,7 @@ type Files =
   & typeof import('./act-base.ts')
   & typeof import('./act-demand.ts')
   & typeof import('./act-exec.ts')
+  & typeof import('./act-had.ts')
   & typeof import('./act-import.ts')
   & typeof import('./act-join.ts')
   & typeof import('./act-past.ts')
