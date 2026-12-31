@@ -4,7 +4,7 @@
 import type { RrSeen } from './types.ts';
 
 /** 来源可能有的能力。每一项都可以没有。 */
-export const ABILITIES = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查', '取上级', '取人员', '取工作量'] as const;
+export const ABILITIES = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查', '取上级', '取人员', '取工作量', '核实版本'] as const;
 export type Ability = typeof ABILITIES[number];
 
 /** 一次回答的结论。只有“确实没有”才能写成没有。 */
@@ -38,7 +38,7 @@ export interface Row {
 }
 export interface Comp { id: string | null; name: string; project?: string }
 /** 列出来的一个部件版本；comp 是问的那个部件。 */
-export interface Ver { id: string | null; no: string; comp?: Comp }
+export interface Ver { id: string | null; no: string; comp?: Comp; /** 平台明确说这个版本已删除 */ gone?: true }
 export type Item = Row | Comp | Ver;
 
 export interface Answer {
@@ -55,6 +55,8 @@ export interface Answer {
   reason?: Reason;
   /** 清单的生成时间，只显示 */
   asOf?: string;
+  /** 来源说明了这份版本清单出自版本库。没说明的，只能当作候选 */
+  sure?: true;
 }
 
 export interface Params {
@@ -66,7 +68,7 @@ export interface Params {
 }
 export interface Question { what: Ability; p: Params; next?: string }
 
-export type PullKind = 'RR' | '按版本' | '刷新' | '部件' | '版本';
+export type PullKind = 'RR' | '按版本' | '刷新' | '部件' | '版本' | '核实';
 export interface PullArgs {
   no?: string;
   /** 按 RR 查：人填的写法。和 no 不一样时先照它问，平台没有才问 no */
@@ -148,7 +150,12 @@ export const rrMatch = (a: RrSeen | null | undefined, b: RrSeen | null | undefin
 );
 const nosOf = (answer: Answer) => answer.items.map((row) => (row as Row).no);
 const KIND: Partial<Record<Ability, Row['kind']>> = { 看RR: 'RR', 列SR: 'SR', 列AR: 'AR' };
-const isRow = (what: Ability) => what !== '搜部件' && what !== '列版本';
+const isRow = (what: Ability) => what !== '搜部件' && what !== '列版本' && what !== '核实版本';
+/** 一条的身份：单据按编号，部件和版本按平台标识，没有标识的按名字。同名、不同标识的是两个，不能合成一条 */
+export const itemKey = (item: Item): string => {
+  const { no, id, kind, name, project } = item as Row & Comp;
+  return kind || (no !== undefined && !('id' in item)) ? no : id ? `#${id}` : no ?? `${name}|${project ?? ''}`;
+};
 export const keyOf = (what: Ability, p: Params) => what + JSON.stringify(p);
 export const blank = (result: Result, more = false, fault?: Fault): Answer => ({
   result,
@@ -167,24 +174,24 @@ export function worst(results: Result[]): Result {
   return has('没连上', '取到一部分', '没权限') ? '取到一部分' : has('说不准全不全', '没有这项能力') ? '说不准全不全' : '取全了';
 }
 
-/** 同一句话分几页、分几批答的，合成一份。had 是先取到的。 */
-export function join(had: Answer, now: Answer): Answer {
-  const same = (item: Item) => (item as Row).no ?? (item as Comp).id ?? `${(item as Comp).name}|${(item as Comp).project ?? ''}`;
-  const items = [...new Map([...had.items, ...now.items].map((item) => [same(item), item])).values()];
-  const got = new Set(items.map(same)), total = now.total ?? had.total;
+/** 同一句话分几页、分几批答的，合成一份。had 是先取到的。whole：合起来就是整张单子，条数够不够总数才能比；从半路接着取的，和上次的合起来以前不比 */
+export function join(had: Answer, now: Answer, whole = true): Answer {
+  const items = [...new Map([...had.items, ...now.items].map((item) => [itemKey(item), item])).values()];
+  const got = new Set(items.map((item) => (item as Row).no)), total = now.total ?? had.total;
   const missing = [...had.missing, ...now.missing].filter(
     (gap, index, list) => gap.no === null || (!got.has(gap.no) && list.findIndex((other) => other.no === gap.no) === index)
   );
   // 后面几页说“确实没有”，是没有更多了
   let result = !had.items.length ? now.result : now.result === '确实没有' ? '取全了' : ['没连上', '没权限'].includes(now.result) ? '取到一部分' : now.result;
-  if (result === '取全了' && (missing.length || (total !== null && items.length < total))) result = '取到一部分';
+  if (result === '取全了' && (missing.length || (whole && total !== null && items.length < total))) result = '取到一部分';
   return {
     result, items, missing, total,
     more: now.more,
     ...(now.next ?? (now.fault ? had.next : undefined) ? { next: now.next ?? had.next } : {}),
     ...(now.fault ? { fault: now.fault } : {}),
     ...(now.reason ?? had.reason ? { reason: now.reason ?? had.reason } : {}),
-    ...(now.asOf ?? had.asOf ? { asOf: now.asOf ?? had.asOf } : {})
+    ...(now.asOf ?? had.asOf ? { asOf: now.asOf ?? had.asOf } : {}),
+    ...(now.sure && (had.sure || !had.items.length) ? { sure: true as const } : {})
   };
 }
 
@@ -209,7 +216,7 @@ function* ask({ q, old, seen }: Work, list: [Ability, Params][]): Steps<Answer[]
     );
   const got = todo.length ? yield todo.map(({ what, p, had }) => (had?.next ? { what, p, next: had.next } : { what, p })) : [];
   todo.forEach(({ key, what, p, had }, index) => {
-    const answer = had?.items.length ? join(had, got[index]) : got[index];
+    const answer = had?.items.length || had?.next ? join(had, got[index]) : got[index];
     if (what === '按编号看') p.nos!.forEach((no) => seen.add(no));
     for (const given of isRow(what) ? got[index].items as Row[] : []) {
       const row = given.kind || !KIND[what] ? given : { kind: KIND[what], ...given };
@@ -390,6 +397,11 @@ const STEPS: Record<PullKind, (w: Work, args: PullArgs) => Steps> = {
   },
   * 部件(w, { text }) {
     if (text) yield* ask(w, [['搜部件', { text }]]);
+  },
+  // 专门的核实最准；没有这项能力的，列一次这个部件的版本清单，清单出自版本库的也作数
+  * 核实(w, { vers = [] }) {
+    if (w.can('核实版本')) yield* ask(w, vers.map(({ comp, ver }) => ['核实版本', { comp, ver }]));
+    else if (w.can('列版本')) yield* ask(w, vers.map(({ comp }) => ['列版本', { comp }]));
   },
   * 版本(w, { comps }) { yield* ask(w, (comps ?? []).map(({ id, name }) => ['列版本', { comp: { id, name } }])); },
 };

@@ -1,6 +1,7 @@
 // 团队：一个组谁忙谁闲、什么还没定人；经理看各组；测试安排在 team-tests.js，一个人在 team-person.js。
 import { act, store } from '../ui/store.ts';
 import { calc, isOpen } from '../../plan/calc.ts';
+import { ledBy } from '../../plan/crew.ts';
 import { now } from '../../plan/ctx.ts';
 import { say, sayer, sp } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
@@ -12,6 +13,9 @@ import type { Kids, Params } from '../ui/kit.tsx';
 import type { ActProps, Col, SegOption } from '../ui/parts.tsx';
 import type { GroupCard, PersonCard, TaskRow, TeamsView } from './types.ts';
 import { Ended, leaveActs, otherActs } from './team-people.tsx';
+import { Lend } from './team-lend.tsx';
+import './past-forms.tsx';
+import { Hands } from './team-hand.tsx';
 import { Tests } from './team-tests.tsx';
 import { holdsOf, useReplies } from './team-reply.tsx';
 
@@ -42,6 +46,8 @@ export const useSpan = () => {
 
 // ───── 这一组页面共用的 ─────
 export const myLevel = () => store.me().level;
+/** 带人的：3 级以上，或者哪个组的正副组长（不看等级） */
+export const runs = () => myLevel() >= 3 || ledBy(store.state, store.me().id).length > 0;
 // 结论里出事的那半句标红，后面照常
 export const toneSay = (line: string, tone?: string | null | false) => {
   const [, a, b] = /^([^，；]*)([\s\S]*)$/.exec(line || '')!;
@@ -49,7 +55,7 @@ export const toneSay = (line: string, tone?: string | null | false) => {
 };
 // 别的组带的人办不了的，说清楚找谁，不摆一排灰按钮
 export const askWho = (lead: string, what = '分配人员、换人') =>
-  myLevel() < 3 && h('span', { class: 'cap r team-ask' },
+  !runs() && h('span', { class: 'cap r team-ask' },
     icon('lock', 12),
     sp(`${what}请联系${lead || '组长'}`),
     h('a', { class: 'go', href: U.href('settings', { tab: 'roles', see: 'levels' }) }, '权限等级说明')
@@ -59,8 +65,10 @@ export const byCount = (gid?: Id | null) => store.state.groups[gid ?? '']?.mode 
 // 分了人、还没做完的一堆，不等于都在做
 export const placedWord = (gid?: Id | null) => (gid && byCount(gid) ? '已安排' : '已分配');
 // 组里谁都排不开：给一条回话的路，不逼着硬排。list 是候选的人
-export const cantPick = (t: { id: Id }, list: readonly { ok: boolean }[]) =>
-  list.length > 0
+export const cantPick = (t: { id: Id }, list: readonly { ok: boolean; clear?: number }[], ratio = 0) =>
+  // 有人排得开，但都要动别的组留着用的：先商量，不当作人力不足
+  list.some((p) => p.ok) && list.every((p) => !p.ok || (p.clear ?? ratio) < ratio) ? h('p', { class: 'team-hint', key: 'cant' }, '组内没有不影响其他组的人选，需要协调。可调低投入、更改日期，或与相关组长商定后安排')
+  : list.length > 0
   && list.every((p) => !p.ok)
   && act.can('work.reply', { taskIds: [t.id] }).ok
   && h('p', { class: 'team-hint', key: 'cant' },
@@ -106,7 +114,7 @@ const swapKind = (id: Id) => {
   return t && t.phase !== '配合测试' && t.people.length;
 };
 export const itemAct = (personId: Id | null, id: Id) => {
-  if (myLevel() < 3) return null;
+  if (!runs()) return null;
   const s = store.state;
   if (s.tasks[id])
     return swapKind(id)
@@ -118,6 +126,7 @@ export const itemAct = (personId: Id | null, id: Id) => {
 const RANK: Record<string, number> = { bad: 0, warn: 1, ok: 2, idle: 3 };
 // 一个组的人（各组的人合起来看时写明是哪个组），或者只有一个人
 type Seat = PersonCard & { group?: string };
+/* 临时来支援的、快要加入的，名字下面写到哪天 */
 interface Seats { days?: Day[]; groups?: undefined; people?: Seat[]; tasks?: TaskRow[] }
 // past：看的是以前那几天，只看不改
 interface PanelOpts { foot?: (p: Seat) => Kids; solo?: boolean; past?: boolean }
@@ -127,7 +136,8 @@ export const loadPanel = (d: Seats | (Seat & Seats), { foot, solo, past }: Panel
     if (!past) p.tasks.forEach((t) => { t.action = itemAct(p.id, t.id); });
     if (!solo) p.to = ['person', p.id];
     p.foot = foot && foot(src[i]);
-    if (src[i].group && !solo) p.sub = src[i].group;
+    const tag = (src[i] as { tag?: string }).tag;
+    if (!solo && (src[i].group || tag)) p.sub = [src[i].group, tag].filter(Boolean).join('，');
   });
   return x;
 };
@@ -196,20 +206,23 @@ export const Waits = ({ list, keep = 3 }: { list: TaskRow[]; keep?: number }) =>
 };
 
 // 组里正在做的，一行一条；要改比例、拆开、换人都在“调整”里
-interface TasksProps<T> { rows: T[]; name?: string; who?: boolean; shift?: (t: T) => Kids; gid?: Id | null }
-export const Tasks = <T extends TaskRow,>({ rows, name = 'tasks', who = true, shift, gid }: TasksProps<T>) => h(
+interface TasksProps<T> { rows: T[]; view?: string; who?: boolean; shift?: (t: T) => Kids; gid?: Id | null }
+export const Tasks = <T extends TaskRow,>({ rows, view = 'team.tasks', who = true, shift, gid }: TasksProps<T>) => h(
   'section',
   { class: 'panel' },
-  h(C.Table<T>, {
-    name, rows,
+  h(U.List<T>, {
+    view, rows,
+    file: '任务',
     label: '任务',
-    expand: C.TaskInfo ? (t) => h(C.TaskInfo, { id: t.id, acts: myLevel() < 3 || t.acts.some((a) => a.ok) }) : undefined,
+    expand: C.TaskInfo ? (t) => h(C.TaskInfo, { id: t.id, acts: !runs() || t.acts.some((a) => a.ok) }) : undefined,
     empty: h(C.Empty, { title: `暂无${placedWord(gid)}的任务` }, `${gid && byCount(gid) ? '安排人数' : '分配人员'}后，任务将在此显示。`),
-    cols: ([
+    cols: [
       shift && { key: 'v', label: '班次', width: '150px', render: shift },
       {
         key: 'n',
         label: '任务',
+        must: true,
+        by: (t) => t.fullName,
         render: (t) => [
           h(C.Name, { to: ['task', t.id] }, sp(t.fullName)),
           (!shift || t.shared) && h('div', { class: 'cap r team-sv' },
@@ -222,17 +235,23 @@ export const Tasks = <T extends TaskRow,>({ rows, name = 'tasks', who = true, sh
         key: 'w',
         label: '负责人',
         width: '150px',
+        by: (t) => t.peopleText,
         render: (t) => [
           h('div', null, t.people.length > 1 ? t.people.map((p) => p.name).join('、') : t.peopleText),
-          h('div', { class: 'cap' }, t.ratioText)
+          h('div', { class: 'cap' }, t.ratioText),
+          t.gapText && h('div', { class: 'cap t-warn' }, t.gapText)
         ]
       },
-      { key: 's', label: '当前进度', width: '130px', render: (t) => h(C.Status, { text: t.stateText, tone: t.tone }) },
+      { key: 'left', label: '剩余人天', width: '96px', num: true, off: true, by: (t) => t.left, render: (t) => Math.round(t.left * 10) / 10 },
+      { key: 'to', label: '交付目标', width: '200px', off: true, by: (t) => t.servesText, render: (t) => h(C.Clip, { n: 2, text: t.servesText }) },
+      { key: 's', label: '当前进度', width: '130px', by: (t) => t.stateText, render: (t) => h(C.Status, { text: t.stateText, tone: t.tone }) },
       {
         key: 'd',
         label: '起止日期',
         width: '192px',
         num: true,
+        by: (t) => t.end,
+        text: (t) => [t.datesText, t.lateText || t.leftText].filter(Boolean).join('，'),
         render: (t) => [
           h('div', { style: { whiteSpace: 'nowrap' } }, t.datesText),
           t.lateText
@@ -240,33 +259,34 @@ export const Tasks = <T extends TaskRow,>({ rows, name = 'tasks', who = true, sh
             : h('div', { class: 'cap' }, [who ? null : t.ratioText, t.leftText].filter(Boolean).join('，'))
         ]
       },
-      myLevel() >= 3 && {
+      runs() && {
         key: 'a',
-        label: h('span', { class: 'vh' }, '调整'),
+        label: '调整',
+        act: true,
         width: '84px',
         align: 'right',
         render: (t) => (t.more.length ? h(C.More, { acts: t.more, sm: true, label: '调整' }) : null)
       },
-    ] as (Col<T> | false | undefined)[]).flatMap((x) => (x ? [x] : [])),
+    ],
   })
 );
 
 // ───── 顶上那一行：看哪个组、哪种看法 ─────
 // 组长只看自己的组：带一个组的不摆页签，带几个的页签只列自己的，别的组都在面包屑后面的下拉里。不带组的人照旧全列
-const led = (groups: GroupCard[]) => groups.filter((x) => x.leadId === store.me().id),
+const led = (groups: GroupCard[]) => groups.filter((x) => x.mine),
   jump = (v: string) => {
     U.receipt(null);
     go(v);
   };
 const every = (groups: GroupCard[]): SegOption<string>[] => [
   { v: 'all', label: '全部组' },
-  ...groups.map((x) => ({ v: x.id, label: x.name, n: (x.leadId === store.me().id && q.replies({ groupId: x.id })!.piles[0].n) || null })),
+  ...groups.map((x) => ({ v: x.id, label: x.name, n: (x.mine && q.replies({ groupId: x.id })!.piles[0].n) || null })),
   { v: 'tests', label: '测试安排' }
 ];
 export const Bar = ({ groups, cur, children }: { groups: GroupCard[]; cur: string; children?: Kids }) => {
   const my = led(groups), tabs = my.length > 1 ? every(my).slice(1, -1) : my.length ? [] : every(groups);
   return (tabs.length > 0 || children) && h('div', { class: 'bar team-bar' },
-    tabs.length > 0 && h(C.Seg<string>, { label: '选择组', value: cur, onChange: jump, options: tabs }),
+    tabs.length > 0 && h(U.GroupPick, { one: true, value: [cur], onChange: ([v]) => jump(v), options: tabs.map((x) => ({ v: x.v, label: String(x.label), n: x.n as number | null })) }),
     h('span', { class: 'sp' }),
     children
   );
@@ -322,6 +342,8 @@ const SHOW: Record<string, (p: PersonCard) => boolean> = {
   over: (p) => p.tone === 'bad',
   free: (p) => p.tone === 'ok' || p.tone === 'idle'
 };
+// 这三件常办，直接摆在外面，不收进“更多”
+const ENTRY = ['leave.add', 'loan.add', 'other.add'];
 function Group({ id, teams }: { id: Id; teams: TeamsView }) {
   const span = useSpan(),
     d = q.group(id, { days: DAYS, from: span.from }),
@@ -331,14 +353,19 @@ function Group({ id, teams }: { id: Id; teams: TeamsView }) {
   const byName = d.mode === '名单',
     wait = [...d.todo.fixes, ...d.todo.overdue],
     idle = !rp.wait.length && !rp.staff.length && !rp.early.length,
+    // 要转给别的组的往往是一批：去任务清单，已按本组筛好，挑完再办
+    goHand = d.canHand && (() => U.go('demand/tasks', { group: id, pick: 'hand', trains: 'all' })),
     over = d.people.filter(SHOW.over),
     free = d.people.filter(SHOW.free);
   const people = d.people.filter(SHOW[show] || SHOW.all), away = d.people.filter((p) => p.leaves.length);
   const more = [
-    ...d.acts.filter((a) => a.type !== 'task.assignMany'),
+    ...d.acts.filter((a) => !['task.assignMany', ...ENTRY].includes(a.type)),
+    d.add,
+    { ...d.lend, label: '临时调整投入' },
+    ...goHand ? [{ type: 'hand.add', payload: {}, label: '转交其他组', go: goHand }] : [],
     ...(
       act.can('other.add', { groupId: id, kind: '预留' }).ok
-        ? [{ type: 'other.add', payload: { groupId: id, kind: '预留' }, label: '登记预留人力' }]
+        ? [{ type: 'other.add', payload: { groupId: id, kind: '预留' }, label: '登记机动人力' }]
         : []
     )
   ];
@@ -378,9 +405,21 @@ function Group({ id, teams }: { id: Id; teams: TeamsView }) {
       say: idle ? toneSay(d.line, d.tone) : rp.say(d.tone === 'bad' && d.line.split(/[，；]/)[0]),
       sub:
         `${d.kind} · ${d.headcount} 人${byName ? '' : ' · 按人数安排，不指定具体人员'} · ${rp.wait.length && rp.seg === 'wait' ? `接单后暂不占用产能，确认${byName ? '分配' : '人数'}后生效` : sp('组长：' + d.lead)}`,
-      actions: myLevel() >= 3 && [h(C.More, { acts: more, label: '更多' }), !idle && rp.main],
+      actions: runs() && [h(C.More, { acts: more, label: '更多' }), !idle && rp.main],
     }),
-    h(Bar, { groups: teams.groups, cur: id }, askWho(d.lead)),
+    h(Bar, { groups: teams.groups, cur: id }, askWho(d.ask), runs() && d.acts.some((a) => ENTRY.includes(a.type) && a.ok) && h('span', { class: 'acts' },
+      h(C.Act, { type: 'leave.add', payload: {}, sm: true }, '登记请假'),
+      h(C.More, {
+        label: '安排借调',
+        boxed: true,
+        acts: [
+          { ...d.borrow, label: '从其他组借入' },
+          ...d.acts.filter((a) => a.type === 'loan.add').map((a) => ({ ...a, label: '借出给其他组' })),
+          ...d.acts.filter((a) => a.type === 'other.add').map((a) => ({ ...a, label: '支援看板外工作' }))
+        ]
+      }),
+      h(C.Act, { type: 'other.add', payload: { groupId: id }, sm: true }, '登记工作占用')
+    )),
     idle && wait.length > 0 && h(Waits, { list: wait }),
     !idle && rp.view,
     !idle && wait.length > 0 && h(C.Sec, { title: '返修与到期任务' }, h(Waits, { list: wait })),
@@ -419,7 +458,12 @@ function Group({ id, teams }: { id: Id; teams: TeamsView }) {
     ),
     idle
       && (d.tasks.length > 0 || !wait.length)
-      && h(C.Sec, { title: `${placedWord(id)}的任务`, note: `${d.tasks.length} 项，按完成日期排列` }, h(Tasks, { gid: id, rows: d.tasks })),
+      && h(C.Sec, { title: `${placedWord(id)}的任务`, note: `${d.tasks.length} 项，按完成日期排列`, extra: goHand && h(C.Btn, { sm: true, onClick: goHand }, '转交其他组') }, h(Tasks, { gid: id, rows: d.tasks })),
+    h(C.Sec, { title: '成员', note: byName ? `${d.members.length} 人` : `${d.members.length} 人，按人数管理，不影响总人力`, extra: d.add.ok && h(C.Act, { act: d.add, sm: true, icon: 'plus' }, '添加成员') },
+      h('section', { class: 'panel' }, h(Members, { rows: d.members, byName }))
+    ),
+    h(Lend, { d }),
+    h(Hands, { d }),
     (d.others.length > 0 || away.length > 0 || d.ended.length > 0) && h(C.Sec, { title: '请假与需求外工作' },
       h('section', { class: 'panel' },
         away.flatMap((p) => p.leaves.map((l) => h(Line, {
@@ -437,8 +481,32 @@ function Group({ id, teams }: { id: Id; teams: TeamsView }) {
 export const Line = ({ name, text, act }: { name: Kids; text: Kids; act?: Kids }) => h('div', { class: 'team-l' },
   h('div', { class: 'cut' }, name),
   h('div', { class: 'mut num' }, text),
-  myLevel() >= 3 ? act : null
+  runs() ? act : null
 );
+
+// 组里有谁：正副组长、分给这个组多少、其余在哪
+type Member = NonNullable<ReturnType<typeof q.group>>['members'][number];
+const Members = ({ rows, byName }: { rows: Member[]; byName: boolean }) => h(U.List<Member>, {
+  view: 'team.members',
+  unit: '人',
+  file: '成员',
+  label: '成员',
+  rows,
+  empty: h(C.Empty, { title: '还没有成员' }),
+  cols: [
+    { key: 'n', label: '姓名', width: '180px', must: true, by: (p) => p.name, text: (p) => [p.name, p.head].filter(Boolean).join('，'), render: (p) => [h(C.Name, { to: ['person', p.id] }, p.name), p.head && h(C.Tag, null, p.head), p.note && h('div', { class: 'cap' }, sp(p.note))] },
+    byName && { key: 'r', label: '本组投入', width: '220px', num: true, by: (p) => p.ratio, render: (p) => sp(p.ratio) },
+    { key: 'o', label: '其他组', by: (p) => p.rest, render: (p) => h('span', { class: 'mut' }, sp(p.rest || '无')) },
+    rows.some((p) => p.acts.some((a) => a.ok)) && {
+      key: 'a',
+      label: '调整',
+      act: true,
+      width: '84px',
+      align: 'right',
+      render: (p) => h(C.More, { acts: p.acts, sm: true, label: sp(`调整：${p.name}`) })
+    }
+  ]
+});
 
 // ───── 各组 ─────
 function All({ teams, span }: { teams: TeamsView; span: ReturnType<typeof useSpan> }) {
@@ -469,7 +537,7 @@ function All({ teams, span }: { teams: TeamsView; span: ReturnType<typeof useSpa
       crumb: crumb(teams.groups, 'all', '全部组'),
       say: toneSay(teams.line, over.length ? 'bad' : ''),
       sub: `共 ${teams.groups.length} 个组，统计范围为${span.title}`,
-      actions: first && h(C.Btn, { pri: myLevel() >= 3, to: ['group', first.id] }, sp(`查看${first.name}`))
+      actions: first && h(C.Btn, { pri: runs(), to: ['group', first.id] }, sp(`查看${first.name}`))
     }),
     h(Bar, { groups: teams.groups, cur: 'all' },
       h('span', { class: 'team-pick' },

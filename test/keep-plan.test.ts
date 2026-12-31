@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Entry } from '../src/data/store.ts';
+import * as B from '../src/plan/base.ts';
 import { calc } from '../src/plan/calc.ts';
 import { within } from '../src/plan/ctx.ts';
 import { sayer } from '../src/plan/say.ts';
@@ -37,7 +38,7 @@ test('H-45 还没分配的不占人：排期前后各组各人的投入不变，
   const waits = () => b.see('dev5', (q) => q.demand('D11')).missing.find(({ code }: { code: string }) => code === '没分配');
   const before = used(), one = waits();
   assert.deepEqual([one.who, one.act.ok], ['开发组长甲、测试组长甲', false]);
-  assert.match(one.act.reason, /需 3 级权限.*当前身份为 2 级/);
+  assert.match(one.act.reason, /由客户端组的组长办理（开发组长甲）/);
   await b.go('dm', 'plan.set', { items: [{ targetId: 'T112', shiftId: 'im-9.2' }] });
   assert.equal(b.state.targets.T112.plan, 'im-9.2');
   assert.deepEqual(used(), before);
@@ -66,14 +67,13 @@ test('H-45 组长自己排的期：预览和回执里自己那件排最前，写
   assert.ok(!saved.notices.some(({ to }) => to === 'dla'));
 });
 
-test('H-45 R-14 组长不到 3 级：待分配的任务换成能分配的人，首页看得到、按钮能办，排期的回执也写这个人', async (t) => {
+test('G06 H-45 组长不看等级：调到 2 级照样分配本组的任务，首页看得到、按钮能办，排期的回执也写他', async (t) => {
   const b = await board(t);
   await b.go('adm', 'level.set', {}, ({ levels }) => ({ levels: { ...levels, 开发组长: 2, 测试组长: 2 }, reason: '试行' }));
-  const saved = await b.go('dm', 'plan.set', T6);
-  const able = ['sel', 'tm', 'dm', 'dma'], people = (saved.next as { personIds: Id[] }[]).flatMap(({ personIds }) => personIds);
-  assert.ok(people.length > 0 && people.every((who) => able.includes(who)), `接下来找的是 ${people.join('、') || '没有人'}`);
-  const holds = able.filter((who) => b.see(who, (q) => q.home(who, 'all')).todo.some(({ code, acts }: { code: string; acts: { type: string; ok: boolean }[] }) => code === 'assign' && acts.some(({ ok }) => ok)));
-  assert.ok(holds.length > 0, '待分配的任务没有人看得到');
+  const saved = await b.go('dm', 'plan.set', T6), people = (saved.next as { personIds: Id[] }[]).flatMap(({ personIds }) => personIds);
+  assert.ok(people.length > 0 && people.every((who) => ['dla', 'dlb', 'tl'].includes(who)), `接下来找的是 ${people.join('、') || '没有人'}`);
+  const holds = B.uniq(people).filter((who) => b.see(who, (q) => q.home(who, 'all')).todo.some(({ code, acts }: { code: string; acts: { type: string; ok: boolean }[] }) => code === 'assign' && acts.some(({ ok }) => ok)));
+  assert.deepEqual(holds, B.uniq(people), '待分配的任务组长自己看得到、办得了');
 });
 
 const says = (b: Board) => within({ state: b.state, me: null }, () => sayer(b.c));

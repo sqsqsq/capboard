@@ -4,11 +4,14 @@ import { newTask, work } from '../plan/act-work.ts';
 import { cal, list } from '../plan/base.ts';
 import { calc, calcFresh, isOpen } from '../plan/calc.ts';
 import { same } from '../plan/changes.ts';
+import { groupsFrom, headsOf, isHead, linksIn } from '../plan/crew.ts';
+import { taken } from '../plan/part.ts';
 import { byTrain } from '../plan/say.ts';
 import type { Demand, Group, Id, Phase, Reply, Target, Task } from '../plan/types.ts';
 import { bad, dayText, pass, split } from './cells.ts';
 import type { Done, Job, Row, Saved } from './import.ts';
 import { nameOf, names, numb, str } from './rules-base.ts';
+import { runs } from './rules-crew.ts';
 
 const KIND = { 设计: 'SE', 开发: '开发', 测试: '测试' } as const;
 const HEADS = {
@@ -66,24 +69,42 @@ function docsOf(x: Job, row: Row, demand: Demand): { srNo: string | null; arNos:
   return { srNo: direct[0] ?? ars[arNos[0]]?.srNo ?? null, arNos };
 }
 
-type Crew = Pick<Task, 'groupId' | 'people' | 'count'> & { group: Group | null };
+/** “张三（60%）”：后面写着自己每天投入多少的，和统一的不一样。 */
+const whoIn = (x: Job, given: readonly string[]): { id: Id; ratio?: number }[] => given.map((text) => {
+  const [, name, n] = /^(.*?)(?:（(\d+(?:\.\d+)?)%）)?$/.exec(text)!;
+  if (n) pass({ ratio: '人员' }, V.ratio(+n));
+  return { id: x.at.person(name, '人员'), ...n ? { ratio: +n } : {} };
+});
+/** 没写负责组的，照第一位所在的组；他在几个组的要写明。 */
+function homeOf(x: Job, id: Id): Id | null {
+  const at = groupsFrom(x.s.people[id], x.today).filter((one) => linksIn(x.s.people[id], one).length);
+  return at.length < 2 ? at[0] ?? null
+    : bad(`${x.s.people[id].name}同时在${at.map((one) => x.s.groups[one].name).join('、')}，请填写负责组`, '负责组');
+}
+type Crew = Pick<Task, 'groupId' | 'people' | 'count' | 'ratios'> & { group: Group | null };
 function crewOf(x: Job, row: Row, was: Task | null, phase: keyof typeof KIND): Crew {
-  const team = str(row, 'group'), given = names(row, 'people'), listed = given && x.at.people(given, '人员');
-  const groupId = team ? x.at.need('group', team, '负责组') : was?.groupId ?? (listed?.length ? x.s.people[listed[0]].groupId : null);
+  const team = str(row, 'group'), given = names(row, 'people'), listed = given && whoIn(x, given);
+  const groupId = team ? x.at.need('group', team, '负责组') : was?.groupId ?? (listed?.length ? homeOf(x, listed[0].id) : null);
   const group = groupId ? x.s.groups[groupId] : null, stay = !was || was.groupId === groupId;
   if (group && group.kind !== KIND[phase]) bad(`${phase}任务须由${KIND[phase]}组负责，“${group.name}”是${group.kind}组`, '负责组');
+  const heads = numb(row, 'count');
+  if (heads !== undefined && heads > 99) bad('人数须在 1～99 之间', HEADS.count);
   if (group?.mode === '人数') {
     if (listed?.length) bad(`${group.name}按人数安排，请填写人数，不要填写人员`, '人员');
-    const count = numb(row, 'count') ?? (stay ? was?.count ?? 0 : 0);
-    if (count > 99) bad('人数须在 1～99 之间', HEADS.count);
-    return { group, groupId, people: [], count };
+    return { group, groupId, people: [], count: heads ?? (stay ? was?.count ?? 0 : 0) };
   }
-  const people = listed ?? (stay ? was?.people ?? [] : []);
-  if (row.give.count !== undefined) bad('按名单安排的组请填写人员，不要填写人数', HEADS.count);
+  const people = listed ? [...new Set(listed.map(({ id }) => id))] : stay ? was?.people ?? [] : [];
   if (people.length && !group) bad(`${x.s.people[people[0]].name}尚未加入组，不能安排任务`, '人员');
-  const out = people.filter((id) => !x.s.people[id].active || x.s.people[id].groupId !== groupId);
+  // 今天起在这个组的，临时来支援的也算
+  const out = people.filter((id) => !x.s.people[id].active || !linksIn(x.s.people[id], groupId!).some(([, to]) => to >= x.today));
   if (out.length) bad(`只能填写${group!.name}的成员，${out.map((id) => x.s.people[id].name).join('、')}不是该组成员`, '人员');
-  return { group, groupId, people, count: people.length };
+  // 先约定人数、只点了一部分人的，人数比名字多
+  if (heads !== undefined && heads < people.length) bad(`已填写 ${people.length} 人，人数不能比这少`, HEADS.count);
+  const ratios = listed ? Object.fromEntries(listed.flatMap(({ id, ratio }) => (ratio === undefined ? [] : [[id, ratio]]))) : stay ? was?.ratios ?? {} : {};
+  return {
+    group, groupId, people, count: heads ?? (stay && was && was.count > was.people.length ? Math.max(was.count, people.length) : people.length),
+    ...Object.keys(ratios).length ? { ratios } : {},
+  };
 }
 
 /** 工作量、投入、开始日期这几格要对得上。 */
@@ -109,21 +130,22 @@ function pace(x: Job, row: Row, was: Task | null, manned: boolean) {
 }
 
 /**
- * 派了活、组长还没接的，只有那个组的组长和 5 级能直接安排人，和网页一样。换了组的，原来接没接都一样，要等新的组接单（R-25）。
+ * 派了活、组长还没接的，只有那个组的正副组长和 5 级能直接安排人，和网页一样。换了组的，原来接没接都一样，要等新的组接单（R-25）。
  * 新写的一行不拦：安排了人就当接了单，会告诉组长核对。
  */
 export function trimTask(x: Job, row: Row): void {
   const was = row.ref && x.was.tasks[row.ref.id];
   if (!was || x.top || !x.me) return;
   const team = str(row, 'group'), first = was.groupId || team ? undefined : names(row, 'people')?.[0];
-  const to = team ? x.at.need('group', team, '负责组') : first ? x.s.people[x.at.person(first, '人员')].groupId : was.groupId;
+  const to = team ? x.at.need('group', team, '负责组') : first ? homeOf(x, whoIn(x, [first])[0].id) : was.groupId;
   const group = to && (x.was.groups[to] ?? x.s.groups[to]);
-  if (!group || group.leadId === x.me.id || (to === was.groupId && was.reply?.how === '接')) return;
+  const said = to === was.groupId && was.reply?.how === '接';
+  if (!group || isHead(x.was, to, x.me.id) || (said && runs(x, to))) return;
   const seat = ['people', 'count', 'ratio', 'startOn', 'startedOn', 'left', 'leftFrom'].filter((key) => row.give[key] !== undefined);
   if (!seat.length) return;
   for (const key of seat) delete row.give[key];
-  const lead = group.leadId ? x.s.people[group.leadId].name : '组长';
-  x.warn(row, `${group.name}尚未接单，请先由${lead}接单。人员、人数和日期未采用`, seat.includes('people') ? '人员' : undefined);
+  const lead = headsOf(x.s, to).map((id) => x.s.people[id].name).join('、') || '组长';
+  x.warn(row, said ? `${group.name}的人员安排由${lead}或开发经理调整。人员、人数和日期未采用` : `${group.name}尚未接单，请先由${lead}接单。人员、人数和日期未采用`, seat.includes('people') ? '人员' : undefined);
 }
 const begun = ({ state }: Task): boolean => state !== '等分配' && state !== '等开始';
 
@@ -140,6 +162,8 @@ export function saveTask(x: Job, row: Row): Saved {
   if (!was && demand.track) bad('只跟踪的需求不能安排任务', '需求');
   const name = nameOf(row, was?.name, '任务'), serves = servesOf(x, row, was, demand), docs = docsOf(x, row, demand);
   const { group, ...crew } = crewOf(x, row, was, phase), manned = crew.count > 0, days = pace(x, row, was, manned);
+  // 组里已经接单的，换组要对方接收，文件里改不了
+  if (was && taken(was) && was.groupId !== crew.groupId) bad(`${x.s.groups[was.groupId!].name}已接单，更换负责组请在看板中“转交其他组”`, '负责组');
   const part = str(row, 'component'), doc = docs && (x.s.ars[docs.arNos[0]] ?? x.s.srs[docs.srNo ?? '']);
   const componentId = part ? x.at.need('component', part, '部件') : was?.componentId ?? doc?.componentId ?? null;
   const target = x.s.targets[serves[0]], shiftId = target?.plan ?? target?.expect?.shiftId ?? null;
@@ -161,7 +185,8 @@ export function saveTask(x: Job, row: Row): Saved {
     ...startedOn ? { segs: [{ from: startedOn, to: null, ...crew, ratio: days.ratio }] } : {},
   };
   const id: Id = was?.id ?? newTask(x, next);   // 早先写好的依赖照阶段和目标接上（X-09）
-  x.s.tasks[id] = { ...x.s.tasks[id], ...next };
+  const { ratios: _ratios, ...rest } = x.s.tasks[id];
+  x.s.tasks[id] = { ...rest, ...next };
   return { ref: { table: 'tasks', id }, kind: 'task', name: `${demand.name} · ${name}`, demandId: demand.id };
 }
 

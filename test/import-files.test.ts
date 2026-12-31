@@ -80,7 +80,7 @@ test('E-07 / D-157 空模板直接导入：示例行不算、不报错；在示�
 });
 
 const entries = saved as unknown as Record<'common' | 'sample', Entry[]>;
-/** 容易出错的几样都要有：刚提的、只跟踪的、没分组没估的、预留、补丁班次、不发车、同名的人、已发布的目标。 */
+/** 容易出错的几样都要有：刚提的、只跟踪的、没分组没估的、机动人力、补丁班次、不发车、同名的人、已发布的目标。 */
 function odd(): State {
   const { state } = office(), s = structuredClone(state), [first] = list(s.shifts), by = named(s.people, '开发经理甲').id;
   const demand = named(s.demands, '扫码登录');
@@ -128,6 +128,7 @@ test('E-14 没登录的人导出，请假原因写“不在”；再导回来不
 /** 每张表正好一条。 */
 const SINGLE: Record<SheetName, Line[]> = {
   组: [{ 组名: '开发甲组', 类型: '开发' }], 人员: [{ 姓名: '管理员甲', 角色: '管理员、开发', 组: '开发甲组' }],
+  成员与投入: [{ 姓名: '管理员甲', 组: '开发甲组', 类型: '长期', '每天投入（%）': 60 }],
   部件: [{ 部件: '客户端', 项目: '手机端', 版本号: '5.2' }], 火车: [{ 火车: '火车 A', 管理人: '管理员甲', 发布周期: '每月 25 日' }],
   班次: [{ 火车: '火车 A', 班次: '3.0', 发布日: '2027-03-25' }],
   班次部件: [{ 火车: '火车 A', 班次: '3.0', 部件: '客户端', 版本号: '5.2' }],
@@ -141,7 +142,14 @@ const SINGLE: Record<SheetName, Line[]> = {
 const sizes = (s: State): Record<SheetName, number> => {
   const count = (table: object) => Object.keys(table).length, aimed = new Set(list(s.targets).map(({ contentId }) => contentId));
   return {
-    组: count(s.groups), 人员: count(s.people), 部件: count(s.components), 火车: count(s.trains), 班次: count(s.shifts),
+    组: count(s.groups), 人员: count(s.people),
+    // 一个组名说不清的人才列
+    成员与投入: list(s.people).reduce((sum, { joins = [], temps = [], max }) => {
+      const on = joins.filter(({ to }) => !to || to >= s.today), later = temps.filter(({ to }) => to >= s.today);
+      const plain = !later.length && on.length < 2 && on.every(({ from, to, ratio }) => !to && (from ?? '') <= s.today && ratio === max);
+      return sum + (plain ? 0 : on.length + later.length);
+    }, 0),
+    部件: count(s.components), 火车: count(s.trains), 班次: count(s.shifts),
     班次部件: list(s.shifts).reduce((sum, { maps }) => sum + maps.length, 0), 需求: count(s.demands),
     // 还没定目标的内容也占一行
     交付目标: count(s.targets) + list(s.contents).filter(({ id }) => !aimed.has(id)).length,

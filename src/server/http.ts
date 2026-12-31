@@ -72,7 +72,7 @@ const files: Record<string, () => Reply> = {
   '/capboard-web.js': () => new Reply(readAsset('webJs'), 'text/javascript; charset=utf-8'),
   '/capboard-web.css': () => new Reply(readAsset('webCss'), 'text/css; charset=utf-8'),
 };
-const UPGRADED = '看板已升级到 2.0.0，请刷新网页；命令行工具请重新下载';
+const UPGRADED = '看板已升级，请刷新网页；命令行工具请重新下载';
 /** 1.x 还留着的几个：旧命令行先问版本；登录插件回跳的地址在公司账号那边登记过，不能变。 */
 const kept = /^\/api\/v1\/(version|health|downloads\/cli|auth\/callback)$/;
 
@@ -159,12 +159,13 @@ export function createApplication(options: AppOptions) {
     if (asOf && asOf > clock.today()) return invalid('查看日期不能晚于今天');
     const back = !!asOf && asOf < clock.today();
     if (back && method !== 'GET') return invalid('正在查看过去的数据，只能查看，不能修改');
+    const shown = back ? await worlds.at(asOf) : world;
     const call: Call = {
       request, response, url, method, path, account, person, level,
       loginError: asked === null,
-      world: back ? await worlds.at(asOf) : world,
+      world: shown,
       back,
-      visible: visibleTo({ id: person?.id ?? null, level }),
+      visible: visibleTo({ id: person?.id ?? null, level }, shown.state),
       client: request.headers['x-capboard-client'] === 'cli' ? 'cli' : 'web',
     };
     return api(call);

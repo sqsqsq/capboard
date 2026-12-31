@@ -51,7 +51,7 @@ test('U-19 这一类只有一个组时，负责组先选上', async (t) => {
 test('U-03 有没有组长按组长那一格算，标题写几个组没有', async (t) => {
   const pages = await startPages(t, { prepare: (s) => { s.groups.gsv.leadId = null; } });
   await pages.as('adm');
-  reads(pages.go('#/settings/groups'), '共 6 个组，1 个组未设置组长', '云服务组', '未设置组长');
+  reads(pages.go('#/settings/groups'), '共 6 个组，1 个组未设置组长', '云服务组', '未设置正组长');
 });
 
 test('U-04 A-15 取消不了的需求，提出人和开发经理也看得到这一项，写明为什么、找谁', async (t) => {
@@ -236,15 +236,15 @@ test('H-04 改角色等级：逐个列出谁从几级到几级', async (t) => {
   assert.deepEqual(listed(pages, 'level.set', { levels: { ...now, 测试经理: 4 } }), ['等级会变的人员：测试经理甲 3 级 4 级']);
 });
 
-test('H-30 手机上的名单：一人一块；样式按列的次序补“组、每天最多投入、请假”三个名目，列换了次序这里要跟着改', async (t) => {
+test('H-30 手机上的名单：一人一块；“组、每天最多投入、请假”前面补名目，跟着列走，换了次序也对得上', async (t) => {
   const pages = await startPages(t);
   await pages.as('adm');
   const [list] = pages.go('#/settings/people').all('section', (x) => /\bset-people\b/.test(String(x.props.class)));
-  assert.deepEqual(list.all('th').map((x) => x.text), ['姓名', '角色', '组', '每天最多投入', '请假', '修改']);
+  assert.deepEqual(list.all('th').map((x) => x.text.replace('↕', '').trim()), ['姓名', '角色', '组', '每天最多投入', '组内职责', '下次变动', '等待接手', '请假', '修改']);
   const css = async (name: string) => (await readFile(`src/web/css/${name}.css`, 'utf8')).split('@media (max-width: 600px)')[1] ?? '';
   const own = await css('settings');
-  for (const [n, word] of [[3, '组'], [4, '每天最多投入'], [5, '请假']] as const)
-    assert.match(own, new RegExp(`nth-child\\(${n}\\)[^{]*::before \\{ content: '${word}`));
+  for (const [key, word] of [['g', '组'], ['m', '每天最多投入'], ['l', '请假'], ['d', '组内职责'], ['x', '下次变动'], ['o', '等待接手']] as const)
+    assert.match(own, new RegExp(`data-k=${key}\\][^{]*::before \\{ content: '${word}`));
   // 只有这两页一列排开，别的页在正文里横着滚
   assert.match(await css('base'), /\.main \{[^}]*overflow-x: auto[^]*\.main:has\(\.en, \.set-people\) \{ overflow: visible/);
 });

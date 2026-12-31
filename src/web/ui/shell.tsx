@@ -4,14 +4,14 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact
 import { q } from '../../plan/query.ts';
 import { say } from '../../plan/say.ts';
 import type { Day, Id, Role } from '../../plan/types.ts';
-import { linkNow, mark, myActs, pastDay, session, version, watch } from '../client.ts';
+import { door, linkNow, mark, myActs, pastDay, session, version, watch } from '../client.ts';
 import { linkText } from '../entry-view.ts';
 import { backFromLogin, MeMenu, SceneBtn, Welcome } from '../entry.tsx';
 import { Boot, DayPick, LeaveAsk, LinkBar, News, PastBar } from '../link.tsx';
 import { Drawer } from './drawer.tsx';
 import { Find } from './find.tsx';
 import {
-  afterRender, cn, cx, go, href, hrefOf, icon, Logo, onRoute, pages, route, tip, to, toMap, visit, type Kids, type PageDef, type Params,
+  afterRender, cn, cx, fresh, go, href, hrefOf, icon, Logo, onRoute, pages, route, tip, to, toMap, visit, type Kids, type PageDef, type Params,
   type Where
 } from './kit.tsx';
 import { commonOf, NAV } from './nav.ts';
@@ -85,6 +85,7 @@ function Bell() {
             {TABS.map(([k, t]) => <button type="button" key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
           </div>
           {tab === 'c' ? <Changes shut={shut} /> : list(shut)}
+          <a class="nt-all go" href={tab === 'c' ? '#/notices/mine' : '#/notices'} onClick={shut}>{tab === 'c' ? '查看全部操作' : `查看全部通知${n.rows.length > 12 ? `（${n.rows.length} 条）` : ''}`}{icon('right', 12)}</a>
         </>
       )}
     </Pop>);
@@ -124,6 +125,8 @@ const Changes = ({ shut }: { shut: () => void }) => {
       })}
     </>);
 };
+
+door.swapped = fresh;
 
 /* ───── 哪一页画坏了只坏那一页 ───── */
 
@@ -279,7 +282,7 @@ function Shell() {
               <div class={cx('rc-lane', bar && 'bar')} ref={lane} key={slip.key}>
                 <div class="rc-wrap" tabIndex={-1}>
                   <Receipt
-                    title={slip.title} tone={slip.tone} act={slipAct(slip)} act2={slip.act2 && slipAct({ ...slip, act: slip.act2 })} changes={slip.changes} next={steps(slip)}
+                    title={slip.title} tone={slip.tone} act={slipAct(slip)} act2={slip.act2 && slipAct({ ...slip, act: slip.act2 })} changes={slip.changes} next={steps(slip)} left={slip.left}
                     notified={slip.notified?.map(personName)} onClose={() => receipt(null)} mini={bar}
                   />
                 </div>

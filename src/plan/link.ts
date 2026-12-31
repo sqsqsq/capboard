@@ -5,6 +5,8 @@ import type { Id, Link } from './types.ts';
 type Params = Record<string, string | null | undefined>;
 const demandOf = (contentId?: Id) => stateNow().contents[contentId!]?.demandId;
 
+/** 从“还有几项要办”去清单页的带着它：按那一页的默认范围打开，不让本人上次的筛选挡住要找的 */
+export const ANEW: Record<string, string> = { anew: '1' };
 /** 对象 → 页名和参数 */
 export const pages: Record<string, (id: Id) => [page: string, params: Params]> = {
   demand: (id) => ['demand', { id }],
@@ -12,6 +14,7 @@ export const pages: Record<string, (id: Id) => [page: string, params: Params]> =
   shift: (id) => ['version/shift', { id }],
   person: (id) => ['team/person', { id }],
   group: (id) => ['team', { group: id }],
+  hand: (id) => ['team/hand', { id }],
   content: (id) => ['demand', { id: demandOf(id) }],
   target: (id) => ['demand', { id: demandOf(stateNow().targets[id]?.contentId), tab: 'plan', target: id }],
   // 自己的任务去“我的任务”，别人的去它那条需求的“工作安排”

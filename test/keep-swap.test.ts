@@ -215,15 +215,16 @@ test('V-26 一连串随机的换人、改剩余、改投入：换人、改投入
   assert.ok(saved > 8 && blocked > 2, `存了 ${saved} 次，拦了 ${blocked} 次`);
 });
 
-test('A-24 换人要 3 级：2 级、1 级看到的“换人”都点不动，写着要几级、现在几级，直接调接口也拦住；测试经理也能换', async (t) => {
+test('G06 A-24 换人由本组组长办：别人看到的“换人”都点不动，写着找谁，直接调接口也拦住；别的组的组长、测试经理也不能换', async (t) => {
   const b = await board(t), payload = { taskId: 'K105', fromId: 'dev3', toId: 'dev6' };
   const offers = (who: Id) => b.see(who, (q) => JSON.stringify([q.home(), q.mine(), q.group('gcl'), q.person('dev3'), q.demand(b.c.demandOf('T4').id)]))
     .match(/"type":"task\.swap"[^}]*\}[^}]*\}/g)?.map((one) => (JSON.parse(`{${one}`) as { ok: boolean; reason: string })) ?? [];
-  for (const [who, level] of [['dev6', 2], ['pm1', 1]] as const) {
-    assert.ok(offers(who).every(({ ok, reason }) => !ok && reason.startsWith('需 3 级') && reason.includes(`当前身份为 ${level} 级`)), who);
-    await b.no(/需 3 级/, who, 'task.swap', payload, {}, 403);
+  for (const who of ['dev6', 'pm1', 'dlb', 'tm']) {
+    // 云服务组的组长在自己首页上能换自己组里的，只看写着客户端组的
+    if (who !== 'dlb') assert.ok(offers(who).every(({ ok, reason }) => !ok && /由.+组的组长办理/.test(reason)), who);
+    await b.no(/由客户端组的组长办理/, who, 'task.swap', payload, {}, 403);
   }
   assert.ok(offers('dla').some(({ ok }) => ok));
-  await b.go('tm', 'task.swap', { taskId: 'K105', fromId: 'dev3' }, { toId: 'dev6' });
+  await b.go('dm', 'task.swap', { taskId: 'K105', fromId: 'dev3' }, { toId: 'dev6' });
   assert.equal(b.state.tasks.K105.ownerId, 'dev6');
 });

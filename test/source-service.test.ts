@@ -54,7 +54,7 @@ test('缺权限、缺父项：写明是哪条、为什么，不说成没有', as
   assert.notEqual(q.result, '取全了');
 });
 
-test('翻页没取全：先用取到的，接着取只补剩下的', async () => {
+test('V16 翻页没取全：先用取到的，接着取只补剩下的', async () => {
   const { service, logs } = serve(scene('partial')), q = await service.run('RR', { no: 'RR-9001' }, asker);
   assert.deepEqual([q.result, q.more, size(q)], ['取到一部分', true, [1, 3, 3]]);
   const calls = logs.at(-1)!.calls as number, all = await service.more(q.id, asker);
@@ -80,7 +80,7 @@ test('说不清全不全：从头到尾没有“取全了”“确实没有”�
   assert.equal(sure.said.get('列SR{"no":"RR-9006"}')!.result, '确实没有', '平台明确说没有的才是没有');
 });
 
-test('没接来源、只有部分能力：照常返回结论，不报错', async () => {
+test('Y22 没接来源、只有部分能力：照常返回结论，不报错', async () => {
   const none = await serve(undefined).service.run('RR', { no: 'RR-9001' }, asker);
   assert.deepEqual([none.result, none.more], ['没有这项能力', false]);
   assert.equal(serve(undefined).service.platform, undefined);
@@ -236,4 +236,38 @@ test('本人的请求交给插件；别人的 pull 看不到也接不了', async
 test('传给网页再还原，内容不变', async () => {
   const q = await serve(scene('normal')).service.run('按版本', MARCH.A, asker);
   assert.deepEqual(unpackPull(JSON.parse(JSON.stringify(packPull(q)))), q);
+});
+
+// R23：带总数的分了几页，断在哪一页都一样，接着取完就是取全了；真的不全的照旧说不全
+test('V16 分页带总数的断了再接着取：断在头几页、最后一页都能取全；末页说不全、有缺号、总数更多、说不准的不算取全', async () => {
+  const run = async (total: number | null, cut: number, last: SourceAnswer['status'] = 'complete', missing?: object[]) => {
+    const asked: number[] = [];
+    let broken = false;
+    const { service } = serve({
+      findByVersion: (_, { cursor }) => {
+        const from = Number(cursor ?? 0);
+        asked.push(from);
+        if (from === cut && !broken) {
+          broken = true;
+          throw new Error('断');
+        }
+        const end = from === 4;
+        return {
+          status: end ? last : 'partial', items: [sr(`SR-${from + 1}`), sr(`SR-${from + 2}`)],
+          ...total ? { total } : {}, ...end ? {} : { next: String(from + 2) }, ...end && missing ? { missing } : {}
+        } as SourceAnswer;
+      },
+      getRR: ({ no }) => ({ status: 'complete', items: [{ no, name: '需求' }] })
+    });
+    let one = await service.run('按版本', vers(['CloudE', '1.0']), asker);
+    if (one.more) one = (await service.more(one.id, asker))!;
+    return [one.result, one.sr.size, asked.join()];
+  };
+  assert.deepEqual(await run(6, -1), ['取全了', 6, '0,2,4']);
+  assert.deepEqual(await run(6, 2), ['取全了', 6, '0,2,2,4']);
+  assert.deepEqual(await run(6, 4), ['取全了', 6, '0,2,4,4']);
+  assert.deepEqual(await run(null, 2), ['取全了', 6, '0,2,2,4']);
+  assert.equal((await run(6, 0))[0], '取全了');
+  for (const [total, last, missing] of [[7, 'complete'], [6, 'partial'], [6, 'complete', [{ no: 'SR-9', why: 'denied' }]], [6, 'unknown']] as [number, SourceAnswer['status'], object[]?][])
+    assert.notEqual((await run(total, 2, last, missing))[0], '取全了', `${total} ${last} ${missing?.length}`);
 });

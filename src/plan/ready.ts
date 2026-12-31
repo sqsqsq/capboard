@@ -6,6 +6,7 @@ import { confirmYears, unconfirmed, type Part } from './act-base.ts';
 import { settledIn, ungrouped } from './act-join.ts';
 import { noMaps, noMapsText, runway } from './act-version.ts';
 import { now } from './ctx.ts';
+import { ANEW } from './link.ts';
 import { sayer } from './say.ts';
 import { linked } from './source.ts';
 import type { Calc } from './calc.ts';
@@ -42,7 +43,7 @@ type Now =
   | { ok: false; text: string; to: Link; toText?: string; act?: Btn | null; why?: string; tone?: 'idle' };
 interface Step { key: string; title: string; why: string; need: Level; optional?: true; look: () => Now }
 
-const tab = (name: string): Link => ({ page: 'settings', params: { tab: name } });
+const tab = (name: string): Link => ({ page: 'settings', params: { tab: name, ...(['people', 'comps'].includes(name) ? ANEW : {}) } });
 const some = (names: readonly string[], n: number, unit: string): string => (
   names.length > n ? `${names.slice(0, n).join('、')}等 ${names.length} ${unit}` : names.join('、')
 );
@@ -135,6 +136,19 @@ function steps(c: Calc, me: Person | null, sourceLine: string): Step[] {
       };
     const roles = rolesFrom(4).filter((r) => r !== '管理员');
     return { ok: false, text: `暂无 4 级人员${roles.length ? `（${roles.join('、')}）` : ''}`, to, act: act('person.add') };
+  };
+
+  // 2.2 起管理范围单独设。没设过的日常照旧，影响大的两件办不了，列出来请管理员核对
+  const reach = (): Now => {
+    const all = people.filter((p) => p.roles.includes('开发经理')), none = all.filter((p) => p.scope === undefined), to = tab('people');
+    if (!all.length) return { later: '添加开发经理后再指定' };
+    if (!none.length) return { ok: true, text: '各开发经理均已指定管理的组', to };
+    return {
+      ok: false,
+      text: `${some(none.map((p) => p.name), 3, '人')}尚未指定管理的组`,
+      to,
+      act: act('person.edit', { personId: none[0].id })
+    };
   };
 
   const roles = (): Now => {
@@ -243,6 +257,10 @@ function steps(c: Calc, me: Person | null, sourceLine: string): Step[] {
     { key: 'groups', title: '人员分组', why: '未分组的人员无法分配任务', need: 3, look: grouping },
     { key: 'leads', title: '各组组长', why: '未指定组长时，分给该组的任务无人安排', need: 3, look: leads },
     { key: 'handover', title: '日常管理人员', why: '没有 4 级人员时，班次、排期和发布只能由管理员代为处理', need: 5, look: handover },
+    {
+      key: 'reach', title: '开发经理的管理范围', need: 5, optional: true, look: reach,
+      why: '未指定时，日常工作照常办理，但不能直接划转工作或更正全局历史'
+    },
     { key: 'roles', title: '角色', why: '未指定时，对应环节无人处理', need: 5, look: roles },
     { key: 'comps', title: '部件清单', why: '未登记时，班次无法选择部件版本，分工也不能按部件带出负责组', need: 3, look: parts },
     { key: 'trains', title: '版本火车', why: '没有火车和班次，需求无法排期', need: 4, look: rolling },
@@ -294,6 +312,8 @@ export interface Does {
   ops: readonly (string | readonly [type: string, payload: object])[];
   /** 等级不够，但归本人的能办 */
   own?: true;
+  /** 看是不是这个组的正副组长，不看等级 */
+  team?: true;
 }
 /** 高一级的包含低一级的，只写这一级多出来的。测试拿登记表 defs 逐项核对，改了等级要一起改。 */
 export const DOES: Record<Level, readonly Does[]> = {
@@ -324,15 +344,21 @@ export const DOES: Record<Level, readonly Does[]> = {
     { say: '明确、移除依赖', ops: ['need.refine', 'need.remove'] },
     { say: '研发分工（SE）', own: true, ops: ['work.split', 'work.hand', 'fix.choose', 'up.bind'] },
     { say: '退回指定由本人分工的需求', own: true, ops: ['demand.back'] },
-    { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.off', 'comp.ask'] }
+    { say: '维护部件（SE）', own: true, ops: ['comp.add', 'comp.edit', 'comp.link', 'dir.refresh', 'ver.add', 'ver.check', 'ver.off', 'ver.remove', 'comp.ask'] },
+    {
+      say: '担任正副组长的，办理本组的接单、人员分配、换人、投入、请假、机动人力、成员、临时支援、借调和跨组转交（不限等级）',
+      team: true,
+      ops: ['task.assign', 'task.assignMany', 'work.check', 'task.ratio', 'task.swap', 'task.crew', 'task.owner', 'leave.add', ['other.add', { kind: '预留' }], 'group.member', 'temp.set', 'temp.end', 'loan.add', 'loan.name', 'loan.wish', 'loan.edit', 'loan.end', 'leave.turn', 'hand.add', 'hand.reply', 'hand.seat', 'hand.edit', 'hand.cancel', 'hand.crew']
+    }
   ],
   3: [
     {
-      say: '处理人员分配、换人、投入和任务计划调整',
-      ops: ['task.assign', 'task.assignMany', 'work.check', 'task.ratio', 'task.swap', 'task.owner', 'task.split', 'task.replan', 'task.cancel']
+      say: '办理所带的组或管理范围内的人员分配、换人、投入和任务计划调整',
+      ops: ['task.assign', 'task.assignMany', 'work.check', 'task.ratio', 'task.swap', 'task.crew', 'task.owner', 'task.split', 'task.replan', 'task.cancel']
     },
     { say: '登记请假和需求外工作', ops: ['leave.add', 'leave.edit', 'leave.remove', 'other.add', 'other.edit', 'other.remove'] },
-    { say: '维护人员名单和组', ops: ['person.add', 'person.edit', 'group.edit', 'apply.keep'] },
+    { say: '登记涉及所带的组或管理范围内的临时支援和组间借调', ops: ['temp.set', 'temp.end', 'loan.add', 'loan.name', 'loan.wish', 'loan.edit', 'loan.end', 'leave.turn'] },
+    { say: '维护所带的组或管理范围内的人员和组', ops: ['person.add', 'person.edit', 'group.edit', 'group.member', 'apply.keep'] },
     { say: '退回需求', ops: ['demand.back'] },
     { say: '指定、改派负责分工的 SE（SE 组长、开发经理）', ops: ['demand.se'] },
     { say: '安排全量测试，确认年度测试安排', ops: ['full.set', ['train.confirm', { part: 'tests' }]] },
@@ -344,22 +370,23 @@ export const DOES: Record<Level, readonly Does[]> = {
       say: '管理本人负责的火车，包括班次、排期、合入、上车和发布',
       ops: [
         'train.edit', 'train.scope', 'train.stop', 'train.resume', 'train.archive', 'train.remove', 'target.migrate',
-        'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map', 'ver.settle',
+        'shift.add', 'shift.many', 'shift.patch', 'shift.edit', 'shift.remove', 'shift.off', 'version.map', 'shift.vers', 'ver.settle',
         'plan.order', 'plan.set', 'target.merge', 'shift.board', 'shift.release', 'shift.report', 'work.ask'
       ]
     },
+    { say: '更正、合并共用的部件版本，确认或解除 DevOps 关联', ops: ['ver.match', 'ver.unlink', 'ver.fix', 'ver.merge'] },
     { say: '确认年度发布安排', ops: [['train.confirm', { part: 'dates' }]] },
     {
       say: '编辑、取消和恢复各项需求',
       ops: ['demand.edit', 'demand.end', 'demand.reopen', 'demand.askRR', 'target.expect', 'target.withdraw', 'target.restore']
     },
-    { say: '登记预留人力', ops: [['other.add', { kind: '预留' }]] },
+    { say: '新建、删除组，更换正组长，调整跨组的长期安排（开发经理按管理范围）', ops: ['group.remove'] },
+    { say: '更正历史记录：任务和请假的实际日期、历史安排、实际投入（限管理员指定过管理范围的开发经理）', ops: ['past.fix', 'past.plan', 'past.real'] },
     { say: '维护工作日历', ops: ['calendar.set', 'calendar.unset'] },
     { say: '从 Excel 导入', ops: [] }                             // 不是登记表里的操作，等级在服务端的导入接口上
   ],
   5: [
     { say: '管理角色和权限申请', ops: ['apply.approve', 'apply.reject', 'level.set', ['person.add', { roles: ['管理员'] }]] },
-    { say: '更正已经发生的记录', ops: ['past.fix'] },
     { say: '代组长接单，代管理人处理各列火车', ops: ['work.reply'] },
     { say: '接入 DevOps', ops: ['source.toggle'] }
   ]

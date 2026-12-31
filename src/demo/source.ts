@@ -255,7 +255,7 @@ const raw = (i: number) => ({
 // no：这种情况下平台没有哪几项能力
 DATA.sourceModes = [
   { id: 'normal', name: '全部能力可用', note: '可搜索部件、列出版本、查询上下级' },
-  { id: 'nover', name: '不提供版本列表', note: '部件和版本号需手动填写，仍可查询', no: ['搜部件', '列版本'] },
+  { id: 'nover', name: '不提供版本列表', note: '部件和版本号需手动填写，仍可查询', no: ['搜部件', '列版本', '核实版本'] },
   { id: 'rronly', name: '仅可查看 RR 本身', note: '不提供 RR 的下级 SR、AR，仍可按部件版本查询', no: ['列SR', '列AR'] },
   { id: 'noauth', name: '部分上级无权查看', note: '部分单据无权查看，可查到下级，无法查看上级' },
   { id: 'missing', name: '仅取得部分数据', note: '部分记录未返回或连接中断，可继续获取' },
@@ -371,6 +371,10 @@ DATA.platform = (what, p, mode, modes) => {
   }
   if (what === '列版本')
     return full(vers.filter(v => comps.some(c => c.id === v.comp && isComp(c.id, c.name))).map(v => ({ id: v.id, no: v.no })));
+  if (what === '核实版本') {
+    const a = vers.filter(v => comps.some(c => c.id === v.comp && isComp(c.id, c.name)) && (p.ver?.id ? v.id === p.ver.id : v.no === p.ver?.no));
+    return a.length ? full(a.map(v => ({ id: v.id, no: v.no }))) : vague ? blank() : say('确实没有', [], { total: 0 });
+  }
   // 搜部件：名字、项目里有这几个字。按版本号横着搜所有部件，平台没有这项能力
   const w = (p.text || '').toLowerCase();
   return full(

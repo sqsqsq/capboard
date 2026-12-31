@@ -4,20 +4,21 @@ import type { Client } from '../data/store.ts';
 import type { Change } from '../plan/changes.ts';
 import { calc } from '../plan/calc.ts';
 import { within } from '../plan/ctx.ts';
-import type { Level, LogLine, Person } from '../plan/types.ts';
+import type { Day, Level, LogLine, Person } from '../plan/types.ts';
 import { auditOf, changed } from './audit.ts';
 import type { Account } from './auth.ts';
-import { countValue, object, readFile, readJson, textValue } from './body.ts';
+import { countValue, dateValue, object, readFile, readJson, textValue } from './body.ts';
 import { buildInfo, cliDownload } from './build-info.ts';
-import { ApiError, badRequest, missing, swapped } from './errors.ts';
+import { ApiError, badRequest, invalid, missing, swapped } from './errors.ts';
 import { Reply, type AppOptions } from './http.ts';
 import { importsOf } from './imports.ts';
 import { checkNodeVersion } from './runtime.ts';
 import { actorOf, join, login, scene, session } from './session.ts';
 import { blankFile } from './source/file.ts';
+import { reports } from './report.ts';
 import type { Visible } from './visible.ts';
 import { gaps } from './daily.ts';
-import { DAILY, FILLED, type World, type Worlds } from './world.ts';
+import { addDays, CARRIED, DAILY, FILLED, PAST_DAYS, type World, type Worlds } from './world.ts';
 import type { Conflicts, Writer } from './write.ts';
 
 /** 一次请求：谁、看哪天的数据、能看到什么。 */
@@ -40,7 +41,7 @@ export interface Call {
 }
 
 /** 只能从 `/join` 来：里面的工号由服务端填。 */
-const serverOnly = new Set(['apply.submit', 'apply.withdraw', 'apply.enroll', DAILY, FILLED]);
+const serverOnly = new Set(['apply.submit', 'apply.withdraw', 'apply.enroll', DAILY, FILLED, CARRIED]);
 /** 请求头：网页、命令行手上是哪一份数据。回答里也带。 */
 const MARK = 'x-capboard-data';
 /** 手上是旧的那份也能要：不看数据，或者本来就是来取新的。 */
@@ -85,6 +86,7 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
       me: person?.id ?? null,
       platform,
       limits: options.limits,
+      first: world.first,
       ...world.old ? { old: true } : {},
       ...filling(world)
     });
@@ -92,11 +94,13 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
   }
 
   /** 这几次操作只给改动不够：隔了一天、改了过去的冻结、本人能看到的范围变了，要重新取全量。 */
-  const reload = ({ world, person, visible }: Call, acts: readonly { type: string; changes: readonly Change[] }[]) => acts.some(
-    ({ type, changes }) =>
+  const reload = ({ world, person, visible }: Call, acts: readonly { type: string; changes: readonly Change[]; days?: readonly Day[] }[]) => acts.some(
+    ({ type, changes, days }) =>
       type === DAILY
       || type === FILLED
-      || type === 'past.fix'
+      || type === CARRIED
+      // 只动了更早的那些天，手上本来就没有，不用重取
+      || type.startsWith('past.') && (days ?? ['9']).some((day) => day >= addDays(world.state.today, -PAST_DAYS))
       || visible.whole(changes, world.state)
       || changes.some(({ key, field }) =>
         key === 'roleLevels'
@@ -171,7 +175,7 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
     return {
       ...result,
       changes: call.visible.changes(result.changes),
-      ...reload(call, [{ type, changes: result.changes }]) ? { reload: true } : {}
+      ...reload(call, [{ type, changes: result.changes, days: Object.keys(result.past ?? {}) }]) ? { reload: true } : {}
     };
   }
 
@@ -198,6 +202,33 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
         read: !!readAt,
       })),
     };
+  }
+
+  /** 本人的列表设置：列、页长、常用筛选。只有本人读写，不进操作记录和同步 */
+  async function prefs(call: Call): Promise<unknown> {
+    const { person } = call;
+    if (!person) {
+      if (call.method === 'POST') throw new ApiError(403, 'FORBIDDEN', '请先选择身份或登录');
+      return { prefs: {} };
+    }
+    const had = await store.listPrefs(person.id);
+    if (call.method === 'GET') return { prefs: had };
+    const { key, value } = await readJson(call.request);
+    if (typeof key !== 'string' || !/^[\w:./-]{1,80}$/.test(key)) return badRequest('key 无效');
+    if (value === undefined || JSON.stringify(value).length > 40_000) return badRequest('保存的设置过多，请删除部分常用筛选后重试');
+    if (value !== null && !Object.hasOwn(had, key) && Object.keys(had).length >= 200) return badRequest('保存的设置过多');
+    await store.savePref(person.id, key, value);
+    return { saved: true };
+  }
+
+  /** 更正历史时要的更早几天：全量只带近一段，不为几个人的更正把历年的都发一遍。只给选中的那几个人。 */
+  async function past({ url, world, level }: Call): Promise<unknown> {
+    if (level < 4) throw new ApiError(403, 'FORBIDDEN', '更正历史记录需 4 级权限');
+    const query = url.searchParams, ids = new Set(textValue(query.get('people'), 'people')?.split(','));
+    const from = dateValue(query.get('from'), '开始日期') ?? badRequest('缺少开始日期'), to = dateValue(query.get('to'), '结束日期') ?? badRequest('缺少结束日期');
+    if (addDays(from, 500) < to) return invalid('日期范围过长，请分段办理');
+    const days = Object.entries(await worlds.frozen(world, from, to));
+    return { past: Object.fromEntries(days.map(([day, one]) => [day, { ...one, people: Object.fromEntries(Object.entries(one.people).filter(([id]) => ids.has(id))) }])) };
   }
 
   function logs({ url, world, visible }: Call): unknown {
@@ -248,6 +279,7 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
     };
   }
 
+  const people = reports(worlds);
   const imports = importsOf(writer, options.accounts);
   const routes: Record<string, (call: Call) => unknown> = {
     'GET version': () => ({ ...buildInfo, instance: options.instance }),
@@ -262,8 +294,13 @@ export function createApi(given: AppOptions & { worlds: Worlds; writer: Writer }
     'POST act/*': act,
     'GET notices': notices,
     'POST notices/read': notices,
+    'GET prefs': prefs,
+    'POST prefs': prefs,
     'GET logs': logs,
+    'GET past': past,
     'GET audit': audit,
+    'GET report': people.report,
+    'GET report/export': people.export,
     'POST import/check': imports.check,
     'POST import/apply': (call) => seen(call, imports.apply(call)),
     'GET export': imports.export,

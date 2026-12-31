@@ -1,6 +1,7 @@
 // 加入看板、申请角色、批准、驳回，和角色对应的等级。规则照 1.2.0（说明书 2.2、2.3 节，D-166）。
 // `apply.submit`、`apply.withdraw`、`apply.enroll` 只由服务端发起：里面的工号是会话认出来的，不收网页传的。
-import { byRole, levelOf, ROLES } from './act.ts';
+import { assigners, byRole, headsTold, levelOf, ROLES } from './act.ts';
+import { enter, groupsFrom, headsOf, homesOn, joinsOf } from './crew.ts';
 import { now } from './ctx.ts';
 import { fill, flag, id, list as listOf, map, must, num, text as string } from './fields.ts';
 import { def, type Args } from './registry.ts';
@@ -27,14 +28,13 @@ const byName = (s: State, name: string) => list(s.people).find((person) => perso
 export const APPROVALS: Link = { page: 'settings', params: { tab: 'roles' } };
 const err = (field: string | null, message: string) => ({ field, text: message });
 
-/** 要分到组里去的新人，找谁办：选的组的组长 → 其他能办的人 → 管理员。找到就停，不一次惊动所有人。 */
+/** 要分到组里去的新人，找谁办：选的组的正副组长，不看等级；他们办不了的往上找。没选组的，各组组长、开发经理都能认领。找到就停。 */
 export function handlers(s: State, groupId: Id | null | undefined, self: Id): Id[] {
   // 统一账号模式下没工号的登不上，收不到
-  const able = list(s.people).filter((person) => person.id !== self && levelOf(person) >= 3 && (!accounts() || !!person.empNo));
-  const lead = groupId ? s.groups[groupId]?.leadId : null;
-  const first = able.filter((person) => person.id === lead);
-  const others = able.filter((person) => levelOf(person) < 5);
-  return (first.length ? first : others.length ? others : able).map((person) => person.id);
+  const on = (l: Id[]) => [...new Set(l)].filter((i) => i !== self && (!accounts() || !!s.people[i].empNo));
+  const steps = groupId && s.groups[groupId] ? [headsTold(s, groupId), assigners(s, groupId)]
+    : [[...list(s.groups).flatMap((g) => headsOf(s, g.id)), ...byRole(s, '开发经理')]];
+  return [...steps, byRole(s, '管理员')].map(on).find((l) => l.length) ?? [];
 }
 
 interface Given { empNo: string; name: string; roles: Role[]; groupId?: Id | null }
@@ -72,7 +72,7 @@ function askGroup(x: Run<unknown>, person: Person, wanted: Id | null | undefined
 
 /** 不用再给这个人定组：分好了、定了不分组、停用或离开了。 */
 export const settledIn = (person: Person | undefined, today: Day): boolean =>
-  !person || !person.active || !!person.groupId || !!person.apart || !!person.leaveOn && person.leaveOn < today;
+  !person || !person.active || joinsOf(person).some((one) => !one.to || one.to >= today) || !!person.apart || !!person.leaveOn && person.leaveOn < today;
 
 /** 加入以后还没确定进哪个组的人，和当时选的组。首页、准备清单都用这一份。 */
 export const ungrouped = (s: State): { person: Person; apply: Apply }[] => {
@@ -138,7 +138,7 @@ export const applySubmit = def('apply.submit', {
       x.line(`已生效的角色：${words(granted)}`);
       if (!person) askGroup(x, joined, group);
       // 名单里的人自己加的，不用谁办，让组长知道
-      else x.tell(handlers(s, person.groupId, person.id), `${name}已加上角色：${words(granted)}，即时生效`, { kind: 'person', id: person.id });
+      else x.tell([...new Set((groupsFrom(person, x.today).length ? groupsFrom(person, x.today) : [null]).flatMap((g) => handlers(s, g, person.id)))], `${name}已加上角色：${words(granted)}，即时生效`, { kind: 'person', id: person.id });
     }
     if (pending.length) {
       x.line(`待批的角色：${words(pending)}`);
@@ -256,7 +256,7 @@ export const applyApprove = def('apply.approve', {
       roles: byNo(s, a.empNo) ? roles : [...a.granted, ...roles],
       groupId: wanted
     });
-    if (was && !was.groupId && wanted) person.groupId = wanted;
+    if (was && wanted && !homesOn(was, x.today).length) enter(person, wanted, person.max, null, x.today);
     Object.assign(a, {
       status: '已批',
       decidedBy: x.me!.id,
@@ -269,12 +269,13 @@ export const applyApprove = def('apply.approve', {
     x.title = `已批准${person.name}的申请`;
     x.line(`角色：${words(person.roles)}，权限等级 ${topOf(s.roleLevels, person.roles)} 级`);
     if (left.length) x.line(`未批准的角色：${words(left)}`);
-    x.line(person.groupId ? `所属组：${s.groups[person.groupId].name}` : '未分组，不计入组的产能');
+    const homes = groupsFrom(person, x.today);
+    x.line(homes.length ? `所属组：${homes.map((g) => s.groups[g].name).join('、')}` : '未分组，不计入组的产能');
     x.link = { kind: 'person', id: person.id };
     x.log('apply', a.id, `批准${person.name}的申请：${words(roles)}${left.length ? `，未批准：${words(left)}` : ''}`);
     x.log('person', person.id, `${was ? '增加' : '加入名单，'}角色：${words(roles)}`);
     x.tell(person.id, `申请已批准，角色：${words(roles)}${left.length ? `；未批准：${words(left)}，原因：${x.reason}` : ''}`, { page: 'home', params: {} });
-    if (!person.groupId && !was) askGroup(x, person, a.pool);
+    if (!homes.length && !was) askGroup(x, person, a.pool);
   },
 });
 
@@ -330,19 +331,6 @@ const moved = (s: State, next: RoleLevels) => list(s.people)
   .map((person) => ({ person, from: topOf(s.roleLevels, person.roles), to: topOf(next, person.roles) }))
   .filter(({ from, to }) => from !== to);
 
-/** 组长降到 3 级以下：还是组长，但组里的任务要别人来排。写明是谁、以后找谁，先找同一类的。 */
-function losing(s: State, next: RoleLevels): string[] {
-  const able = list(s.people).filter((person) => levelOf(person, next) >= 3);
-  return moved(s, next).filter(({ from, to }) => from >= 3 && to < 3).flatMap(({ person }) => {
-    const led = list(s.groups).filter((group) => group.leadId === person.id);
-    if (!led.length) return [];
-    const same = able.filter((one) => one.roles.some((role) => role.startsWith(led[0].kind)));
-    const names = (same.length ? same : able).slice(0, 3).map(({ name }) => name).join('、');
-    const groups = led.map(({ name }) => name).join('、');
-    return [`${person.name}仍是${groups}的组长，但不能再接单、分配人员和换人${names ? `，可由${names}处理` : ''}`];
-  });
-}
-
 export const levelSet = def('level.set', {
   in: LEVELS,
   name: '调整角色等级',
@@ -370,7 +358,6 @@ export const levelSet = def('level.set', {
         lost ? err('levels', `调整后将没有 ${lost} 级的人员，请至少保留一人`) : null,
         ROLES.every((role) => next[role] === s.roleLevels[role]) ? err('levels', '等级未变化') : null
       ],
-      warnings: losing(s, next),
       needReason: '请填写调整原因',
     };
   },

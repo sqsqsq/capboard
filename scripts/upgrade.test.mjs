@@ -112,6 +112,7 @@ function inspect(path) {
         WHERE kind NOT IN ('base', 'act') ORDER BY seq`),
       notifications: all('SELECT id, to_id, kind, title, read_at FROM notifications ORDER BY id'),
       frozen: all('SELECT * FROM frozen ORDER BY date'),
+      kept: db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'frozen_kept'").get() ? all('SELECT * FROM frozen_kept ORDER BY date') : [],
     };
   } finally { db.close(); }
 }
@@ -185,7 +186,7 @@ async function upgraded(name) {
 test('F-62 / O-16 / H-51 ③ 存量数据升级以后：旧记录看得到，通知不重发，没定的还是没定', { timeout: 60_000 }, async () => {
   const was = inspect(original);
   const now = await upgraded('o16');
-  assert.ok(now.lines.some((line) => line.startsWith('已升级库结构 3 → 4，升级前的备份：')), now.lines.join('\n'));
+  assert.ok(now.lines.some((line) => line.startsWith('已升级库结构 3 → 5，升级前的备份：')), now.lines.join('\n'));
   const audit = await now.call('v2/audit?limit=500');
   assert.equal(audit.upgradedOn, today, '改动记录写得出哪天升级的');
   assert.ok(audit.rows.length > 0 && audit.rows.every((row) => row.old), '升级这件事本身不算一次改动');
@@ -200,8 +201,15 @@ test('F-62 / O-16 / H-51 ③ 存量数据升级以后：旧记录看得到，通
   await stop(now.child, join(now.data, 'capboard.db'));
   const after = inspect(join(now.data, 'capboard.db'));
   assert.deepEqual(after.notifications, was.notifications, '不补发、不重发，已读未读不变');
-  assert.deepEqual([after.count, after.entries], [was.count + 1, was.entries], '旧记录一条不动，只多一条起点');
-  assert.deepEqual(after.frozen, was.frozen);
+  assert.deepEqual([after.count, after.entries], [was.count + 3, was.entries], '旧记录一条不动，只多一条起点，和 2.2.0 两件只做一次的事的记号');
+  // 2.2.0 给以前的每一天补上“算哪个组”：最初的那份另存，占用和产能一个数不改
+  assert.deepEqual(after.kept, was.frozen.map(({ corrected_by, ...row }) => row));
+  assert.ok(was.frozen.length && after.frozen.length === was.frozen.length);
+  was.frozen.forEach((row, i) => {
+    const { people } = JSON.parse(after.frozen[i].data);
+    assert.deepEqual(Object.entries(people).map(([id, p]) => [id, p.cap, p.used]).sort(),
+      Object.entries(JSON.parse(row.data).persons).map(([id, p]) => [id, p.cap, p.occ.reduce((n, o) => n + o.pct, 0)]).sort(), row.date);
+  });
 });
 
 test('F-62 / C-16 升级前后数一样：升级以前预演、升级以后复核，都没有说不出原因的差异', { timeout: 60_000 }, async () => {
@@ -232,7 +240,7 @@ test('F-62 / O-15 照 10.8 节演练升级和回退', { timeout: 120_000 }, asyn
   const trial = await configure('o15-trial', pathOf('o15-trial'), { demo: true });
   // 2 新版 verify：只检查，库结构还是 3
   const verified = (await command(next, 'verify', config, '--trial-config', trial)).stdout;
-  assert.match(verified, /库结构版本 3，启动时会升到 4，升级前自动备份/);
+  assert.match(verified, /库结构版本 3，启动时会升到 5，升级前自动备份/);
   assert.match(verified, /可以更新正式实例/);
   assert.deepEqual(inspect(database).versions, [3]);
   const backups = join(data, 'backups');
@@ -243,10 +251,10 @@ test('F-62 / O-15 照 10.8 节演练升级和回退', { timeout: 120_000 }, asyn
   assert.equal(added.length, 1);
   assert.match(added[0], /^capboard-20270304-\d{6}-升级前-库结构3\.db$/);
   const kept = join(backups, added[0]);
-  const printed = once.lines.indexOf(`已升级库结构 3 → 4，升级前的备份：${kept}`);
+  const printed = once.lines.indexOf(`已升级库结构 3 → 5，升级前的备份：${kept}`);
   assert.ok(printed >= 0 && printed < once.lines.length - 1, once.lines.join('\n'));
   assert.deepEqual(inspect(kept).versions, [3]);
-  assert.deepEqual(inspect(database).versions, [3, 4]);
+  assert.deepEqual(inspect(database).versions, [3, 4, 5]);
   await stop(once.child, database);
   // 4 再启动一次：不备份、不升级
   const twice = await serve(next, config);
@@ -259,19 +267,19 @@ test('F-62 / O-15 照 10.8 节演练升级和回退', { timeout: 120_000 }, asyn
     baseVersion: base, payload: { demandId: demand.id, name: demand.name, desc: '升级以后写的' }
   });
   await stop(twice.child, database);
-  assert.equal(inspect(database).count, was.count + 2);
+  assert.equal(inspect(database).count, was.count + 4);
   // 6 用 1.2.0 打开：拒绝启动，库不动
   const refused = await serve(v120, config);
-  assert.ok(!refused.call, '1.2.0 不能打开库结构 4');
+  assert.ok(!refused.call, '1.2.0 不能打开库结构 5');
   assert.match(refused.stderr, /数据库是新版本建的，请用新版本，或用升级前的备份恢复/);
   // 7 回退：新库改名保全，用升级前的备份换回来
   for (const suffix of ['-wal', '-shm']) await assert.rejects(readFile(`${database}${suffix}`), { code: 'ENOENT' });
-  const preserved = join(data, 'capboard-回退前-库结构4.db');
+  const preserved = join(data, 'capboard-回退前-库结构5.db');
   await rename(database, preserved);
   await copyFile(kept, database);
   const back = inspect(database);
   assert.deepEqual([back.versions, back.entries, back.notifications], [was.versions, was.entries, was.notifications], '和升级以前一样，第 5 步的写入不在');
-  assert.equal(inspect(preserved).count, was.count + 2, '保全的新库里有第 5 步的写入，补录时看');
+  assert.equal(inspect(preserved).count, was.count + 4, '保全的新库里有第 5 步的写入，补录时看');
   const rollback = await serve(v120, await configure('o15-formal', data, { formal: true }));
   assert.ok(rollback.call, rollback.stderr);
   assert.match((await run([cli(v120), 'smoke', '--server', rollback.origin], workspace)).stdout, /只读冒烟通过 4\/4/);

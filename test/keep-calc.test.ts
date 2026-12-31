@@ -82,13 +82,13 @@ test('H-44 还没开始的任务不能改剩余，写清什么时候才能改', 
 test('H-40 调组有空档：两边都不算的那几天写清楚；进组日空着，今天起算', async (t) => {
   const days = ['2027-03-04', '2027-03-05', '2027-03-08'], caps = (b: Board) => days.map((on) => [b.c.gday('gsv', on).cap, b.c.gday('gcl', on).cap]);
   const b = await board(t), [[from, to]] = caps(b), payload = { personId: 'dev10' };
-  const gap = await b.preview('dla', 'person.edit', payload, { groupId: 'gcl', joinOn: '2027-03-08' });
+  const gap = await b.preview('dm', 'person.edit', payload, { groupId: 'gcl', joinOn: '2027-03-08' });
   assert.match(JSON.stringify(gap), /今日起不再计入云服务组/);
   assert.match(JSON.stringify(gap), /3 月 8 日起计入客户端组，在此之前不计入任何组/);
-  await b.go('dla', 'person.edit', payload, { groupId: 'gcl', joinOn: '2027-03-08' });
+  await b.go('dm', 'person.edit', payload, { groupId: 'gcl', joinOn: '2027-03-08' });
   assert.deepEqual(caps(b), [[from - 100, to], [from - 100, to], [from - 100, to + 100]]);
   const other = await board(t);
-  await other.go('dla', 'person.edit', payload, { groupId: 'gcl' });
+  await other.go('dm', 'person.edit', payload, { groupId: 'gcl' });
   assert.deepEqual(caps(other), days.map(() => [from - 100, to + 100]));
 });
 
@@ -211,7 +211,7 @@ test('十倍的 D1（150 多人）：算一遍、预览一次分配，各在一�
 
 test('V-10 全量测试各组合计比总数多：照存，按填的占人，写明超出几人天；比总数少写还差几人天、不替别的组补', async (t) => {
   const b = await d1(t), days: [Day, Day] = ['2027-04-14', '2027-04-16'], payload = { shiftId: '27.04' };
-  await b.go('姓名:开发经理乙', 'group.edit', {}, { name: '另一个测试组', kind: '测试', mode: '人数', headcount: 5 });
+  await b.go('姓名:开发经理乙', 'group.edit', {}, { name: '另一个测试组', kind: '测试', mode: '人数', headcount: 5, leadId: '姓名:测试组长甲' });
   const second = Object.values(b.state.groups).find(({ name }) => name === '另一个测试组')!.id;
   const rows = (...pds: number[]) => pds.map((pd, i) => ({ groupId: ['P-002', second][i], kind: '全量测试', pd, people: [] }));
   const used = (group: Id) => Math.round(b.c.cal.range(...days).reduce((sum, day) => sum + b.c.gday(group, day).items.filter(({ shiftId }: { shiftId?: Id }) => shiftId).reduce((all: number, { ratio }: { ratio: number }) => all + ratio, 0), 0)) / 100;

@@ -33,6 +33,10 @@ export interface Def<F extends Fields, V, O, R, E> {
   own?(c: Calc, p: Args<F>, me: Person | null): { level: number } | Not;
   /** 归谁办，不够等级时说给他听 */
   ownNote?: string | ((c: Calc, p: Args<F>, me: Person | null, S: Say) => string);
+  /** 动到哪几个组，每一项都要归本人办（mayRun），归他办就不看等级。一项里又是几个组的，有一个归他就行。空的照等级看 */
+  groups?(c: Calc, p: Args<F>, me: Person | null): (Id | Not | (Id | Not)[])[];
+  /** 等级、分组都说不清的：不归这个人办时说的话 */
+  deny?(c: Calc, p: Args<F>, me: Person | null, S: Say): string | Not;
   /** 限定的角色 */
   roles?: Role[];
   /** 动到哪几列火车，每一项都要归本人管。一项里又是几列的，有一列归他就行 */

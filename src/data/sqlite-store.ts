@@ -13,6 +13,9 @@ import type {
 type Row = Record<string, SQLOutputValue>;
 
 const initialSchema = readAsset('schema').toString('utf8');
+const PREFS = 'CREATE TABLE IF NOT EXISTS prefs (person_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (person_id, key))';
+/** 冻结过的一天要换掉以前，原样留一份。第一次用到时建。 */
+const KEPT = 'CREATE TABLE IF NOT EXISTS frozen_kept (date TEXT PRIMARY KEY, data TEXT NOT NULL, data_version INTEGER NOT NULL, frozen_at TEXT NOT NULL)';
 const missingVersion = '数据库缺少库结构版本，请从备份恢复';
 export const FIRST_EDITION = '这是第一版的库：请先用 1.2.0 的程序运行 migrate-v1，再升级到 2.0.0';
 
@@ -20,6 +23,8 @@ export const FIRST_EDITION = '这是第一版的库：请先用 1.2.0 的程序�
 const migrations: Record<number, (db: DatabaseSync) => void> = {
   2: () => {}, // 2 → 3：不改表，只加一行 schema_version
   3: (db) => db.exec('ALTER TABLE notifications ADD COLUMN data TEXT'),
+  // 4 → 5：加个人偏好表。State 里多了分段的投入，旧程序存一次就会丢，靠这一级不让旧程序打开
+  4: (db) => db.exec(PREFS),
 };
 
 const parse = <T>(value: SQLOutputValue): T => JSON.parse(value as string) as T;
@@ -121,9 +126,10 @@ export class SQLiteStore implements StoreProvider {
     this.saveStart(make({ entries: this.entries(), imports: this.imports() }));
   }
 
-  private saveStart({ base, notices = [] }: Start): number {
+  private saveStart({ base, notices = [], frozen = [] }: Start): number {
     const [{ seq }] = this.saveEntries([base]).entries;
     this.saveNotifications(notices.map((notice) => ({ seq, ...notice })));
+    for (const [date, day] of frozen) this.saveFrozen(date, { ...day, dataVersion: seq });
     return seq;
   }
 
@@ -211,7 +217,7 @@ export class SQLiteStore implements StoreProvider {
    */
   async reset(start: Start): Promise<void> {
     this.transaction(() => {
-      this.db.exec('DELETE FROM frozen; DELETE FROM notifications; DELETE FROM imports;');
+      this.db.exec(`${KEPT}; DELETE FROM frozen_kept; DELETE FROM frozen; DELETE FROM notifications; DELETE FROM imports;`);
       this.db.prepare('DELETE FROM entries WHERE seq < ?').run(this.saveStart(start));
     });
   }
@@ -301,8 +307,12 @@ export class SQLiteStore implements StoreProvider {
       .map(toImport);
   }
 
-  /** 过了的日子不重写，只有更正那一天的除外。 */
+  /** 过了的日子不重写，只有更正、补归属的除外；换掉以前，最初的那份留在 frozen_kept 里。 */
   private saveFrozen(date: string, day: FrozenDay, correctedBy?: number): void {
+    if (correctedBy !== undefined) {
+      this.db.exec(KEPT);
+      this.db.prepare('INSERT OR IGNORE INTO frozen_kept SELECT date, data, data_version, frozen_at FROM frozen WHERE date = ?').run(date);
+    }
     this.db.prepare(`INSERT ${correctedBy === undefined ? 'OR IGNORE' : 'OR REPLACE'} INTO frozen VALUES (?, ?, ?, ?, ?)`).run(
       date,
       JSON.stringify(day.data),
@@ -311,10 +321,25 @@ export class SQLiteStore implements StoreProvider {
     );
   }
 
-  async listFrozen(from: string): Promise<{ date: string; data: unknown }[]> {
-    return this.db.prepare('SELECT date, data FROM frozen WHERE date >= ? ORDER BY date').all(from).map(
+  async listFrozen(from: string, to = '9999'): Promise<{ date: string; data: unknown }[]> {
+    return this.db.prepare('SELECT date, data FROM frozen WHERE date >= ? AND date <= ? ORDER BY date').all(from, to).map(
       (row) => ({ date: row.date as string, data: parse(row.data) })
     );
+  }
+
+  async firstFrozen(): Promise<string | undefined> {
+    return this.db.prepare('SELECT min(date) AS date FROM frozen').get()?.date as string | null ?? undefined;
+  }
+
+  async listPrefs(personId: string): Promise<Record<string, unknown>> {
+    return Object.fromEntries(
+      this.db.prepare('SELECT key, value FROM prefs WHERE person_id = ?').all(personId).map((row) => [row.key as string, parse(row.value)])
+    );
+  }
+
+  async savePref(personId: string, key: string, value: unknown): Promise<void> {
+    if (value === null) this.db.prepare('DELETE FROM prefs WHERE person_id = ? AND key = ?').run(personId, key);
+    else this.db.prepare('INSERT OR REPLACE INTO prefs VALUES (?, ?, ?, ?)').run(personId, key, JSON.stringify(value), this.clock.now());
   }
 
   private saveNotifications(notifications: readonly NewNotification[]): void {

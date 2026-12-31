@@ -91,21 +91,26 @@ function Check({ d }: Part) {
 
 // ───── 名单 ─────
 function People({ d }: Part) {
-  const [q, setQ] = U.useQuery('q', ''), [grp, setGrp] = U.useQuery('group', 'all'), [gone, setGone] = U.useQuery('gone', '');
-  const on = d.people.filter((p) => p.active),
+  const [q, setQ] = U.useQuery('q', ''), [grp, setGrp] = U.useQuery('group', 'all'), [gone, setGone] = U.useQuery('gone', ''),
+    favs = U.useFilters('set.people', ['q', 'group', 'gone'], { range: ['gone'], valid: { group: (i) => ['all', 'none', 'apart', 'solo', 'free'].includes(i) || !!store.state.groups[i] } });
+  const admin = store.me().roles.includes('管理员'), on = d.people.filter((p) => p.active),
     raw = (p: Person) => store.state.people[p.id],
     // 批了申请、还没定进哪个组的：排最上面，在这一行定完
     fresh = new Map(ungrouped(store.state).map((x) => [x.person.id, x.apply])),
     word = q.trim().toLowerCase(),
+    // 2.2.0 早先存的“不分组”含后两样
+    grps = grp.split(',').flatMap((x) => (x === 'apart' ? ['solo', 'free'] : x && x !== 'all' ? [x] : [])),
+    // 不在任何组里的分三种：该进组还没进的；明确不分组的；经理、管理员这类不需要分组的
+    lone = (p: Person) => (p.groupIds.length ? '' : raw(p).apart ? 'solo' : p.level === 2 || fresh.has(p.id) ? 'none' : 'free'),
+    LONE: Record<string, string> = { none: '未分组', solo: '不分组', free: '无需分组' },
     list = (gone ? d.people : on)
-      .filter((p) => grp === 'all' || (p.groupId || 'none') === grp)
+      .filter((p) => !grps.length || grps.some((g) => lone(p) === g || p.groupIds.includes(g)))
       .filter((p) => !word || `${p.name} ${p.rolesText} ${raw(p).empNo || ''}`.toLowerCase().includes(word))
       .sort((a, b) => +fresh.has(b.id) - +fresh.has(a.id)),
     groupOf = (p: Person) =>
-      p.groupId ? p.group
-        : raw(p).apart ? h('span', { class: 'mut' }, '不分组')
-        : p.level === 2 || fresh.has(p.id) ? h(C.Status, { text: '未分组' })
-        : h('span', { class: 'mut' }, '无需分组'),
+      p.groupIds.length ? (p.joins ? sp(p.joins) : p.group)
+        : lone(p) === 'none' ? h(C.Status, { text: LONE.none })
+        : h('span', { class: 'mut' }, LONE[lone(p)]),
     wish = (p: Person) => fresh.has(p.id) && (store.state.groups[fresh.get(p.id)!.pool!] || {}).name;
   if (!d.people.length)
     return h('section', { class: 'panel' },
@@ -113,54 +118,70 @@ function People({ d }: Part) {
         '添加人员并指定角色后，即可选择身份开始使用。'
       )
     );
+  const pool = gone ? d.people : on;
   return [
+    favs.note,
     h('div', { class: 'bar' },
-      h(C.Seg<string>, {
-        label: '选择组',
-        value: grp,
-        onChange: setGrp,
+      h(U.GroupPick, {
+        value: grps,
+        onChange: (l) => setGrp(l.join(',') || 'all'),
         options: [
-          { v: 'all', label: '全部', n: on.length },
-          ...d.groups.filter((x) => x.mode === '名单').map((x) => ({ v: x.id, label: x.name, n: x.n })),
-          { v: 'none', label: '不在组内', n: on.filter((p) => !p.groupId).length }
-        ]
+          ...d.groups.map((x) => ({ v: x.id, label: x.name, n: pool.filter((p) => p.groupIds.includes(x.id)).length })),
+          ...Object.entries(LONE).map(([v, label]) => ({ v, label, n: pool.filter((p) => lone(p) === v).length }))
+        ].filter((x) => x.n || grps.includes(x.v))
       }),
+      d.people.length > on.length && h(C.Check, { label: '含已离开', checked: !!gone, onChange: (v) => setGone(v ? '1' : '') }),
       h('span', { class: 'sp' }),
       h(C.Search, { value: q, onChange: setQ, placeholder: '搜索姓名、工号、角色' })
     ),
     h('section', { class: 'panel set-people' },
-      h(C.Table<Person>, {
-        name: 'people',
+      h(U.List<Person>, {
+        view: 'set.people',
+        unit: '人',
+        file: '人员',
+        label: '人员',
         rows: list,
-        empty: h(C.Empty, { title: '未找到符合条件的人员', action: h(C.Btn, { sm: true, onClick: () => { setQ(''); } }, '清除搜索') }),
-        cols: ([
+        filter: favs,
+        total: pool.length,
+        empty: h(C.Empty, { title: '未找到符合条件的人员' }, gone ? '' : '查找范围为在职人员。已离开的人员，请勾选“含已离开”'),
+        cols: [
           {
             key: 'n',
             label: '姓名',
             width: '140px',
+            must: true,
+            by: (p) => p.name,
             render: (p) => [
               h(C.Name, { to: ['person', p.id] }, p.name),
               h('div', { class: 'cap' }, [!p.active && '已离开', raw(p).empNo, personNote(raw(p))].filter(Boolean).join(' · '))
             ]
           },
-          { key: 'r', label: '角色', render: (p) => [p.rolesText, h('span', { class: 'cap' }, ` ${p.level} 级`)] },
+          { key: 'e', label: '工号', width: '110px', off: true, by: (p) => raw(p).empNo, render: (p) => raw(p).empNo || '' },
+          { key: 'r', label: '角色', by: (p) => p.rolesText, render: (p) => [h('span', { class: 'whole' }, p.rolesText), h('span', { class: 'cap' }, ` ${p.level} 级`), p.scope && h('div', { class: 'cap' }, sp(`管理的组：${p.scope}`))] },
           {
             key: 'g',
             label: '组',
-            width: '108px',
+            width: '168px',
+            by: (p) => (p.groupIds.length ? p.joins || p.group : ''),
+            text: (p) => (p.groupIds.length ? p.joins || p.group : LONE[lone(p)]),
             render: (p) => [groupOf(p), wish(p) && h('div', { class: 'cap' }, sp(`希望加入${wish(p)}`))]
           },
           {
             key: 'm',
             label: '每天最多投入',
-            width: '108px',
+            width: '128px',
             num: true,
+            by: (p) => p.max,
             render: (p) => (p.max ? p.max + '%' : h('span', { class: 'mut' }, '不参与排期'))
           },
-          { key: 'l', label: '请假', width: '160px', render: (p) => h('span', { class: 'mut num' }, p.leaves.map((l) => l.text).join('，')) },
+          { key: 'd', label: '组内职责', width: '148px', off: !admin, by: (p) => p.duty, render: (p) => p.duty },
+          { key: 'x', label: '下次变动', width: '168px', off: !admin, by: (p) => p.next?.on, text: (p) => p.next?.text, render: (p) => p.next?.text ?? '' },
+          { key: 'o', label: '等待接手', width: '96px', num: true, off: !admin, by: (p) => p.orphan, render: (p) => (p.orphan ? h(C.Go, { to: ['person', p.id] }, `${p.orphan} 项`) : '') },
+          { key: 'l', label: '请假', width: '160px', text: (p) => p.leaves.map((l) => l.text).join('，'), render: (p) => h('span', { class: 'mut num' }, p.leaves.map((l) => l.text).join('，')) },
           act.can('person.add', {}).code !== 'level' && {
             key: 'a',
-            label: h('span', { class: 'vh' }, '修改'),
+            label: '修改',
+            act: true,
             width: '128px',
             align: 'right',
             // 一屏几十个“编辑”，读屏要听得出是谁的
@@ -175,40 +196,44 @@ function People({ d }: Part) {
               );
             }
           },
-        ] satisfies (Col<Person> | false)[]).filter((x) => !!x),
+        ],
       })
-    ),
-    d.people.some((p) => !p.active) && h('p', { class: 'team-foot' },
-      h(C.Check, { label: '显示已离开的人员', checked: !!gone, onChange: (v) => setGone(v ? '1' : '') })
     ),
     h(Locked, { type: 'person.add', what: '添加、编辑人员' }),
   ];
 }
 
 // ───── 组 ─────
-// 没有组长的，x.lead 是“待分配”三个字，不是空
-const leaderless = (x: { id: Id }) => !store.state.groups[x.id]?.leadId;
+// 没指定，或者指定的那位已经不在组里、不在职
+const leaderless = (x: { lead: string }) => !x.lead;
 const Groups = ({ d }: Part) => [
   h('section', { class: 'panel' },
-    h(C.Table<SettingsView['groups'][number]>, {
-      name: 'groups',
+    h(U.List<SettingsView['groups'][number]>, {
+      view: 'set.groups',
+      unit: '个组',
+      file: '组',
+      label: '组',
       rows: d.groups,
       empty: h(C.Empty, { title: '先建组，再分配成员', action: h(C.Act, { type: 'group.edit', payload: {}, pri: true, icon: 'plus' }, '新建组') },
-        '开发、SE、测试分别建组，每组指定一位组长。建组后才能接单、分配人员和统计产能。'
+        '开发、SE、测试分别建组，每组指定一位正组长，可以再指定几位副组长。建组后才能接单、分配人员和统计产能。'
       ),
-      cols: ([
-        { key: 'n', label: '组', render: (x) => h(C.Name, { to: ['group', x.id] }, x.name) },
-        { key: 'k', label: '类型', width: '120px', render: (x) => x.kind },
-        { key: 'l', label: '组长', width: '180px', render: (x) => (leaderless(x) ? h(C.Status, { text: '未设置组长' }) : x.lead) },
-        { key: 'm', label: '人数统计方式', width: '220px', render: (x) => x.text },
-        act.can('group.edit', {}).code !== 'level' && {
+      cols: [
+        { key: 'n', label: '组', must: true, by: (x) => x.name, render: (x) => h(C.Name, { to: ['group', x.id] }, x.name) },
+        { key: 'k', label: '类型', width: '120px', by: (x) => x.kind, render: (x) => x.kind },
+        { key: 'l', label: '组长', width: '220px', by: (x) => x.lead, text: (x) => [x.lead && `正：${x.lead}`, x.deputies.length && `副：${x.deputies.join('、')}`].filter(Boolean).join('；'), render: (x) => [leaderless(x) ? h(C.Status, { text: '未设置正组长' }) : x.lead, x.deputies.length > 0 && h('div', { class: 'cap' }, sp(`副组长：${x.deputies.join('、')}`))] },
+        { key: 'm', label: '人数统计方式', width: '220px', by: (x) => x.text, render: (x) => x.text },
+        d.groups.some((x) => x.acts.some((a) => a.ok)) && {
           key: 'a',
-          label: h('span', { class: 'vh' }, '修改'),
-          width: '100px',
+          label: '修改',
+          act: true,
+          width: '140px',
           align: 'right',
-          render: (x) => h(C.Act, { act: x.act, sm: true, label: sp(`编辑${x.name}`) }, '编辑组')
+          render: (x) => h('span', { class: 'acts' },
+            h(C.Act, { act: x.acts[0], sm: true, label: sp(`编辑${x.name}`) }, '编辑组'),
+            h(C.More, { acts: x.acts.slice(1), sm: true, label: sp(`更多操作：${x.name}`) })
+          )
         },
-      ] satisfies (Col<SettingsView['groups'][number]> | false)[]).filter((x) => !!x)
+      ]
     })
   ),
   h(Locked, { type: 'group.edit', what: '新建、编辑组' })
@@ -233,7 +258,8 @@ const Vers = ({ ids, sm, quiet, label = '更新可选版本' }: { ids: Id[]; sm?
 };
 type Comp = ReturnType<typeof compRows>[number];
 function Comps({ d }: Part) {
-  const [q, setQ] = U.useQuery('q', ''), [tr, setTr] = U.useQuery('train', ''), all = compRows(d), low = q.trim().toLowerCase();
+  const [q, setQ] = U.useQuery('q', ''), [tr, setTr] = U.useQuery('train', ''), all = compRows(d), low = q.trim().toLowerCase(),
+    favs = U.useFilters('set.comps', ['q', 'train'], { valid: { train: (i) => !!store.state.trains[i] } });
   if (!all.length)
     return h('section', { class: 'panel' },
       h(C.Empty, { title: '添加第一个部件', action: h(C.Act, { type: 'comp.add', payload: {}, pri: true, icon: 'plus' }, '添加部件') },
@@ -249,43 +275,29 @@ function Comps({ d }: Part) {
     (k) => (!tr || on(k, tr)) && (!low || `${k.name} ${k.project} ${k.dev} ${k.test}`.toLowerCase().includes(low))
   ).sort((a, b) => (a.project || '').localeCompare(b.project || '', 'zh') || a.name.localeCompare(b.name, 'zh'));
   return [
+    favs.note,
     h('div', { class: 'bar' },
       h(C.TrainTags, { trains, value: tr, onChange: setTr }),
       h('span', { class: 'sp' }),
-      h(C.Search, { value: q, onChange: setQ, placeholder: '搜索部件、项目、组' }),
-      list.length > 0 && h(Vers, {
-        ids: list.map((k) => k.id),
-        sm: true,
-        label: list.length < all.length ? `更新 ${list.length} 个部件的可选版本` : '更新可选版本'
-      })
+      h(C.Search, { value: q, onChange: setQ, placeholder: '搜索部件、项目、组' })
     ),
     h('section', { class: 'panel' },
-      h(C.Table<Comp>, {
-        name: 'comps',
+      h(U.List<Comp>, {
+        view: 'set.comps',
+        unit: '个部件',
+        file: '部件',
         rows: list,
         label: '部件',
-        empty: h(
-          C.Empty,
-          {
-            title: '未找到匹配的部件',
-            action: h(
-              C.Btn,
-              {
-                sm: true,
-                onClick: () => {
-                  setQ('');
-                  setTr('');
-                }
-              },
-              '清除筛选'
-            )
-          },
-          '如清单中没有该部件，可点击右上角的“添加部件”。'
-        ),
+        filter: favs,
+        total: all.length,
+        tools: list.length > 0 && h(Vers, { ids: list.map((k) => k.id), sm: true, quiet: true, label: list.length < all.length ? sp(`更新这 ${list.length} 个部件的可选版本`) : '更新全部部件的可选版本' }),
+        empty: h(C.Empty, { title: '未找到匹配的部件' }, '如清单中没有该部件，可点击右上角的“添加部件”。'),
         cols: [
           {
             key: 'n',
             label: '部件',
+            must: true,
+            by: (k) => k.name,
             render: (k) => [
               h('b', null, k.name),
               h('div', { class: 'cap' },
@@ -298,17 +310,19 @@ function Comps({ d }: Part) {
                   .filter(Boolean)
                   .join('，')
               ),
-              k.versions + k.off > 0 && h('button', { type: 'button', class: 'lnk', onClick: () => U.open('comp.versions', { componentId: k.id }) },
-                sp(`${k.versions} 个可选版本${k.off ? `，${k.off} 个已移出` : ''}`)
+              h('a', { class: 'lnk', href: U.href('version', { tab: 'parts', comp: k.id }) },
+                sp(k.versions + k.off ? `${k.versions} 个可选版本${k.off ? `，${k.off} 个已移出` : ''}` : '尚未登记版本')
               )
             ]
           },
-          { key: 'd', label: '开发组', width: '19%', render: (k) => k.dev || h('span', { class: 'mut' }, '未设置，分工时选择') },
-          { key: 't', label: '测试组', width: '19%', render: (k) => k.test || h('span', { class: 'mut' }, '未设置，分工时选择') },
+          { key: 'p', label: '项目', width: '150px', off: true, by: (k) => k.project, render: (k) => k.project || '' },
+          { key: 'd', label: '开发组', width: '19%', by: (k) => k.dev, render: (k) => k.dev || h('span', { class: 'mut' }, '未设置，分工时选择') },
+          { key: 't', label: '测试组', width: '19%', by: (k) => k.test, render: (k) => k.test || h('span', { class: 'mut' }, '未设置，分工时选择') },
           {
             key: 'u',
             label: '使用该部件的火车',
             width: '27%',
+            text: (k) => k.trains.map((t) => t.name).join('、'),
             render: (k) => (
               k.trains.length
                 ? h('div', { class: 'team-tr' },
@@ -319,7 +333,8 @@ function Comps({ d }: Part) {
           },
           {
             key: 'a',
-            label: h('span', { class: 'vh' }, '修改'),
+            label: '修改',
+            act: true,
             width: '176px',
             align: 'right',
             render: (k) => k.acts[0].ok && h('span', { class: 'r' },
@@ -359,11 +374,11 @@ const compForm: FormDef<CompVals, OptsOf<'comp.add'>> = {
         ))
     });
     return [
-      f('name', { label: '部件名称', note: '须与 DevOps 中的名称一致，否则无法按部件版本查询' }),
-      f('project', { label: '所属项目', note: '选填' }),
+      opts.whole && f('name', { label: '部件名称', note: '须与 DevOps 中的名称一致，否则无法按部件版本查询' }),
+      opts.whole && f('project', { label: '所属项目', note: '选填' }),
       pick('devGroups', '开发'),
       pick('testGroups', '测试'),
-      f('testToo', { kind: 'check', text: '测试也须在就绪日前完成', sub: '例如云侧先于客户端封版。不勾选时，测试在封版日前完成' })
+      opts.whole && f('testToo', { kind: 'check', text: '测试也须在就绪日前完成', sub: '例如云侧先于客户端封版。不勾选时，测试在封版日前完成' })
     ];
   },
 };
@@ -385,28 +400,6 @@ form('comp.ask', {
       options: opts.groups.map((g) => ({ v: g.id, label: sp(`${g.name}（${g.kind}）`) }))
     })
   })
-});
-
-// ───── 一个部件登记过哪些版本：各用在哪，不再用的移出备选，要用时恢复 ─────
-const Versions = ({ id }: { id: Id }) => {
-  const [q, setQ] = U.hooks.useState(''), all = cbQ.options('partVersions', id), hit = all.filter((v) => v.no.toLowerCase().includes(q.trim().toLowerCase()));
-  return h('div', { class: 'demand-gap' },
-    all.length > 8 && h(C.Search, { value: q, onChange: setQ, placeholder: '搜索版本号' }),
-    h('p', { class: 'cap' }, sp(q.trim() ? `匹配 ${hit.length} 个，共 ${all.length} 个版本` : `共 ${all.length} 个版本，从新到旧排列`)),
-    h('div', { class: 'team-ver' },
-      hit.map((v) => h('div', { key: v.id },
-        h('div', null, h('b', { class: 'code' }, v.no), h('div', { class: 'cap' }, [v.from, v.off].filter(Boolean).join('，'))),
-        h('div', { class: 'r' }, h('span', { class: 'cap sp' }, v.use), h(C.Act, { act: v.act, sm: true, quiet: true }))
-      ))
-    )
-  );
-};
-// 只看的抽屉，核心里没有这种操作
-U.form('comp.versions', {
-  look: ({ componentId }) => {
-    const k = store.state.components[componentId as Id];
-    return k && { title: `可选版本：${k.name}`, note: h(Versions, { id: k.id }) };
-  }
 });
 
 // ───── 关联 DevOps 部件：按名称查，选是哪一个，只补标识和空着的项目 ─────
@@ -453,29 +446,31 @@ form('comp.link', {
 // ───── 更新可选版本：选部件，从 DevOps 获取，勾要登记的；很像的由人说是不是同一个 ─────
 type Ver = OptsOf<'dir.refresh'>['rows'][number];
 const canAdd = (r: Ver) => ['新的', '像', '补标识'].includes(r.state);
-const STATE: Record<string, string> = { 新的: '新增', 补标识: '看板已手动填写，勾选后与 DevOps 对应', 已有: '已登记' };
+const STATE: Record<string, string> = { 新的: '新增', 补标识: '看板已手动填写，勾选后与 DevOps 对应', 已有: '已登记', 解除过: '已人工解除关联。如需重新关联，请在部件版本中核实后确认' };
 // 选了哪几个部件、搜什么只有页面自己用，核心的字段表里没有
 type VerVals = ValsOf<'dir.refresh'> & { compIds?: Id[]; q?: string; n?: number };
 const ROWS = 100;
+/** 从哪里点开就带着哪几个部件；改过的照改的。核心的字段里没有这一样，表单的初值带不过来 */
+const partsOf = (v: VerVals, payload: { compIds?: Id[] }): Id[] => v.compIds ?? payload.compIds ?? [];
 form('dir.refresh', {
   list: true,
   liveOpts: true,
   wide: true,
   wait: '勾选要登记的版本后，将在此显示变化。',
-  main: (v: VerVals, { set, query }) => (
+  main: (v: VerVals, { set, query, payload }) => (
     v.pullId
       ? null
       : {
         label: '从 DevOps 获取',
-        off: (v.compIds || []).length ? null : '请先选择部件',
+        off: partsOf(v, payload).length ? null : '请先选择部件',
         onClick: async () => {
-          const q = await query((stop) => pull.vers(v.compIds!, stop));
+          const q = await query((stop) => pull.vers(partsOf(v, payload), stop));
           if (q) set({ pullId: q.id, picks: [], same: {} });
         }
       }
   ),
   submit: (v) => (v.picks.length ? `登记所选 ${v.picks.length} 个版本` : '登记所选版本'),
-  body: (f, v: VerVals, { opts, set, query }) => {
+  body: (f, v: VerVals, { opts, set, query, payload }) => {
     const q = v.pullId ? pull.get(v.pullId) : undefined, rows = opts.rows, key = (v.q ?? '').trim().toLowerCase(),
       on = new Set(v.picks), hit = rows.filter((r) => !key || `${r.component} ${r.no}`.toLowerCase().includes(key)),
       free = hit.filter(canAdd), full = free.length > 0 && free.every((r) => on.has(r.key)), shown = hit.slice(0, v.n ?? ROWS);
@@ -486,9 +481,10 @@ form('dir.refresh', {
     return [
       f('compIds', {
         label: '部件',
+        note: partsOf(v, payload).length > 1 ? sp(`将查询以下 ${partsOf(v, payload).length} 个部件，可移除不需要的`) : '',
         render: (p) => h(C.TagPick, {
           id: p.id,
-          value: v.compIds || [],
+          value: partsOf(v, payload),
           onChange: (l) => set({ compIds: l, pullId: null, picks: [], same: {} }),
           options: cbQ.settings().comps.map((k) => ({ id: k.id, name: k.name, note: k.project })),
           placeholder: '添加部件'
@@ -498,7 +494,9 @@ form('dir.refresh', {
         label: 'DevOps 查询结果',
         render: () => h('div', null,
           h('p', { class: 'cap' }, sp(
-            `${say.person(q.by)}于 ${say.date(q.on)}查询。查到 ${rows.length} 个，已登记 ${rows.filter((r) => r.state === '已有').length} 个，可新增 ${rows.filter((r) => r.state === '新的').length} 个，相近待确认 ${rows.filter((r) => r.state === '像').length} 个`
+            `${say.person(q.by)}于 ${say.date(q.on)}查询。${opts.sure ? '查到' : '从需求单据发现'} ${rows.length} 个版本，其中 ${[
+              [rows.filter((r) => !['新的', '像'].includes(r.state)).length, '已登记'], [rows.filter((r) => r.state === '新的').length, '可新增'], [rows.filter((r) => r.state === '像').length, '相近待确认'],
+            ].filter(([n]) => n).map(([n, word]) => `${n} 个${word}`).join('，')}${opts.sure ? '' : '。登记后即可使用，平台版本仍需核实'}`
           )),
           opts.comps.map((k) => [
             k.say && (k.say.t === 'warn' || opts.comps.length > 1) && h(C.Note, { key: k.name, tone: k.say.t === 'warn' ? 'warn' : undefined },
@@ -523,7 +521,7 @@ form('dir.refresh', {
             h(C.Search, { value: v.q ?? '', onChange: (text: string) => set({ q: text, n: ROWS }), placeholder: '搜索部件、版本号' }),
             free.length > 0 && h(C.Btn, { sm: true, onClick: () => flip(free.map((r) => r.key), !full) },
               full ? '取消全选' : sp(`${key ? '全选匹配的' : '全选可新增的'} ${free.length} 个`)),
-            h('span', { class: 'cap' }, sp(`已选 ${v.picks.length} 个`))
+            h('span', { class: 'cap' }, sp(`已选 ${v.picks.length} 个${((n) => (n ? `，其中 ${n} 个不在当前搜索结果中，将一并登记` : ''))(v.picks.filter((k) => !hit.some((r) => r.key === k)).length)}`))
           ),
           h('div', { class: 'team-ver' },
             shown.map((r) => h('div', { key: r.key },
@@ -678,7 +676,7 @@ const line = (k: string, d: SettingsView) => {
   const on = d.people.filter((p) => p.active), n = need(d).length, w = waits(d),
     // 和名单里写“未分组”的是同一批人
     fresh = new Set(ungrouped(store.state).map((x) => x.person.id)),
-    loose = on.filter((p) => !p.groupId && !store.state.people[p.id].apart && (p.level === 2 || fresh.has(p.id))),
+    loose = on.filter((p) => !p.groupIds.length && !store.state.people[p.id].apart && (p.level === 2 || fresh.has(p.id))),
     bare = d.groups.filter(leaderless).length;
   const next = d.calendar.holidays.find((x) => x.to >= store.today());
   return ({

@@ -86,7 +86,7 @@ test('K-14 调整顺序：预览不存；存一次记一条，还没分配的按
   assert.deepEqual(after.order, order);
 });
 
-test('A-14 A-24 换人要 3 级：2 级的人页面上写明要几级，接口也拒绝；把角色调到 3 级，两边一起放开', async (t) => {
+test('G06 A-14 A-24 换人由本组正副组长办：组员页面上写明找谁，接口也拒绝；任命为副组长，不用改等级，两边一起放开', async (t) => {
   const s = await startServer(t);
   const swap = { taskId: 'K501', fromId: 'dev3', toId: 'dev6', reason: '换人' };
   const page = async () => {
@@ -95,9 +95,9 @@ test('A-14 A-24 换人要 3 级：2 级的人页面上写明要几级，接口�
   };
   const can = await page(), { status, body } = await s.act('task.swap', swap, 'dev1');
   assert.deepEqual([can.ok, can.need, status, body.error.details.need, body.error.details.have], [false, 3, 403, 3, 2]);
-  assert.match(can.reason, /需 3 级权限/);
+  assert.match(can.reason, /由客户端组的组长办理（开发组长甲）/);
   assert.ok(body.error.message.startsWith(can.reason), '接口拒绝时说的和页面上写的是同一句');
-  await s.done('level.set', { levels: { 开发: 3 }, reason: '试' }, 'adm');
+  await s.done('group.edit', { groupId: 'gcl', name: '客户端组', kind: '开发', mode: '名单', headcount: 0, leadId: 'dla', deputyIds: ['dev1'] }, 'dla');
   assert.equal((await page()).ok, true);
   assert.notEqual((await s.act('task.swap', swap, 'dev1', undefined, true)).status, 403);
 });
@@ -143,7 +143,7 @@ test('H-50 改动记录：班次的天数和日期、剩余工作量逐项写改
   await b.s.done('shift.edit', b.fill('dm', 'shift.edit', { shiftId: 'im-9.2' }, set), 'dm');
   await b.refresh();
   await b.s.done('shift.edit', b.fill('dm', 'shift.edit', { shiftId: 'im-9.2' }, { testDays: 4, reason: '少两台' }), 'dm');
-  await b.go('dla', 'task.left', { taskId: 'K104' }, { left: 9, reason: '接口要改' });
+  await b.go('dlb', 'task.left', { taskId: 'K104' }, { left: 9, reason: '接口要改' });
   const { rows: [left, again, first] } = (await b.s.call('/audit', 'dma')).body as { rows: Audited[] };
   assert.deepEqual([find(first, '全量测试天数'), first.reason], ['照火车规则 → 5 天', '机型多']);
   assert.equal(find(first, '发布日'), '照火车规则 → 4 月 15 日');
@@ -155,7 +155,7 @@ test('H-50 改动记录：班次的天数和日期、剩余工作量逐项写改
 
 test('H-53 别处的改动让需求的预计变了：它的变更记录、改动记录里都有这一条，写明谁的什么改动、从哪班到哪班', async (t) => {
   const b = await board(t), was = b.c, live = Object.values(b.state.targets).filter(({ released, withdrawn }) => !released && !withdrawn);
-  await b.go('dla', 'leave.add', { personId: 'dev4' }, { from: '2027-03-08', to: '2027-04-02', why: '家里有事' });
+  await b.go('dlb', 'leave.add', { personId: 'dev4' }, { from: '2027-03-08', to: '2027-04-02', why: '家里有事' });
   const moved = live.filter(({ id }) => was.target[id].forecast && was.target[id].forecast !== b.c.target[id].forecast);
   assert.ok(moved.length, '这次请假要让几个目标换班');
   for (const { id, contentId } of moved) {
@@ -164,7 +164,7 @@ test('H-53 别处的改动让需求的预计变了：它的变更记录、改动
     const [from, to] = [was, b.c].map((c) => b.state.shifts[c.target[id].forecast!]?.no ?? '未排期');
     assert.ok(line, demandId);
     assert.match(line.text, new RegExp(`：预计班次 .*${from} → .*${to}，因别处的改动：登记开发 4 的请假`.replaceAll('.', '\\.').replaceAll('\\.*', '.*')));
-    assert.deepEqual([line.by, line.reason], ['dla', ''], '请假原因不跟着露出去');
+    assert.deepEqual([line.by, line.reason], ['dlb', ''], '请假原因不跟着露出去');
     const { rows } = (await b.s.call(`/audit?target=demand:${demandId}`, 'pm1')).body as { rows: Audited[] };
     assert.match(rows[0].title, /^已登记请假：开发 4/);
   }

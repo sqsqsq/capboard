@@ -327,6 +327,8 @@ const works = <T extends RawTask>(bars: RawBar[], { tasks, action }: LoadOpts<T>
       else byId.set(i.id, { ...i, from: b.date, to: b.date });
       if (!first.has(i.shift)) first.set(i.shift, b.date);
     }
+  // 图里就开始、就做完的照图上的日子：中途换给别人、转给别的组的，这一行只画他自己那段
+  const seen = bars.filter((b) => !b.leave), head = seen[0]?.date ?? '', tail = seen.at(-1)?.date ?? '';
   // 同一班次的挨着：按这一班最早出现的那一笔排，不随班次的在最后
   const order = [by<Work>((i) => !i.shift), by<Work>((i) => first.get(i.shift)), by<Work>((i) => i.shift || ''), by<Work>('from')];
   const sorted = [...byId.values()].sort((a, b) => order.reduce((n, f) => n || f(a, b), 0));
@@ -339,8 +341,8 @@ const works = <T extends RawTask>(bars: RawBar[], { tasks, action }: LoadOpts<T>
       ver: i.shift,
       color: i.color,
       pct: i.ratio,
-      from: ('start' in t && t.start) || i.from,
-      to: ('end' in t && t.end) || i.to,
+      from: (i.from <= head && 'start' in t && t.start) || i.from,
+      to: (i.to >= tail && 'end' in t && t.end) || i.to,
       soft: i.expected,
       shared: i.shared,
       go,
@@ -375,7 +377,7 @@ const load = <T extends RawTask>(d: RawLoads<T> | (RawLoad & RawLoads<T>), { act
 
 /* ───── 抽屉里的选人、选班次 ───── */
 
-export interface RawCandidate { id: Id; name: string; text?: string; tone?: string; off?: string | null; bars: RawBar[] }
+export interface RawCandidate { id: Id; name: string; text?: string; tone?: string; note?: string; off?: string | null; bars: RawBar[] }
 interface Adding { taskId?: Id; ratio?: number; from?: Day | null; to?: Day | null }
 /** q.candidates() → f('toId', {kind: 'person', people: U.as.people(…)})。ratio、from、to 是这次要加的 */
 const people = (list: RawCandidate[], { taskId, ratio = 0, from, to }: Adding = {}): PersonOption[] => list.map((p) => ({
@@ -384,6 +386,7 @@ const people = (list: RawCandidate[], { taskId, ratio = 0, from, to }: Adding = 
   text: p.text,
   tone: p.tone,
   off: p.off,
+  note: p.note,
   days: p.bars.map((b) => {
     const own = b.items.filter((i) => i.id === taskId).reduce((n, i) => n + i.ratio, 0);
     return { pct: b.used - own, cap: b.cap, leave: !!b.leave, add: (!from || b.date >= from) && (!to || b.date <= to) ? ratio : 0 };

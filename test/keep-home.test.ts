@@ -40,7 +40,7 @@ test('H-64 H-66 H-67 每个角色首页该办的、要留意的是哪几件，�
     assert.deepEqual({ todo: titles(todo), watch: titles(watch) }, cards, who);
   }
   const year = ['2027 年发布安排未确认：Android 主线等 6 列火车', '2027 年测试安排未确认：Android 主线等 6 列火车'];
-  assert.deepEqual(titles(home(b, 'adm').todo), ['近 60 个工作日内有 9 个班次未选择部件版本', 'Android 8.x 维护线后续班次不足', ...year]);
+  assert.deepEqual(titles(home(b, 'adm').todo), ['近 60 个工作日内有 9 个班次未选择部件版本', '开发经理丁、开发经理甲、开发经理乙尚未指定管理的组', 'Android 8.x 维护线后续班次不足', ...year]);
   // 开发经理管着火车，首页上面是另一块
   const { today, later, wait } = b.see('dm', (q) => q.boss()).rows;
   assert.deepEqual([titles(today), titles(later), titles(wait)], [
@@ -218,13 +218,20 @@ test('H-63 首页接下来的任务：前面没做完的写等哪条、预计哪
   assert.equal(of('dev8', 'K1601').row.title, '证书更换 · 换证书开发：进行中');
 });
 
-test('H-71 准备清单：首页的卡点开就能办，办完少一张、清单里标已就绪；1、2 级的首页没有这些卡', async (t) => {
+test('G10 H-71 准备清单：首页的卡点开就能办，办完少一张、清单里标已就绪；1、2 级的首页没有这些卡', async (t) => {
   const b = await board(t), setup = (who: Id) => home(b, who).todo.filter(({ code }: Row) => code === 'setup');
   const undone = () => b.see('adm', (q) => q.settings().checklist.filter(({ ok, key }: Row) => !ok && key !== 'source').length); // DevOps 是可选的
-  const [, short] = setup('adm'), before = undone();
-  assert.deepEqual([setup('adm').length, short.title, before], [4, 'Android 8.x 维护线后续班次不足', 4]);
+  const short = setup('adm').find(({ id }: Row) => id === 'setup:shifts')!, before = undone();
+  assert.deepEqual([setup('adm').length, short.title, before], [5, 'Android 8.x 维护线后续班次不足', 5]);
   for (let n = 0; n < 6 && setup('adm').some(({ id }: Row) => id === short.id); n++) await b.go('adm', short.act.type, short.act.payload, (vals) => ({ ...vals, reason: '后面排不了' }));
-  assert.deepEqual([setup('adm').map(({ id }: Row) => id), undone()], [['setup:maps', 'setup:dates', 'setup:tests'], before - 1]);
+  assert.deepEqual([setup('adm').map(({ id }: Row) => id), undone()], [['setup:maps', 'setup:reach', 'setup:dates', 'setup:tests'], before - 1]);
+  // 开发经理的管理范围：没设过的列出来，逐个设完就没了；只有管理员看得到
+  const reach = () => b.see('adm', (q) => q.settings().checklist.find(({ key }: Row) => key === 'reach')) as Row;
+  assert.equal(reach().text, '开发经理丁、开发经理甲、开发经理乙尚未指定管理的组');
+  for (let n = 0; n < 4 && !reach().ok; n++) await b.go('adm', reach().act.type, reach().act.payload, (vals) => ({ ...vals, scope: n ? ['gcl'] : '全部' }));
+  assert.deepEqual([reach().ok, reach().text, b.state.people.dma.scope !== undefined], [true, '各开发经理均已指定管理的组', true]);
+  assert.ok(!setup('adm').some(({ id }: Row) => id === 'setup:reach'));
+  assert.ok(!b.see('dm', (q) => q.settings().checklist.some(({ key }: Row) => key === 'reach')));
   assert.deepEqual(['dev5', 't1', 'pm1'].map((who) => setup(who).length), [0, 0, 0]);
 });
 

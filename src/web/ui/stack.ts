@@ -86,7 +86,8 @@ export interface FormDef<
   submit?: string | ((v: V, ctx: FormCtx<O, P>) => string);
   /** 超出上限也要办时按钮写什么 */
   force?(v: V, ctx: FormCtx<O, P>): string | null | undefined;
-  wide?: boolean | ((v: V, ctx: FormCtx<O, P>) => boolean);
+  /** full：整屏宽，影响排在下面，给横竖都多的表用 */
+  wide?: boolean | 'full' | ((v: V, ctx: FormCtx<O, P>) => boolean);
   impact?(pv: P, v: V, ctx: FormCtx<O, P>): Groups;
   after?(receipt: Slip): void;
   /** 原因的几个现成说法 */
@@ -103,6 +104,8 @@ export interface FormDef<
   /** 影响那一段的标题，不写是“保存后的变化” */
   heading?: string;
   told?: string;
+  /** 主按钮旁边先说清这次办几条、几条不办 */
+  tally?(v: V, ctx: FormCtx<O, P>): string | null;
   /** 只改看板、不改 DevOps 的，底部写一句 */
   local?: boolean;
   /** 照别处的数预填的几格（如火车规则）：没改过就不发，不然会记成这一条自己单独设的（N-03） */
@@ -122,6 +125,8 @@ export interface Opened {
   payload: Vals;
   /** 从哪个抽屉里点来的 */
   from: Opened | null;
+  /** 办成了告诉点它的那一页 */
+  onDone?: ((r: Slip) => void) | undefined;
   /** 刚才点一下就办没办成，接着说 */
   trouble: Trouble | null;
   key: number;
@@ -147,9 +152,9 @@ export const drawer = (): Opened | null => drawers().at(-1) ?? null;
 export const door = { signIn: (_next?: () => void): void => {} };
 export const signIn = (next?: () => void): void => door.signIn(next);
 
-export const open = (type: string, payload: Vals = {}, trouble: Trouble | null = null): void => {
+export const open = (type: string, payload: Vals = {}, trouble: Trouble | null = null, onDone?: (r: Slip) => void): void => {
   tipHide();
-  if (stopped()?.code === 'me' && !['sign.in', 'apply.submit', 'scene.pick'].includes(type)) return signIn(() => open(type, payload));
+  if (stopped()?.code === 'me' && !['sign.in', 'apply.submit', 'scene.pick'].includes(type)) return signIn(() => open(type, payload, trouble, onDone));
   const to = forms[type]?.go;
   // 办不了的照旧开抽屉写原因
   if (to && act.can(type, payload).ok) {
@@ -160,7 +165,7 @@ export const open = (type: string, payload: Vals = {}, trouble: Trouble | null =
   const on = drawers().filter((x) => !x.out), top = on.at(-1), from = top?.type === type ? top.from : top ?? null;
   pile = [
     ...on.filter((x) => x !== top || x === from),
-    { type, payload, from, trouble, key: ++seq, at: stamp(), base: version() },
+    { type, payload, from, trouble, onDone, key: ++seq, at: stamp(), base: version() },
   ];
   refresh();
 };
@@ -218,6 +223,8 @@ export interface Slip {
   link?: Link | null;
   act?: { label: string; onClick?(): void; to?: Partial<Record<'type' | 'page' | 'kind' | 'id', string>> & Vals } | null;
   act2?: Slip['act'];
+  /** 成批办的，这次没办的几条 */
+  left?: { id: Id; name: string; why: string }[];
 }
 let slip: (Slip & { at: string; key: number }) | null = null;
 /** 给了就换上，null 是收起，不给是问现在有没有。只在办这件事的那一页、那个身份、那一天；内容在通知和改动记录里都有 */

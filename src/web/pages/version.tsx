@@ -11,6 +11,7 @@ import type { Kids } from '../ui/kit.tsx';
 import type { HeadProps } from '../ui/parts.tsx';
 import type { LineShift, TimelineProps } from '../ui/timeline.tsx';
 import { Confirms } from './version-more.tsx';
+import { Parts, VersionTabs } from './version-parts.tsx';
 import { todoOf } from './version-shift.tsx';
 import type { Act, CoordView, ShiftCard, TargetRow, TrainCard, TrainLine, TrainPage } from './types.ts';
 
@@ -215,13 +216,13 @@ const AddShift = ({ trains }: { trains: TrainLine[] }) => {
     (shut: () => void) => h('div', { class: 'ver-addm' },
       on.map((t) => h('div', { key: t.id, class: 'ver-addr', role: 'group', 'aria-label': t.name },
         h('span', { class: 'r', 'data-t': t.color }, h('i', { class: 'sw' }), h('span', { class: 'cut', ...U.tip(t.name) }, t.name)),
-        [['shift.add', '常规班次'], ['shift.many', '批量新增'], ['shift.patch', '补丁班次']].map(([type, label]) => h(
+        [['shift.add', '常规班次'], ['shift.many', '批量新增'], ['shift.patch', '补丁班次'], ['shift.vers', '配置版本']].map(([type, label]) => h(
           'button',
           {
             key: type,
             type: 'button',
             class: 'btn quiet sm',
-            'aria-label': cbSay.sp(`为${t.name}新增${label}`),
+            'aria-label': cbSay.sp(`为${t.name}${type === 'shift.vers' ? '' : '新增'}${label}`),
             onClick: () => {
               shut();
               U.open(type, { trainId: t.id });
@@ -249,6 +250,7 @@ function Version() {
     [weeks, setWeeks] = U.useQuery('weeks', '10'),
     [past, setPast] = U.useQuery('past', ''),
     [rest, setRest] = U.useQuery('rest', '');
+  U.useFilters('version', [], { see: S });
   const today = store.today(),
     was =
       cbQ.timeline({ trainIds: S.ids, from: add(today, -45), to: today })
@@ -315,6 +317,7 @@ function Version() {
             )
       ],
     }),
+    h(VersionTabs, { cur: 'trains' }),
     h('div', { class: 'bar ver-bar' },
       h(C.Scope, { s: S }),
       h('span', { class: 'sp' }),
@@ -416,15 +419,15 @@ const say = (
 };
 // 火车名下面写归谁管；翻看已发布的，已发布的也画出来
 // 右边一格窄，和哪几班共用放不下，留给单列页和部件版本页
-// 共用那段在最后，里面的班次名也带“·”
-const bare = (s: string) => s.replace(/ · [^·]*与.*共用$/, ''),
+// 共用那段在最后，里面的班次名也带“·”；没有目标的班次，整句就这一段
+const bare = (s: string) => s.replace(/(^| · )[^·]*与.*共用$/, ''),
   short = (k: LineShift): LineShift => (k.note ? { ...k, note: bare(k.note) } : k);
 // 火车详情里：部件和别的班次共用的，只写几个班次，是哪几班放悬停；“·”跟着前一段，折行后不落在行首
 const noteOf = (k: ShiftCard, note: string): Kids => {
   const q = k.comps.find((x) => x.others.length);
   return q
     ? [
-      bare(note).split(' · ').map((x) => [h('span', { class: 'nw' }, `${x}\u00a0·`), ' ']),
+      bare(note).split(' · ').filter(Boolean).map((x) => [h('span', { class: 'nw' }, `${x}\u00a0·`), ' ']),
       h('span', U.tip(q.others.map((o) => o.name).join('、')), cbSay.sp(`${q.name}与 ${q.others.length} 个班次共用`))
     ]
     : note;
@@ -495,6 +498,7 @@ function Coord({ S, co, quiet, calm }: { S: Seen; co: CoordView; quiet?: boolean
   );
 }
 U.page('version', { title: '版本', render: () => h(Version, null) });
+U.page('version/parts', { title: '部件版本', render: () => h(Parts, null) });
 
 // ───── 管理火车 ─────
 function Trains() {
@@ -502,6 +506,7 @@ function Trains() {
     [arch, setArch] = U.useQuery('archived', ''),
     d = cbQ.trains({ archived: true }),
     has = (t: TrainCard) => (t.status === '归档' ? S.all || isMine(t.id) : S.has(t.id));
+  U.useFilters('trains', [], { see: S });
   if (!d.rows.length) return h(NoTrain, { crumb: '查看火车', back: { label: '版本', to: ['version'] } });
   const inn = d.rows.filter(has), nArch = inn.filter((t) => t.status === '归档').length; // 归档的几列也按现在的范围数
   // 归档的不算在“都在运行”里
@@ -520,8 +525,11 @@ function Trains() {
     }),
     h('div', { class: 'bar ver-bar' }, h(C.Scope, { s: S })),
     h('section', { class: 'panel ver-trains' },
-      h(C.Table<TrainCard>, {
-        name: 'trains',
+      h(U.List<TrainCard>, {
+        view: 'trains',
+        unit: '列火车',
+        file: '火车',
+        label: '火车',
         rows,
         to: (t) => ['train', t.id],
         empty: h(
@@ -533,16 +541,19 @@ function Trains() {
           {
             key: 'name',
             label: '火车',
+            must: true,
+            by: (t) => t.name,
             render: (t) => h('div', { class: 'ver-tn', 'data-t': t.color },
               h('i', { class: 'sw' }),
               h('div', null, h(C.Name, { to: ['train', t.id] }, t.name), h('div', { class: 'sub' }, t.cycleText))
             )
           },
-          { key: 'who', label: '管理人', width: '164px', render: (t) => h(C.ByWhom, { id: t.id }) },
+          { key: 'who', label: '管理人', width: '164px', text: (t) => store.state.trains[t.id].managers.map(cbSay.person).join('、'), render: (t) => h(C.ByWhom, { id: t.id }) },
           {
             key: 'comps',
             label: '常用部件',
             width: '180px',
+            text: (t) => t.components.map((x) => x.name).join('、'),
             render: (t) => (
               t.components.length
                 ? h('span', { class: 'ver-cs', ...U.tip(t.components.map((x) => x.name).join('、')) },
@@ -555,6 +566,7 @@ function Trains() {
             key: 'next',
             label: '下一班次',
             width: '256px',
+            text: (t) => (t.next ? `${t.next.name}，${t.next.text}` : ''),
             render: (t) => (
               t.status === '归档' ? h('span', { class: 'mut' }, '不再发版')
                 : t.next ? [
@@ -567,13 +579,15 @@ function Trains() {
           {
             key: 'fly',
             label: '未发布目标',
-            width: '104px',
+            width: '112px',
+            by: (t) => t.counts.flying,
             render: (t) => (t.counts.flying ? `${t.counts.flying} 个` : h('span', { class: 'mut' }, '暂无'))
           },
           {
             key: 'st',
             label: '状态',
             width: '104px',
+            by: (t) => t.status,
             render: (t) => h(C.Status, {
               t: { 运行: 'ok', 停用: 'out', 归档: 'out' }[t.status],
               text: { 运行: '运行中', 停用: '已停用', 归档: '已归档' }[t.status]
@@ -581,7 +595,8 @@ function Trains() {
           },
           {
             key: 'a',
-            label: h('span', { class: 'vh' }, '操作'),
+            label: '操作',
+            act: true,
             width: '64px',
             align: 'right',
             render: (t) => (isMine(t.id) ? h(C.More, { sm: true, acts: t.acts.map(relabel) }) : null)
@@ -618,7 +633,7 @@ function Train({ id }: { id: Id }) {
     : t.status === '停用' ? [t.counts.flying && findAct(t.acts, 'target.migrate') ? 'target.migrate' : 'train.archive']
     : ['train.resume'],
     side = pick || (on && !next.length) ? ['shift.add'] : on ? ['shift.patch'] : t.status === '停用' ? ['train.resume'] : [];
-  const rest = t.acts.filter((a) => ![...main, ...side, 'train.scope'].includes(a.type));
+  const rest = t.acts.filter((a) => ![...main, ...side, 'train.scope', 'shift.vers'].includes(a.type));
   const say = on ? (next.length ? `${t.cycleText.split('，')[0]}，后续 ${next.length} 个班次` : `${t.cycleText.split('，')[0]}，暂无后续班次`) : t.line;
   const w = (name: string, a: Day | null, b: Day | null) => h('div', { class: 'nw' },
     h('span', { class: 'cap' }, name),
@@ -667,12 +682,16 @@ function Train({ id }: { id: Id }) {
             : h('span', { class: 'mut' }, '未设置，可后续按班次选择'),
           !arch && t.components.some((x) => !x.skip) && h('span', { class: 'cap' }, '新建班次时自动带出')
         ),
-        h('dd', null, mine && h(C.Act, { type: 'train.scope', payload: { trainId: t.id }, sm: true, quiet: true }, '调整'))
+        h('dd', null, mine && [h(C.Act, { type: 'train.scope', payload: { trainId: t.id }, sm: true, quiet: true }, '调整'), !arch && next.length > 0 && h(C.Act, { type: 'shift.vers', payload: { trainId: t.id }, sm: true }, '批量配置版本')])
       )
     ),
     h('section', { class: 'panel ver-shifts', 'data-t': t.color },
-      h(C.Table<ShiftCard>, {
-        name: 'shifts',
+      h(U.List<ShiftCard>, {
+        view: arch ? 'shifts.past' : 'shifts',
+        unit: '个班次',
+        file: `${t.name}的班次`,
+        label: '班次',
+        by: String(past),
         rows: shown,
         to: (k) => ['shift', k.id],
         empty: h(
@@ -684,23 +703,28 @@ function Train({ id }: { id: Id }) {
           {
             key: 'no',
             label: '班次',
+            must: true,
+            text: (k) => k.no,
             render: (k) => h('div', { class: cx('ver-no', k.releasedOn && 'gone') },
               h('span', { class: 'r' }, h(C.Name, { to: ['shift', k.id] }, k.no), nothingIn(k).slice(1)),
               h('div', { class: 'sub' }, k.releasedOn ? '已发布' : offOf(k) ? '不发车' : k.stateText.split('，').slice(-1)[0])
             )
           },
-          { key: 'seal', label: h(C.Term, { k: '封版' }), width: '120px', render: (k) => dw(k.seal) },
+          { key: 'seal', label: '封版', head: h(C.Term, { k: '封版' }), width: '120px', text: (k) => k.seal, render: (k) => dw(k.seal) },
           {
             key: 'test',
-            label: h('span', null, h(C.Term, { k: '全量测试' }), '、', h(C.Term, { k: '众测' })),
+            label: '全量测试、众测',
+            head: h('span', null, h(C.Term, { k: '全量测试' }), '、', h(C.Term, { k: '众测' })),
+            text: (k) => [k.testFrom && `全量测试 ${k.testFrom}～${k.testTo}`, k.crowdFrom && `众测 ${k.crowdFrom}～${k.crowdTo}`].filter(Boolean).join('；'),
             width: '196px',
             render: (k) => h('div', { class: 'ver-tw' }, w('全量测试', k.testFrom, k.testTo), w('众测', k.crowdFrom, k.crowdTo))
           },
-          { key: 'rel', label: '发布', width: '120px', render: (k) => dw(k.releasedOn || k.release) },
+          { key: 'rel', label: '发布', width: '120px', text: (k) => k.releasedOn || k.release, render: (k) => dw(k.releasedOn || k.release) },
           {
             key: 'ver',
             label: '部件版本',
             width: '180px',
+            text: (k) => lackOf(k) || (k.comps.length ? `${k.comps.length} 个部件` : ''),
             render: (k) => {
               const x = lackOf(k), a = x && mapOf(k);
               return !x ? (k.comps.length ? `${k.comps.length} 个部件` : h('span', { class: 'mut' }, '无'))
@@ -717,6 +741,7 @@ function Train({ id }: { id: Id }) {
             key: 'n',
             label: '各组接单情况',
             width: '240px',
+            text: (k) => (offOf(k) ? '不发车' : k.take ? k.take.text : k.line),
             render: (k) => {
               if (offOf(k)) return [h(C.Status, { text: '不发车', tone: 'done' }), h('div', { class: 'cap ver-ind' }, offOf(k)!.reason)];
               const x = !k.releasedOn && k.take;
@@ -740,14 +765,20 @@ function Train({ id }: { id: Id }) {
     h(Confirms, { id: t.id }),
     t.flying.length > 0 && h(C.Sec, { title: '未发布目标', note: `${t.flying.length} 个` },
       h('section', { class: 'panel' },
-        h(C.Table<TargetRow>, {
-          name: 'flying',
+        h(U.List<TargetRow>, {
+          view: 'train.flying',
+          unit: '个目标',
+          file: '未发布目标',
+          label: '未发布目标',
           rows: t.flying,
           to: (x) => ['target', x.id],
           cols: [
             {
               key: 'name',
               label: '交付内容',
+              must: true,
+              by: (x) => x.content,
+              text: (x) => (x.demand === x.content ? x.content : `${x.demand} · ${x.content}`),
               render: (x) => [
                 h(C.Name, { to: ['target', x.id] }, x.content),
                 x.demand !== x.content && h('div', { class: 'cap' }, x.demand)
@@ -757,33 +788,38 @@ function Train({ id }: { id: Id }) {
               key: 'plan',
               label: '计划班次',
               width: '130px',
+              text: (x) => (x.boarded ? cbSay.no(x.boarded) : x.plan ? x.plan.short : '未排期'),
               render: (x) => (x.boarded ? cbSay.no(x.boarded) : x.plan ? x.plan.short : h('span', { class: 'mut' }, '未排期'))
             },
-            { key: 'fit', label: '按期情况', width: '170px', render: (x) => h(C.Status, { text: x.fit.word, tone: x.fit.tone }) },
-            { key: 'step', label: '当前进度', width: '160px', render: (x) => x.step.word },
-            { key: 'spent', label: '已投入', width: '110px', align: 'right', num: true, render: (x) => `${x.spent} 人天` },
+            { key: 'fit', label: '按期情况', width: '170px', by: (x) => x.fit.word, render: (x) => h(C.Status, { text: x.fit.word, tone: x.fit.tone }) },
+            { key: 'step', label: '当前进度', width: '160px', by: (x) => x.step.word, render: (x) => x.step.word },
+            { key: 'spent', label: '已投入', width: '110px', align: 'right', num: true, by: (x) => x.spent, render: (x) => `${x.spent} 人天` },
           ],
         })
       )
     ),
     t.moved.length > 0 && h(C.Sec, { title: '已迁移的目标', note: '原计划和已投入人力均保留' },
       h('section', { class: 'panel' },
-        h(C.Table<TrainPage['moved'][number] & { id: Id }>, {
-          name: 'moved',
+        h(U.List<TrainPage['moved'][number] & { id: Id }>, {
+          view: 'train.moved',
+          file: '已迁移的目标',
+          label: '已迁移的目标',
           rows: t.moved.map((m) => ({ ...m, id: m.targetId })),
           to: (m) => ['target', m.targetId],
           cols: [
             {
               key: 'text',
               label: '交付内容',
+              must: true,
+              by: (m) => m.name,
               render: (m) => [
                 h(C.Name, { to: ['target', m.targetId] }, m.name),
                 m.demand !== m.name && h('div', { class: 'cap' }, m.demand)
               ]
             },
-            { key: 'to', label: '迁移去向', width: '300px', render: (m) => m.text.replace(m.name, '') },
-            { key: 'why', label: '原因', width: '260px', render: (m) => m.reason },
-            { key: 'on', label: '迁移日期', width: '110px', render: (m) => cbSay.date(m.on) }
+            { key: 'to', label: '迁移去向', width: '300px', text: (m) => m.text, render: (m) => m.text.replace(m.name, '') },
+            { key: 'why', label: '原因', width: '260px', text: (m) => m.reason, render: (m) => m.reason },
+            { key: 'on', label: '迁移日期', width: '110px', by: (m) => m.on, render: (m) => cbSay.date(m.on) }
           ],
         })
       )

@@ -67,5 +67,21 @@ CREATE TABLE frozen (
   data         TEXT    NOT NULL,      -- JSON：那天每个人、每个池的占用
   data_version INTEGER NOT NULL,      -- 冻结时用到的最大 seq
   frozen_at    TEXT    NOT NULL,
-  corrected_by INTEGER                -- 管理员更正时重写这一行，记更正那条写入的 seq
+  corrected_by INTEGER                -- 更正、升级后补归属时重写这一行，记那条写入的 seq
+);
+-- 上面哪一行要重写，最初的那份原样留在这里（2.2.0），只写一次、不再改
+CREATE TABLE frozen_kept (
+  date         TEXT    PRIMARY KEY,
+  data         TEXT    NOT NULL,
+  data_version INTEGER NOT NULL,
+  frozen_at    TEXT    NOT NULL
+);
+
+-- 个人偏好（库结构 5）：列表显示哪几列、存了哪些常用筛选。只影响本人的页面
+CREATE TABLE prefs (
+  person_id    TEXT    NOT NULL,
+  key          TEXT    NOT NULL,
+  value        TEXT    NOT NULL,      -- JSON
+  updated_at   TEXT    NOT NULL,
+  PRIMARY KEY (person_id, key)
 );

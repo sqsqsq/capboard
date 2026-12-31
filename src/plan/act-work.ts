@@ -7,7 +7,9 @@ import { def } from './registry.ts';
 import { calcWith, isOpen } from './calc.ts';
 import { byTrain, sayer, sp, testOrder } from './say.ts';
 import { ver as cbVer } from './source.ts';
-import { V, act, assigner, btn, byRole, levelOf, linksAll, mgrs, runs as cbRuns } from './act.ts';
+import { V, act, assigner, btn, headsTold, levelOf, linksAll, mgrs, runs as cbRuns, standsFor } from './act.ts';
+import { headsOf, isHead, ledBy } from './crew.ts';
+import { handFor, taken } from './part.ts';
 import type { In } from './fields.ts';
 import type { Args, Full } from './registry.ts';
 import type { TaskDates, Trial, Want } from './calc.ts';
@@ -19,7 +21,6 @@ import { candidates as cbCandidates, kit, maybeOf } from './act-team.ts';
 export const KIND: Record<Phase, string> = { 设计: 'SE', 开发: '开发', 测试: '测试', 配合测试: '开发', 返修: '开发' }, PH: Phase[] = ['设计', '开发', '测试', '配合测试'];
 const link = (id: Id): Link => ({ kind: 'task', id }),
   dl = (id: Id): Link => ({ kind: 'demand', id }),
-  lead = (s: State, gid: Id | null | undefined): Id | null => B.pick(s.groups, gid)?.leadId || null,
   trainsOf = (s: State, t: Task): Id[] => B.uniq(t.serves.map(i => s.targets[i]).filter(g => g && !g.withdrawn).map(g => g.trainId));
 /** 任务编号按负责组分开；没有组的不算 */
 const groupBy = (ids: Id[], of: (id: Id) => Id | null) => {
@@ -369,8 +370,12 @@ const wantRow = (S: Say, w: Want, t?: Task) => ({
 
 /* ---------- 分工 ---------- */
 const mannedText = (c: Calc, S: Say, t: Task) => S.sp(
-  `${S.group(t.groupId)}已分配${S.people(t.people) || '人员'}，请${S.leadOf(t.groupId) ? S.person(lead(c.s, t.groupId)) : '组长'}先退回任务`
+  `${S.group(t.groupId)}已分配${S.people(t.people) || '人员'}，请${S.leadNames(t.groupId) || '组长'}先退回任务`
 );
+// 组里接了单、排了人或者开了工的，换组走转交：对方接收才算，原来的人手、计划和投入都留着
+const takenText = (c: Calc, S: Say, t: Task) => (h => S.sp(h
+  ? `正在转交${S.group(h.h.toId)}，不能在分工中更换负责组`
+  : `${S.group(t.groupId)}已${started(t) ? '开始执行' : manned(t) ? '安排人力' : '接单'}，更换负责组须由${S.leadNames(t.groupId) || '组长'}发起“转交其他组”`))((q => (q && !q.h.personId ? q : null))(handFor(c.s, t.id)));
 // 平台来的一条，可能就是已经在做的哪条：引入时认出来的，或者这条需求里同一个部件、同一种活、不是平台带来的。给同一列用的优先
 const likeOf = (c: Calc, k: Task | undefined): Task | null => {
   if (!k || k.groupId || !k.arNos.length) return null;
@@ -431,10 +436,12 @@ const rowInfo = (c: Calc, S: Say, r: Omit<Row, 'phase'> & { phase?: Phase | null
   return {
     locked: !!k && (started(k) || (manned(k) && levelOf(me) < 3)),
     lockText: !k ? ''
-      : started(k) ? S.sp(`${S.who(k)}已开始执行。更换负责组须先取消此任务，再新建一项`)
+      : started(k) ? takenText(c, S, k)
       : !manned(k) ? ''
       : levelOf(me) < 3 ? mannedText(c, S, k)
-      : S.sp(`${S.group(k.groupId)}已分配${S.people(k.people) || '人员'}，更换负责组须填写原因`),
+      : S.sp(`${S.group(k.groupId)}已分配${S.people(k.people) || '人员'}，移除任务须填写原因`),
+    // 组里已经接单的不能在这里换组。说明原因，能转交的给个入口
+    moveText: k && taken(k) ? takenText(c, S, k) : '',
     hand: k ? S.hand(k).word : '',
     now: k ? S.now(k) : null,
     needs: r.phase ? c.needsOf(fake).map(w => wantRow(S, w, fake)) : [],
@@ -572,7 +579,7 @@ const join = (x: Run, id: Id) => {
         const a = x.c.task[t.id], b = c.task[t.id], day = (i: TaskDates) => (i.start ? S.range(i.start, i.end) : S.date(i.end));
         if (!a?.end || (b.end && b.end <= a.end)) continue;
         x.tell(
-          lead(s, t.groupId),
+          headsTold(s, t.groupId),
           S.sp(
             `前序任务工作量已确定：${S.task(id)}${c.endOf(k) ? `，${S.dayOf(k, c.endOf(k))}` : ''}。受此影响，“${S.task(t.id)}”${b.end ? `由 ${day(a)}调整为 ${day(b)}` : '的日期暂为待定'}`
           ),
@@ -682,7 +689,7 @@ export const workSplit = def('work.split', {
           id: g.id,
           name: g.name,
           kind: g.kind,
-          lead: S.leadOf(g.id) ? S.person(g.leadId) : '',
+          lead: S.leadNames(g.id),
           away: S.leadAway(g.id),
           mode: g.mode
         })),
@@ -718,8 +725,9 @@ export const workSplit = def('work.split', {
             : { field: f('same'), text: '请选择本需求中同类型的任务' }
         ];
       }
+      if (t && taken(t) && ch.includes('group')) return [{ field: f('groupId'), text: takenText(c, S, t) }];
       if (t && manned(t) && moved(ch) && levelOf(me) < 3) return [{ field: f('groupId'), text: mannedText(c, S, t) }];
-      if (t && started(t) && moved(ch)) return [{ field: f('groupId'), text: S.sp(`${S.who(t)}已开始执行。请组长先${S.endWord(t)}或取消任务，再为其他组新建任务`) }];
+      if (t && started(t) && moved(ch)) return [{ field: f('groupId'), text: S.sp(`${S.who(t)}已开始执行，不能在分工中移除。如不再需要，请组长取消任务`) }];
       // 开始以后排的日子只看剩余；在这里改总量，两个数就对不上了
       if (t && started(t) && ch.includes('pd')) return [{ field: f('pd'), text: S.sp(`${S.who(t)}已开始执行。工作量有变化的，请负责人更新剩余工作量`) }];
       if (r.drop) return [];
@@ -762,7 +770,7 @@ export const workSplit = def('work.split', {
           .filter(Boolean)
           .map(w => `${w}，须待组长返岗或另行指定后才能接单`)
       ],
-      needReason: rows.some(r => r.id && manned(c.s.tasks[r.id]) && moved(changed(c, r))) ? '人员已分配，请填写调整原因' : ''
+      needReason: rows.some(r => r.id && r.drop && manned(c.s.tasks[r.id])) ? '人员已分配，请填写调整原因' : ''
     };
   },
   run: x => {
@@ -780,7 +788,7 @@ export const workSplit = def('work.split', {
     );
     const gone = (t: Task, why: string, to: Id | null = null) => {
       x.tell(
-        [lead(s, t.groupId), t.ownerId],
+        [...headsTold(s, t.groupId), t.ownerId],
         to ? `任务已改由${S.group(to)}负责：${S.taskFull(t.id)}` : `任务已取消：${S.taskFull(t.id)}${why ? `，原因：${why}` : ''}`,
         link(t.id)
       );
@@ -913,7 +921,7 @@ export const workSplit = def('work.split', {
           ask = l.some(t => ['开发', '测试'].includes(t.phase));
         x.line(`${S1.group(g)}：${l.map(t => `${S1.task(t.id)}${t.scope ? `（${t.scope}）` : ''}`).join('、')}`, 0);
         x.tell(
-          lead(s, g),
+          headsTold(s, g),
           `新任务待${ask ? '接单' : S1.assign(g)}：${nm}${ask ? '，请回复预计就绪日' : ''}`,
           link(l[0].id),
           ask ? '接单并回复预计就绪日' : S1.assign(g)
@@ -921,7 +929,7 @@ export const workSplit = def('work.split', {
       }
       // 加减了给谁用：不重新接单。加的那一处要得更早，才告诉组长
       for (const q of more.filter(q => !sent.includes(q.id))) {
-        const t = s.tasks[q.id], was = c.wantBy(c.s.tasks[q.id]), who = [lead(s, t.groupId), t.ownerId], end = c1.endOf(t);
+        const t = s.tasks[q.id], was = c.wantBy(c.s.tasks[q.id]), who = [...headsTold(s, t.groupId), t.ownerId], end = c1.endOf(t);
         for (const w of c1.needsOf(t).filter(w => w.targetId && q.add.includes(w.targetId) && w.by && (!was || w.by < was)))
           x.tell(
             who,
@@ -945,7 +953,7 @@ export const workSplit = def('work.split', {
     const gs = Object.keys(m),
       had = B.uniq(B.list(c.s.tasks).filter(t => t.demandId === d.id && t.groupId && t.state !== '已取消').map(t => t.groupId)),
       add = gs.filter(g => !had.includes(g)),
-      leads = B.uniq(gs.filter(g => m[g].some(id => ['开发', '测试'].includes(s.tasks[id].phase))).map(g => lead(s, g) || g)),
+      leads = B.uniq(gs.filter(g => m[g].some(id => ['开发', '测试'].includes(s.tasks[id].phase))).map(g => headsOf(s, g)[0] || g)),
       left = S.unsplit(B.list(s.tasks).filter(t => t.demandId === d.id));
     x.title = gs.length
       ? `已向${gs.length > 1 ? ` ${gs.length} 个组` : S.group(gs[0])}派发 ${sent.length} 项任务，${leads.length ? `等待${leads.length > 1 ? ` ${leads.length} 位` : ''}组长回复` : `待${S.assign(gs[0])}`}`
@@ -969,10 +977,10 @@ export const workSplit = def('work.split', {
       groups: Object.keys(m).map(g => ({
         groupId: g,
         name: S.group(g),
-        lead: S.person(lead(c.s, g)),
+        lead: S.leadNames(g) || '待分配',
         n: m[g].length,
         text: S.sp(
-          `${S.group(g)} ${m[g].length} 项，由${S.leadOf(g) ? S.person(lead(c.s, g)) : '组长'}${m[g].some(i => ['开发', '测试'].includes(r.c.s.tasks[i].phase)) ? '接单' : S.assign(g)}`
+          `${S.group(g)} ${m[g].length} 项，由${S.leadNames(g) || '组长'}${m[g].some(i => ['开发', '测试'].includes(r.c.s.tasks[i].phase)) ? '接单' : S.assign(g)}`
         )
       }))
     };
@@ -1068,9 +1076,9 @@ const seat = (c: Calc, t: Task, pd: number | null) => {
 const spot = (c: Calc, t: Task, startOn?: Day): Spot | null => {
   const { cand, by, byText, ...v } = kit.asForm(c, Object.assign({}, t, { startOn: startOn || t.startOn })),
     k = Object.assign({}, t, { people: v.people, count: v.count, ratio: v.ratio, startOn: v.startOn });
-  return v.people.length || B.pick(c.s.groups, v.groupId)?.mode === '人数'
-    ? { people: v.people, count: c.size(k), ratio: v.ratio, groupId: v.groupId, days: c.run(k, c.canStart(k), t.pd * 100) }
-    : null;
+  if (!v.people.length && B.pick(c.s.groups, v.groupId)?.mode !== '人数') return null;
+  const days = c.run(k, c.canStart(k), t.pd * 100);
+  return { people: v.people, count: c.size(k), ratio: v.ratio, groupId: v.groupId, days, tail: days.tail };
 };
 const holdOne = (c: Calc, t: Task): Calc => {
   const last = (q: Spot): Day => q.days[q.days.length - 1], end = c.when(t.id)!.end;
@@ -1134,7 +1142,8 @@ export const ests = B.memo((c: Calc) => {
           people: t.seat.people,
           count: t.seat.count,
           ratio: t.seat.ratio,
-          days: t.seat.days.filter(d => d >= c.today)
+          days: t.seat.days.filter(d => d >= c.today),
+          tail: t.seat.tail
         }
       ]
       : [];
@@ -1355,7 +1364,7 @@ const cbEarly = B.memo((c: Calc) => B.list(c.s.tasks).flatMap(t => {
       title: S.sp(`${S.task(t.id)}：可提前至 ${S.date(on)}`),
       why: S.sp(`${front}。${was}`),
       text: S.sp(`${front}。按当前人力，“${S.task(t.id)}”${S.date(on)}${S.can(t)}，${was}`),
-      note: S.sp(`按当前人力可提前至 ${S.date(on)}，待${S.leadOf(t.groupId) ? S.person(lead(c.s, t.groupId)) : `${S.group(t.groupId)}组长`}调整就绪日`)
+      note: S.sp(`按当前人力可提前至 ${S.date(on)}，待${S.leadNames(t.groupId) || `${S.group(t.groupId)}组长`}调整就绪日`)
     }
   ];
 }));
@@ -1366,7 +1375,7 @@ const which = (c: Calc, p: { items?: { taskId: Id }[] | null; taskIds?: Id[] | n
     ? p.items.map(i => i.taskId)
     : p.taskIds || B.list(c.s.tasks)
       .filter(t =>
-        (p.groupId ? t.groupId === p.groupId : me && lead(c.s, t.groupId) === me.id) && (
+        (p.groupId ? t.groupId === p.groupId : me && isHead(c.s, t.groupId, me.id)) && (
           (waiting(t) && t.reply === null) || (canReply(c, t) && askOf(c, t))
         )
       )
@@ -1531,20 +1540,20 @@ export const workReply = def('work.reply', {
   // 自己组排超了才要写原因；连带让后面别的组超出的只提示，并通知那个组的组长
   loadOf: x => {
     const g = B.uniq((x.p.items || []).flatMap(i => x.c.s.tasks[i.taskId]?.groupId || []));
-    return [...g, ...B.list(x.c.s.people).filter(p => p.groupId && g.includes(p.groupId)).map(p => p.id)];
+    return [...g, ...g.flatMap(i => x.c.members(i).map(p => p.id))];
   },
   why: p => B.uniq((p.items || []).map(i => (i.reason || '').trim()).filter(Boolean)).join('；'),   // 每条自己写过原因的，不用再写一遍
   own: (c, p, me) => {
     const l = which(c, p, me);
     return me
-      && l.every(i => lead(c.s, T(c, i).groupId) === me.id)
-      && (l.length || (p.groupId ? lead(c.s, p.groupId) === me.id : B.list(c.s.groups).some(g => g.leadId === me.id)))
+      && l.every(i => standsFor(c.s, T(c, i).groupId, me))
+      && (l.length || (p.groupId ? standsFor(c.s, p.groupId, me) : ledBy(c.s, me.id).length))
       ? { level: 1 }
       : null;
   },
   ownNote: (c, p, me, S) => {
     const t = B.pick(c.s.tasks, which(c, p, me)[0]), g = p.groupId || t?.groupId;
-    return g ? `由${S.group(g)}${S.leadOf(g) ? S.person(lead(c.s, g)) : '组长'}接单` : t ? '任务待分工，请先由 SE 指定负责组' : '由各组组长接单';
+    return g ? `由${S.group(g)}${S.leadNames(g) || '组长'}接单` : t ? '任务待分工，请先由 SE 指定负责组' : '由各组组长接单';
   },
   gate: (c, p, S, me) => {
     const l = which(c, p, me), t = l.length === 1 && T(c, l[0]);
@@ -1685,7 +1694,7 @@ export const workReply = def('work.reply', {
       S = x.S,
       n = { 接: 0, 退回: 0, 人: 0 },
       done: Id[] = [],
-      proxy = (g: Id | null) => (lead(s, g) && lead(s, g) !== x.by ? `代${S.person(lead(s, g))}` : '');
+      proxy = (g: Id | null) => (headsOf(s, g).length && !isHead(s, g, x.by) ? `代${S.leadNames(g)}` : '');
     for (const i of p.items) {
       const t = s.tasks[i.taskId],
         free = waiting(t),
@@ -1694,7 +1703,7 @@ export const workReply = def('work.reply', {
         crew = t.people.slice(),
         by = proxy(t.groupId);
       n[how]++;
-      if (by) x.tell(lead(s, t.groupId), `${S.person(x.by)}已代你${how === '接' ? '接单' : '退回任务'}：${S.taskFull(t.id)}`, link(t.id));
+      if (by) x.tell(headsOf(s, t.groupId), `${S.person(x.by)}已代${headsOf(s, t.groupId).length > 1 ? S.group(t.groupId) : '你'}${how === '接' ? '接单' : '退回任务'}：${S.taskFull(t.id)}`, link(t.id));
       t.reply = {
         how,
         readyOn: how === '退回' ? null : free ? (i.readyOn ? x.c.cal.from(i.readyOn) : null) : x.c.endOf(t),
@@ -1791,7 +1800,7 @@ const nag = (t: Task) => t.reply === null && t.state === '等分配';   // 还�
 type Asking = { taskId?: Id | null; taskIds?: Id[] | null };
 // 自己就是组长的，不提醒自己
 const asked = (c: { s: State }, p: Asking): Task[] => (p.taskIds || [p.taskId]).flatMap(i => (i && T(c, i)) || []),
-  notMe = (c: { s: State }, l: Task[], me: Person | null) => (me ? l.filter(t => lead(c.s, t.groupId) !== me.id) : l);
+  notMe = (c: { s: State }, l: Task[], me: Person | null) => (me ? l.filter(t => !isHead(c.s, t.groupId, me.id)) : l);
 // 默认想要哪天好：只看我管的火车；已经过了的不拿来要求别人，另放在 past
 const askDue = (c: Calc, t: Task, me: Person | null) => {
   const runs = (i: Id) => !!me && cbRuns(c.s, me, c.s.targets[i]?.trainId),
@@ -1891,7 +1900,7 @@ export const workAsk = def('work.ask', {
       );
       x.log('task', t.id, `${w0}${S.group(t.groupId)}${w1}：${say1}`, { demandId: t.demandId });
       x.tell(
-        lead(x.s, t.groupId),
+        headsTold(x.s, t.groupId),
         `${S.person(x.by)}${nag(t) ? '提醒你回复' : `请${S.group(t.groupId)}${w1}`}：${S.taskFull(t.id)}${!nag(t) && x.p.wantBy ? `，希望 ${S.date(x.p.wantBy)}${S.can(t)}` : ''}。${say1}`,
         link(t.id),
         nag(t) ? `回复“${S.task(t.id)}”的预计就绪日` : redo ? `重新确认“${S.task(t.id)}”的就绪日` : `确认“${S.task(t.id)}”能否提前`
@@ -2104,7 +2113,7 @@ const buildCoord = (c: Calc): Coord[] => {
     if (!l.length) continue;
     const on = B.min(l[0].on, l.map(g => g.on)),
       ids = l.flatMap(g => g.taskIds),
-      who = (g: { groupId: Id; name: string }) => (S.leadOf(g.groupId) ? S.person(lead(s, g.groupId)) : `${g.name}组长`),
+      who = (g: { groupId: Id; name: string }) => (S.leadNames(g.groupId) || `${g.name}组长`),
       away = B.uniq(l.map(g => S.leadAway(g.groupId)).filter(Boolean));
     out.push({
       id: `quiet:${q.demandId}`,

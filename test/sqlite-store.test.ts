@@ -67,7 +67,7 @@ const base = (payload: Record<string, unknown> = { state: {} }): NewEntry => ({
 });
 
 // 2.0.0 起建库写库结构 4，原为 3
-test('H-07 第一次启动建库，版本为 4，文件库使用 WAL', async (t) => {
+test('H-07 第一次启动建库，版本为 5，文件库使用 WAL', async (t) => {
   const path = await temporaryDb(t);
   const clock = createClock('2027-03-04', () => new Date('2026-12-03T10:00:00Z'));
   const store = await SQLiteStore.open(path, clock);
@@ -75,16 +75,16 @@ test('H-07 第一次启动建库，版本为 4，文件库使用 WAL', async (t)
     assert.deepEqual(await store.health(), {
       readable: true,
       writable: true,
-      schemaVersion: 4,
+      schemaVersion: 5,
       detail: '数据库可读写',
     });
     const probe = new DatabaseSync(path);
     try {
       const names = probe.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all();
-      assert.deepEqual(names.map((row) => row.name), ['entries', 'frozen', 'imports', 'notifications', 'schema_version']);
+      assert.deepEqual(names.map((row) => row.name), ['entries', 'frozen', 'frozen_kept', 'imports', 'notifications', 'prefs', 'schema_version']);
       assert.equal(probe.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
       const initial = probe.prepare('SELECT version, applied_at FROM schema_version').all();
-      assert.deepEqual(initial.map((row) => [row.version, row.applied_at]), [[4, '2027-03-04T18:00:00+08:00']]);
+      assert.deepEqual(initial.map((row) => [row.version, row.applied_at]), [[5, '2027-03-04T18:00:00+08:00']]);
       assert.ok(probe.prepare('PRAGMA table_info(entries)').all().some((column) => column.name === 'level'));
       assert.ok(probe.prepare('PRAGMA table_info(notifications)').all().some((column) => column.name === 'data'));
     } finally {
@@ -95,11 +95,11 @@ test('H-07 第一次启动建库，版本为 4，文件库使用 WAL', async (t)
   }
 });
 
-test('2.1 库比程序新时拒绝启动', async (t) => {
+test('Y20 2.1 库比程序新时拒绝启动', async (t) => {
   const path = await temporaryDb(t);
   (await SQLiteStore.open(path)).close();
   const probe = new DatabaseSync(path);
-  probe.exec("INSERT INTO schema_version VALUES (5, '2027-03-04T08:00:00+08:00', '9.0.0')");
+  probe.exec("INSERT INTO schema_version VALUES (6, '2027-03-04T08:00:00+08:00', '9.0.0')");
   probe.close();
   await assert.rejects(SQLiteStore.open(path), /数据库是新版本建的/);
 });
@@ -128,7 +128,7 @@ test('2.1 库结构升级前备份原版本', async (t) => {
   const clock = createClock('2027-03-04', () => new Date('2026-12-03T10:00:00Z'));
   const store = await SQLiteStore.open(path, clock);
   try {
-    assert.equal((await store.health()).schemaVersion, 4);
+    assert.equal((await store.health()).schemaVersion, 5);
     const copy = new DatabaseSync(join(dirname(path), 'backups/capboard-20270304-180000-升级前-库结构2.db'), { readOnly: true });
     try {
       assert.equal(copy.prepare('SELECT max(version) AS version FROM schema_version').get()?.version, 2);
@@ -181,11 +181,11 @@ test('F-62 / O-12 建库时在同一个事务里写好起点；再打开不再�
   store.close();
   (await SQLiteStore.open(path, clock, { base: make })).close();
   assert.equal(called, 1);
-  assert.deepEqual(dump(path).versions, [[4, VERSION]]);
-  assert.equal(SCHEMA_VERSION, 4);
+  assert.deepEqual(dump(path).versions, [[5, VERSION]]);
+  assert.equal(SCHEMA_VERSION, 5);
 });
 
-test('F-62 / O-13 库结构 2 一次升到 4：先备份，旧记录一条不动，起点接在后面', async (t) => {
+test('Y19 F-62 / O-13 库结构 2 一次升到 5：先备份，旧记录一条不动，起点接在后面', async (t) => {
   const path = await temporaryDb(t);
   await schema2D1(path, updateRoleLevels({ 测试: 3 }));
   const before = dump(path);
@@ -203,7 +203,7 @@ test('F-62 / O-13 库结构 2 一次升到 4：先备份，旧记录一条不动
   try {
     assert.deepEqual(first.upgrade, { from: 2, backup: copy });
     assert.equal(given, before.entries.length, '算起点时拿到全部旧记录');
-    assert.deepEqual((await first.schemaHistory()).map(({ version }) => version), [2, 3, 4]);
+    assert.deepEqual((await first.schemaHistory()).map(({ version }) => version), [2, 3, 4, 5]);
   } finally {
     first.close();
   }

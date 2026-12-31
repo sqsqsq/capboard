@@ -5,12 +5,12 @@ import { within } from '../plan/ctx.ts';
 import { say, sayer, taskWord } from '../plan/say.ts';
 import { cal } from '../plan/base.ts';
 import { calc } from '../plan/calc.ts';
-import type { Reply, State, Task, TaskState, TrainRule } from '../plan/types.ts';
+import type { HandItem, Join, Reply, State, Task, TaskState, Temp, TrainRule } from '../plan/types.ts';
 import type { Call } from './api.ts';
 import { countValue, dateValue, textValue } from './body.ts';
 import { badRequest } from './errors.ts';
 import { IMPORTED } from './notice-kind.ts';
-import { DAILY, FILLED, type Act, type World } from './world.ts';
+import { CARRIED, DAILY, FILLED, type Act, type World } from './world.ts';
 import { ELSEWHERE } from './write.ts';
 
 /** 全站改动记录：2.0.0 的每次操作和 1.x 的旧记录，写成同一种行，新的在上。只在这里拼，页面直接显示。 */
@@ -55,6 +55,7 @@ const typeOfTarget: Record<string, AuditType> = {
   person: '人员和组',
   group: '人员和组',
   other: '人员和组',
+  loan: '人员和组',
   calendar: '日历',
   source: '来源',
   diff: '来源',
@@ -63,7 +64,7 @@ const typeOfTarget: Record<string, AuditType> = {
   import: '导入',
 };
 const typeOf = (act: Act): AuditType =>
-  act.importId !== null ? '导入' : act.type.startsWith('apply.') ? '权限和加入' : typeOfTarget[act.target.type] ?? '其他';
+  act.importId !== null ? '导入' : act.type === CARRIED ? '任务' : act.type.startsWith('apply.') ? '权限和加入' : typeOfTarget[act.target.type] ?? '其他';
 
 /* ---------- 2.0.0：把改动清单写成人看得懂的几行 ---------- */
 
@@ -103,8 +104,16 @@ const labels: Record<string, string> = {
   roles: '角色',
   max: '每天最多投入',
   active: '在名单中',
-  joinOn: '进组日',
-  leaveOn: '离组日',
+  joinOn: '到岗日',
+  leaveOn: '最后在职日',
+  offOn: '停用日',
+  joins: '各组投入',
+  temps: '临时投入',
+  deputyIds: '副组长',
+  heads: '分时段人数',
+  headTo: '组长职务截止日',
+  ratios: '各人每天投入',
+  doubt: '待核实的剩余工作量',
   mode: '管理方式',
   headcount: '总人数',
   leadId: '组长',
@@ -151,6 +160,13 @@ const labels: Record<string, string> = {
   testPd: '全量测试工作量',
   lead: '封版前就绪天数',
 };
+/** 同一个字段在这几张表里另有说法 */
+const own: Record<string, Record<string, string>> = {
+  people: { scope: '管理的组' },
+  loans: { fromId: '调出组', groupId: '调入组', steps: '分段约定', wish: '提名人员', by: '登记人' },
+  hands: { fromId: '原负责组', toId: '接收组', day: '生效日期', replyBy: '希望答复日', direct: '直接划转', items: '转交的工作', by: '发起人' },
+  versions: { off: '移出备选', by: '来源', srcId: 'DevOps 标识', seen: 'DevOps 核实', miss: '最近一次核实', was: '更正记录', into: '合并到', cut: '解除过的 DevOps 标识', cutNos: '解除过的 DevOps 版本' }
+};
 /** 一格里装着几项的，逐项比，只写变了的。空着的是什么意思。 */
 const packs: Record<string, string> = { over: '照火车规则', rule: '空' };
 const tables: Record<string, string> = {
@@ -169,11 +185,13 @@ const tables: Record<string, string> = {
   needs: '依赖',
   rounds: '测试轮次',
   others: '需求外工作',
+  loans: '借调',
+  hands: '转交和交接',
   calendar: '工作日历',
   roleLevels: '角色等级',
 };
 
-interface Named { name?: string; no?: string; contentId?: string; trainId?: string }
+interface Named { name?: string; no?: string; contentId?: string; trainId?: string; fromId?: string; toId?: string; groupId?: string | null }
 /** 编号换成名称；取操作以后的样子，删掉了的从改动里取。 */
 function namer(state: State, act: Act) {
   const gone = new Map(
@@ -191,15 +209,25 @@ function namer(state: State, act: Act) {
     if (table === 'shifts' && row?.trainId && row.no) return say.shiftAt({ name: name('trains', row.trainId) }, row.no);
     // 同一项内容的开发、测试、配合测试同名，要带上阶段；和页面上的写法一样
     if (table === 'tasks' && row) return within({ state, me: null }, () => sayer(calc(state)).nameOf(row as Task));
+    if (table === 'loans' && row?.fromId && row.groupId) return `${name('groups', row.fromId)}借给${name('groups', row.groupId)}`;
+    if (table === 'hands' && row && 'personId' in row) return `${name('people', String(row.personId))}的工作交接`;
+    if (table === 'hands' && row?.fromId && row.toId) return `${name('groups', row.fromId)}转交${name('groups', row.toId)}`;
     return row?.name ?? row?.no ?? id;
   };
   return name;
 }
 
 const refs: Record<string, string> = {
+  fromId: 'groups',
+  toId: 'groups',
+  fixGroupId: 'groups',
+  wish: 'people',
   groupId: 'groups',
   ownerId: 'people',
   leadId: 'people',
+  deputyIds: 'people',
+  into: 'versions',
+  scope: 'groups',
   personId: 'people',
   by: 'people',
   people: 'people',
@@ -233,13 +261,33 @@ function shower(state: State, day: string, name: (table: string, id: string) => 
   const range = (from?: string | null, to?: string | null, none = '待定') =>
     from && to && from.slice(0, 4) === to.slice(0, 4) ? date(from).replace(say.date(from), say.range(from, to))
       : `${from ? date(from) : none}～${to ? date(to) : none}`;
+  const since = (from?: string | null, to?: string | null) => (from && to ? range(from, to) : from ? `${date(from)}起` : to ? `到 ${date(to)}` : '');
+  const part = (l: readonly { groupId: string; ratio: number }[]) => l.map((x) => `${name('groups', x.groupId)} ${x.ratio}%`).join('、');
+  // 一格里是一组东西的，各写各的
+  const packed: Record<string, (value: never) => string> = {
+    joins: (x: Join) => `${part([x])}${since(x.from, x.to) && `（${since(x.from, x.to)}）`}`,
+    temps: (x: Temp) => `${range(x.from, x.to)}投入${part([x])}${x.outs.length ? `，从${part(x.outs)}调出` : ''}`,
+    steps: (x: { from: string; count: number; ratio: number }) => `${date(x.from)}起 ${x.count} 人，每天 ${x.ratio}%`,
+    heads: (x: { from: string; count: number }) => `${date(x.from)}起 ${x.count} 人`,
+    ratios: (x: Record<string, number>) => Object.entries(x).map(([id, n]) => `${name('people', id)} ${n}%`).join('、') || '空',
+    headTo: (x: Record<string, string>) => Object.entries(x).map(([id, day]) => `${name('people', id)} ${date(day)}`).join('、') || '空',
+    doubt: (x: { old: number; now: number }) => `升级前 ${x.old} 人天，重新核算 ${x.now} 人天`,
+    items: (x: HandItem) => `${name('tasks', x.taskId)}${x.repair ? '（后续返修）' : ''}：${[
+      x.state, x.done && `${date(x.done.on)}起${x.repair ? '' : `，剩余 ${x.done.left} 人天`}`, x.toId && `接手 ${name('people', x.toId)}`, x.seat && `接手 ${x.seat.people.map((id) => name('people', id)).join('、') || `${x.seat.count} 人`}`, x.why
+    ].filter(Boolean).join('，')}`,
+    seen: (x: { no: string; on: string }) => `${x.no}（${date(x.on)}核实）`,
+    miss: (x: { why: string; on: string }) => `${x.why}（${date(x.on)}）`,
+    was: (x: { no: string; on: string; reason?: string }) => `${x.no}（${date(x.on)}更正${x.reason ? `，${x.reason}` : ''}）`
+  };
   return function show(field: string, value: unknown): string {
     if (value == null || value === '') return '空';
     if (typeof value === 'boolean') return value ? '是' : '否';
     if (typeof value === 'number') return `${value}${units[field] ?? ''}`;
     if (typeof value === 'string' && field === 'state') return taskWord[value as TaskState] ?? value;
+    if (field === 'scope' && value === '全部') return '全部组';
     if (typeof value === 'string') return field === 'plan' ? name('shifts', value) : refs[field] ? name(refs[field], value) : text(value);
     if (Array.isArray(value)) return value.length ? value.map((one) => show(field === 'leaves' ? 'leave' : field, one)).join('、') : '空';
+    if (Object.hasOwn(packed, field)) return packed[field](value as never);
     if (field === 'cycle') return within({ state, me: null }, () => say.cycle({ cycle: value as TrainRule['cycle'] }));
     if (field === 'full') {
       const { groupId, kind, pd, people } = value as State['shifts'][string]['full'][number];
@@ -307,7 +355,7 @@ function changeLines(
           after: now[one] == null ? none : show(one, now[one])
         }));
       }
-      const label = table === 'roleLevels' ? key : table === 'versions' && key === 'off' ? '移出备选' : Object.hasOwn(labels, key) ? labels[key] : undefined;
+      const label = table === 'roleLevels' ? key : own[table]?.[key] ?? (Object.hasOwn(labels, key) ? labels[key] : undefined);
       if (!label) return [];
       return [{ name: head, label, before: show(key, before), after: show(key, after) }];
     };
@@ -476,7 +524,8 @@ export async function auditOf(call: Call, store: StoreProvider): Promise<Record<
   const again = await sameFiles(store, world);
   const all = again.length ? [...world.acts, ...again].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) : world.acts;
   const acts = all.filter(
-    (act) => act.type !== DAILY && act.type !== FILLED && wanted(act, typeOf(act)) && (!target || touches(act, target))
+    // 升级核对没有要说的，只是做过的记号，不列
+    (act) => act.type !== DAILY && act.type !== FILLED && (act.type !== CARRIED || act.logs.length > 0) && wanted(act, typeOf(act)) && (!target || touches(act, target))
   )
     .flatMap((act) => visible.act(act) ?? [])
     .reverse();

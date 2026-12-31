@@ -18,6 +18,7 @@ import './pages/team.tsx';
 import './pages/team-reply.tsx';
 import './pages/team-tests.tsx';
 import './pages/team-person.tsx';
+import './pages/team-hand.tsx';
 import './pages/team-forms.tsx';
 import './pages/had-forms.tsx';
 import './pages/settings.tsx';
@@ -25,6 +26,7 @@ import './pages/version.tsx';
 import './pages/version-shift.tsx';
 import './pages/version-forms.tsx';
 import './pages/plan.tsx';
+import './pages/notices.tsx';
 import './pages/analysis.tsx';
 
 U.start(document.getElementById('app')!);

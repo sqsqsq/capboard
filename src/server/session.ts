@@ -1,4 +1,5 @@
 import type { AccountRules } from '../core/role-levels.ts';
+import { groupsOn } from '../plan/crew.ts';
 import type { Id, Level, State } from '../plan/types.ts';
 import type { Call } from './api.ts';
 import {
@@ -62,7 +63,7 @@ export function session(call: Call, options: SessionOptions) {
       ? {}
       : {
         people: activePeople(state).map(
-          ({ id, name, roles, groupId }) => ({ id, name, roles, group: groupId ? state.groups[groupId]?.name ?? null : null })
+          (person) => ({ id: person.id, name: person.name, roles: person.roles, group: groupsOn(person, state.today).map((id) => state.groups[id].name).join('、') || null })
         )
       },
     ...rules && !person

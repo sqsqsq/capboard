@@ -2,7 +2,7 @@
 import type { VNode } from 'preact';
 import { sp } from '../../plan/say.ts';
 import type { Day, Id } from '../../plan/types.ts';
-import { cn, cx, day, dow, icon, iso, md, span as spanText, toHref, useKeep, useWidth, wk, type Kids, type Where } from './kit.tsx';
+import { cn, cx, day, dow, icon, iso, md, span as spanText, tip, toHref, useKeep, useWidth, wk, type Kids, type Where } from './kit.tsx';
 import { Clip, Name, Status, Term, Train } from './parts.tsx';
 
 const pc = (n: number) => n + '%';
@@ -176,7 +176,7 @@ export const Timeline = ({ trains: all, today, from, to, holidays = [], verdict 
         </span>
         <span class="tl-v">
           {s.text && <Status text={s.text} tone={s.tone} wrap />}
-          {s.note && <span class="cap cut">{s.note}</span>}
+          {s.note && <span class="cap cut" {...tip(s.note)}>{s.note}</span>}
         </span>
       </a>);
   };

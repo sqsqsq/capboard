@@ -153,7 +153,7 @@ t('P38 一条任务三张 AR 先做完两张：逐张显示，整条完成要确
   const row = () => CB.q.demand(T('K104').demandId)!.tree.srs.find(r => r.no === sr)!.ars.filter(a => nos.includes(a.no)).map(a => a.tasks[0].stateText);
   eq([row(), T('K104').state], [['已完成', '已完成', '开发中'], '进行中']);
   no('还有 1 张 AR 未标为完成', who, 'task.finish', { taskId: 'K104' });
-  go('dla', 'task.split', { taskId: 'K104' }, v => ({ rows: v.rows, reason: '分给两人' }));
+  go('dlb', 'task.split', { taskId: 'K104' }, v => ({ rows: v.rows, reason: '分给两人' }));
   ok(list(st().tasks).filter(k => k.splitFrom === 'K104').every(k => k.arNos.length === 3 && !k.arDone));
   fresh();
   T('K104').arNos = nos.slice();

@@ -5,6 +5,7 @@ import { q as cbQ } from '../../plan/query.ts';
 import { U } from '../ui/base.tsx';
 import '../ui/shell.tsx';
 import type { Id } from '../../plan/types.ts';
+import { AnalysisTabs, People } from './analysis-people.tsx';
 import { isMine } from './version.tsx';
 import type { AnalysisView } from './types.ts';
 
@@ -70,10 +71,12 @@ function Analysis() {
   const [month, setMonth] = U.useQuery('month', ''),
     S = U.useTrains('analysis'),
     [kind, setKind] = U.useQuery('kind', ''),
-    [more, setMore] = U.useKeep('more', '');
+    [more, setMore] = U.useKeep('more', ''),
+    favs = U.useFilters('analysis', ['month', 'kind'], { see: S, range: ['month'] });
   if (!Object.keys(store.state.shifts).length)
     return [
       h(C.Head, { crumb: '分析', say: '暂无可统计的数据', sub: '第一个班次发布后，将在此统计首次计划兑现和按时发布情况。' }),
+      h(AnalysisTabs, { cur: '' }),
       h('section', { class: 'panel' }, h(C.Empty, { title: '尚无班次', action: h(C.Btn, { href: '#/version' }, '前往版本') }, '先新建火车、安排班次，再按计划发布。'))
     ];
   const today = store.today(),
@@ -124,7 +127,9 @@ function Analysis() {
         : d.line,
       sub: `按首次计划统计，后续调整不影响统计结果。${d.pending ? `另有 ${d.pending} 个目标未到期，未计入统计。` : ''}`
     }),
-    h('div', { class: 'bar ver-bar' }, h(C.Scope, { s: S })),
+    h(AnalysisTabs, { cur: '' }),
+    favs.note,
+    h('div', { class: 'bar ver-bar' }, h(C.Scope, { s: S }), h('span', { class: 'sp' }), favs.undo, favs.home, favs.menu),
     h('div', { class: 'bar ver-bar' },
       h(C.Seg<string>, {
         label: '时间范围',
@@ -137,7 +142,7 @@ function Analysis() {
         label: '班次类型',
         value: kind,
         onChange: setKind,
-        options: [{ v: '', label: '全部' }, ...d.kinds.map((k) => ({ v: k, label: k }))]
+        options: [{ v: '', label: '全部类型' }, ...d.kinds.map((k) => ({ v: k, label: k }))]
       })
     ),
     h('section', { class: 'panel ver-big' },
@@ -223,65 +228,78 @@ function Analysis() {
         d.withdrawn.length > 0 && fold('gone', `已撤出目标 ${d.withdrawn.length} 个`)
       ),
       more === 'rows' && h('section', { class: 'panel' },
-        h(C.Table<Row & { id: Id }>, {
-          name: 'rows',
+        h(U.List<Row & { id: Id }>, {
+          view: 'analysis.rows',
+          unit: '个目标',
+          file: '到期目标',
+          label: '到期目标',
           rows: d.rows.map((r) => ({ ...r, id: r.targetId })),
           to: (r) => ['target', r.id],
           empty: h(C.Empty, { title: '暂无到期目标' }),
           cols: [
-            { key: 'name', label: '交付目标', render: (r) => h(C.Name, { to: ['target', r.id] }, r.name) },
-            { key: 'first', label: '首次计划', width: '200px' },
-            { key: 'actual', label: '实际发布', width: '200px' },
-            { key: 'text', label: '兑现情况', width: '190px', render: (r) => h(C.Status, { text: r.text, t: r.kept ? 'ok' : 'bad' }) }
+            { key: 'name', label: '交付目标', must: true, by: (r) => r.name, render: (r) => h(C.Name, { to: ['target', r.id] }, r.name) },
+            { key: 'first', label: '首次计划', width: '200px', text: (r) => r.first },
+            { key: 'actual', label: '实际发布', width: '200px', text: (r) => r.actual },
+            { key: 'text', label: '兑现情况', width: '190px', by: (r) => r.text, render: (r) => h(C.Status, { text: r.text, t: r.kept ? 'ok' : 'bad' }) }
           ]
         })
       ),
       more === 'shifts' && h('section', { class: 'panel' },
-        h(C.Table<AnalysisView['shifts'][number]>, {
-          name: 'shs',
+        h(U.List<AnalysisView['shifts'][number]>, {
+          view: 'analysis.shs',
+          unit: '个班次',
+          file: '已发布班次',
+          label: '已发布班次',
           rows: d.shifts,
           to: (k) => ['shift', k.id],
           empty: h(C.Empty, { title: '暂无已发布班次' }),
           cols: [
-            { key: 'name', label: '班次', render: (k) => h(C.Name, { to: ['shift', k.id] }, k.name) },
-            { key: 'planned', label: '计划发布日', width: '170px', render: (k) => say.dateW(k.planned) },
-            { key: 'on', label: '实际发布日', width: '170px', render: (k) => say.dateW(k.on) },
-            { key: 'n', label: '交付目标数', width: '110px', align: 'right', num: true },
+            { key: 'name', label: '班次', must: true, by: (k) => k.name, render: (k) => h(C.Name, { to: ['shift', k.id] }, k.name) },
+            { key: 'planned', label: '计划发布日', width: '170px', by: (k) => k.planned, render: (k) => say.dateW(k.planned) },
+            { key: 'on', label: '实际发布日', width: '170px', by: (k) => k.on, render: (k) => say.dateW(k.on) },
+            { key: 'n', label: '交付目标数', width: '124px', align: 'right', num: true, by: (k) => k.n },
             {
               key: 'ok',
               label: '发布情况',
               width: '120px',
+              by: (k) => (k.ok ? '按时发布' : '延后发布'),
               render: (k) => h(C.Status, { t: k.ok ? 'ok' : 'late', text: k.ok ? '按时发布' : '延后发布' })
             }
           ]
         })
       ),
       more === 'gone' && h('section', { class: 'panel' },
-        h(C.Table<AnalysisView['withdrawn'][number]>, {
-          name: 'gone',
+        h(U.List<AnalysisView['withdrawn'][number]>, {
+          view: 'analysis.gone',
+          unit: '个目标',
+          file: '已撤出目标',
+          label: '已撤出目标',
           rows: d.withdrawn,
           to: (r) => ['target', r.id],
           cols: [
-            { key: 'name', label: '交付目标', render: (r) => h(C.Name, { to: ['target', r.id] }, r.name) },
-            { key: 'reason', label: '撤出原因', width: '360px' }
+            { key: 'name', label: '交付目标', must: true, by: (r) => r.name, render: (r) => h(C.Name, { to: ['target', r.id] }, r.name) },
+            { key: 'reason', label: '撤出原因', width: '360px', text: (r) => r.reason }
           ]
         })
       ),
       more === 'moves' && h('section', { class: 'panel' },
-        h(C.Table<AnalysisView['changes'][number] & { id: string }>, {
-          name: 'mvs',
+        h(U.List<AnalysisView['changes'][number] & { id: string }>, {
+          view: 'analysis.mvs',
+          unit: '次',
+          file: '计划调整',
+          label: '计划调整',
           rows: d.changes.map((c, i) => ({ ...c, id: i + c.targetId })),
           to: (c) => ['target', c.targetId],
           cols: [
-            { key: 'target', label: '交付目标', render: (c) => h(C.Name, { to: ['target', c.targetId] }, c.target) },
-            { key: 'text', label: '计划变化', width: '200px', render: (c) => h(C.Diff, { from: c.from, to: c.to }) },
-            { key: 'reason', label: '原因', width: '260px' },
-            { key: 'on', label: '调整日期', width: '110px', render: (c) => say.date(c.on) },
-            { key: 'by', label: '调整人', width: '140px' }
+            { key: 'target', label: '交付目标', must: true, by: (c) => c.target, render: (c) => h(C.Name, { to: ['target', c.targetId] }, c.target) },
+            { key: 'text', label: '计划变化', width: '200px', text: (c) => `${c.from} → ${c.to}`, render: (c) => h(C.Diff, { from: c.from, to: c.to }) },
+            { key: 'reason', label: '原因', width: '260px', text: (c) => c.reason },
+            { key: 'on', label: '调整日期', width: '110px', by: (c) => c.on, render: (c) => say.date(c.on) },
+            { key: 'by', label: '调整人', width: '140px', by: (c) => c.by }
           ]
         })
       )
     ),
   ];
 }
-U.page('analysis', { title: '分析', wide: false, render: () => h(Analysis, null) });
+U.page('analysis', { title: '分析', wide: false, render: () => (U.route().params.id === 'people' ? h(People, { key: 'people' }) : h(Analysis, null)) });

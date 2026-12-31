@@ -190,6 +190,7 @@ t('查询互不影响：换个参数再查一次，前一次的结果不变', ()
 });
 t('办到一半东西没了：抽屉再问一次表单和预览都不报错，说清找不到了', () => {
   fresh();
+  CB.store.keepPast();
   CB.store.setMe('adm');
   const no = {
     taskId: 'K0',
@@ -371,14 +372,23 @@ t('C2 工作台：标题里的数就是摆出来的加折起来的；折起来�
   const i = CB.q.home().todo.findIndex(k => k.title.includes('Android 主线 · 9.3 待确认发布') || (k.code === 'release' && k.tone === 'warn'));
   ok(i >= 0 && CB.q.home().todo.slice(0, i).every(k => k.tone === 'bad'), '今天该发布的排在逾期的后面第一个');
 });
-t('C3 按版本引入：看板上有同名又没有 RR 号的，一定要人认；认了就关联上，原来的都不动', () => {
+t('V17 C3 按版本引入：看板上有同名又没有 RR 号的，一定要人认；认了就关联上，原来的都不动', () => {
   fresh();
   const p = { shiftId: 'am-9.3' };
-  no('请确认是否为同一需求', 'se1', 'import.version', p, {});
   CB.store.setMe('se1');
   const v = CB.act.form('import.version', { ...p, pullId: CB.pull.versions(p).id });
   eq(v.vals.match['RR-1103'], null);
-  eq(CB.act.preview('import.version', v.vals).toPick!.text, '还有 1 项待选择');
+  // 只勾了没认的这一条，拦下来
+  const { srs } = v.opts.lookup!.rrs.find((g: { no: string }) => g.no === 'RR-1103')!, own = srs.flatMap((r: { no: string; ars: { no: string }[] }) => [r.no, ...r.ars.map(a => a.no)]);
+  const only = CB.act.preview('import.version', { ...v.vals, manage: v.vals.manage.filter((no: string) => own.includes(no)) });
+  eq([only.ok, only.toPick!.text], [false, '还有 1 项待选择']);
+  // 和别的一起勾的，别的照常引入，这一条留着，回执上能接着处理
+  const some = CB.act.preview('import.version', v.vals);
+  eq([some.ok, some.held, some.brief!.find(k => k.name === '待确认，本次不引入')?.text], [true, ['RR-1103'], '1 条需求']);
+  const first = go('se1', 'import.version', p, {});
+  eq(first.act?.label, '继续处理其余 1 条');
+  eq([st().srs[srs[0].no], st().demands.D10.rr, list(st().demands).some(d => d.rr === 'RR-1103')], [undefined, null, false], '没认的一条都不写');
+  fresh();
   const old = J([G('T10'), T('K1001').people, T('K1001').left, used('dev2', D(3, 5))]), n = Object.keys(st().demands).length;
   go('se1', 'import.version', { ...p, match: { 'RR-1103': 'D10' } }, {});
   eq(st().demands.D10.rr, 'RR-1103');

@@ -5,7 +5,7 @@ import type { ArRow, Candidate, Caps, LookupRR, LookupVersions, Near, RrGroup, S
 import type { Id, Preview, Receipt } from '../../plan/types.ts';
 import type { Pull, Result } from '../../plan/pull.ts';
 import type { Paper } from '../../plan/act-import.ts';
-import { nearAsk, nearText, rrExample, rrNo, ver } from '../../plan/source.ts';
+import { gotText, narrow, nearAsk, nearText, plural, rrExample, rrNo, tally, ver } from '../../plan/source.ts';
 import { say, sp } from '../../plan/say.ts';
 import { q as query } from '../../plan/query.ts';
 import { lookTrouble, type Failed } from '../client.ts';
@@ -48,7 +48,10 @@ interface VerVals extends Vals {
   /** 不计入这一班的 SR。只有按班次查过的才有 */
   outs?: string[] | null;
   keepPlan?: boolean;
+  /** 单据的筛选。只有页面自己用。keep 是不在筛选结果里、说过仍要引入的 */
+  find?: Find;
 }
+interface Find { text?: string; part?: string; kind?: Kind | 'on' | ''; keep?: string[] }
 /** 看板上还没有 RR 号的需求里，同名的几条要人认 */
 interface Alike { need: boolean; same: (Named & { text: string })[]; others: Named[] }
 interface ArAsk { no: string; pick: To; candidates: Candidate[] }
@@ -147,7 +150,7 @@ function Got<V extends Vals>({ type, v, ctx, told }: { type: string; v: V; ctx: 
   if (!got) return v.pullId ? <C.Note tone="warn">查询结果已失效，请重新查询</C.Note> : null;
   return (
     <p class="cap r">
-      {sp(`${say.person(got.by)}于 ${U.cn(got.on)}查询${told && got.result !== '取全了' ? '' : `，${WORD[got.result]}`}`)}
+      {sp(`${say.person(got.by)}于 ${U.cn(got.on)}查询${told && got.result !== '取全了' ? '' : `，${WORD[got.result]}`}${gotText(got) && `。${gotText(got)}`}`)}
       <C.Btn sm quiet icon="refresh" onClick={() => look(type, v, ctx, got.more)}>
         {got.result === '没连上' ? '重试' : got.more ? '继续获取' : '重新查询'}
       </C.Btn>
@@ -368,8 +371,8 @@ function Serve({ no, v, set, rows }: { no: string; v: Pick<Vals, 'serveTrains'>;
 }
 
 /** from：按部件版本查的，写是直接查到的还是补出来的；从文件来的不分 */
-interface PickOpts<V> extends PickCtx<V>, Pick<Opts, 'ars' | 'serveOf'> { srs: SrRow[]; contents: Named[]; from?: '版本' | '文件' }
-function PickSrs<V extends Vals>({ f, srs, v, set, contents, from, serveOf, ars }: PickOpts<V>) {
+interface PickOpts<V> extends PickCtx<V>, Pick<Opts, 'ars' | 'serveOf'> { srs: SrRow[]; contents: Named[]; from?: '版本' | '文件'; /** 没筛过的那一份：去掉一个 SR，没显示出来的下级也一起去掉 */ every?: SrRow[] }
+function PickSrs<V extends Vals>({ f, srs, v, set, contents, from, serveOf, ars, every = srs }: PickOpts<V>) {
   const on = v.manage;
   const tick = (nos: string[], yes: boolean) => set({ manage: yes ? uniq([...on, ...nos]) : on.filter((no) => !nos.includes(no)) });
   const arLine = (sr: SrRow, ar: ArRow) => {
@@ -418,7 +421,7 @@ function PickSrs<V extends Vals>({ f, srs, v, set, contents, from, serveOf, ars 
                 checked={all}
                 some={some}
                 disabled={sr.managed && sr.ars.every(({ managed }) => managed)}
-                onChange={(to: boolean) => tick([sr.no, ...kids], to)}
+                onChange={(to: boolean) => tick([sr.no, ...to ? kids : every.find(({ no }) => no === sr.no)!.ars.map(({ no }) => no)], to)}
               />
               <div class="sp">
                 <div class="r wrap demand-g1">
@@ -539,8 +542,11 @@ const lone = (L: LookupVersions) => L.orphans.filter(({ known }) => !known);
 
 /** 右边写清楚：新建几条、对上几条、带出谁 */
 const pickImpact = (pv: Preview) => {
-  const { impact } = pv;
-  return [...lines(pv.changes), ...U.impactGroups(impact && { ...impact, targets: impact.targets.filter(({ isNew }) => !isNew) })];
+  const { impact, brief } = pv;
+  return [
+    ...(brief ? [{ title: '本次将引入什么', rows: brief.map(({ name, text }) => ({ name, note: text })) }] : []),
+    ...lines(pv.changes), ...U.impactGroups(impact && { ...impact, targets: impact.targets.filter(({ isNew }) => !isNew) }),
+  ];
 };
 const guide = '仅勾选的条目进入待办和排期。SE 指定负责组，组长核对工作量并分配人员。';
 
@@ -706,6 +712,14 @@ const endOf = (v: VerVals, L: LookupVersions, n: number, fresh?: number) => {
   return `${from}${L.result === '取全了' ? '的 DevOps 单据均' : '，本次查得的单据均'}已在看板中${rest}`;
 };
 
+/** 认出多少条 RR：登记过的、能新增的、要人认的。登记过的，下级不一定都有 */
+const seenOf = (groups: RrGroup[], ask: (group: RrGroup) => boolean) => {
+  const old = groups.filter(({ demand }) => demand), hold = groups.filter((group) => !group.demand && ask(group)).length, some = old.filter((group) => !allIn(group)).length;
+  const fresh = groups.length - old.length - hold;
+  return `已识别 ${groups.length} 条 RR：${[old.length && `${old.length} 条已登记`, fresh && `${fresh} 条可新增`, hold && `${hold} 条待确认`].filter(Boolean).join('，')}${
+    some ? `。已登记的需求中，${some} 条仍有未引入的下级单据` : ''}`;
+};
+
 /** 查哪几个部件版本：一行一个，能去掉。要加别的，先搜部件，再写版本；看板没有的版本号照样能查 */
 function Vers({ ids, refs, onChange }: { ids: Id[]; refs: Typed[]; onChange: (to: { versionIds: Id[]; refs: Typed[] }) => void }) {
   const [part, setPart] = useState<Id | null>(null);
@@ -799,72 +813,107 @@ const kindOf = (group: RrGroup, outs: readonly string[], need: boolean): Kind =>
   const trains = ({ shifts }: SrRow) => uniq(shifts.flatMap(({ id }) => db().shifts[id]?.trainId ?? []));
   return srs.some((sr) => trains(sr).length > 1) ? 'share' : 'fresh';
 };
-/** 先筛再选：搜单号或名称、按部件、按状态。勾的存在表单里，翻页和换筛选都不丢；“本页”只动显示出来的，“全部匹配”连没显示的一起 */
-function Pool({ groups, v, set, need, must, mine, card }: {
+interface Group1 { group: RrGroup; k: Kind; rows: SrRow[]; rest: SrRow[] }
+const docsOf = (srs: readonly SrRow[]) => srs.flatMap((sr) => [sr, ...sr.ars]);
+const freeOf = (srs: readonly SrRow[]) => docsOf(srs).filter(({ managed }) => !managed).map(({ no }) => no);
+/** 筛出了哪几条、每条里哪几张单据；勾了的有哪些不在里面、说没说过仍要引入。筛选条、主按钮和提交用同一份 */
+const poolOf = (v: VerVals, groups: RrGroup[], asks: Record<string, Alike>) => {
+  const { text = '', part = '', kind = '', keep = [] } = v.find ?? {}, on = new Set(v.manage);
+  const all = groups.map((group): Group1 => ({ group, k: kindOf(group, v.outs ?? [], !!asks[group.no]?.need), ...narrow(group, { text, part }) }));
+  const hit = all.filter(({ group, k, rows }) => rows.length > 0 && (!kind || k === kind || (kind === 'on' && picked(v, group)))), inside = new Set(hit.flatMap(({ rows }) => docsOf(rows)).map(({ no }) => no));
+  const mine = freeOf(groups.flatMap(({ srs }) => srs)).filter((no) => on.has(no)), out = mine.filter((no) => !inside.has(no));
+  return { all, hit, mine, out, on: !!(text.trim() || part || kind), ask: out.filter((no) => !keep.includes(no)).length };
+};
+/** 同一条 RR 里没筛进来的几张：平时收着，写清是谁的、勾了几张。要的另外勾，或者整条都要 */
+const Others = ({ rest, v, part, onAll, children }: { rest: SrRow[]; v: VerVals; part?: string; onAll: () => void; children: ComponentChildren }) => {
+  const [open, setOpen] = useState(false), docs = docsOf(rest), free = freeOf(rest), some = free.filter((no) => v.manage.includes(no)).length, names = uniq(docs.map(({ component }) => component)).filter((one) => one && one !== part);
+  return (<div class="demand-rest">
+    <p class="r wrap">
+      <span class="cap">{sp(`本需求另有 ${rest.length} 个 SR 下的单据不在筛选结果中${names.length ? `，部件：${say.join(names, 3)}` : ''}。${!free.length ? '均已在看板中' : some ? `其中已选 ${some} 个` : '未选择，不会引入'}`)}</span>
+      <button type="button" class="go" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '查看'}{icon('down', 12)}</button>
+      {some < free.length && <button type="button" class="go" onClick={onAll}>选择整条需求的全部单据</button>}
+    </p>
+    {open && children}
+  </div>);
+};
+/** 先筛再选：搜单号或名称、按部件、按状态。勾的、筛的都存在表单里；“本页”只动显示出来的，“全部匹配”连没显示的一起。
+ * 按部件筛的，只勾那个部件的单据，同一条 RR 里别的部件的收在旁边 */
+function Pool({ groups, v, set, asks, must, mine, card }: {
   groups: RrGroup[];
   v: VerVals;
   set: Ctx<unknown>['set'];
-  need: (group: RrGroup) => boolean;
+  asks: Record<string, Alike>;
   must: (group: RrGroup) => boolean;
   mine: boolean;
-  card: (group: RrGroup) => ComponentChildren;
+  card: (one: Group1) => ComponentChildren;
 }) {
-  const [text, setText] = useState(''), [part, setPart] = useState(''), [kind, setKind] = useState<Kind | ''>(''), [n, setN] = useState(STEP), [had, setHad] = useState(false);
-  const outs = v.outs ?? [], word = text.trim().toLowerCase();
-  const all = groups.map((group) => ({ group, k: kindOf(group, outs, need(group)) }));
-  const parts = uniq(groups.flatMap(({ srs }) => srs.flatMap((sr) => [sr.component, ...sr.ars.map((ar) => ar.component)]))).filter(Boolean).sort();
-  const hit = all.filter(({ group: { no, name, srs }, k }) => (
-    (!kind || k === kind)
-    && (!part || srs.some((sr) => sr.component === part || sr.ars.some((ar) => ar.component === part)))
-    && (!word || [no, name, ...srs.flatMap((sr) => [sr.no, sr.name, ...sr.ars.flatMap((ar) => [ar.no, ar.name])])].some((one) => one.toLowerCase().includes(word)))
-  ));
+  const [had, setHad] = useState(false), find = v.find ?? {}, { text = '', part = '', kind = '' } = find, outs = v.outs ?? [], word = text.trim();
+  const { all, hit, out, ask, on: narrowed, mine: chosen } = poolOf(v, groups, asks), put = (to: Find) => set({ find: { ...find, ...to } });
+  const parts = uniq(docsOf(groups.flatMap(({ srs }) => srs)).map(({ component }) => component)).filter(Boolean).sort();
   // 看板已有的平时收着，筛到它才摊开
   const open = KINDS.flatMap(({ k }) => (k === 'had' && !had && kind !== 'had' && !word ? [] : hit.filter((one) => one.k === k)));
-  const shown = open.filter((one, index) => index < n || must(one.group)), left = open.length - shown.length;
-  const free = ({ srs }: RrGroup) => srs.flatMap((sr) => [sr, ...sr.ars]).filter(({ managed }) => !managed).map(({ no }) => no);
+  // 要先定的排在前头，不会藏在后面几页
+  const { rows: shown, pager } = U.usePages('import.pool', [...open.filter((one) => must(one.group)), ...open.filter((one) => !must(one.group))], '条需求', { by: JSON.stringify([word, part, kind, groups.length]) });
   // 不带筛选全选时，不属于该班次的、不计入的不跟着勾；筛到那一类再选就算
-  const nosOf = (list: typeof hit) => list.filter(({ k }) => k !== 'had' && (kind === k || KINDS.some((one) => one.k === k && one.bulk))).flatMap(({ group }) => free(group));
+  const nosOf = (list: Group1[]) => list.filter(({ k }) => k !== 'had' && (kind === k || KINDS.some((one) => one.k === k && one.bulk))).flatMap(({ rows }) => freeOf(rows));
   const page = nosOf(shown), whole = nosOf(hit), on = new Set(v.manage);
   const tick = (nos: string[], yes: boolean) => set({
     manage: yes ? uniq([...v.manage, ...nos]) : v.manage.filter((no) => !nos.includes(no)),
     ...(yes && v.outs ? { outs: v.outs.filter((no) => !nos.includes(no)) } : {}),
   });
+  /** 筛进来的 SR，照没筛过的样子 */
+  const full = ({ group, rows }: Group1) => group.srs.filter(({ no }) => rows.some((one) => one.no === no));
   // 一个都没勾的 SR 才能说不计入；同一条需求里勾了的不动
-  const idle = (list: typeof hit) => list.filter(({ k }) => k !== 'had' && k !== 'away').flatMap(({ group: { srs } }) => (
-    srs.filter((sr) => !sr.managed && !on.has(sr.no) && !sr.ars.some(({ no }) => on.has(no)) && !outs.includes(sr.no)).map(({ no }) => no)
+  const rest = hit.filter(({ k }) => k !== 'had' && k !== 'away').flatMap((one) => (
+    full(one).filter((sr) => !sr.managed && !on.has(sr.no) && !sr.ars.some(({ no }) => on.has(no)) && !outs.includes(sr.no)).map(({ no }) => no)
   ));
-  const rest = idle(hit), many = groups.length > 5;
+  const many = groups.length > 5;
   const Bulk = ({ label, nos }: { label: string; nos: string[] }) => {
     const some = nos.filter((no) => on.has(no)).length;
     return nos.length > 0 && <C.Check label={label} checked={some === nos.length} some={some > 0} onChange={(yes) => tick(nos, yes)} />;
   };
   return (
     <div>
-      {many && (
+      {(many || parts.length > 1) && (
         <div class="r wrap demand-gap">
-          <input
-            class="in sm" type="search" style={{ width: '190px' }} aria-label="搜索单据" placeholder="RR、SR、AR 号或名称"
-            value={text} onInput={(event) => { setText(event.currentTarget.value); setN(STEP); }}
-          />
+          {many && (
+            <input
+              class="in sm" type="search" style={{ width: '190px' }} aria-label="搜索单据" placeholder="RR、SR、AR 号或名称"
+              value={text} onInput={(event) => put({ text: event.currentTarget.value })}
+            />
+          )}
           {parts.length > 1 && (
             <span style={{ width: '136px' }}>
-              <C.Select sm aria-label="按部件筛选" value={part || 'all'} onChange={(to: string) => { setPart(to === 'all' ? '' : to); setN(STEP); }}
+              <C.Select sm aria-label="按部件筛选" value={part || 'all'} onChange={(to: string) => put({ part: to === 'all' ? '' : to })}
                 options={[{ v: 'all', label: '全部部件' }, ...parts.map((one) => ({ v: one, label: one }))]} />
             </span>
           )}
-          <span style={{ width: '136px' }}>
-            <C.Select sm aria-label="按状态筛选" value={kind || 'all'} onChange={(to: string) => { setKind(to === 'all' ? '' : to as Kind); setN(STEP); }}
-              options={[{ v: 'all', label: `全部状态（${groups.length}）` }, ...KINDS.flatMap(({ k, name }) => {
-                const m = all.filter((one) => one.k === k).length;
-                return m ? [{ v: k, label: `${name}（${m}）` }] : [];
-              })]} />
-          </span>
+          {many && (
+            <span style={{ width: '136px' }}>
+              <C.Select sm aria-label="按状态筛选" value={kind || 'all'} onChange={(to: string) => put({ kind: to === 'all' ? '' : to as Kind })}
+                options={[{ v: 'all', label: `全部状态（${groups.length}）` }, ...KINDS.flatMap(({ k, name }) => {
+                  const m = all.filter((one) => one.k === k).length;
+                  return m ? [{ v: k, label: `${name}（${m}）` }] : [];
+                }), ...chosen.length ? [{ v: 'on', label: `已选（${tally(groups, chosen)[0]}）` }] : []]} />
+            </span>
+          )}
+          {narrowed && <C.Btn sm quiet onClick={() => put({ text: '', part: '', kind: '' })}>清除筛选</C.Btn>}
         </div>
       )}
-      {(whole.length > 0 || rest.length > 0) && (many || mine) && (
+      {(chosen.length > 0 || whole.length > 0) && (
+        <p class="cap demand-gap" role="status">{chosen.length ? sp(`已选 ${plural(...tally(groups, chosen))}${out.length && narrowed && !ask ? `，含筛选以外的 ${out.length} 个单据` : ''}`) : '尚未选择单据'}
+          {out.length > 0 && narrowed && !ask && <> <button type="button" class="go" onClick={() => tick(out, false)}>只保留当前匹配</button></>}</p>
+      )}
+      {ask > 0 && (
+        <C.Note tone="warn"
+          title={sp(`已选的 ${chosen.length} 个单据中，有 ${out.length} 个不在当前筛选结果中`)}
+          action={<><C.Btn sm onClick={() => tick(out, false)}>只保留当前匹配</C.Btn><C.Btn sm quiet onClick={() => put({ keep: uniq([...find.keep ?? [], ...out]) })}>保留全部已选</C.Btn></>}
+        >{sp(`${say.join(out, 4)}。请选择是否一并引入`)}</C.Note>
+      )}
+      {(whole.length > 0 || rest.length > 0) && (many || mine || narrowed) && (
         <div class="r wrap demand-gap">
-          {many && whole.length > page.length && <Bulk label="选择已显示的" nos={page} />}
-          {many && <Bulk label={sp(`选择全部匹配的 ${hit.filter((one) => nosOf([one]).length).length} 条需求`)} nos={whole} />}
+          {many && whole.length > page.length && <Bulk label="选择本页" nos={page} />}
+          {(many || narrowed) && <Bulk label={sp(`${narrowed ? '选择全部匹配的' : '选择全部'} ${plural(...tally(groups, whole))}`)} nos={whole} />}
           <span class="sp" />
           {mine && v.outs && rest.length > 0 && (
             <C.Btn sm onClick={() => set({ outs: uniq([...outs, ...rest]) })}>{sp(`未勾选的 ${rest.length} 个 SR 不计入本班次`)}</C.Btn>
@@ -877,23 +926,18 @@ function Pool({ groups, v, set, need, must, mine, card }: {
         return list.length > 0 && (
           <section key={k} class="demand-away">
             <h4><span>{sp(`${name} ${hit.filter((one) => one.k === k).length} 条`)}</span><span class="cap">{note}</span></h4>
-            {list.map(({ group }) => (
-              <div key={group.no}>
-                {card(group)}
+            {list.map((one) => (
+              <div key={one.group.no}>
+                {card(one)}
                 {mine && v.outs && k === 'out' && (
-                  <C.Btn sm onClick={() => set({ outs: outs.filter((no) => !group.srs.some((sr) => sr.no === no)) })}>恢复为待定</C.Btn>
+                  <C.Btn sm onClick={() => set({ outs: outs.filter((no) => !one.rows.some((sr) => sr.no === no)) })}>恢复为待定</C.Btn>
                 )}
               </div>
             ))}
           </section>
         );
       })}
-      {left > 0 && (
-        <p class="r wrap">
-          <C.Btn sm onClick={() => setN(n + STEP)}>{sp(`再显示 ${Math.min(left, STEP)} 条`)}</C.Btn>
-          <span class="cap">{sp(`其余 ${left} 条未显示，勾选状态保留`)}</span>
-        </p>
-      )}
+      {pager && <div class="pool-p">{pager}</div>}
       {!kind && !word && hit.some(({ k }) => k === 'had') && (
         <button type="button" class="go demand-gap" aria-expanded={had} onClick={() => setHad(!had)}>
           {had ? '收起看板已有需求' : sp(`看板已有需求 ${hit.filter(({ k }) => k === 'had').length} 条`)}
@@ -912,7 +956,8 @@ U.form('import.version', {
   submit: (v: VerVals, { pv, opts: { lookup: L } }: Ctx<VerOpts>) => {
     took = L?.ok ? L.rrs.filter((group) => picked(v, group)).map(({ no }) => no) : [];
     return left(pv) || (
-      L?.ok && !anyNew(v, L) && !pv.changes.some((text) => /带出|新增/.test(text)) ? (v.file ? '记录上级待核实的单据' : '记录查询结果') : '引入所选项'
+      L?.ok && !anyNew(v, L) && !pv.changes.some((text) => /带出|新增/.test(text)) ? (v.file ? '记录上级待核实的单据' : '记录查询结果')
+        : L?.ok && anyNew(v, L) ? `引入 ${plural(...tally(L.rrs.filter(({ no }) => !pv.held?.includes(no)), v.manage))}` : '引入所选项'
     );
   },
   main: (v: VerVals, ctx: Ctx<VerOpts>): Main | null => {
@@ -922,6 +967,9 @@ U.form('import.version', {
       const some = v.shiftId || v.versionIds.length || v.refs.length;
       return { label: L ? '重新查询' : '查询', off: some ? null : '请先选择班次或部件版本', onClick: () => void look('import.version', v, ctx) };
     }
+    const pool = poolOf(v, L.rrs, ctx.opts.match);
+    if (pool.ask) return { label, off: `请先确认是否引入筛选以外的 ${pool.out.length} 个单据` };
+    if (pool.on && !pool.hit.length && pool.mine.length) return { label, off: '当前筛选没有匹配的单据，请先清除筛选' };
     if (anyNew(v, L) || lone(L).length) return null;
     if (lackOf(L).length) return { label, off: '请至少勾选一条未引入的条目' };
     const none = v.file ? L.line : '本次未查到这些版本的单据';
@@ -930,7 +978,12 @@ U.form('import.version', {
   wait: '完成查询或选择文件后，将在此显示新增的需求、任务和相关人员。',
   impact: verImpact,
   body: (f: Put, v: VerVals, ctx: Ctx<VerOpts>) => {
-    const { opts, set } = ctx, { lookup: L, match: asks, file } = opts, match = v.match;
+    const { opts } = ctx, { lookup: L, match: asks, file } = opts, match = v.match;
+    // 说过保留的，只对一直勾着的算数：在哪取消的都一样，再勾回来、又不在筛选结果里的，要重新确认
+    const set: typeof ctx.set = (to) => {
+      const on = to.manage && new Set(to.manage as string[]), find = ('find' in to ? to.find : v.find) as Find | undefined;
+      ctx.set(on && find?.keep ? { ...to, find: { ...find, keep: find.keep.filter((no) => on.has(no)) } } : to);
+    };
     const groups = L?.ok ? L.rrs : [], todo = groups.filter((group) => !allIn(group) && group.here);
     const linked = ({ no, demand }: RrGroup) => (demand ? demand.id : match[no] && match[no] !== 'new' ? match[no] : null);
     const askFirst = ({ no }: RrGroup) => !!asks[no]?.need && !match[no];
@@ -943,8 +996,28 @@ U.form('import.version', {
       const { bind, content, serveTrains } = again('import.version', { file: fromFile, shiftId, versionIds, refs, pullId, match: next });
       set({ match: next, bind, content, serveTrains });
     };
-    const card = (group: RrGroup) => {
+    const card = ({ group, rows, rest }: Group1) => {
       const { no, name, demand, here, srs } = group, id = linked(group), ask = asks[no];
+      // 勾回来的，就不再是不计入。在“没筛进来的”那边勾的，是明确要的，不再问
+      const pick = (some: SrRow[], outside = false) => PickSrs({
+        f, v, srs: some, every: srs,
+        set: (to) => {
+          const on = to.manage as string[] | undefined;
+          set({
+            ...to,
+            ...(on && v.outs ? { outs: v.outs.filter((one) => !on.includes(one)) } : {}),
+            ...(on && outside ? { find: { ...v.find, keep: uniq([...v.find?.keep ?? [], ...on.filter((one) => !v.manage.includes(one))]) } } : {}),
+          });
+        },
+        ars: opts.ars,
+        contents: id ? query.options('contents', id) : [],
+        from: v.file ? '文件' : '版本',
+        serveOf: opts.serveOf,
+      });
+      const whole = () => {
+        const nos = freeOf(srs);
+        set({ manage: uniq([...v.manage, ...nos]), find: { ...v.find, keep: uniq([...v.find?.keep ?? [], ...nos]) }, ...(v.outs ? { outs: v.outs.filter((one) => !nos.includes(one)) } : {}) });
+      };
       return (
         <section key={no} class="demand-rrg">
           <h4>
@@ -959,15 +1032,9 @@ U.form('import.version', {
             </span>
           </h4>
           {ask && Same({ f, name, ask, field: `match.${no}`, value: match[no], onChange: (to) => same(no, to) })}
-          {!askFirst(group) && PickSrs({
-            f, v, srs,
-            // 勾回来的，就不再是不计入
-            set: (to) => set({ ...to, ...(to.manage && v.outs ? { outs: v.outs.filter((one) => !(to.manage as string[]).includes(one)) } : {}) }),
-            ars: opts.ars,
-            contents: id ? query.options('contents', id) : [],
-            from: v.file ? '文件' : '版本',
-            serveOf: opts.serveOf,
-          })}
+          {unsure(group) && picked(v, group) && <p class="cap">确认前不会引入，不影响其他需求</p>}
+          {!askFirst(group) && pick(rows)}
+          {!askFirst(group) && rest.length > 0 && <Others rest={rest} v={v} part={v.find?.part} onAll={whole}>{pick(rest, true)}</Others>}
         </section>
       );
     };
@@ -982,7 +1049,7 @@ U.form('import.version', {
               paper={file}
               onRead={(got) => {
                 const pullId = got?.id ?? null;
-                set({ ...again('import.version', { file: true, pullId, byId: v.byId }), pullId });
+                set({ ...again('import.version', { file: true, pullId, byId: v.byId }), pullId, find: undefined });
               }}
             />
           ),
@@ -995,6 +1062,7 @@ U.form('import.version', {
           {icon(todo.length ? 'plus' : groups.length ? 'check' : 'search', 16, 2)}
           <div>
             <b>{sp(endOf(v, L, partsOf(v).length + v.refs.length, ctx.opts.file?.fresh))}</b>
+            {groups.length > 0 && <p>{sp(seenOf(groups, askFirst))}</p>}
             {!v.file && groups.length > 0 && <p class="cap">{lone(L).length ? L.line.replace(/，\s*\d+\s*条上级待核实/, '') : L.line}</p>}
             {!v.file && <p class="cap">未填写版本的 SR 无法按版本查询，请按 RR 引入</p>}
           </div>
@@ -1007,8 +1075,8 @@ U.form('import.version', {
         render: () => (
           <div>
             <Pool
-              groups={groups} v={v} set={set} mine={opts.mine} must={unsure} need={({ no }) => !!asks[no]?.need}
-              card={(group) => <div key={group.no}>{!group.here && group.hereText && <p class="cap">{group.hereText}</p>}{card(group)}</div>}
+              groups={groups} v={v} set={set} mine={opts.mine} must={unsure} asks={asks}
+              card={(one) => <div key={one.group.no}>{!one.group.here && one.group.hereText && <p class="cap">{one.group.hereText}</p>}{card(one)}</div>}
             />
             {todo.some((group) => !linked(group)) && Owner(f, v, set, opts.people)}
           </div>
@@ -1051,7 +1119,8 @@ const byVersion = (f: Put, v: VerVals, ctx: Ctx<VerOpts>) => {
     pullId: null,
     manage: [],
     bind: {},
-    match: {}
+    match: {},
+    find: undefined
   }));
   f('versionIds', { render: () => null }); // 还没查过，不标红
   return [

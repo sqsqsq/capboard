@@ -51,7 +51,7 @@ const seText = (id: Id) => say.join(say.seOf(id).map(say.person), 2) || 'SE ';
 export const waitFor = (a: Do, d?: DemandView) => {
   const st = store.state,
     k = st.tasks[a.payload.taskId as Id],
-    lead = (g: Id | null) => (st.people[(st.groups[g ?? ''] || {}).leadId ?? ''] || {}).name,
+    lead = (g: Id | null) => (g ? say.leadNames(g) : ''),
     by = d && d.head.byId ? d.head.by : '产品',
     se = d ? seText(d.head.id) : 'SE ';
   const [who, what] = ({
@@ -493,10 +493,10 @@ function Bill({ d, id, no }: BillProps) {
     miss = (d.tree.last || {}).miss,
     ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (no && ref.current) {
-      const e = [...ref.current.querySelectorAll('.code')].find((x) => x.textContent === no);
-      if (e) e.closest('.tree-r')!.scrollIntoView({ block: 'center' });
-    }
+    if (!no) return;
+    const { srs, ars } = store.state, sr = srs[ars[no]?.srNo ?? no];
+    if (sr && !sr.managed) setMore(true); // 没纳入管理的平时收着，点名看它就展开
+    return U.toRow(() => [...ref.current?.querySelectorAll('.code') ?? []].find((x) => x.textContent === no)?.closest('.tree-r'));
   }, [no]);
   if (!rr)
     return h('section', { class: 'panel' },
@@ -727,7 +727,7 @@ function Need({ d, id }: { d: DemandView; id: Id }) {
 }
 
 // ───── 变更记录 ─────
-const KIND = [['all', '全部'], ['plan', '计划'], ['scope', '范围'], ['work', '任务与人员'], ['src', 'DevOps 同步']];
+const KIND = [['all', '全部类型'], ['plan', '计划'], ['scope', '范围'], ['work', '任务与人员'], ['src', 'DevOps 同步']];
 // 升级带来的旧记录对象给得准，只看对象：正文里带着“待排期 → 已取消”，按字认会归错
 const kindOf = (l: LogRow) => (
   l.from?.startsWith('DevOps') ? 'src'

@@ -171,7 +171,7 @@ async function refused(s: TestServer, type: string, { before, payload }: Sample,
   const seen = new Set<string>();
   for (const me of Object.values(before.people)) {
     const can = within({ state: before, me }, () => act.can(type, payload));
-    if (can.ok || !['level', 'role', 'train'].includes(can.code ?? '') || seen.has(can.code!)) continue;
+    if (can.ok || !['level', 'role', 'train', 'group'].includes(can.code ?? '') || seen.has(can.code!)) continue;
     seen.add(can.code!);
     const { status, body } = await s.act(type, payload, me.id, version);
     assert.deepEqual([type, me.id, status, body.error?.details.need], [type, me.id, 403, can.need]);
@@ -196,10 +196,10 @@ test('F-58 A-19 A-15 A-23 H-54 每种操作从接口各办一遍：等级不够�
     seen = one.seen;
     const at = `${one.before.today}T10:00:00+08:00`;
     await s.store.reset(startWith(one.before, at, '样例'));
-    // 更正过去的事要重算那天的冻结，先得有
-    if (type === 'past.fix') {
-      const day: string = one.payload.refreeze;
-      await s.store.commit({ frozen: [[day, { data: freeze(one.before, day), dataVersion: 1, frozenAt: at }]] });
+    // 更正过去的事要重算那几天的冻结，先得有
+    if (type.startsWith('past.')) {
+      const days = ['2027-02-22', '2027-02-23', '2027-02-24', '2027-02-25', '2027-02-26', '2027-03-01', '2027-03-02', '2027-03-03'];
+      await s.store.commit({ frozen: days.map((day) => [day, { data: freeze(one.before, day), dataVersion: 1, frozenAt: at }]) });
     }
     s.app.worlds.forget();
     s.setDay(one.before.today);

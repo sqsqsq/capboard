@@ -144,21 +144,23 @@ const Together = ({ rows }: { rows: DiffCard[] }) => {
   );
 };
 const Changes = ({ rows, done }: { rows: DiffCard[]; done?: boolean }) => (
-  <C.Table
-    name={done ? 'done' : 'diffs'}
+  <U.List<DiffCard & { name: string }>
+    view={done ? 'import.done' : 'import.diffs'}
+    unit="项"
+    file={done ? '已处理的变化' : '待核对的变化'}
     label={done ? '已处理的变化' : '待核对的变化'}
     rows={rows.map((one) => ({ ...one, name: one.title }))}
     cols={[
-      { key: 'what', label: '变化内容', render: ({ title, text }: DiffCard) => <><b>{title}</b><div class="cap demand-why">{text}</div></> },
-      { key: 'was', label: '变更前后', width: '140px', render: Was },
-      { key: 'on', label: '影响范围', width: '150px', render: On },
+      { key: 'what', label: '变化内容', must: true, by: (one) => one.title, text: (one) => `${one.title}。${one.text}`, render: ({ title, text }: DiffCard) => <><b>{title}</b><div class="cap demand-why">{text}</div></> },
+      { key: 'was', label: '变更前后', width: '140px', text: (one) => [one.from, one.to].filter(Boolean).join(' → '), render: Was },
+      { key: 'on', label: '影响范围', width: '150px', by: (one) => one.demand, render: On },
       done
         ? {
-          key: 'act', label: '处理结果', width: '190px', render: ({ how, by }: DiffCard) => (
+          key: 'act', label: '处理结果', width: '190px', text: (one) => (one.how ? diffHow(one.how) : ''), render: ({ how, by }: DiffCard) => (
             <span class="mut">{how ? `${diffHow(how)}${by ? `，${by}` : ''}` : '已记录，无需处理'}</span>
           ),
         }
-        : { key: 'act', label: '', width: '188px', align: 'right', render: Do },
+        : { key: 'act', label: '处理', act: true, width: '188px', align: 'right', render: Do },
     ]}
   />
 );
@@ -168,15 +170,16 @@ const Changes = ({ rows, done }: { rows: DiffCard[]; done?: boolean }) => (
 const Orphans = ({ rows }: { rows: OrphanRow[] }) => (
   <C.Sec title="上级待核实" note="所属需求未确定，暂不进入待办和排期">
     <section class="panel">
-      <C.Table
-        name="orphans"
+      <U.List<OrphanRow & { id: string }>
+        view="import.orphans"
+        file="上级待核实"
         label="上级待核实"
         rows={rows.map((one) => ({ ...one, id: one.no }))}
         cols={[
-          { key: 'what', label: '单据', render: ({ name, text }: OrphanRow) => <><b>{name}</b><div class="cap">{text}</div></> },
-          { key: 'ver', label: '部件版本', width: '220px', render: ({ versionText }: OrphanRow) => versionText },
-          { key: 'ars', label: '下级 AR', width: '220px', render: ({ ars }: OrphanRow) => ars.map(({ no }) => no).join('、') },
-          { key: 'act', label: '', width: '150px', align: 'right', render: ({ act: todo }: OrphanRow) => todo && <C.Act act={todo} sm /> },
+          { key: 'what', label: '单据', must: true, by: (one) => one.name, render: ({ name, text }: OrphanRow) => <><b>{name}</b><div class="cap">{text}</div></> },
+          { key: 'ver', label: '部件版本', width: '220px', by: (one) => one.versionText, render: ({ versionText }: OrphanRow) => versionText },
+          { key: 'ars', label: '下级 AR', width: '220px', text: (one) => one.ars.map(({ no }) => no).join('、'), render: ({ ars }: OrphanRow) => ars.map(({ no }) => no).join('、') },
+          { key: 'act', label: '处理', act: true, width: '150px', align: 'right', render: ({ act: todo }: OrphanRow) => todo && <C.Act act={todo} sm /> },
         ]}
       />
     </section>
@@ -187,19 +190,23 @@ const Runs = ({ rows }: { rows: RunRow[] }) => (
     <section class="panel">
       {rows.length
         ? (
-          <C.Table
-            name="runs"
+          <U.List<RunRow & { id: Id; name: string }>
+            view="import.runs"
+            unit="条"
+            file="刷新和核对记录"
             label="刷新和核对记录"
             rows={rows.map((run) => ({ ...run, name: run.scope }))}
             cols={[
               {
                 key: 'text',
                 label: '结果',
+                must: true,
+                by: (one) => one.text,
                 render: ({ text, part }: RunRow) => <C.Status text={text} t={part === '全部' ? 'ok' : 'warn'} wrap />,
               },
-              { key: 'scope', label: '范围', width: '220px', render: ({ scope }: RunRow) => scope },
-              { key: 'on', label: '日期', width: '110px', num: true, render: ({ on }: RunRow) => U.cn(on) },
-              { key: 'by', label: '操作人', width: '130px', render: ({ by }: RunRow) => (by ? say.person(by) : '') },
+              { key: 'scope', label: '范围', width: '220px', by: (one) => one.scope, render: ({ scope }: RunRow) => scope },
+              { key: 'on', label: '日期', width: '110px', num: true, by: (one) => one.on, render: ({ on }: RunRow) => U.cn(on) },
+              { key: 'by', label: '操作人', width: '130px', by: (one) => (one.by ? say.person(one.by) : ''), render: ({ by }: RunRow) => (by ? say.person(by) : '') },
             ]}
           />
         )

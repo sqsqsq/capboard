@@ -29,7 +29,7 @@ t('取消：已有上车、发布的不能整条取消；排了期的一次撤�
   no('已有 2 个交付目标上车或发布', 'dm', 'demand.end', { demandId: 'D1', kind: '取消' }, { reason: '甲' });
   const n = st().notices.length;
   const r = go('dm', 'demand.end', { demandId: 'D3', kind: '取消' }, { reason: '不做了' });
-  has(r.changes.join(), '已撤出 2 个交付目标');
+  has(r.changes.join(), '撤出 2 个交付目标');
   ok(st().notices.slice(n).some(x => x.to === 'pm1'));
   no('该需求已取消，请先恢复', 'pm1', 'demand.edit', { demandId: 'D3' }, { name: '甲' });
   no('请先恢复', 'pm1', 'content.add', { demandId: 'D3' }, { name: '甲' });

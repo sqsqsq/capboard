@@ -12,22 +12,22 @@ async function save({ client, act }: Pages, type: string, payload: object, set: 
   assert.ok(done.ok, `${type}：${JSON.stringify([done.trouble, done.errors])}`);
 }
 
-test('E-25 E-28 H-22 H-26 人员：工号、进组日、离组日、不分组，名单按工号能搜到', async (t) => {
+test('E-25 E-28 H-22 H-26 人员：工号、到岗日、最后在职日、不分组，名单按工号能搜到', async (t) => {
   const pages = await startPages(t), { go, form } = pages;
   await pages.as('dm');
-  reads(form('person.add', {}), '姓名', '所属组', '不分组（不参与任务安排）', '角色', '工号', '不能重复', '进组日', '离组日');
+  reads(form('person.add', {}), '姓名', '所属组', '不分组（不参与任务安排）', '角色', '工号', '不能重复', '到岗日', '最后在职日');
   await save(pages, 'person.add', {}, { name: '开发 99', empNo: 'T990', roles: ['开发'], groupId: 'gcl', joinOn: '2027-03-15' });
-  reads(go('#/settings/people?q=t990'), '开发 99', 'T990', '3 月 15 日进组', '客户端组');
+  reads(go('#/settings/people?q=t990'), '开发 99', 'T990', '3 月 15 日到岗', '客户端组');
   assert.equal(go('#/settings/people?q=t990').all('tr').length, 2, '只剩表头和这一个人');
   const { people } = (await pages.server.state()).state as { people: Record<string, { id: string; name: string }> };
   const { id } = Object.values(people).find((p) => p.name === '开发 99')!;
   await pages.logs('person', id);
-  reads(go(`#/team/person/${id}`), '开发 99', '3 月 15 日进组', '变更记录');
+  reads(go(`#/team/person/${id}`), '开发 99', '3 月 15 日到岗', '变更记录');
   await save(pages, 'person.edit', { personId: id }, { groupId: null, apart: true });
   reads(go('#/settings/people?q=t990'), '开发 99', '不分组');
 });
 
-test('U-03 U-05 P-05 请假、需求外工作能改，预留人力挂在组上', async (t) => {
+test('U-03 U-05 P-05 请假、需求外工作能改，机动人力挂在组上', async (t) => {
   const pages = await startPages(t), { go, form } = pages;
   await pages.as('dm');
   reads(form('leave.edit', { personId: 'dev8', leaveId: 'lv1' }), '调整请假：开发 8', '开始日期', '结束日期');
@@ -45,12 +45,13 @@ test('U-03 U-05 P-05 请假、需求外工作能改，预留人力挂在组上',
     to: '2027-03-12'
   });
   reads(go('#/team?group=gcl'), '请假与需求外工作', '线上问题处理');
-  // 预留要 4 级，测试组长只能登记普通的需求外工作
+  // 机动人力由本组组长安排
   await pages.as('tl');
-  assert.deepEqual(pages.acts('#/team?group=gta').filter((x) => x.type === 'other.add').map((x) => x.payload), [{ groupId: 'gta' }]);
+  assert.deepEqual(pages.acts('#/team?group=gta').filter((x) => x.type === 'other.add').map((x) => x.payload as { kind?: string }).sort((a, b) => Number(!!a.kind) - Number(!!b.kind)), [{ groupId: 'gta' }, { groupId: 'gta', kind: '预留' }]);
+  assert.deepEqual(pages.acts('#/team?group=gcl').filter((x) => x.type === 'other.add' && (x as { ok?: boolean }).ok), [], '别的组的点不动');
 });
 
-test('X-03 X-10 更正已经发生的记录：只有 5 级能办，写清只重算哪一天', async (t) => {
+test('G10 X-03 X-10 更正已经发生的记录：管理员和指定过范围的开发经理能办，写清会重算', async (t) => {
   const pages = await startPages(t, {
     prepare: (s) => { s.people.dev8.leaves[0] = { ...s.people.dev8.leaves[0], from: '2027-03-01', to: '2027-03-02' }; }
   });
@@ -60,7 +61,7 @@ test('X-03 X-10 更正已经发生的记录：只有 5 级能办，写清只重�
   await pages.as('adm');
   assert.equal(can(), true);
   reads(pages.go('#/team/person/dev8'), '近期已结束 1 项', '3 月 1～2 日', '更正');
-  reads(pages.form('past.fix', fix), '更正记录：开发 8 的请假', '其他日期的人力记录不变', '开始日期', '3 月 1 日', '重新计算哪一天的人力');
+  reads(pages.form('past.fix', fix), '更正记录：开发 8 的请假', '更正涉及的每个工作日都会重新计算人力', '开始日期', '3 月 1 日');
 });
 
 test('K-10 E-25 E-26 分配预览：晚 1 天、多 1 人；做到一半的老工作补填实际开始日', async (t) => {
@@ -378,7 +379,7 @@ test('U-09 U-20 没估过的任务：格子空着、先提示估算，人选照�
   assert.match(pages.act.preview('task.assign', { ...vals, pd: 3, reason: '甲' }).tests![0].dates, /^3 月 \d+～\d+ 日$/);
 });
 
-test('U-12 U-14 U-29 编辑组写清先去加角色；返修推荐写会不会延期；剩余工作量的格子读得出是哪一件', async (t) => {
+test('U-12 U-14 U-29 编辑组：任命谁不看等级，不在组里的说清同时进组、投入多少；返修推荐写会不会延期；剩余工作量的格子读得出是哪一件', async (t) => {
   const pages = await startPages(t, {
     prepare: (s) => {
       s.groups.gsv.leadId = null;
@@ -386,8 +387,8 @@ test('U-12 U-14 U-29 编辑组写清先去加角色；返修推荐写会不会�
     }
   });
   await pages.as('adm');
-  reads(pages.form('group.edit', { groupId: 'gsv' }), '组长', '本组还没有 3 级人员，先在名单里加角色', '前往名单');
-  assert.doesNotMatch(pages.form('group.edit', { groupId: 'gcl' }).text, /先在名单里加角色/);
+  reads(pages.form('group.edit', { groupId: 'gsv' }), '正组长', '开发 4', '开发 1（客户端组）', '副组长');
+  assert.doesNotMatch(pages.form('group.edit', { groupId: 'gsv' }).text, /3 级/);
   await pages.as('dev3');
   reads(pages.form('fix.confirm', { taskId: 'K803' }), '3 月 10 日起可每天投入 20%', '采用后会延期：计划 9.3（3 月 15 日封版），预计 9.4', '采用此安排');
   const state = (await pages.server.state()).state as unknown as State,

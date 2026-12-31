@@ -199,7 +199,7 @@ export const onRoute = (f: () => void): (() => void) => {
 };
 
 // 每一条历史记着自己的滚动位置和从哪一页来；筛选、展开用 useKeep 记，回来都在
-interface Step { n?: number; y?: number; from?: string }
+interface Step { n?: number; y?: number; from?: string; kept?: Record<string, unknown> }
 const st = (): Step => history.state || {};
 if (st().n == null) history.replaceState({ ...st(), n: 0 }, '');
 /** 现在是第几页 */
@@ -211,9 +211,11 @@ const titleOf = (r: Route) => {
   const title = pages[r.name]?.title ?? '';
   return typeof title === 'function' ? title(r.params) : title;
 };
-let restore: number | null = null, leaving = 0;
-const moved = (y: number) => {
+let restore: number | null = null, watch = 0, leaving = 0;
+/** kept：退回来的，要盯着滚回原处。新点进来的只归一次顶，不然页面刚滚到点名的那一项又被拉回去 */
+const moved = (y: number, kept = true) => {
   restore = y;
+  watch = kept ? 12 : 0;
   tipHide();
   refresh();
 };
@@ -223,8 +225,13 @@ const goTo = (url: string) => {
   const from = titleOf(route());
   history.pushState({ n: ++depth, from, y: 0 }, '', url);
   if (drawer()) close(); // 抽屉里点了去别的页
-  moved(0);
+  moved(0, false);
 };
+/** 历史里的第几步。同一页再点进来，步数也不一样 */
+export const stepNo = (): number => st().n ?? 0;
+/** 这一步自己记着的：后退、刷新、换页签回来照旧；新点进来的没有 */
+export const stepKept = (): Record<string, unknown> => st().kept ?? {};
+export const keepStep = (key: string, v: unknown): void => history.replaceState({ ...st(), kept: { ...stepKept(), [key]: v } }, '');
 /** 去一个 '#/…' 地址 */
 export const visit = (url: string): void => {
   if (url !== location.hash) leave(() => goTo(url));
@@ -239,7 +246,7 @@ let again = 0;
 export const afterRender = (): void => {
   if (restore == null) return;
   const y = restore, turn = ++again, stop = () => { again++; };
-  let left = 12;
+  let left = watch;
   restore = null;
   const roll = () => {
     if (turn !== again) return;
@@ -248,6 +255,14 @@ export const afterRender = (): void => {
   };
   ['wheel', 'pointerdown', 'keydown'].forEach((k) => addEventListener(k, stop, { once: true, passive: true }));
   roll();
+};
+/** 点名要看的那一行：等它展开、画完再滚过去，已经看得到就不动 */
+export const toRow = (find: () => Element | null | undefined): (() => void) => {
+  const t = setTimeout(() => {
+    const y = find()?.getBoundingClientRect();
+    if (y && (y.top < 60 || y.top > innerHeight - 260)) scrollTo({ top: scrollY + y.top - 140 });
+  }, 60);
+  return () => clearTimeout(t);
 };
 history.scrollRestoration = 'manual';
 addEventListener(
@@ -288,7 +303,7 @@ addEventListener('popstate', () => {
   }
   if (n == null) history.replaceState({ ...st(), n: ++depth }, ''); // 自己改地址来的
   depth = st().n!;
-  moved(st().y || 0);
+  moved(st().y || 0, n != null);
 });
 addEventListener('hashchange', () => {
   if (!bounce) refresh();
@@ -352,13 +367,14 @@ export const fresh = (): void => {
 /** 写进地址里的筛选（? 后面），刷新和发链接都在 */
 export const useQuery = (key: string, init = ''): [string, (v: string) => void] => [
   route().params[key] ?? init,
-  (v) => {
-    // 现读地址：连着改两个筛选，后一次不会把前一次冲掉
-    const { name, params } = route();
-    history.replaceState(st(), '', href(name, { ...params, [key]: v === init ? '' : v }));
-    refresh();
-  },
+  (v) => setQuery({ [key]: v === init ? '' : v }),
 ];
+/** 一次改几个筛选。现读地址：连着改两个，后一次不会把前一次冲掉 */
+export const setQuery = (part: Params): void => {
+  const { name, params } = route();
+  history.replaceState(st(), '', href(name, { ...params, ...part }));
+  refresh();
+};
 /** 数变了亮一下：className 里加 useFlash(值) */
 export const useFlash = (v: unknown): string => {
   const key = JSON.stringify(v), prev = useRef(key), [on, set] = useState(0);

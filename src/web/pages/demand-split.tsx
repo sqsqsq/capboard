@@ -575,10 +575,7 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
     short = nameOf(r, d, content) || (r.componentId ? '' : content.name),
     full = r.name.endsWith(r.phase) ? r.name : sp(`${r.name} ${r.phase}`);
   useEffect(() => {
-    if (task && task === r.id && ref.current) {
-      const y = ref.current.getBoundingClientRect();
-      if (y.top < 60 || y.top > innerHeight - 260) scrollTo({ top: scrollY + y.top - 140 });
-    }
+    if (task && task === r.id) return U.toRow(() => ref.current);
   }, [task]);
   const pickSwap = swap || edit || r.changed,
     set = (part: Patch) => w.edit(r, part),
@@ -610,7 +607,7 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
   const now = back && live && !r.drop && !pickSwap
     ? h('div', { class: 'demand-back' }, h('div', null, now0), h(C.Btn, { sm: true, onClick: () => setOpen('swap') }, '更换负责组'))
     : now0;
-  const pickGroup = fresh ? !r.same && !r.drop : live && !r.o.locked && !r.drop && (swap || edit || (back && r.changed));
+  const pickGroup = fresh ? !r.same && !r.drop : live && !r.o.moveText && !r.drop && (swap || edit || (back && r.changed));
   const items = !live ? []
     : r.drop ? [{ label: '保留该任务', on: () => set({ drop: false }) }]
     : [
@@ -711,7 +708,7 @@ function Row({ w, r, d, content, open, setOpen, task }: RowProps) {
         ...(comp ? { more: () => U.open('comp.ask', { componentId: comp.id }) } : {})
       })
         : r.same ? h('span', { class: 'mut' }, '不变')
-        : h('span', r.o.locked && live ? U.tip(r.o.lockText) : null,
+        : h('span', live && (r.o.moveText || r.o.locked) ? U.tip(r.o.moveText || r.o.lockText) : null,
           S().groups[r.groupId ?? '']?.name || h('span', { class: 'mut' }, '待指定负责组')
         )
     ),
@@ -835,7 +832,7 @@ function Edit({ w, r, e, content, set, fresh, shut }: EditProps) {
       }),
       e.after
     ),
-    !fresh && r.o.locked && r.o.lockText && h('p', { class: 'cap' }, r.o.lockText),
+    !fresh && (r.o.moveText || (r.o.locked && r.o.lockText)) && h('p', { class: 'cap' }, r.o.moveText || r.o.lockText),
     h('div', { class: 'demand-ed-a' }, h(C.Btn, { sm: true, onClick: shut }, '收起'))
   );
 }
@@ -1147,6 +1144,7 @@ export const Split = ({ d, id, task, view, no, head, tabs, Bill }: SplitProps) =
     done = mainRows.filter((r) => r.done),
     fold = done.length > 0 && done.length < mainRows.length && !past && !done.some((r) => r.id === task),
     rows = fold ? mainRows.filter((r) => !r.done) : mainRows;
+  const away = task && !every.some((r) => r.id === task) && h(C.TaskAway, { id: task });
   const plain = (c: ContentCard): Block => ({
     id: c.id,
     name: c.name,
@@ -1295,6 +1293,7 @@ export const Split = ({ d, id, task, view, no, head, tabs, Bill }: SplitProps) =
   const warns = uniq([...(w.tried ? w.loose || [] : []), ...w.pv.warnings]);
   return [
     top,
+    away,
     warns.length > 0 && h('div', { class: 'demand-bar1' }, h(C.Note, { tone: 'warn' }, warns.join('；'))),
     w.pv.needReason && h('div', { class: 'demand-bar1' },
       h(C.Note, { tone: 'warn', title: typeof w.pv.needReason === 'string' ? w.pv.needReason : '该组已分配人员，更换负责组须填写原因' },

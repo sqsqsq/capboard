@@ -59,10 +59,10 @@ const kind = <T>(is: Is, ask: string, read: Kind<T>['read'], rest: Kind<T>['rest
 
 /* ---------- 单个的值 ---------- */
 /** 有编号的那几张表 */
-export type TableName = { [K in keyof State]: State[K] extends Record<Id, { id: Id } | { no: string }> ? K : never }[keyof State];
+export type TableName = { [K in keyof State]-?: Required<State>[K] extends Record<Id, { id: Id } | { no: string }> ? K : never }[keyof State];
 /** 看板里有的一条，存的是编号 */
 export const id = (table: TableName): Kind<Id> => kind('id', '请选择', (v, s, at) => {
-  if (typeof v === 'string' && Object.hasOwn(s[table], v)) return v;
+  if (typeof v === 'string' && Object.hasOwn(s[table] ?? {}, v)) return v;
   throw new Bad(at, typeof v === 'string' ? '所选内容已不存在，请重新选择' : CHOOSE, true);
 });
 /** 一段字，最多 max 个。头尾的空格留着，各操作自己去 */

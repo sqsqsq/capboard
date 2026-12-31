@@ -169,8 +169,8 @@ export interface StorageHealth {
   detail: string;
 }
 
-/** 起点，和起点以前就该在收件箱里的通知（演示数据带着的）。 */
-export interface Start { base: NewEntry; notices?: NewNotification[] }
+/** 起点，和起点以前就该有的通知、人力记录（演示数据带着的）。 */
+export interface Start { base: NewEntry; notices?: NewNotification[]; frozen?: Commit['frozen'] }
 /** 算起点：库里没有 `base` 时在建库、升级的那个事务里调用。抛错就整个回滚，旧程序照样能打开。 */
 export type MakeBase = (old: { entries: Entry[]; imports: ImportRecord[] }) => Start;
 
@@ -189,13 +189,19 @@ export interface StoreProvider {
   commit(write: Commit): Promise<{ entries: Entry[]; importId?: number }>;
   listEntries(query?: EntryQuery): Promise<Entry[]>;
   listImports(query?: { sinceTime?: string; untilTime?: string }): Promise<ImportRecord[]>;
-  /** 从哪天起冻结过的，按日期排。 */
-  listFrozen(from: string): Promise<{ date: string; data: unknown }[]>;
+  /** 从哪天起、到哪天为止冻结过的，按日期排。 */
+  listFrozen(from: string, to?: string): Promise<{ date: string; data: unknown }[]>;
+  /** 最早冻结过的那天。 */
+  firstFrozen(): Promise<string | undefined>;
   listNotifications(personId: string): Promise<Notification[]>;
   /** 有没有发过这一条（“日历快到头”只提醒一次用）。 */
   hasNotification(kind: string, link: string): Promise<boolean>;
   /** 不给 ids 就是全部。 */
   markRead(personId: string, ids?: readonly number[]): Promise<void>;
+  /** 一个人存的页面习惯：列、常用筛选。不进数据版本、改动记录和别人的页面。 */
+  listPrefs(personId: string): Promise<Record<string, unknown>>;
+  /** value 是 null 就是删掉。 */
+  savePref(personId: string, key: string, value: unknown): Promise<void>;
   currentVersion(): Promise<number>;
   /** label 加在时间后面，如升级前的那份 `capboard-<时间>-升级前-库结构2.db`（10.5 节）。 */
   backup(toDir: string, label?: string): Promise<string>;

@@ -9,10 +9,13 @@ type Files =
   & typeof import('./act-demand.ts')
   & typeof import('./act-exec.ts')
   & typeof import('./act-had.ts')
+  & typeof import('./act-hand.ts')
+  & typeof import('./act-lend.ts')
   & typeof import('./act-import.ts')
   & typeof import('./act-join.ts')
   & typeof import('./act-past.ts')
   & typeof import('./act-team.ts')
+  & typeof import('./act-ver.ts')
   & typeof import('./act-version.ts')
   & typeof import('./act-work.ts');
 type AnyOp = Op<string, Fields, unknown, unknown, unknown>;

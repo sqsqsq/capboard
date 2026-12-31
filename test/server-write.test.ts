@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { act as plan } from '../src/plan/act.ts';
 import { within } from '../src/plan/ctx.ts';
 import { def } from '../src/plan/registry.ts';
-import type { Group } from '../src/plan/types.ts';
+import type { Task } from '../src/plan/types.ts';
 import { VERSION } from '../src/version.ts';
 import { board } from './support/keep.ts';
 import { startServer } from './support/server.ts';
@@ -241,7 +241,7 @@ test('6.1 F-55 没有的地址 404；1.x 的接口说清已升级，旧命令行
   assert.equal((await s.call('/api/v1/version')).body.version, VERSION);
   assert.equal((await s.call('/api/v1/health')).status, 200);
   const health = await s.call('/health');
-  assert.deepEqual([health.body.schemaVersion, health.body.writable], [4, true]);
+  assert.deepEqual([health.body.schemaVersion, health.body.writable], [5, true]);
   assert.match(health.headers.get('x-request-id')!, /^[0-9a-f-]{36}$/);
 });
 
@@ -257,12 +257,12 @@ test('16.5 服务端错误给请求编号，日志里查得到', async (t) => {
   assert.match(line.details.error, /磁盘坏了/);
 });
 
-test('A-11 A-15 别人负责的任务：同级改不了，写清负责人是谁、谁能代办；本人和 3 级以上能改', async (t) => {
+test('A-11 A-15 别人负责的任务：同级改不了，写清负责人是谁、谁能代办；本人和本组组长能改', async (t) => {
   const s = await startServer(t);
   const left = (who: string, value: number) => s.act('task.left', { taskId: 'K102', left: value }, who);
   const { status, body } = await left('dev6', 1);
   assert.equal(status, 403);
-  assert.match(body.error.message, /^进度由负责人开发 1 更新。.*当前身份为 2 级（开发）。名单里有 SE 组长甲/);
+  assert.match(body.error.message, /^进度由负责人开发 1 更新。也可由客户端组的组长办理（开发组长甲）$/);
   assert.deepEqual([body.error.details.need, body.error.details.have], [3, 2]);
   assert.equal((await left('dev1', 4)).status, 200);
   assert.equal((await left('dla', 3)).status, 200);
@@ -297,26 +297,21 @@ test('A-16 H-03 改等级表：先看到谁的等级会变，改了马上按新�
   assert.match(late.body.error.message, /^需 4 级权限（开发经理、管理员），当前身份为 3 级（开发组长）/);
 });
 
-test('F-55 R-23 改等级表：组长因此不到 3 级的，预览写清不能再做什么、可以找谁；回执按角色的固定顺序', async (t) => {
+test('G06 F-55 R-23 改等级表：组长不到 3 级照样办本组的事；回执按角色的固定顺序', async (t) => {
   const s = await startServer(t);
   const change = { levels: { 开发组长: 3, 测试组长: 2 }, reason: '分工调整' };
   const { body } = await s.act('level.set', change, 'adm', undefined, true);
   const { state } = await s.state('adm');
-  const led = Object.values<Group>(state.groups).filter(({ leadId }) => leadId === 'tl').map(({ name }) => name).join('、');
-  assert.ok(
-    body.warnings.includes(`测试组长甲仍是${led}的组长，但不能再接单、分配人员和换人，可由测试经理甲处理`),
-    JSON.stringify(body.warnings)
-  );
-  assert.ok(!body.warnings.some((line: string) => /开发组长.*仍是/.test(line)), '还有 3 级的照样能办');
+  assert.ok(!body.warnings.some((line: string) => /不能再接单/.test(line)), JSON.stringify(body.warnings));
   assert.deepEqual(body.receipt.changes.slice(0, 2), ['测试组长：3 级 → 2 级', '开发组长：4 级 → 3 级']);
   await s.done('level.set', change, 'adm');
-  const { type, payload } = { type: 'task.swap', payload: { taskId: Object.keys(state.tasks)[0] } };
-  assert.equal((await s.act(type, payload, 'tl')).status, 403);
+  const mine = Object.values<Task>(state.tasks).find(({ groupId, state: at }) => groupId === 'gta' && at === '进行中')!;
+  assert.equal((await s.act('task.ratio', { taskId: mine.id, ratio: 40 }, 'tl')).status, 200);
 });
 
 test('H-50 A-07 改动记录：谁、几级、改前改后、原因；重排每条需求一行，删掉的写原来是什么', async (t) => {
   const s = await startServer(t);
-  await s.done('task.ratio', { taskId: 'K104', ratio: 100, reason: '赶接口' }, 'dla');
+  await s.done('task.ratio', { taskId: 'K104', ratio: 100, reason: '赶接口' }, 'dlb');
   const { order, demands } = (await s.state('adm')).state;
   await s.done('plan.order', { order: [order[2], order[0], order[1], ...order.slice(3)] }, 'dm');
   await s.done('leave.remove', { personId: 'dev8', leaveId: 'lv1' }, 'dla');
@@ -325,7 +320,7 @@ test('H-50 A-07 改动记录：谁、几级、改前改后、原因；重排每�
   assert.deepEqual(rows.map((row: { byName: string; level: number; reason: string | null }) => [row.byName, row.level, row.reason]), [
     ['开发组长甲', 4, null],
     ['开发经理丁', 4, null],
-    ['开发组长甲', 4, '赶接口']
+    ['开发组长乙', 4, '赶接口']
   ]);
   const [leave, moved, ratio] = rows.map(
     (row: { changes: { label: string; before: string; after: string; name: string }[] }) => row.changes

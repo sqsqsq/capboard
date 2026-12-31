@@ -1,5 +1,5 @@
 // 自查命令：把插件的只读来源逐项调一遍，报告哪项行、哪项没有、字段合不合规。不起服务、不碰数据库，只读。
-import type { Ability, Answer, Params, Pull, PullArgs, PullKind, Row } from '../../plan/pull.ts';
+import type { Ability, Answer, Params, Pull, PullArgs, PullKind, Row, Ver } from '../../plan/pull.ts';
 import { ABILITIES } from '../../plan/pull.ts';
 import { ableOf, METHODS, type SourceProvider } from './contract.ts';
 import { asking, createSourceService, type Asker, type SourceInfo } from './service.ts';
@@ -17,6 +17,7 @@ const LACK: Record<Ability, string> = {
   取上级: '单据上带了 parent 就不用写',
   取人员: '单据上带了 developers、testers 就不用写',
   取工作量: '单据上带了 work 就不用写',
+  核实版本: '版本登记后显示“待核实”，不影响排班和分工。listVersions 说明清单出自版本库（basis: registry）的，也能用来核实',
 };
 const NOWHERE = '不存在的编号-0';
 
@@ -99,7 +100,8 @@ export async function checkSource(
   const first = [...rows.values()].find((row) => row.kind !== 'RR' && row.comp);
   comp ??= first ? { id: first.compId ?? null, name: first.comp! } : undefined;
   await go('搜部件', comp ? { text: comp.name } : undefined, '加 --component <部件>');
-  await go('列版本', comp ? { comp } : undefined, '加 --component <部件>');
+  const listed = await go('列版本', comp ? { comp } : undefined, '加 --component <部件>');
+  const found = await go('核实版本', comp && ver ? { comp, ver } : undefined, '加 --component <部件> --component-version <版本号>');
   for (const what of ['取上级', '取人员', '取工作量'] as const) await go(what, some.length ? { nos: some } : undefined, '前面没有查到编号');
 
   if (alive) print('回答的口径：');
@@ -110,6 +112,22 @@ export async function checkSource(
     else if (answer.result === '确实没有') hint(`${METHODS[what]} 查一个不存在的编号时答 none。只有平台明确说没有、并且不是因为没权限，才能这么答，分不清请答 unknown`);
     else if (answer.result === '取全了') wrong(`${METHODS[what]} 查一个不存在的编号时答 complete，请答 unknown`);
     else print(`  查不到时：${METHODS[what]} 答“${answer.result}”，可以`);
+  }
+  // 同一个版本，核实时和查单据时给的标识要是同一套，不然看板会当成两个版本
+  const mine = (answer?: Answer) => (answer?.items as Ver[] | undefined ?? []).filter((one) => one.no === ver?.no && one.id).map((one) => one.id!);
+  const inDocs = [...rows.values()].filter((row) => row.kind !== 'RR' && row.ver === ver?.no && row.comp === comp?.name && row.verId).map((row) => row.verId!);
+  const ids = { 核实: mine(found), 列版本: mine(listed), 单据: inDocs };
+  const seen = new Set(Object.values(ids).flat());
+  if (seen.size > 1) wrong(`${comp?.name} ${ver?.no} 在几处的标识不一致：${Object.entries(ids).filter(([, l]) => l.length).map(([what, l]) => `${what} ${[...new Set(l)].join('、')}`).join('；')}`);
+  else if (seen.size) print('  版本标识：各处一致，可以');
+  if (listed && listed.items.length && !listed.sure) hint('listVersions 没有写 basis: registry，清单只当作候选，不能证明版本已在平台创建');
+  if (found?.items.length && (found.result !== '取全了' || found.items.length > 1))
+    hint(`checkVersion 核实 ${ver?.no} 时${found.items.length > 1 ? `给了 ${found.items.length} 条` : '没有答 complete'}，看板不会自动匹配。确认查到的，请答 complete 并只给一条`);
+  if (comp && able.includes('核实版本') && !down.has('核实版本')) {
+    const answer = await asking({ source, asker }).answer({ what: '核实版本', p: { comp, ver: { id: null, no: NOWHERE } } });
+    if (answer.items.length) wrong('checkVersion 查一个不存在的版本号，却返回了版本');
+    else if (answer.result === '取全了' || answer.fault) wrong('checkVersion 查一个不存在的版本号时，请答 none（确认没有）或 unknown（分不清）');
+    else print(`  查不到时：checkVersion 答“${answer.result}”，可以。只有查的是版本库、确认没有，才能答 none；只查得到版本计划的请答 unknown`);
   }
   const docs = [...rows.values()].filter((row) => row.kind !== 'RR'), count = (test: (row: Row) => boolean) => docs.filter(test).length;
   if (docs.length) {

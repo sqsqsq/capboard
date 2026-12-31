@@ -165,7 +165,7 @@ export const ByWhom = ({ id }: { id: Id }) => {
 export const wholeNote = '筛选火车不影响此处，成员负载始终按全部投入计算';
 interface Seen { mode: 'all' | 'mine'; add: Id[]; off: Id[] }
 const seen: Record<string, Seen> = {};
-const without = (l: Id[], i: Id) => l.filter((k) => k !== i);
+const without = (l: Id[], i: Id) => l.filter((k) => k !== i), minus = (l: Id[], some: Id[]) => l.filter((k) => !some.includes(k));
 export const useTrains = (page: string) => {
   const { trains } = store.state, me = store.me().id, key = `${me}|${page}`;
   const on = Object.values(trains).filter((t) => t.status !== '归档'), ids = on.map((t) => t.id);
@@ -179,9 +179,14 @@ export const useTrains = (page: string) => {
     seen[key] = { ...st, ...x };
     refresh();
   };
+  // 同一个范围只有一种写法：和默认一样的是空，全部是 all，其余按火车的次序列出。不在了的去掉
+  const norm = (v: string) => {
+    const l = v === 'all' ? ids : ids.filter((i) => v.split(',').includes(i)), home = every ? ids : base;
+    return !l.length || (l.length === home.length && l.every((i) => home.includes(i))) ? '' : l.length === ids.length ? 'all' : l.join(',');
+  };
   const name = (i: Id) => trains[i].short || trains[i].name, mine = base.length > 0 && base.every((i) => own(trains[i]).includes(me));
   const names = (l: Id[]) => (l.length > 3 ? `${l.slice(0, 3).map(name).join('、')}等 ${l.length} 列火车` : l.map(name).join('、'));
-  const text = off.length ? `已筛选：${names(show)}`
+  const text = off.length ? `已筛选 ${show.length} / ${ids.length} 列火车：${show.slice(0, 3).map(name).join('、')}${show.length > 3 ? ' 等' : ''}`
     : !only ? `全部 ${ids.length} 列火车`
     : `${mine ? '我管理的' : '与我相关的'} ${base.length} 列火车${add.length ? `，另加 ${names(add)}` : ''}`;
   return {
@@ -197,6 +202,21 @@ export const useTrains = (page: string) => {
     has: (i: Id) => show.includes(i),
     text: sp(text) as string,
     set: (x: Partial<Seen>) => put({ add: [], off: [], ...x }),
+    /** 默认看哪几列，写成字 */
+    home: (every ? `全部 ${ids.length} 列火车` : `${mine ? '我管理的' : '与我相关的'} ${base.length} 列火车`) as string,
+    known: (i: Id) => ids.includes(i),
+    norm,
+    /** 存成常用筛选用：和默认一样的是空 */
+    code: norm(show.join(',')),
+    load: (v: string) => {
+      const c = norm(v), l = c === 'all' ? ids : c.split(',').filter(Boolean), some = l.length > 0 && !every;
+      if (c === norm(show.join(','))) return;
+      // 默认的几列都在的，另外几列是“加上的”；都在默认里的，少的几列是“隐藏的”
+      put(!l.length ? { mode: every ? 'all' : 'mine', add: [], off: [] }
+        : some && c !== 'all' && base.every((i) => l.includes(i)) ? { mode: 'mine', add: minus(l, base), off: [] }
+        : some && l.every((i) => base.includes(i)) ? { mode: 'mine', add: [], off: minus(base, l) }
+        : { mode: 'all', add: [], off: minus(ids, l) });
+    },
     /** 只看这一列 */
     only: (i: Id) => put(root.includes(i) ? { add: [], off: without(root, i) } : { mode: 'all', add: [], off: without(ids, i) }),
     flip: (i: Id) => put(
@@ -207,7 +227,7 @@ export const useTrains = (page: string) => {
 const Drop = ({ children, label, onClick }: { children: Kids; label: string; onClick: () => void }) => (
   <span class="tg cut-x">{children}<button type="button" class="tg-x" aria-label={label} data-tip={label} onClick={onClick}>{icon('x', 10)}</button></span>
 );
-export const Scope = ({ s, all = '全部' }: { s: ReturnType<typeof useTrains>; all?: string }) => {
+export const Scope = ({ s, all = '全部火车' }: { s: ReturnType<typeof useTrains>; all?: string }) => {
   const [text, setText] = useState(''), { trains } = store.state;
   const rows = Object.values(trains).filter((t) => t.status !== '归档' && low(t.name).includes(low(text)));
   const mine = rows.filter((t) => s.base.includes(t.id)), rest = rows.filter((t) => !s.base.includes(t.id));
@@ -216,19 +236,20 @@ export const Scope = ({ s, all = '全部' }: { s: ReturnType<typeof useTrains>; 
       <input type="checkbox" class="ck" checked={s.has(t.id)} disabled={s.has(t.id) && s.ids.length === 1} onChange={() => s.flip(t.id)} />
       <Sw c={t.color} /><span class="cut">{t.name}</span><ByWhom id={t.id} />
     </label>);
+  if (!s.total) return null;
   return (<span class="scp">
       {two
         ? (
           <Seg
             label="筛选火车"
-            value={s.mode}
+            value={s.off.length ? undefined : s.mode}
             onChange={(mode) => s.set({ mode })}
             options={[{ v: 'mine', label: my, n: s.base.length }, { v: 'all', label: all, n: s.total }]}
           />
         )
         : <span class="mut nw">{`全部 ${s.total} 列火车`}</span>}
       {s.off.length > 0 && (
-        <Drop label="清除筛选" onClick={() => s.set({ mode: s.mode, add: s.add })}>
+        <Drop label="显示已隐藏的火车" onClick={() => s.set({ mode: s.mode, add: s.add })}>
           {s.kept.length <= 3
             ? <><span class="mut">已筛选</span>{s.kept.map((i) => <><Sw c={trains[i].color} />{s.name(i)}</>)}</>
             : `已隐藏 ${s.off.length} 列火车`}

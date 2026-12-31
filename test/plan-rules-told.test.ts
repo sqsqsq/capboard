@@ -18,7 +18,7 @@ t('H-45 自己排期、自己又是组长：回执和预览都先写“你需…
   eq(preview('dm', 'plan.set', T6, { reason: '排上' }).own, []);
   eq(says(go('dm', 'plan.set', T6, { reason: '排上' })), [mine.replace('你', '开发组长甲'), other]);
 });
-t('H-45 R-14 组长不到 3 级分不了人：换成能分的人来等，通知、回执、首页都是这个人；接单仍归组长', () => {
+t('H-45 组长不到 3 级照样分人：通知、回执、首页都还是他；今天正副组长都不在岗，换成管这个组的人', () => {
   fresh();
   const seen = (as: Id) => CB.q.home(as, 'all').todo.filter(i => i.code === 'assign').map(i => i.id),
     free = ['K109', 'K1002', 'K1101'],
@@ -28,14 +28,13 @@ t('H-45 R-14 组长不到 3 级分不了人：换成能分的人来等，通知�
   const was = seen('dla');
   ok(was.length);
   go('adm', 'level.set', {}, { levels: { ...st().roleLevels, 开发组长: 2, 测试组长: 2 }, reason: '试' });
-  eq(who(), ['dm', 'tm', 'dm']);
+  eq([who(), seen('dla'), seen('dm')], [['dla', 'tl', 'dla'], was, []]);
+  const n = st().notices.length, l = says(go('dm', 'plan.set', T6, { reason: '排上' }));
+  eq(l, ['开发组长甲需为“消息撤回 · iOS 主线”的客户端组任务分配人员', '测试组长甲需为“消息撤回 · iOS 主线”的测试一组任务分配人员']);
+  ok(['dla', 'tl'].every(i => toldSince(n).some(m => m.to === i)));
+  for (const i of ['dla', 'tl']) st().people[i].leaves.push({ id: `lv-${i}`, from: st().today, to: st().today, why: '事假' });
+  eq(who(), ['dm,dma,dmb,dmc', 'tm', 'dm,dma,dmb,dmc']);
   ok(was.every(i => seen('dm').includes(i)), seen('dm').join());
-  const n = st().notices.length;
-  const l = says(go('dm', 'plan.set', T6, { reason: '排上' }));
-  eq(l, ['你需为“消息撤回 · iOS 主线”的客户端组任务分配人员', '测试经理甲需为“消息撤回 · iOS 主线”的测试一组任务分配人员']);
-  ok(!toldSince(n).some(m => ['dla', 'tl'].includes(m.to)));
-  const k = list(st().tasks).find(q => S().hand(q).code === '等接单' && q.groupId === 'gcl');
-  if (k) eq(S().hand(k).who, ['dla']);
 });
 t('H-49 按人数的组超出，告诉组长缺几人；超出通知的链接带上那一天', () => {
   fresh();

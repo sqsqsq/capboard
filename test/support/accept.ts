@@ -237,24 +237,24 @@ const ORG: [name: string, roles: string[], group: string | null][] = [
 
 export const byName = <T extends { name: string }>(table: Record<Id, T>, name: string): T => list(table).find((one) => one.name === name) ?? assert.fail(`没有“${name}”`);
 
-/** 从空库走到能用：管理员建组、大家自己申请加入、批准、指定组长。全走接口。 */
+/** 从空库走到能用：大家自己申请加入、批准，管理员建组、指定组长、分组。全走接口。 */
 export async function office(t: TestContext, options: Options = {}): Promise<Board> {
   const b = await openBoard(t, options);
   assert.deepEqual([list(b.state.people).length, list(b.state.trains).length, list(b.state.demands).length], [1, 0, 0], '空库里只有配置的管理员');
-  for (const [name, kind] of [['SE 组', 'SE'], ['客户端组', '开发'], ['云服务组', '开发'], ['测试一组', '测试'], ['测试二组', '测试']]) await b.go('管理员', 'group.edit', {}, { name, kind });
   for (const [index, [name, roles, group]] of ORG.entries()) {
     const no = `V${String(index + 1).padStart(3, '0')}`;
     b.login.set(name, no);
-    const joined = await b.call('/join', no, { name, roles, groupId: group && byName(b.state.groups, group).id });
+    const joined = await b.call('/join', no, { name, roles, groupId: null });
     assert.equal(joined.status, 200, JSON.stringify(joined.body));
   }
   await b.refresh();
   for (const apply of list(b.state.applies).filter((one) => one.status === '待批')) await b.go('管理员', 'apply.approve', { applyId: apply.id });
-  // 1、2 级的马上进了名单，但还没分组：组长分
-  for (const [name, , group] of ORG) if (group && !b.person(name)!.groupId) await b.go('管理员', 'person.edit', { personId: b.id(name) }, { groupId: byName(b.state.groups, group).id, max: 100 });
-  for (const [group, lead] of [['SE 组', 'SE 组长甲'], ['客户端组', '开发组长甲'], ['云服务组', '开发组长乙'], ['测试一组', '测试组长甲'], ['测试二组', '测试组长乙']]) {
-    await b.go('管理员', 'group.edit', { groupId: byName(b.state.groups, group).id }, { leadId: b.id(lead) });
+  // 正组长必填，建组的时候一起定；其余的人再分进来
+  for (const [name, kind, lead] of [['SE 组', 'SE', 'SE 组长甲'], ['客户端组', '开发', '开发组长甲'], ['云服务组', '开发', '开发组长乙'], ['测试一组', '测试', '测试组长甲'], ['测试二组', '测试', '测试组长乙']]) {
+    const personId = b.id(lead);
+    await b.go('管理员', 'group.edit', {}, { name, kind, leadId: personId, members: [{ personId, ratio: 100, from: null }] });
   }
+  for (const [name, , group] of ORG) if (group && !b.person(name)!.groupId) await b.go('管理员', 'person.edit', { personId: b.id(name) }, { groupId: byName(b.state.groups, group).id, max: 100 });
   return b;
 }
 

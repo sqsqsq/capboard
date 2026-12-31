@@ -6,6 +6,7 @@ import { reads } from './support/reads.ts';
 
 const PAGES = [
   '#/home', '#/mine', '#/demand', '#/demand?view=list', '#/import', '#/version', '#/plan', '#/analysis',
+  '#/demand/tasks', '#/version?tab=parts', '#/analysis?tab=people', '#/notices',
   '#/team', '#/team?group=all', '#/team?view=tests',
   ...['', '/people', '/groups', '/comps', '/roles', '/calendar', '/source', '/files', '/logs'].map((tab) => `#/settings${tab}`),
 ];
@@ -93,7 +94,7 @@ test('V-22 地址里的筛选认不得，照没筛选的画，不坏整页', asy
   assert.deepEqual(walk(pages, '开发经理丁', odd.map((hash) => `#/${hash}`)), []);
 });
 
-test('需求很多时矩阵先画 60 条，写明一共多少条，点了接着画', async (t) => {
+test('需求很多时矩阵一页 20 条，写明第几条到第几条、一共多少条，翻页不重不漏', async (t) => {
   const pages = await startPages(t, {
     prepare: (s) => {
       for (let i = 0; i < 70; i++) {
@@ -106,6 +107,14 @@ test('需求很多时矩阵先画 60 条，写明一共多少条，点了接着�
   });
   await pages.as('dm');
   const shown = pages.go('#/demand');
-  assert.match(shown.text, /已显示 60 条，共 \d\d 条/);
-  assert.ok(shown.can.includes('继续显示'));
+  assert.match(shown.text, /第 1～20 条，共 \d\d 条/);
+  const names = (page: typeof shown) => page.all('a').map((x) => x.text).filter((x) => /^批量需求 \d+$/.test(x)), seen = names(shown);
+  for (let i = 2; i <= 5; i++) {
+    const [next] = pages.go('#/demand').all('button', (b) => b.props['aria-label'] === `第 ${i} 页`);
+    if (!next) break;
+    (next.props.onClick as () => void)();
+    seen.push(...names(pages.go('#/demand')));
+  }
+  assert.equal(new Set(seen).size, 70);
+  assert.equal(seen.length, new Set(seen).size);
 });

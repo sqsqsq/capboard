@@ -22,6 +22,7 @@ export interface Answer {
   more: string | null;
   reason?: Reason;
   asOf?: string;
+  sure?: true;
 }
 
 /** 接的是什么来源。没有它，或者 State.sourceOn 是 false，就是没接 */
@@ -33,6 +34,8 @@ export interface Platform {
   example?: string;
   /** 平台上一个完整版本号的写法，只作提示 */
   versionExample?: string;
+  /** 完整版本号的写法：部件的标识或名称 → 写法，键是空串的管所有部件 */
+  versionFormat?: Record<string, string>;
   /** 当场问。只有模拟来源能这么问；真的来源由服务端先查好，放进 pulls */
   ask?(what: Able, args: Ask): Answer;
 }
@@ -44,11 +47,20 @@ export type PullStore = Map<string, Pull>;
 export interface Limits { freeSoonWorkdays: number; overload: { windowDays: number; minDays: number } }
 const LIMITS: Limits = { freeSoonWorkdays: 10, overload: { windowDays: 60, minDays: 12 } };
 
+/** 更正历史要用到哪几天、哪几个人的记录 */
+export interface Need { from: Day; to: Day; ids: Id[] }
+
 export interface Ctx {
   state: State;
   me: Person | null;
-  /** 冻结的历史，过了的日子优先用它 */
+  /** 冻结的历史，过了的日子优先用它。只有近一段 */
   past?: Past;
+  /** 最早有人力记录的那天，可能比 past 早 */
+  first?: Day;
+  /** 更正历史时另取的更早几天，只保证有要更正的那几个人 */
+  older?: Past;
+  /** 网页：更正要用的更早几天还没取到时，返回给人看的话 */
+  awaiting?: (need: Need) => string | null;
   pulls?: PullStore;
   platform?: Platform;
   /** 统一账号模式的规则；选人模式没有 */

@@ -2,10 +2,13 @@ import type { CalendarConfig } from '../core/calendar.ts';
 import type { SQLiteStore } from '../data/sqlite-store.ts';
 import type { BasePayload, MakeBase, Scene, Start } from '../data/store.ts';
 import type { Id, RoleLevels, State } from '../plan/types.ts';
+import { calc } from '../plan/calc.ts';
+import { within } from '../plan/ctx.ts';
+import { dayOf } from '../plan/report.ts';
 import { upgradeState } from '../plan/upgrade.ts';
 import type { Clock, FixedClock } from './clock.ts';
 import { ApiError } from './errors.ts';
-import { startWith } from './world.ts';
+import { addDays, startWith } from './world.ts';
 
 export interface StartConfig { calendar: CalendarConfig; roleLevels: RoleLevels }
 
@@ -34,6 +37,8 @@ export function emptyState({ calendar, roleLevels }: StartConfig, today: string)
     needs: {},
     rounds: {},
     others: {},
+    loans: {},
+    hands: {},
     diffs: {},
     applies: {},
     refresh: { last: null, at: {}, runs: [], gaps: [] },
@@ -48,11 +53,16 @@ export const makeBase = (config: StartConfig, clock: Clock): MakeBase => ({ entr
 };
 
 const demoData = () => import('../demo/store.ts');
+/** 演示数据里做过的工作都有起止日期，照着补出起点以前的人力记录，人力投入和团队的历史才有内容可看。 */
+const pastOf = (state: State, frozenAt: string): Start['frozen'] => within({ state, me: null }, () => {
+  const c = calc(state);
+  return c.cal.range(state.calendar.range.from, addDays(state.today, -1)).map((date) => [date, { data: dayOf(c, state, date), dataVersion: 1, frozenAt }] as const);
+});
 /** 体验实例的起点：演示数据，连同它带着的变更记录和通知。 */
 export async function demoStart(clock: Clock): Promise<Start> {
   const { sceneData, store } = await demoData();
   const { state, logs, notices } = sceneData('s0'), { id, name } = store.scenes().find((one) => one.id === 's0')!;
-  return startWith(state, clock.now(), '演示数据', { logs, notices, scene: { id, name } });
+  return { ...startWith(state, clock.now(), '演示数据', { logs, notices, scene: { id, name } }), frozen: pastOf(state, clock.now()) };
 }
 
 /** 库里是切换过来的演示场景：今天用它的那一天，还回这个场景；不是的什么都不做。和配置里还开不开着 scenes 无关。 */
@@ -81,7 +91,7 @@ export async function trialOf(store: SQLiteStore, clock: FixedClock, backups: st
       });
       const was = clock.fix(today);
       try {
-        await store.reset(startWith(state, clock.now(), `体验起点：${name}`, { logs, notices, scene: { id, name, today } }));
+        await store.reset({ ...startWith(state, clock.now(), `体验起点：${name}`, { logs, notices, scene: { id, name, today } }), frozen: pastOf(state, clock.now()) });
       } catch (error) {
         clock.fix(was);
         throw error;

@@ -2,7 +2,8 @@
 import { shiftDates } from '../../plan/act-version.ts';
 import { q } from '../../plan/query.ts';
 import { say } from '../../plan/say.ts';
-import { source } from '../../plan/source.ts';
+import type { CellSay } from '../../plan/act-ver.ts';
+import { readNo, source } from '../../plan/source.ts';
 import type { Day, Id, Preview as Pv } from '../../plan/types.ts';
 import { lookTrouble, type Done } from '../client.ts';
 import { U } from '../ui/base.tsx';
@@ -14,6 +15,7 @@ import '../ui/shell.tsx';
 import { Fold } from './fold.tsx';
 import { form, type FormCtx, type OptsOf, type Put, type ValsOf } from './forms.ts';
 import type { PlanTarget } from './types.ts';
+import { cellKey, VersionGrid, type Cell } from './version-grid.tsx';
 import { Result } from './version-more.tsx';
 import { NotFound, freshShifts, showRow, trainOrder } from './version.tsx';
 
@@ -399,13 +401,18 @@ form('shift.add', {
     }
   )
 });
+/** 建班时顺手填的版本，认成什么 */
+const versSay = (c: { componentId?: Id | null; no?: string | null; same?: boolean | null; apart?: boolean | null }): CellSay => {
+  const r = readNo(store.state, c.componentId!, c), like = r.bad && r.like ? { id: r.like.id, no: r.like.no } : null;
+  return { state: r.bad ? (like ? '待确认' : '有误') : r.to ? '复用' : '新增', no: r.no, from: '', text: r.bad || r.note, like, add: false };
+};
 // 一次排几班：上面三格改了就重排，下面逐班可以跳过、改编号和日期，点开再改部件和测试
 form('shift.many', {
   wide: true,
   liveOpts: true,
   noImpact: true,
   submit: (v) => `新增 ${(v.rows || []).filter((r) => !r.skip).length} 个班次`,
-  body: (f, v, { opts, set, pv }) => {
+  body: (f, v, { opts, set, pv, payload }) => {
     const rows = v.rows || [], gen = { trainId: v.trainId, firstNo: v.firstNo, firstOn: v.firstOn, count: v.count },
       again = (x: Partial<typeof gen>) => set({ ...x, rows: act.form('shift.many', { ...gen, ...x }).vals.rows }),
       cycle = store.state.trains[v.trainId].rule.cycle.kind;
@@ -452,6 +459,20 @@ form('shift.many', {
           );
         }))
       }),
+      opts.components.length > 0 && rows.some((r) => !r.skip) && h('div', { class: 'ver-part' }, h(Fold, {
+        label: '同时配置部件版本',
+        open: rows.some((r) => r.vers?.length) || !!payload.vers,
+        children: h(VersionGrid, {
+          rows: rows.flatMap((r, i) => (r.skip ? [] : [{ id: String(i), no: r.no ?? '', sub: r.release ? day(r.release) : '', has: Object.fromEntries((r.components || []).map((id) => [id, { versionId: '' as const, no: '' }])) }])),
+          comps: opts.components.map((k) => ({ ...k, project: store.state.components[k.id]?.project })),
+          cells: Object.fromEntries(rows.flatMap((r, i) => (r.vers || []).map((c) => [cellKey(String(i), c.componentId!), c as Cell]))),
+          said: Object.fromEntries(rows.flatMap((r, i) => (r.vers || []).map((c) => [cellKey(String(i), c.componentId!), versSay(c)]))),
+          onChange: (part) => set({ rows: rows.map((r, i) => {
+            const mine = Object.entries(part).flatMap(([k, c]) => (k.startsWith(`${i}|`) ? [[k.slice(k.indexOf('|') + 1), c] as const] : []));
+            return mine.length ? { ...r, vers: [...(r.vers || []).filter((c) => !mine.some(([id]) => id === c.componentId)), ...mine.flatMap(([componentId, c]) => (c?.no ? [{ componentId, no: c.no, same: c.same, apart: c.apart }] : []))] } : r;
+          }) })
+        })
+      })),
       pv.warnings.length > 0 && h('div', { class: 'im', role: 'status' }, pv.warnings.map((t) => h('div', { key: t, class: 'im-w' }, h(C.Mark, { t: 'warn' }), h('span', null, t))))
     ];
   }

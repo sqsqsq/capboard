@@ -8,11 +8,11 @@ import { say, sp } from '../../plan/say.ts';
 import type { Day, Id } from '../../plan/types.ts';
 import { linkNow, session, type Done, type Trouble as Fault } from '../client.ts';
 import {
-  back as goBack, can, clauses, cn, cx, from, hrefOf, icon, markOf, names, plain, termOf, tip, to as goto, useFlash, useKeep, whole, wk,
+  back as goBack, can, clauses, cn, cx, from, hrefOf, icon, markOf, names, plain, termOf, tip, to as goto, toRow, useFlash, useKeep, whole, wk,
   type Kids, type Params, type Todo as Todo_, type Where
 } from './kit.tsx';
 import { NAV } from './nav.ts';
-import { open, receipt, signIn, type Group, type GroupRow, type Vals } from './stack.ts';
+import { open, receipt, signIn, type Group, type GroupRow, type Slip, type Vals } from './stack.ts';
 import { act as core, store } from './store.ts';
 import { mouse, tipPin, tipShow } from './tips.ts';
 
@@ -181,13 +181,15 @@ export interface ActProps extends Omit<BtnProps, 'type'> {
   /** 没有 act 时写哪个操作、带什么 */
   type?: string;
   payload?: Vals;
+  /** 办成了：把已经办的从勾选里去掉 */
+  onDone?: (r: Slip) => void;
 }
 /** 写操作按钮：先问能不能办，能办就开抽屉，不能办就写原因 */
-export const Act = ({ act, type = act?.type ?? '', payload = act?.payload, children = act?.label, ...rest }: ActProps) => {
+export const Act = ({ act, type = act?.type ?? '', payload = act?.payload, children = act?.label, onDone, ...rest }: ActProps) => {
   // 要填的底座都带好了，点一下就办
   if (act?.once) return <Do sm={false} {...rest} type={type} payload={payload} vals={payload}>{children}</Do>;
   const c = can(type, payload);
-  return <Btn {...rest} why={c.ok ? null : c.reason} onClick={() => open(type, payload)}>{children}</Btn>;
+  return <Btn {...rest} why={c.ok ? null : c.reason} onClick={() => open(type, payload, null, onDone)}>{children}</Btn>;
 };
 export interface DoProps extends Omit<BtnProps, 'type'> { type: string; payload?: Vals; vals?: Vals; onDone?: (r: Done) => void }
 /** 一下就办的：不开抽屉，直接存，原处出回执。存不了（要填东西、要写原因）就打开抽屉 */
@@ -217,16 +219,16 @@ export const Acts = ({ acts = [], more = [], sm, dots = sm, pri = true, keep = d
 // 往回收的，排在最后、隔一条线、字用红的
 const LAST = ['train.stop', 'train.archive', 'train.remove', 'shift.remove', 'target.withdraw', 'task.cancel'];
 /** 页头上写“更多 ▾”；行里（sm）全站都是同一个 ···，label 只拿来念和悬停 */
-export const More = ({ acts: all, sm, label = '更多' }: { acts: Todo_[]; sm?: boolean; label?: string }) => {
+export const More = ({ acts: all, sm, label = '更多', boxed }: { acts: (Todo_ & { /** 不是操作，去某一页 */ go?: () => void })[]; sm?: boolean; label?: string; /** 和旁边的按钮一样带框 */ boxed?: boolean }) => {
   const end = all.filter((a) => LAST.includes(a.type)), acts = [...all.filter((a) => !LAST.includes(a.type)), ...end];
   return (<Pop
       width="220px"
       button={(p) => (sm
         ? <button type="button" class="icon-btn sm dots" aria-label={label} data-tip={label} {...p}>{icon('more')}</button>
-        : <button type="button" class="btn quiet" {...p}>{label}{icon('down', 12)}</button>)}
+        : <button type="button" class={boxed ? 'btn sm' : 'btn quiet'} {...p}>{label}{icon('down', 12)}</button>)}
     >
       {(shut) => acts.map((a) => {
-        const c = can(a.type, a.payload);
+        const c = a.go ? { ok: true, reason: '' } : can(a.type, a.payload);
         return (
           <button
             type="button"
@@ -237,7 +239,8 @@ export const More = ({ acts: all, sm, label = '更多' }: { acts: Todo_[]; sm?: 
             onClick={(e) => {
               if (!c.ok) return tipPin(e.currentTarget);
               shut();
-              open(a.type, a.payload);
+              if (a.go) a.go();
+              else open(a.type, a.payload);
             }}
           >
             {a.label}{!c.ok && icon('lock', 12)}
@@ -539,7 +542,11 @@ export const Check = ({ checked, some, onChange, label, sub, disabled, hide }: C
 
 /* ───── 表格：能展开、能勾选 ───── */
 
-export interface Col<R> { key: string; label: Kids; width?: string; align?: 'right'; num?: boolean; render?: (r: R) => Kids }
+export interface Col<R> {
+  key: string; label: Kids; width?: string; align?: 'right'; num?: boolean; render?: (r: R) => Kids;
+  /** 表头上另外的东西：排序的按钮、拖宽度的把手 */
+  head?: Kids; sorted?: 'ascending' | 'descending'
+}
 export interface TableProps<R> {
   cols: Col<R>[];
   rows: R[];
@@ -577,11 +584,7 @@ export const Table = <R extends { id?: Id | number; name?: Kids }>(props: TableP
   useEffect(() => {
     if (!at || !rows.some((r) => idOf(r) === at)) return;
     if (!opened[at]) setOpen({ ...opened, [at]: true });
-    const t = setTimeout(() => {
-      const y = box.current?.querySelector('.main-tr.at')?.getBoundingClientRect();
-      if (y && (y.top < 60 || y.top > innerHeight - 260)) scrollTo({ top: scrollY + y.top - 140 });
-    }, 60);
-    return () => clearTimeout(t);
+    return toRow(() => box.current?.querySelector('.main-tr.at'));
   }, [at]);
   if (!rows.length) return empty || null;
   const able = canSel ? rows.filter((r) => !canSel(r)) : rows, all = able.length > 0 && able.every((r) => sel?.includes(idOf(r)));
@@ -591,13 +594,13 @@ export const Table = <R extends { id?: Id | number; name?: Kids }>(props: TableP
         <tr>
           {sel && (
             <th class="ckc">
-              <Check hide label="全选" checked={all} some={sel.length > 0} onChange={(on) => onSel?.(on ? able.map(idOf) : [])} />
+              <Check hide label="选择本页全部" checked={all} some={sel.length > 0} onChange={(on) => onSel?.(on ? [...new Set([...sel, ...able.map(idOf)])] : sel.filter((x) => !able.some((r) => idOf(r) === x)))} />
             </th>
           )}
           {expand && <th class="exc"><span class="vh">展开</span></th>}
           {cols.map((c, i) => (
-            <th key={c.key} class={c.align === 'right' ? 'ar' : ''} style={c.width ? { width: c.width } : i ? undefined : { minWidth: '160px' }}>
-              {c.label}
+            <th key={c.key} class={c.align === 'right' ? 'ar' : ''} aria-sort={c.sorted} style={c.width ? { width: c.width } : i ? undefined : { minWidth: '160px' }}>
+              {c.head ?? c.label}
             </th>
           ))}
         </tr>
@@ -641,7 +644,7 @@ export const Table = <R extends { id?: Id | number; name?: Kids }>(props: TableP
                   </td>
                 )}
                 {cols.map((c) => (
-                  <td key={c.key} class={cx(c.align === 'right' && 'ar', c.num && 'num')}>
+                  <td key={c.key} data-k={c.key} class={cx(c.align === 'right' && 'ar', c.num && 'num')}>
                     {c.render ? c.render(r) : (r as Record<string, unknown>)[c.key] as Kids}
                   </td>
                 ))}
@@ -654,12 +657,17 @@ export const Table = <R extends { id?: Id | number; name?: Kids }>(props: TableP
       </tbody>
     </table>);
 };
-export const Bulk = ({ n, unit = '项', onClear, children }: { n: number; unit?: string; onClear: () => void; children?: Kids }) => (
+export interface BulkProps { n: number; unit?: string; onClear: () => void; children?: Kids; /** 跨页选：筛选结果一共能选几项。已经全选了就不写 */ all?: { n: number; /** 结果里有的不能选 */ some?: boolean; on: () => void } | null; /** 现在还不能办的原因，按钮先不摆；用 useSel 的都带着它 */ wait?: string | null; /** 勾了哪几条，out 是不在当前结果里的 */ look?: { rows: { id: Id; name: Kids; out: boolean }[]; drop: (id: Id) => void } }
+export const Bulk = ({ n, unit = '项', onClear, children, all, wait, look }: BulkProps) => (
   n ? (<div class="bulk" role="region" aria-label="批量操作">
         <b class="num">{`已选 ${n} ${unit}`}</b>
+        {look && (<Pop left width="380px" button={(p) => <button type="button" class="lnk" {...p}>查看已选</button>}>
+          <ul class="bulk-l" aria-label="已选内容">{look.rows.map((r) => (<li key={r.id}><span class="sp">{r.name}{r.out && <span class="cap t-warn">不在当前结果中</span>}</span><button type="button" class="lnk" aria-label={`移除：${plain(r.name)}`} onClick={() => look.drop(r.id)}>移除</button></li>))}</ul>
+        </Pop>)}
+        {all && (all.n > n || wait !== undefined) && <button type="button" class="lnk" onClick={all.on}>{all.some ? `选择筛选结果中可操作的 ${all.n} ${unit}` : `选择全部 ${all.n} ${unit}筛选结果`}</button>}
         <Btn quiet sm onClick={onClear}>清空</Btn>
         <span class="sp" />
-        {children}
+        {wait ? <span class="t-warn" role="status">{wait}</span> : children}
       </div>) : null
 );
 
@@ -898,6 +906,8 @@ export interface PersonOption {
   text?: string | null;
   tone?: string | null;
   days?: MiniDay[];
+  /** 名字下面整行的说明 */
+  note?: string;
   off?: string | null | false
 }
 export interface PersonPickProps {
@@ -929,6 +939,7 @@ export const PersonPick = ({ value, onChange, people, others, multi, id }: Perso
         <span class="cut">{p.name}{p.sub && <span class="cap">{'　' + p.sub}</span>}</span>
         {p.days ? <Mini days={p.days} /> : <span />}
         {p.text && (no(p) && !has ? <span class="pp-no">{p.text}</span> : <Status text={p.text} tone={p.tone} />)}
+        {p.note && <span class="cap pp-note">{p.note}</span>}
       </label>);
   };
   return (<div class="opts" role={multi ? 'group' : 'radiogroup'} id={id}>
@@ -1029,6 +1040,8 @@ export interface ReceiptProps {
   /** 接下来谁办 */
   next?: string[];
   notified?: string[];
+  /** 成批办的，这次没办的几条 */
+  left?: Slip['left'];
   /** ok 绿勾；warn 黄（没取全）；idle 灰（没连上、没有变化） */
   tone?: string;
   /** 顺着往下办的一个按钮，比如“在时间轴上看” */
@@ -1043,7 +1056,7 @@ export interface ReceiptProps {
 // 不推内容：标题右边空着就放那儿，不然靠右盖在标题下面，左边的筛选露着。点别处、往下滚、或者几秒没人看，就缩成一行，什么都不挡。
 // 几秒：带按钮的 8 秒，鼠标在上面、离它 120px 以内、焦点在里面都不收，免得正要点它自己跑了；没有按钮的 4 秒。
 // 压住了别的能点的，一律 4 秒，鼠标真的移到它上面才不收
-export const Receipt = ({ title, changes: lines = [], next = [], notified = [], tone = 'ok', act, act2, onClose, mini }: ReceiptProps) => {
+export const Receipt = ({ title, changes: lines = [], next = [], notified = [], left: undone = [], tone = 'ok', act, act2, onClose, mini }: ReceiptProps) => {
   const local: string = say.local, here = lines.includes(local), changes = lines.filter((t) => t !== local); // “不会修改 DevOps”单独一行，不收起
   const [all, setAll] = useState(false), [small, setSmall] = useState(!!mini), box = useRef<HTMLDivElement>(null);
   const room = next.length ? 1 : 2,
@@ -1054,7 +1067,7 @@ export const Receipt = ({ title, changes: lines = [], next = [], notified = [], 
     told = notified.length > 0 && `已通知：${notified.join('、')}`,
     left = changes.length - some.length + next.length - then.length,
     tell = told && (all || (!left && changes.length < room)),
-    full = lines.length + next.length + notified.length > 0;
+    full = lines.length + next.length + notified.length + undone.length > 0;
   useEffect(() => {
     if (small) return;
     const y = scrollY, shut = () => setSmall(true), was = mouse.at;
@@ -1109,6 +1122,10 @@ export const Receipt = ({ title, changes: lines = [], next = [], notified = [], 
             <span>{all ? then.map((t) => <span key={t} style={{ display: 'block' }}>{names(t)}</span>) : names(then.join('；'))}</span>
           </p>
         )}
+        {undone.length > 0 && (<p class="rc-n">
+            <span>{`${undone.length} 项未办理`}</span>
+            <span>{(all ? undone : undone.slice(0, 2)).map((k) => <span key={k.id} style={{ display: 'block' }}><Name to={['task', k.id]}>{k.name}</Name>{`，${k.why}`}</span>)}{!all && undone.length > 2 && <button type="button" class="go" onClick={() => setAll(true)}>{`查看其余 ${undone.length - 2} 项`}{icon('down', 12)}</button>}</span>
+          </p>)}
         {(some.length > 0 || tell || left > 0 || here) && (
           <ul>
             {shown.map((t, i) => (

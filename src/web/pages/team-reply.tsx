@@ -5,6 +5,7 @@ import { act, store } from '../ui/store.ts';
 import { calc, calcFresh } from '../../plan/calc.ts';
 import { say as cbSay, sayer, sp } from '../../plan/say.ts';
 import { candidates } from '../../plan/act-team.ts';
+import { isHead } from '../../plan/crew.ts';
 import { askOf } from '../../plan/act-work.ts';
 import { q } from '../../plan/query.ts';
 import { U } from '../ui/base.tsx';
@@ -683,7 +684,7 @@ export const useReplies = (gid: Id) => {
     G = cut(doing);
   const tries = useTry(W, can, pds);
   // 早就定了人的，日子是排出来的
-  const lead = !!d && S().groups[gid].leadId === store.me().id,
+  const lead = !!d && isHead(S(), gid, store.me().id),
     openAsk = (t: TaskRow) => (t.asks || []).some((a) => !a.done),
     asked = lead ? [...staff, ...doing].filter(openAsk) : [],
     early = doing.filter((t) => openAsk(t) || t.needs.some((n) => n.ok === false));
@@ -717,6 +718,7 @@ export const useReplies = (gid: Id) => {
     : [],
     train = tags.some((t) => (t.id || 'none') === train0) ? train0 : '',
     list = train ? all.filter((t) => at(t).includes(train)) : all;
+  const pages = U.usePages<PileRow>(`team.${seg}`, seg === 'doing' ? list.filter((t) => early.includes(t)) : list, '项', { at: list.findIndex((t) => t.id === to), by: `${seg}${train}` });
   // 只有一条、又赶不上的，直接摊开
   const open = open0 ?? (W.length === 1 && tries[W[0].id] && tries[W[0].id].late ? W[0].id : ''),
     one = useTryOne(staff.find((t) => t.id === open && ansOk(t)), pds);
@@ -798,7 +800,7 @@ export const useReplies = (gid: Id) => {
             ? ready.length === W.length || blank.length === W.length ? `${W.length} 项待接单，${blank.length ? '工作量待估' : '可直接接单'}`
               : late.length === W.length && late.length > 1 ? [`${W.length} 项待接单，`, h('span', { class: 't-bad' }, '均预计延期')]
               : [`${W.length} 项待接单${W.length === 1 ? '，' : '：'}`, bits, bad && [bits && '，', h('span', { class: 't-bad' }, bad)]]
-            : sp(`${W.length} 项待${cbSay.person(S().groups[gid].leadId)}接单`)
+            : sp(`${W.length} 项待${cbSay.leadNames(gid) || '组长'}接单`)
         ),
     main: seg === 'staff' ? assignAll(!many && mine(list).length ? mine(list) : list, { pri: !busy })
       : seg === 'doing' ? null
@@ -847,12 +849,14 @@ export const useReplies = (gid: Id) => {
           )
         ),
         h('span', { class: 'sp' }),
+        train && h('span', { class: 'cap' }, sp(`当前 ${list.length} 项，全组 ${all.length} 项`)),
         h(C.TrainTags, { trains: tags, value: train, onChange: setTrain })
       ),
       seg === 'doing'
         ? [
           list.some((t) => early.includes(t)) && h('section', { class: 'panel team-rl team-re' },
-            list.filter((t) => early.includes(t)).map((t) => h(Placed, { key: t.id, t, lead, at0 }))
+            pages.rows.map((t) => h(Placed, { key: t.id, t, lead, at0 })),
+            pages.pager
           ),
           list.some((t) => !early.includes(t)) || !list.length
             ? h(Tasks<PileRow>, { gid, rows: list.filter((t) => !early.includes(t)) })
@@ -867,8 +871,9 @@ export const useReplies = (gid: Id) => {
             h('span', null, seg === 'wait' && can ? '按当前人力估算' : '当前进度'),
             h('span', null)
           ),
-          list.map(row),
-          h(Foot, { rows: list.map((t) => ({ name: sp(t.fullName), needs: t.needs })) })
+          pages.rows.map(row),
+          h(Foot, { rows: list.map((t) => ({ name: sp(t.fullName), needs: t.needs })) }),
+          pages.pager
         )
     ),
   };

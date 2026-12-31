@@ -96,7 +96,7 @@ async function captured(t: TestContext, run: () => Promise<unknown>) {
   }
 }
 
-test('F-62 / F-67 / O-13 / O-18 / C-16 serve 把 1.x 的库升到 4 并打印备份；再启动不再升级、不再备份', { timeout: 60_000 }, async (t) => {
+test('Y19 F-62 / F-67 / O-13 / O-18 / C-16 serve 把 1.x 的库升到 5 并打印备份；再启动不再升级、不再备份', { timeout: 60_000 }, async (t) => {
   for (const version of [2, 3] as const) {
     const dir = await tempDir(t);
     const data = join(dir, 'data');
@@ -115,33 +115,33 @@ test('F-62 / F-67 / O-13 / O-18 / C-16 serve 把 1.x 的库升到 4 并打印备
     const backups = await readdir(join(data, 'backups'));
     assert.equal(backups.length, 1);
     assert.match(backups[0], new RegExp(`^capboard-20270304-\\d{6}-升级前-库结构${version}\\.db$`));
-    const line = `已升级库结构 ${version} → 4，升级前的备份：${join(data, 'backups', backups[0])}`;
+    const line = `已升级库结构 ${version} → 5，升级前的备份：${join(data, 'backups', backups[0])}`;
     assert.ok(first.lines.includes(line), first.lines.join('\n'));
     assert.ok(first.lines.some((one) => one.startsWith('核对单：运行 node ') && one.endsWith(` upgrade-check --config ${file}`)), first.lines.join('\n'));
     const logs = await readdir(join(data, 'logs'));
     assert.ok(logs.some((name) => readFileSync(join(data, 'logs', name), 'utf8').includes(JSON.stringify(line).slice(1, -1))));
     const read = async (origin: string, path_: string) => (await fetch(`${origin}/api/v2${path_}`)).json();
     const info = await read(first.origin, '/version');
-    assert.deepEqual([info.version, info.schemaVersion], [VERSION, 4]);
+    assert.deepEqual([info.version, info.schemaVersion], [VERSION, 5]);
     const whole = await read(first.origin, '/state');
     assert.equal(whole.state.roleLevels.测试, 3, '库里改过的等级照旧，不拿配置里的默认值盖掉');
     assert.equal(whole.state.roleLevels.开发, 2);
     assert.deepEqual(whole.limits, { freeSoonWorkdays: 7, overload: { windowDays: 30, minDays: 12 } }, '配置里改过的给网页，没写的用默认');
     await first.stop();
     const after = look(path);
-    assert.equal(after.seq, before.seq + 1, '只多一条起点');
+    assert.equal(after.seq, before.seq + 2, '只多一条起点、一条升级核对');
     const second = await serve(t, file);
     assert.ok(!second.lines.some((text) => text.startsWith('已升级')), second.lines.join('\n'));
     assert.deepEqual((await read(second.origin, '/state')).state, whole.state);
     await second.stop();
     assert.deepEqual(await readdir(join(data, 'backups')), backups);
     assert.deepEqual(look(path), after);
-    assert.deepEqual(after.versions, version === 2 ? [2, 3, 4] : [3, 4]);
-    assert.match(await captured(t, () => selfcheck(readConfig(file, file))), /自检通过.*库结构版本 4/);
+    assert.deepEqual(after.versions, version === 2 ? [2, 3, 4, 5] : [3, 4, 5]);
+    assert.match(await captured(t, () => selfcheck(readConfig(file, file))), /自检通过.*库结构版本 5/);
   }
 });
 
-test('F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000 }, async (t) => {
+test('Y20 F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000 }, async (t) => {
   const dir = await tempDir(t);
   const [tested, trial] = [await passing(dir), await trialFile(dir)];
   const empty = join(dir, 'empty');
@@ -158,7 +158,7 @@ test('F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000
     await oldD1(join(old, 'capboard.db'), version);
     const oldFile = await configFile(dir, `old${version}`, { instance: '正式', data: { dir: old } });
     const out = await captured(t, () => verify(tested, oldFile, trial));
-    assert.match(out, new RegExp(`库结构版本 ${version}，启动时会升到 4，升级前自动备份`));
+    assert.match(out, new RegExp(`库结构版本 ${version}，启动时会升到 5，升级前自动备份`));
     assert.match(out, /可以更新正式实例/);
     assert.deepEqual(look(join(old, 'capboard.db')).versions, [version]);
     const copies = await readdir(join(old, 'backups'));
@@ -168,7 +168,7 @@ test('F-62 / O-14 verify 和 selfcheck 不建库、不升级', { timeout: 90_000
   const newer = join(dir, 'newer');
   await oldD1(join(newer, 'capboard.db'), 3);
   const db = new DatabaseSync(join(newer, 'capboard.db'));
-  db.exec("INSERT INTO schema_version VALUES (5, '2027-03-04T08:00:00+08:00', '9.0.0')");
+  db.exec("INSERT INTO schema_version VALUES (6, '2027-03-04T08:00:00+08:00', '9.0.0')");
   db.close();
   const newerFile = await configFile(dir, 'newer', { instance: '正式', data: { dir: newer } });
   await assert.rejects(captured(t, () => verify(tested, newerFile, trial)), /数据库是新版本建的，请用新版本，或用升级前的备份恢复/);

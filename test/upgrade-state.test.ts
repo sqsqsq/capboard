@@ -196,7 +196,7 @@ test('转换不改传入的记录，结果能原样存取，算两遍一样', ()
 test('A-04 A-13 看升级以前的某一天：重放到那天再转换，占用和 1.2.0 冻结的一样', () => {
   for (const day of ['2027-03-05', '2027-03-11', '2027-03-31', '2027-04-12', '2027-04-13']) {
     const { state, capacity } = on(full, day), c = plan(state), was = pastOf(JSON.parse(JSON.stringify(capacity.daily.get(day)!)))!;
-    for (const [id, { used, cap }] of Object.entries(was.people)) assert.deepEqual(pick(c.pday(id, day), 'used', 'cap'), { used, cap }, `${day} ${id}`);
+    for (const [id, { used, cap, leave }] of Object.entries(was.people)) assert.deepEqual(pick(c.pday(id, day), 'used', 'cap'), { used: leave ? 0 : used, cap }, `${day} ${id}`); // 2.2.0 起请假那天不占，冻结的旧数照旧
     for (const [id, { cap }] of Object.entries(was.groups)) assert.equal(c.gday(id, day).cap, cap, `${day} ${id}`);
   }
   const leave = pastOf(JSON.parse(JSON.stringify(on(full, '2027-03-11').capacity.daily.get('2027-03-11')!)))!;
@@ -205,7 +205,12 @@ test('A-04 A-13 看升级以前的某一天：重放到那天再转换，占用�
 });
 
 test('V-13 云开发晚做完，云侧测试赶不上云侧封版：1.2.0 预计 27.04，升级以后还是 27.04', () => {
-  const entries = [...common, ...late], ids = ['SW-0010-2', 'SW-0010-3', 'SW-0010-4', 'SW-0010-5'];
+  // 1.2.0 只写了人数、已经开工的：升级以后要安排到人才继续，对照写得出原因
+  const bare = against([...common, ...late], '2027-03-08');
+  assert.deepEqual([bare.result.unexplained, plan(bare.state).stalled(bare.state.tasks['SW-0010-2'])], [0, true], JSON.stringify(bare.result.differences));
+  assert.match(bare.result.differences.find(({ id }) => id === 'SW-0010-2')!.why, /没有具体人员/);
+  const named = late.map((entry) => entry.kind !== 'item.accept' ? entry : { ...entry, payload: { ...entry.payload, assignments: (entry.payload.assignments as { id: string }[]).map((row) => row.id !== 'SW-0010-2' ? row : { ...row, named: [null, ['姓名:云开发 2', '姓名:云开发 3']] }) } });
+  const entries = [...common, ...named] as Entry[], ids = ['SW-0010-2', 'SW-0010-3', 'SW-0010-4', 'SW-0010-5'];
   const at = (day: string) => { const next = against(entries, day), c = plan(next.state); return { ...next, target: c.target['G-SW-0010'], dates: ids.map((id) => [c.task[id].start, c.task[id].end]) }; };
   const before = at('2027-03-08');
   assert.equal(before.result.unexplained, 0, JSON.stringify(before.result.differences));

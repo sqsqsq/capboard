@@ -1,5 +1,6 @@
 // 升级核对单（upgrade-check）。升级以前跑是预演：在另存的一份上真的升一遍，再和 1.x 的算法逐项对照，正式库不动。
 // 升级以后跑是复核：旧记录都还在，用升级那天的起点再对一遍。
+// 从 2.x 升上来的没有算法要对照，只预演第一次启动时重新核算剩余工作量的结果。
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -8,10 +9,12 @@ import type { BasePayload } from '../../data/store.ts';
 import { calc } from '../../plan/calc.ts';
 import { within } from '../../plan/ctx.ts';
 import { upgradeState, type Note, type Upgraded } from '../../plan/upgrade.ts';
-import { createClock } from '../clock.ts';
+import { SCHEMA_VERSION } from '../../version.ts';
+import { createClock, type Clock } from '../clock.ts';
 import type { Config } from '../config.ts';
+import { carried } from '../daily.ts';
 import { makeBase } from '../start.ts';
-import { dress } from '../world.ts';
+import { CARRIED, createWorld, dress } from '../world.ts';
 import { compare, UNKNOWN, type Comparison } from './upgrade-compare.ts';
 
 /** 没有 -wal 就是没人开着，直接拷贝：只读打开也会在旁边留下 -wal、-shm。开着的用 SQLite 自己的备份，写到一半的也拷不错。 */
@@ -21,27 +24,47 @@ async function copyOf(path: string, to: string): Promise<void> {
   try { await backup(db, to); } finally { db.close(); }
 }
 
-export interface Check { done: boolean; old: number; frozen: number; upgraded: Upgraded; result: Comparison }
-
-/** 库里没有 1.x 的记录就返回 undefined。 */
-export async function checkUpgrade(config: Pick<Config, 'db' | 'dataDir' | 'calendar' | 'roleLevels' | 'fixedToday'>): Promise<Check | undefined> {
+/** 在另存的一份上做，正式库不动。打开时库结构已经升好。 */
+async function onCopy<T>(config: LibConfig, use: (store: SQLiteStore, clock: Clock) => Promise<T>): Promise<T> {
   if (!existsSync(config.db)) throw new Error('尚无正式库');
   const clock = createClock(config.fixedToday), dir = mkdtempSync(join(config.dataDir, '.upgrade-check-'));
   try {
     const file = join(dir, 'capboard.db');
     await copyOf(config.db, file);
     const store = await SQLiteStore.open(file, clock, { base: makeBase(config, clock) });
-    try {
-      const entries = await store.listEntries(), base = entries.findLast(({ kind }) => kind === 'base')!, old = entries.filter(({ seq }) => seq < base.seq);
-      if (!old.length) return undefined;
-      const day = base.at.slice(0, 10), upgraded = upgradeState(old, config.calendar, day);
-      // 对照的是真正存进库里的那一份，不是刚算出来的
-      const state = dress((base.payload as unknown as BasePayload).state, config.calendar, day);
-      const result = within({ state, me: null }, () => compare({ ...upgraded, state }, calc(state)));
-      return { done: !store.upgrade, old: old.length, frozen: (await store.listFrozen('0000-01-01')).filter(({ date }) => date < day).length, upgraded: { ...upgraded, state }, result };
-    } finally { store.close(); }
+    try { return await use(store, clock); } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+type LibConfig = Pick<Config, 'db' | 'dataDir' | 'calendar' | 'roleLevels' | 'fixedToday'>;
+
+export interface Check { done: boolean; old: number; frozen: number; upgraded: Upgraded; result: Comparison }
+
+/** 库里没有 1.x 的记录就返回 undefined。 */
+export const checkUpgrade = (config: LibConfig): Promise<Check | undefined> => onCopy(config, async (store) => {
+  const entries = await store.listEntries(), base = entries.findLast(({ kind }) => kind === 'base')!, old = entries.filter(({ seq }) => seq < base.seq);
+  if (!old.length) return undefined;
+  const day = base.at.slice(0, 10), upgraded = upgradeState(old, config.calendar, day);
+  // 对照的是真正存进库里的那一份，不是刚算出来的
+  const state = dress((base.payload as unknown as BasePayload).state, config.calendar, day);
+  const result = within({ state, me: null }, () => compare({ ...upgraded, state }, calc(state)));
+  return { done: !store.upgrade, old: old.length, frozen: (await store.listFrozen('0000-01-01')).filter(({ date }) => date < day).length, upgraded: { ...upgraded, state }, result };
+});
+
+/** 2.x 的库第一次用现在的程序打开时会做什么：剩余工作量按在组的日子重新核算，和启动时用的是同一个算法。已经做过的返回 undefined。 */
+export const previewFive = (config: LibConfig): Promise<string | undefined> => onCopy(config, async (store, clock) => {
+  const from = (await store.schemaHistory()).findLast(({ version }) => version < SCHEMA_VERSION)?.version, worlds = createWorld(store, config.calendar, clock), world = await worlds.now();
+  if (!from || world.acts.some(({ type }) => type === CARRIED)) return undefined;
+  const lines = (await carried(world, worlds, clock.now())).payload.lines.map((line) => `- ${line}`), unsure = (line: string) => line.includes('待核实');
+  const free = Object.values(world.state.people).filter((p) => p.active && p.scope === undefined && p.roles.includes('开发经理')).map(({ name }) => name);
+  const part = (title: string, rows: string[]) => ['', `【${title}】`, ...rows.length ? rows : ['- 无']];
+  const ask = [...lines.filter(unsure), ...free.length ? [`- ${free.join('、')}尚未指定管理的组：日常权限不变；直接划转、更正历史记录须先由管理员在人员资料中指定`] : []];
+  return [
+    `升级核对单（预演，未改动正式库，按今天 ${world.state.today} 计算）`,
+    `库结构由 ${from} 升到 ${SCHEMA_VERSION}。原有记录 ${world.acts.length} 条，均原样保留。升级后，旧版程序不能再打开该库。`,
+    `结论：可以升级。${lines.length ? `首次启动时重新核算 ${lines.length} 项任务的剩余工作量，原来的数值留在变更记录中。` : '剩余工作量均不变。'}${ask.length ? '请逐条核对“需人工确认”中的内容。' : ''}`,
+    ...part('剩余工作量重新核算', lines.filter((line) => !unsure(line))), ...part('需人工确认', ask),
+  ].join('\n');
+});
 
 /** 给人看的核对单，一行一件事。 */
 export function sheet({ done, old, frozen, upgraded: { state, notes }, result: { totals, shifts, people, groups, differences, unexplained } }: Check): string {
@@ -63,7 +86,10 @@ export function sheet({ done, old, frozen, upgraded: { state, notes }, result: {
 /** 返回值就是退出码。 */
 export async function upgradeCheck(config: Config): Promise<number> {
   const check = await checkUpgrade(config);
-  if (!check) { console.log('库中没有 1.x 的记录，无需升级'); return 0; }
-  console.log(sheet(check));
-  return check.result.unexplained ? 1 : 0;
+  if (check) console.log(sheet(check));
+  // 1.x 的这一次就从今天起算，没有要重新核算的
+  const next = check && !check.done ? undefined : await previewFive(config);
+  if (next) console.log(check ? `\n${next}` : next);
+  else if (!check) console.log('该库已升级，无需处理');
+  return check?.result.unexplained ? 1 : 0;
 }

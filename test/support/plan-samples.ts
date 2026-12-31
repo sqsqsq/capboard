@@ -1,7 +1,7 @@
 // 每种写操作办一遍要的样例：操作 → [起点（或者先准备、再返回起点）, 在预填上改什么]。加了新操作，在这里加一行。
 import type { OpName, Payload } from '../../src/plan/ops.ts';
 import type { Form } from '../../src/plan/types.ts';
-import { CB, D, F, G, go, newest, ok, type Change } from './plan-check.ts';
+import { CB, D, F, G, go, newest, ok, st, type Change } from './plan-check.ts';
 
 // 分一条给客户端组，等它接单
 export const split1 = () => {
@@ -10,6 +10,20 @@ export const split1 = () => {
   });
   ok(link);
   return newest('tasks', k => k.name === '8.x 多语言').id;
+};
+const LEND = { fromId: 'gcl', groupId: 'gsv', from: D(3, 8), to: D(3, 19), count: 1, ratio: 100, reason: '赶进度' };
+const lent = () => {
+  go('adm', 'loan.add', {}, LEND);
+  return { loanId: Object.keys(st().loans!)[0] };
+};
+/** 客户端组的一项活转给云侧，约好 3 月 15 日。云侧要先关联这个部件 */
+const linked = () => (go('adm', 'comp.edit', { componentId: 'c-and' }, { devGroups: ['gcl', 'gsv'] }), { taskIds: ['K102'] });
+const handing = (yes = false) => {
+  linked();
+  go('adm', 'hand.add', { taskIds: ['K102'] }, { toId: 'gsv', day: D(3, 15) });
+  const handId = Object.keys(st().hands!)[0];
+  if (yes) go('adm', 'hand.reply', { handId });
+  return { handId };
 };
 /** 分工时没选组的一条 */
 export const loose1 = () => {
@@ -44,6 +58,23 @@ export const EACH = {
     return { componentId: 'c-afb', pullId: pull.id, key: CB.act.form('comp.link', { componentId: 'c-afb', pullId: pull.id }).opts.rows[0].key };
   }],
   'ver.off': [{ versionId: 'v-cle-1.0.199.399' }],
+  'ver.add': [undefined, { rows: [{ componentId: 'c-cle', no: '1.0.777.100' }, { componentId: 'c-cle', no: '1.0.199.399' }] }],
+  'ver.check': [() => ({ pullId: CB.pull.check(['v-cle-1.0.199.399']).id })],
+  'ver.match': [() => {
+    CB.store.state.versions['v-cle-1.0.199.399'].miss = { why: '改名', on: CB.store.state.today, by: null, list: [{ id: 'PV-9', no: '1.0.199.400' }] };
+    return { versionId: 'v-cle-1.0.199.399' };
+  }],
+  'ver.unlink': [{ versionId: 'v-cle-1.0.199.399' }, { reason: '关联错了' }],
+  'ver.fix': [{ versionId: 'v-cle-1.0.199.399' }, { no: '1.0.199.398', same: '只改写法', reason: '登记时写错' }],
+  'ver.merge': [() => {
+    CB.store.state.versions['v-cle-1.0.198.120'].srcId = null;
+    return { versionId: 'v-cle-1.0.198.120', toId: 'v-cle-1.0.199.399' };
+  }, { reason: '重复登记' }],
+  'ver.remove': [() => {
+    CB.store.state.versions.V77 = { id: 'V77', componentId: 'c-cle', no: '9.9.9.9', srcId: null, by: '手填' };
+    return { versionId: 'V77' };
+  }],
+  'shift.vers': [{ trainId: 'tb', cells: [{ shiftId: 'tb-4', componentId: 'c-cle', no: '1.0.199.399' }] }],
   'work.split': [
     { demandId: 'D11', targetIds: ['T113'] },
     () => ({ rows: [{ contentId: G('T113').contentId, phase: '开发', groupId: 'gcl', name: '8.x 多语言', targetIds: ['T113'] }] })
@@ -151,6 +182,7 @@ export const EACH = {
   'task.ratio': [{ taskId: 'K104' }, { ratio: 100, reason: '赶接口' }],
   'task.owner': [{ taskId: 'K1001' }, { ownerId: 'dev8' }],
   'task.swap': [{ taskId: 'K501', fromId: 'dev3' }, { toId: 'dev6' }],
+  'task.crew': [{ taskId: 'K102' }, { people: ['dev1', 'dev2'], count: 2, ownerId: 'dev1', reason: '赶进度' }],
   'task.replan': [{ taskId: 'K104' }, { end: D(3, 12), reason: '按实际来' }],
   'task.cancel': [{ taskId: 'K1302' }, { reason: '不做了' }],
   'leave.add': [{ personId: 'dev1' }, { from: D(3, 8), to: D(3, 9), why: '年假', reason: '已经说过' }],
@@ -161,6 +193,31 @@ export const EACH = {
   'person.add': [{}, { name: '开发 20', groupId: 'gcl', roles: ['开发'] }],
   'person.edit': [{ personId: 'dev1' }, { max: 80, reason: '有别的事' }],
   'group.edit': [{ groupId: 'gcl' }, { name: '客户端一组' }],
+  'group.member': [{ groupId: 'gsv' }, { personId: 'dev2', ratio: 0 }],
+  'temp.set': [{}, { rows: [{ personId: 'dev1' }], groupId: 'gsv', from: D(3, 8), to: D(3, 19), ratio: 50, reason: '支援' }],
+  'temp.end': [() => {
+    go('adm', 'temp.set', {}, { rows: [{ personId: 'dev1' }], groupId: 'gsv', from: D(3, 8), to: D(3, 19), ratio: 50, reason: '支援' });
+    return { personId: 'dev1', tempId: st().people.dev1.temps![0].id };
+  }],
+  'loan.add': [{}, LEND],
+  'loan.name': [lent, { rows: [{ personId: 'dev1' }], reason: '落实' }],
+  'loan.wish': [lent, { people: ['dev1'] }],
+  'loan.edit': [lent, { to: D(3, 17), reason: '提前' }],
+  'loan.end': [lent, { reason: '不需要了' }],
+  'hand.add': [linked, { toId: 'gsv' }],
+  'hand.reply': [handing],
+  'hand.seat': [() => ({ ...handing(true), taskId: 'K102' }), { people: ['dev4'] }],
+  'hand.edit': [handing, { day: D(3, 16) }],
+  'hand.cancel': [handing],
+  'hand.crew': [{ personId: 'dev1', groupId: 'gcl' }, { day: D(3, 15), rows: [{ taskId: 'K102', how: '待定' }] }],
+  'leave.turn': [() => {
+    go('adm', 'leave.add', { personId: 'dev1' }, { from: D(3, 8), to: D(3, 19), why: '借调到云侧', reason: '已协调' });
+    return { personId: 'dev1', leaveId: st().people.dev1.leaves.at(-1)!.id };
+  }, { how: '看板外工作', name: '云侧专项', ratio: 60 }],
+  'group.remove': [() => {
+    go('adm', 'group.edit', {}, { name: '建错的组', leadId: 'dev2' });
+    return { groupId: newest('groups', g => g.name === '建错的组').id };
+  }],
   'apply.approve': [{ applyId: 'ap1' }, { groupId: 'gcl' }],
   'apply.reject': [{ applyId: 'ap1' }, { reason: '找错人了' }],
   'calendar.set': [{}, { date: D(3, 13), work: true, name: '加班' }],
@@ -216,5 +273,7 @@ export const EACH = {
     },
     { reason: '还有后续' }
   ],
-  'past.fix': [{ kind: 'task', id: 'K801' }, { fields: { startedOn: D(2, 23) }, reason: '登记有误' }]
+  'past.fix': [{ kind: 'task', id: 'K801' }, { fields: { startedOn: D(2, 23) }, reason: '登记有误' }],
+  'past.plan': [() => { CB.store.keepPast(); return { personIds: ['dev1'], from: D(3, 1), to: D(3, 3) }; }, { what: '请假', reason: '漏登记' }],
+  'past.real': [() => { CB.store.keepPast(); return { personIds: ['dev1'], from: D(3, 1), to: D(3, 3) }; }, { rows: [{ name: '支援演练', groupId: 'gcl', ratio: 20 }], reason: '漏登记' }]
 } satisfies Samples as Record<string, Sample>;

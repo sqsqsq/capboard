@@ -54,7 +54,7 @@ test('H-35 H-37 新人选了组加入：组长首页有“等待分组”，点�
   assert.match(await own(), /^暂无待处理事项/);
   assert.ok(!J(await sees(b, 'adm', 'adm')).includes('新人甲'), '管理员的准备清单也不再催');
 });
-test('H-35 H-38 选的组组长不够 3 级：换成真能办的人，本人看到的也是这几位；一个能办的都没有，写管理员登录后会看到', async (x) => {
+test('G08 H-35 H-38 选的组组长办不了（没有工号，登录不了）：换成管这个组的开发经理，本人看到的也是他；一个能办的都没有，写管理员登录后会看到', async (x) => {
   const as: As = ['V600', '新人甲'],
     find = async (b: Board) => {
       await b.refresh();
@@ -63,44 +63,34 @@ test('H-35 H-38 选的组组长不够 3 级：换成真能办的人，本人看�
   const b = await board(
     x,
     joinable(({ people }) => {
-      people.dla.roles = ['开发'];
-      for (const p of list(people)) if (!['dla', 'dma', 'dlb', 'adm'].includes(p.id)) p.empNo = '';
+      for (const p of list(people)) if (!['dma', 'dlb', 'adm'].includes(p.id)) p.empNo = '';
     })
   );
   await b.s.call('/join', as, { roles: ['开发'], groupId: 'gcl' });
   const id = await find(b), has = [];
   for (const who of ['dla', 'dma', 'dlb']) has.push((await sees(b, who, who)).todo.some((i) => i.title === '新人甲等待分组'));
-  assert.deepEqual(has, [false, true, true]);
-  assert.equal((await sees(b, as, id)).empty!.text, '等待加入客户端组，由开发组长乙、开发经理甲办理，加入后才能分配任务');
+  assert.deepEqual(has, [false, true, false]);
+  assert.equal((await sees(b, as, id)).empty!.text, '等待加入客户端组，由开发经理甲办理，加入后才能分配任务');
   const bare = await board(x, { data: 'empty', accounts: { admins: ['V900'] } });
   await bare.s.call('/join', as, { roles: ['开发'], groupId: null });
   assert.equal((await sees(bare, as, await find(bare))).empty!.text, '等待分组，暂无可办理的人员，管理员登录后会看到');
 });
 
-/* ---------- 等级不够，换成能办的人 ---------- */
-t('H-39 R-14 组长不到 3 级：待分配的换到能分配的人首页，按钮能办；组长首页写几项、找谁办；接单还是组长自己', () => {
+/* ---------- 组长不看等级 ---------- */
+t('H-39 组长不到 3 级：待分配的照样在组长首页，按钮能办，不转给别人', () => {
   lower();
-  const free = list(st().tasks).filter((k) => ['等定人', '过期'].includes(S().hand(k).code) && ['gcl', 'gta'].includes(k.groupId!));
+  const free = list(st().tasks).filter((k) => ['等定人', '过期'].includes(S().hand(k).code) && ['gcl', 'gta'].includes(k.groupId!) && !S().noDate(k));
   ok(free.length > 5, '真的有待分配的');
+  const seen = (who: Id) => new Set(CB.q.home(who, 'all').todo.filter((i) => i.code === 'assign').flatMap((i) => {
+    ok(i.act!.ok, i.title);
+    const p = i.act!.payload as { taskId?: Id; taskIds?: Id[] };
+    return p.taskIds ?? [p.taskId!];
+  }));
   for (const who of ['dla', 'tl'] as const) {
-    const h = home(who),
-      mine = free.filter((k) => st().groups[k.groupId!].leadId === who).length,
-      it = h.watch.find((i) => i.code === 'staff')!;
-    eq(it.title, `${who === 'dla' ? '客户端组' : '测试一组'}：${mine} 项任务待分配`);
-    has(it.why, who === 'dla' ? '需要 3 级权限，可联系开发经理' : '需要 3 级权限，可联系测试经理甲');
-    ok(!h.todo.some((i) => i.code === 'assign'), '自己办不了的不催');
-    ok(h.todo.some((i) => i.code === 'reply'), '接单不看等级');
+    const mine = seen(who);
+    for (const k of free.filter((k) => st().groups[k.groupId!].leadId === who)) ok(mine.has(k.id), `${k.id} 不在${who}的首页`);
   }
-  const seen = (who: Id) => new Set(
-    CB.q.home(who, 'all').todo.filter((i) => i.code === 'assign').flatMap((i) => {
-      ok(i.act!.ok);
-      const p = i.act!.payload as { taskId?: Id; taskIds?: Id[] };
-      return p.taskIds ?? [p.taskId!];
-    })
-  );
-  const dev = seen('dma'), qa = seen('tm');
-  for (const k of free.filter((k) => !S().noDate(k))) ok((k.phase === '测试' ? qa : dev).has(k.id), `${k.id} 没有人看得到`);
-  ok(home('dma', 'rest').todo.some((i) => i.code === 'assign'), '管火车的人，接在下半页');
+  for (const who of ['dma', 'tm'] as const) eq([...seen(who)], []);
 });
 
 /* ---------- 产品、SE、开发自己的 ---------- */

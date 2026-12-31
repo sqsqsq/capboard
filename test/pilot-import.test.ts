@@ -6,6 +6,7 @@ import { calc } from '../src/plan/calc.ts';
 import { within } from '../src/plan/ctx.ts';
 import { q } from '../src/plan/query.ts';
 import { sayer } from '../src/plan/say.ts';
+import { narrow, type RrGroup } from '../src/plan/source.ts';
 import type { Diff, Id } from '../src/plan/types.ts';
 import { board, type Body } from './support/board.ts';
 import { flat, type Paper } from './support/source.ts';
@@ -206,8 +207,8 @@ test('P46 引入时确认属于原计划的直接排到本班次，不勾的待�
   assert.equal(targetOf(b, 1).plan, null);
   b.save('plan.set', { items: [{ targetId: targetOf(b, 2).id, shiftId: 'ta-4' }] });
   const got = b.save('import.version', ask, await b.query('versions', ask), { keepPlan: true });
-  assert.match(got.title, /^已引入 1 个 SR、1 个 AR/);
-  assert.match(got.changes.join('；'), /沿用看板已有的 2 个 SR、2 个 AR/);
+  assert.match(got.title, /^已引入 1 条需求（1 个 SR、1 个 AR）/);
+  assert.match(got.changes.join('；'), /另有 2 个 SR、2 个 AR 此前已纳入管理，不计入本次引入/);
   assert.deepEqual([1, 2, 3].map((i) => [targetOf(b, i).plan, targetOf(b, i).firstPlan?.shiftId]), [['ta-3', 'ta-3'], ['ta-4', 'ta-4'], ['ta-3', 'ta-3']]);
   assert.match(got.changes.join('；'), /1 个交付目标已排在其他班次，计划不变/);
   assert.match(look(board(flat(docs(1)), { me: 'dma' }), 'import.version', ask, { keepPlan: true }).errors.join(), /查询/);
@@ -222,4 +223,37 @@ test('P47 一次引入两百条：变更、通知和“接下来”按问题合�
   assert.match(r.receipt.changes.join('；'), /新增 200 条需求：试点需求 1、试点需求 2、试点需求 3 等 200 个.*200 个交付目标的计划由未排期改为/);
   const pm = r.notices.filter((k) => k.to === 'pm1');
   assert.deepEqual([pm.length, pm[0].text.length < 200], [1, true], JSON.stringify(pm));
+});
+
+// 一条 RR 跨两个部件：按部件挑的只算那个部件的，别的部件看得到、不跟着引入
+test('V30 按部件筛选引入同一条 RR 的一部分：上下级一起认，别的部件另列；分两次引入仍是一条需求，任务和人力不重复', async () => {
+  const at = (part: string, no: string) => ({ component: { name: part }, version: { name: no } }), ios = at('IOSForA', OLD), cloud = at('CloudE', '1.0.199.399');
+  const list: Paper[] = [
+    { type: 'RR', no: 'RR-7801', name: '端云协作' },
+    { type: 'SR', no: 'SR-7811', name: '终端交互', parent: 'RR-7801', ...ios }, { type: 'AR', no: 'AR-7811', name: '终端实现', parent: 'SR-7811', ...ios, work: { value: 2, unit: '人天' } },
+    { type: 'SR', no: 'SR-7812', name: '云侧接口', parent: 'RR-7801', ...cloud }, { type: 'AR', no: 'AR-7812', name: '云侧实现', parent: 'SR-7812', ...cloud, work: { value: 3, unit: '人天' } }
+  ];
+  const b = board(flat(list), { me: 'se1' }), first = await b.file(list), groups = (b.versions(first) as { rrs: RrGroup[] }).rrs;
+  assert.equal(groups.length, 1, 'RR 是归集单位，不拆');
+  const nos = (l: RrGroup['srs']) => l.flatMap((sr) => [sr.no, ...sr.ars.map((ar) => ar.no)]), see = (ask: Parameters<typeof narrow>[1]) => { const { rows, rest } = narrow(groups[0], ask); return [nos(rows), nos(rest)]; };
+  const own = ['SR-7811', 'AR-7811'], other = ['SR-7812', 'AR-7812'];
+  assert.deepEqual(see({ part: 'IOSForA' }), [own, other]);
+  assert.deepEqual(see({ part: 'CloudE', text: 'rr-7801' }), [other, own], '搜到 RR 的，部件照样要对得上');
+  assert.deepEqual(see({ text: '端云' }), [[...own, ...other], []]);
+  assert.deepEqual(see({ text: 'AR-7812' }), [other, own], '搜到 AR 的，带上它的上级 SR');
+  assert.deepEqual(see({ part: 'IOSForA', text: '云侧' }), [[], [...own, ...other]]);
+
+  const before = b.count(), added = () => b.count().map((n, i) => n - before[i]), tasks = () => Object.values(b.state.tasks).filter((k) => k.demandId === demand().id && k.state !== '已取消'), demand = () => Object.values(b.state.demands).find((d) => d.rr === 'RR-7801')!;
+  b.save('import.version', { file: true }, first, { manage: see({ part: 'IOSForA' })[0] });
+  assert.equal(added()[0], 1);
+  assert.deepEqual([b.state.srs['SR-7811'].managed, b.state.srs['SR-7812']?.managed ?? false], [true, false], '没选的不纳入');
+  assert.ok(!tasks().some((k) => k.srNo === 'SR-7812'));
+  const one = tasks().map((k) => k.id), receipt = b.save('import.version', { file: true }, await b.file(list), { manage: other });
+  assert.equal(receipt.title, '已引入 1 条需求（1 个 SR、1 个 AR），均为补充已有需求');
+  assert.ok(receipt.changes.some((l) => l.endsWith('新增 1 项开发，待 SE 分工')), receipt.changes.join('；'));
+  assert.ok(!['终端', ...one].some((x) => JSON.stringify(receipt).includes(x)), '改动、待办和通知都只说这一次的');
+  assert.deepEqual([added()[0], b.state.srs['SR-7812'].managed, b.state.srs['SR-7812'].demandId], [1, true, demand().id]);
+  const now = tasks();
+  assert.ok(one.every((id) => now.some((k) => k.id === id)), '第一次的任务还在');
+  assert.deepEqual(['AR-7811', 'AR-7812'].map((no) => now.filter((k) => k.arNos.includes(no)).length), [1, 1], '每个 AR 只有一项任务');
 });

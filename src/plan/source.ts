@@ -7,8 +7,8 @@ import {
   blank, keyOf, neat, pullNow, pullSteps, rrKey, rrMark, rrMatch, unpackPull, type Ability, type Answer, type Board, type Comp, type Item, type Pull, type PullArgs,
   type PullKind, type PullWire, type Result, type Row, type Ver, type Who, type Why,
 } from './pull.ts';
-import { sayer, sp } from './say.ts';
-import type { Ar, Component, Day, Demand, Id, Person, RrSeen, Shift, Sr, State, Target, Task, Version } from './types.ts';
+import { sayer, sp, type Tone } from './say.ts';
+import type { Ar, Component, Day, Demand, Id, Person, RrSeen, Shift, Sr, State, Target, Task, VerMiss, Version } from './types.ts';
 
 type Calc = ReturnType<typeof calc>;
 type Say = ReturnType<typeof sayer>;
@@ -190,6 +190,10 @@ const same = (a: Marked, b: Marked) => !!a.srcId && a.srcId === b.srcId;
 const both = (a: Marked, b: Marked) => !!a.srcId && !!b.srcId;
 const low = (text: string) => text.toLowerCase().replace(/\s+/g, '');
 const trim = (value: unknown) => String(value ?? '').trim();
+/** 人工解除过的那一个：按标识认；有一边没有标识的，同名就要人再确认 */
+const cutOff = (mine: Pick<Version, 'cut' | 'cutNos'>, one: { id?: string | null; no?: string }): boolean => (
+  !!mine.cutNos?.includes(trim(one.no)) || (one.id ? !!mine.cut?.includes(one.id) : !!mine.cut?.length)
+);
 
 export interface CompKey extends Marked { name?: string; project?: string }
 export interface VerKey extends Marked { componentId: Id | null; no?: string }
@@ -212,12 +216,64 @@ export const comp = {
   },
 };
 
+/** 去掉开头的部件名，剩下版本号那一段。只用来比是不是只差写法 */
+const tailNo = (component: string | undefined, no: string): string => {
+  const name = low(component ?? ''), text = low(no), rest = name && text.startsWith(name) ? text.slice(name.length) : '';
+  // 名字后面还接着字的，是另一个词，不是部件名
+  return !rest || (/^\p{L}/u.test(rest) && !/^v\d/.test(rest)) ? text : rest.replace(/^[^\p{L}\p{N}]+/u, '');
+};
+/** 人填的版本号补成平台的完整写法。粘贴的就是完整写法的，不再拼一遍；没有声明写法的照原样存。bad 是明显填错了的话 */
+export const fullNo = (s: State, componentId: Id | null | undefined, text: string | null | undefined): { no: string; bad: string } => {
+  const raw = trim(text), mine = B.pick(s.components, componentId);
+  if (!raw || !mine) return { no: raw, bad: '' };
+  const forms = now().platform?.versionFormat, form = B.pick(forms ?? {}, mine.srcId) ?? B.pick(forms ?? {}, mine.name) ?? forms?.[''];
+  const starts = (name: string) => raw.length > name.length && low(raw).startsWith(low(name)) && /^[\s:：_-]/.test(raw.slice(name.length));
+  // 开头写的是别的部件：多半是贴错了列
+  const other = starts(mine.name) ? undefined : B.list(s.components).filter((one) => one.id !== mine.id && one.name !== mine.name && starts(one.name)).sort(B.by((one) => one.name.length, true))[0];
+  if (other) return { no: raw, bad: `“${raw}”以${other.name}开头，与所选部件${mine.name}不符` };
+  if (!form) return { no: raw, bad: '' };
+  const [head, end] = form.replaceAll('{component}', mine.name).split('{version}');
+  if (raw.startsWith(head) && raw.endsWith(end) && raw.length > head.length + end.length) return { no: raw, bad: '' };
+  // 带着部件名、只差大小写或空格的，照平台的写法
+  let at = 0;
+  if (low(raw).startsWith(low(head))) while (at < raw.length && low(raw.slice(0, at)) !== low(head)) at++;
+  const bare = raw.slice(at).trim();
+  return bare ? { no: `${head}${bare}${end}`, bad: '' } : { no: raw, bad: `请填写${mine.name}的完整版本号` };
+};
+/** 人填的、贴的一个版本号，对到看板上。to 是已有的那一个；add 是要新登记的写法；like 是相近的，要人说是不是它 */
+export interface Typing { versionId?: Id | null; no?: string | null; /** 相近的就是它 */ same?: boolean | null; /** 相近但是另一个 */ apart?: boolean | null }
+export interface Read { no: string; to: Version | null; add: boolean; like: Version | null; bad: string; note: string }
+export const DRAFT_END = '（未定号）';
+export const readNo = (s: State, componentId: Id, typed: Typing): Read => {
+  const out = (more: Partial<Read>): Read => ({ no: '', to: null, add: false, like: null, bad: '', note: '', ...more });
+  const picked = B.pick(s.versions, typed.versionId), raw = trim(typed.no);
+  if (picked) return picked.componentId === componentId ? out({ no: picked.no, to: picked }) : out({ no: picked.no, bad: '版本与部件不匹配，请重新选择' });
+  if (!raw) return out({});
+  const { no, bad } = raw.endsWith(DRAFT_END) ? { no: raw, bad: '' } : fullNo(s, componentId, raw);
+  if (bad) return out({ no: raw, bad });
+  if (no.length > 200) return out({ no: raw, bad: '版本号最多 200 个字' });
+  const { hit, like } = ver.find(s, { componentId, no });
+  if (hit) return out({ no: hit.no, to: hit, note: hit.no !== no ? `原写法 ${no} 已更正为 ${hit.no}` : hit.off ? '已移出备选，使用后恢复' : '' });
+  if (like && typed.same) return out({ no: like.no, to: like });
+  if (like && !typed.apart) return out({ no, like, bad: `与已登记的 ${like.no} 相近，请确认是否为同一版本` });
+  return out({ no, add: true });
+};
+
+/** 合并走了的，顺着去向找到现在用的那一个 */
+const root = (s: State, one: Version | null | undefined): Version | null => {
+  let at = one ?? null;
+  for (let i = 0; at?.into && i < 50; i++) at = s.versions[at.into] ?? null;
+  return at;
+};
 export const ver = {
-  /** hit 是同一个；like 是只差大小写、空格的，由人点是不是它。 */
+  /** hit 是同一个；like 是只差大小写、空格或者带不带部件名的，由人点是不是它。更正、合并过的旧写法，照去向认 */
   find(s: State, key: VerKey): { hit: Version | null; like: Version | null } {
-    const no = trim(key.no), all = B.list(s.versions).filter((one) => one.componentId === key.componentId);
-    const hit = all.find((one) => same(one, key)) ?? (no ? all.find((one) => !both(one, key) && one.no === no) : undefined) ?? null;
-    return { hit, like: hit || !no ? null : all.find((one) => low(one.no) === low(no)) ?? null };
+    const no = trim(key.no), list = B.list(s.versions).filter((one) => one.componentId === key.componentId), all = list.filter((one) => !one.into);
+    const named = (of: Version[]) => (no ? of.find((one) => !both(one, key) && one.no === no) : undefined);
+    const hit = all.find((one) => same(one, key)) ?? root(s, list.find((one) => one.into && same(one, key))) ?? named(all) ?? root(s, named(list))
+      ?? (no ? all.find((one) => !both(one, key) && one.was?.some((old) => old.no === no)) : undefined) ?? null;
+    const part = B.pick(s.components, key.componentId)?.name, bare = tailNo(part, no);
+    return { hit, like: hit || !no ? null : all.find((one) => low(one.no) === low(no)) ?? all.find((one) => !one.draft && tailNo(part, one.no) === bare) ?? null };
   },
   put(x: Doing, key: VerKey & { componentId: Id }, by: string): Id {
     // 从“到平台查”列出来的里面选的，算平台来的，不算手填
@@ -225,12 +281,22 @@ export const ver = {
     const srcId = (far ? far.id : key.srcId) || null, { hit } = ver.find(x.s, { ...key, srcId });
     if (hit) {
       if (by === '手填') delete hit.off;                            // 人又填了它，就是还要用
-      hit.srcId = hit.srcId || srcId;
+      if (srcId && !cutOff(hit, { id: srcId, no: hit.no })) hit.srcId ||= srcId;    // 人工解除过的，不自动绑回去
       return hit.id;
     }
     const id = x.id('V');
-    x.s.versions[id] = { id, componentId: key.componentId, no: trim(key.no), srcId, by: far ? '平台' : by };
+    x.s.versions[id] = { id, componentId: key.componentId, no: by === '手填' && !far ? fullNo(x.s, key.componentId, key.no).no : trim(key.no), srcId, by: far ? '平台' : by };
     return id;
+  },
+  cutOff,
+  /** 现在被班次、任务、单据、待处理变化用着的 */
+  uses: (s: State): Set<Id> => new Set([
+    ...B.list(s.shifts).flatMap((shift) => shift.maps), ...B.list(s.tasks), ...B.list(s.srs), ...B.list(s.ars), ...B.list(s.diffs),
+  ].flatMap(({ versionId }) => versionId ?? [])),
+  /** 这次改完以后哪儿都不用了的，留个记号：用过的不能当成错误登记删掉 */
+  keep(was: State, s: State): void {
+    const now = ver.uses(s);
+    for (const id of ver.uses(was)) if (!now.has(id) && s.versions[id] && !s.versions[id].used) s.versions[id].used = s.today;
   },
   shifts: (s: State, id: Id | null): Shift[] => (
     id ? B.list(s.shifts).filter((shift) => shift.maps.some((map) => map.versionId === id)) : []
@@ -398,7 +464,7 @@ export function serveFor(
 /* ---------- 查一次，存成预览 ---------- */
 // 问哪几句、按什么次序，都在 pull.ts。点“查一下”才查，抽屉、预览、保存都只认 pullId，用的是人看过的这一份。只在内存里，不进数据。
 // 真的来源由服务端问，网页拿到以后用 keep 放进来；当场能问的只有模拟来源（platform.ask）。
-const ABLE: readonly Able[] = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查'];
+const ABLE: readonly Able[] = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查', '核实版本'];
 export type Caps = Record<string, boolean>;
 const caps = (): Caps => {
   const { state, platform } = now();
@@ -431,6 +497,7 @@ const ASKS = {
   // 刷新一班还能靠按部件版本查
   'shift.refresh': { able: ['按编号看', '按版本查'], what: '按编号或按部件版本查询', use: '可用文件核对' },
   'dir.refresh': { able: ['列版本'], what: '版本列表', use: '可手动填写版本号' },
+  'ver.check': { able: ['核实版本', '列版本'], what: '版本核实', use: '已登记的版本仍可使用' },
   'comp.link': { able: ['搜部件'], what: '部件查询', use: '部件仍按名称查询，不影响使用' },
 } satisfies Record<string, { able: Able[]; what: string; use: string }>;
 /** 现在办不了的原因；能办是空串。按钮、写操作、服务端都看这一句。 */
@@ -449,9 +516,9 @@ const run = ({ kind, args }: Want, old?: Pull): Pull => {
   const pull = pullNow(pullSteps(kind, args, meta, old), ({ what, p, next }): Answer => {
     const one = able.find((name) => name === what);
     if (!one || !platform?.ask) return blank('没有这项能力');
-    const { result, items, missing, total, more, reason, asOf } = platform.ask(one, { ...p, from: next || old?.id });
+    const { result, items, missing, total, more, reason, asOf, sure } = platform.ask(one, { ...p, from: next || old?.id });
     const rows = items.map(({ raw, ...row }) => row) as Item[];
-    return { result, items: rows, missing: missing as Answer['missing'], total, more: !!more, ...(more ? { next: String(more) } : {}), ...(reason && { reason }), ...(asOf && { asOf }) };
+    return { result, items: rows, missing: missing as Answer['missing'], total, more: !!more, ...(more ? { next: String(more) } : {}), ...(reason && { reason }), ...(asOf && { asOf }), ...(sure && { sure }) };
   });
   box().set(pull.id, Object.assign(pull, { side: side() }));
   return pull;
@@ -579,6 +646,11 @@ const want = {
       },
     };
   },
+  /** 核实登记过的版本。规划的、合并走了的不问 */
+  check(ids: readonly Id[]): Want {
+    const s = stateNow(), versionIds = ids.filter((id) => s.versions[id] && !s.versions[id].draft && !s.versions[id].into);
+    return { kind: '核实', args: { versionIds, vers: versionIds.map((id) => aimOf(s, id)) } };
+  },
   components: ({ text }: { text?: string }): Want => ({ kind: '部件', args: { text: trim(text) } }),
   componentVersions({ list }: { list: readonly AskComp[] }): Want {
     const s = stateNow();
@@ -631,6 +703,7 @@ export const pull = {
   want, get, unfinished, more, rr, versions, refresh,
   comps: (text: string) => run(want.components({ text })),
   vers: (list: readonly AskComp[]) => run(want.componentVersions({ list })),
+  check: (ids: readonly Id[]) => run(want.check(ids)),
   /** 服务端查好送来的一份。 */
   keep(wire: PullWire): Pull {
     const got = unpackPull(wire);
@@ -938,11 +1011,23 @@ const arRow = (c: Calc, R: Rows, row: Row, match: Matcher | null, manage: boolea
 };
 
 /* ---------- 路径一：按 RR 往下 ---------- */
-interface Head { pullId: string; result: Result; more: boolean; stale: string; on: Day; by: string }
+interface Head { pullId: string; result: Result; more: boolean; /** 没取全时：取了几条、共几条、还能不能接着取 */ got: string; stale: string; on: Day; by: string }
+/** 没取全的，说取到第几条。来源给了总数才写总数 */
+export const gotText = (pull: Pull): string => {
+  if (pull.args.file || !['取到一部分', '说不准全不全'].includes(pull.result)) return '';
+  const lists = [...pull.said].filter(([key]) => /^(列|按版本查)/.test(key)).map(([, answer]) => answer).filter((answer) => answer.items.length || answer.total);
+  const n = B.sum(lists, ({ items }) => items.length), all = lists.every(({ total }) => total !== null) ? B.sum(lists, ({ total }) => total ?? 0) : 0;
+  const num = (of: number) => of.toLocaleString('en-US');
+  return sp(
+    pull.more ? (all > n ? `已获取 ${num(n)} / ${num(all)} 条` : `已获取 ${num(n)} 条，还有更多`)
+      : pull.result === '取到一部分' ? `已获取 ${num(n)}${all > n ? ` / ${num(all)}` : ''} 条，DevOps 未提供其余数据。可减少部件版本后重新查询` : ''
+  );
+};
 const headOf = (pull: Pull): Head => ({
   pullId: pull.id,
   result: pull.result,
   more: pull.more,
+  got: gotText(pull),
   stale: pull.stale ?? '',
   on: pull.on,
   by: pull.by
@@ -1052,6 +1137,33 @@ export interface RrGroup {
   here: boolean;
   hereText: string;
 }
+/**
+ * 引入时的筛选落到哪几张单据：RR 命中的下面都算，SR 命中的带着它的 AR，AR 命中的带上必须有的上级 SR；选了部件的，只算那个部件的。
+ * rows 是算在内的，rest 是同一条 RR 里没算进来的，留着给人看。
+ */
+export const narrow = ({ no, name, srs }: Pick<RrGroup, 'no' | 'name' | 'srs'>, { text = '', part = '' }: { text?: string; part?: string }): { rows: SrRow[]; rest: SrRow[] } => {
+  const word = text.trim().toLowerCase(), says = (x: { no: string; name: string }) => `${x.no} ${x.name}`.toLowerCase().includes(word), of = (x: { component: string }) => !part || x.component === part;
+  const all = says({ no, name }), rows: SrRow[] = [], rest: SrRow[] = [];
+  for (const sr of srs) {
+    const own = all || says(sr), ars = sr.ars.filter((ar) => (own || says(ar)) && of(ar)), on = ars.length > 0 || (own && of(sr));
+    if (on) rows.push({ ...sr, ars });
+    if (!on || ars.length < sr.ars.length) rest.push(on ? { ...sr, ars: sr.ars.filter((ar) => !ars.includes(ar)) } : sr);
+  }
+  return { rows, rest };
+};
+/** 这几个单号里还没纳入管理的，是几条需求、几个 SR、几个 AR。勾了 AR 的，上级 SR 一起算。引入的按钮、预览、回执都用这个数 */
+export const tally = (groups: readonly { srs: readonly SrRow[] }[], nos: Iterable<string> | null | undefined): [rr: number, sr: number, ar: number] => {
+  const on = nos instanceof Set ? nos : new Set(nos), take = (one: BaseRow) => !one.managed && on.has(one.no), n: [number, number, number] = [0, 0, 0];
+  for (const { srs } of groups) {
+    const ars = srs.flatMap((sr) => sr.ars).filter(take), own = srs.filter((sr) => !sr.managed && (on.has(sr.no) || sr.ars.some(take)));
+    if (own.length || ars.length) n[0]++;
+    n[1] += own.length;
+    n[2] += ars.length;
+  }
+  return n;
+};
+export const cnt = (sr: number, ar: number): string => [sr && `${sr} 个 SR`, ar && `${ar} 个 AR`].filter(Boolean).join('、');
+export const plural = (rr: number, sr: number, ar: number): string => sp(`${rr} 条需求（${cnt(sr, ar)}）`);
 export interface LookupVersions extends Head {
   ok: boolean;
   reason: string;
@@ -1311,11 +1423,78 @@ const vagueComps = (s: State, pull: Pull): string[] => {
   ));
 };
 
+/* ---------- 核实版本：平台这次怎么说，页面上怎么写 ---------- */
+/** 这次核实到的，或者为什么没核实成。没问到的是 null */
+export type VerSaid = { hit: Ver } | { why: VerMiss['why']; list?: { id: string | null; no: string }[] };
+const verSaid = (s: State, pull: Pull, id: Id): VerSaid | null => {
+  const mine = s.versions[id], aim = pull.args.vers?.[pull.args.versionIds?.indexOf(id) ?? -1];
+  if (!mine || !aim) return null;
+  const own = pull.said.get(keyOf('核实版本', { comp: aim.comp, ver: aim.ver })), a = own ?? pull.said.get(keyOf('列版本', { comp: aim.comp }));
+  if (!a || a.result === '没有这项能力') return null;
+  if (a.result === '没连上' || a.result === '没权限') return { why: a.result };
+  const sure = !!own || !!a.sure, full = a.result === '取全了', all = a.items as Ver[], list = (of: Ver[]) => of.map(({ id, no }) => ({ id, no }));
+  const known = mine.srcId ? all.find((one) => one.id === mine.srcId && !cutOff(mine, one)) : undefined, named = all.filter((one) => one.no === mine.no);
+  // 按这个号核实的，给的几条都是候选；整份清单里只看同名的，没有再看只差写法的
+  const part = s.components[mine.componentId].name, near = own ? all : named.length ? named : all.filter((one) => tailNo(part, one.no) === tailNo(part, mine.no));
+  if (!known && !near.length) return { why: sure && (a.result === '确实没有' || (!own && full)) ? '不存在' : '没查到' };
+  // 说不清出自版本库的，只能证明有单据写过，不拿它认身份
+  if (!sure) return { why: '没依据' };
+  if (known) {
+    if (known.gone) return { why: '已删除' };
+    if (known.no !== mine.no) return { why: '改名', list: list([known]) };
+    if (!full) return { why: '不完整', list: list([known]) };
+    // 核实过的照标识认；标识是从单据、清单带来的，还要只有这一个
+    return mine.seen || near.length === 1 ? { hit: known } : { why: '多个', list: list(near) };
+  }
+  if (near.every((one) => cutOff(mine, one))) return { why: '已解除', list: list(near) };
+  if (mine.srcId && named.some((one) => one.id)) return { why: '新标识', list: list(named) };
+  if (near.length > 1) return { why: '多个', list: list(near) };
+  const [one] = near, twin = one.id ? B.list(s.versions).find((other) => other.id !== id && other.componentId === mine.componentId && !other.into && other.srcId === one.id) : undefined;
+  if (twin) return { why: '重复', list: [{ id: one.id, no: twin.no }] };
+  if (one.no !== mine.no) return { why: '改名', list: list(near) };
+  if (one.gone) return { why: '已删除' };
+  return full ? { hit: one } : { why: '不完整', list: list(near) };
+};
+export interface VerSay { word: string; text: string; tone: Tone; /** 要人拿主意 */ ask: boolean; /** 还没核实成，可以再核实 */ open: boolean }
+const MISS: Record<VerMiss['why'], (list: string) => string> = {
+  不存在: () => '看板已登记，可用于班次和分工。DevOps 尚未创建该版本',
+  没查到: () => '未查到版本计划，暂时无法确认版本是否已创建',
+  没依据: () => 'DevOps 返回的清单中有这个版本号，但未说明出自版本库，平台版本尚未核实',
+  不完整: (list) => `DevOps 返回了 ${list}，但结果不完整或待核实，请确认是否为该版本`,
+  没权限: () => '当前账号无权查看该版本',
+  没连上: () => '暂时无法连接 DevOps',
+  多个: (list) => `DevOps 中有多个对应的版本：${list}，请选择`,
+  改名: (list) => `DevOps 中的名称为 ${list}，请确认`,
+  新标识: () => '原关联的版本未查到，DevOps 中有另一个同名版本，请重新确认',
+  重复: (list) => `与看板中的 ${list} 对应 DevOps 中的同一个版本，请合并`,
+  已删除: () => 'DevOps 已删除该版本，已有安排保留',
+  已解除: (list) => (list ? `已人工解除关联。DevOps 中仍有 ${list}，如确认是同一版本，可重新关联` : '已解除与 DevOps 版本的关联'),
+};
+/** 一个版本和平台对得上没有。cited：有 SR、AR 写着它 */
+const verSay = (s: State, S: Say, one: Version, cited: boolean): VerSay => {
+  const say = (word: string, text: string, tone: Tone, more: Partial<VerSay> = {}): VerSay => ({ word, text: sp(text), tone, ask: false, open: false, ...more });
+  if (one.into) return say('已合并', `已合并到 ${root(s, one)?.no ?? ''}`, 'idle');
+  if (one.draft) return say('规划中', `未定号${one.draft.guess ? `，预计 ${one.draft.guess}` : ''}`, 'idle');
+  const { seen, miss } = one, last = seen ? `${S.date(seen.on)}核实` : '';
+  if (!miss) {
+    if (last) return say('已匹配 DevOps', last, 'ok');
+    if (!linked().on) return say('待核实', '已登记。接入 DevOps 后可核实', 'idle');
+    if (barred('ver.check')) return say('待核实', '已登记。当前接入方式暂不支持核实正式版本', 'idle');
+    return say('待核实', one.srcId ? '已记录 DevOps 标识，尚无核实记录' : cited ? '单据中使用了这个版本号，平台版本尚未核实' : '尚未核实', 'idle', { open: true });
+  }
+  const text = MISS[miss.why]((miss.list ?? []).map(({ no }) => no).join('、'));
+  if (['多个', '改名', '新标识', '重复'].includes(miss.why) || (miss.list?.length && !last)) return say('待确认', text, 'warn', { ask: true, open: true });
+  if (miss.why === '已删除') return say('DevOps 已删除', text, 'warn', { open: true });
+  if (last && miss.why === '不存在') return say('DevOps 中未查到', `${last}。${S.date(miss.on)}再次核实时，DevOps 中没有该版本`, 'warn', { open: true });
+  if (last && miss.why !== '已解除') return say('已匹配 DevOps', `${last}。${S.date(miss.on)}未能再次核实：${text}`, 'idle', { open: true });
+  return say(miss.why === '不存在' ? 'DevOps 未创建' : '待核实', cited && miss.why === '没查到' ? `单据中使用了这个版本号。${text}` : text, 'idle', { open: true });
+};
+
 /** 看板上已经知道的版本，挑着查用。没有的去列版本，或者自己填。n：看板上有几条 SR、AR 写着它。 */
 const knownVersions = (c: Calc) => {
   const s: State = c.s, S: Say = sayer(c), docs = [...B.list(s.srs), ...B.list(s.ars)];
   return B.list(s.versions)
-    .filter(({ draft }) => !draft)
+    .filter(({ draft, into }) => !draft && !into)
     .map(({ id, componentId, no }) => ({
       id,
       project: s.components[componentId]?.project ?? '',
@@ -1334,5 +1513,5 @@ export const source = {
   /** 平台上一个完整版本号的写法，插件给了才有，只作提示 */
   versionExample: (): string | undefined => now().platform?.versionExample,
   versions: knownVersions,
-  back, answerOf, listSay, twinOf, vagueComps,
+  back, answerOf, listSay, twinOf, vagueComps, verSaid, verSay,
 };

@@ -1,22 +1,24 @@
 // 文件里的一行说的是哪条记录：有编号按编号，没有的按名字这些认。认出几条的报错，不替人挑。
 import { list } from '../plan/base.ts';
+import { joinsOf, rowsFrom } from '../plan/crew.ts';
 import { comp } from '../plan/source.ts';
 import type { Id, Person, State, Task } from '../plan/types.ts';
 import { bad, read, split, textOf } from './cells.ts';
 import { pair } from './find.ts';
 import type { Job, Row } from './import.ts';
 import { nameKey } from './past.ts';
+import { splitId } from './rules-crew.ts';
 import { shiftOf } from './rules-base.ts';
-import { columnsOf, keyOf, type Ref, type SheetName } from './sheets.ts';
+import { columnsOf, keyOf, segOf, type Ref, type SheetName } from './sheets.ts';
 
 /** 靠这几列认的：没写编号时不用再比，写了编号的必须对得上。 */
 export const KEYS: Partial<Record<SheetName, readonly string[]>> = {
-  请假: ['person'], 班次: ['train'], 班次部件: ['train', 'no', 'component'], 交付目标: ['demand', 'content', 'train'],
+  请假: ['person'], 成员与投入: ['person', 'group', 'kind'], 班次: ['train'], 班次部件: ['train', 'no', 'component'], 交付目标: ['demand', 'content', 'train'],
   SR和AR: ['kind', 'no'], 任务: ['demand', 'phase'],
 };
 
 const TABLE: Record<Exclude<SheetName, 'SR和AR' | '班次部件'>, keyof State> = {
-  人员: 'people', 组: 'groups', 请假: 'people', 需求外工作: 'others', 部件: 'components', 火车: 'trains', 班次: 'shifts',
+  人员: 'people', 组: 'groups', 成员与投入: 'people', 请假: 'people', 需求外工作: 'others', 部件: 'components', 火车: 'trains', 班次: 'shifts',
   需求: 'demands', 交付目标: 'targets', 任务: 'tasks',
 };
 
@@ -50,8 +52,15 @@ export function locator(x: Job, sheet: SheetName, base: State | null, ids: boole
     return oneOf(row, key) ?? bad(`请填写${head}`, head);
   };
 
+  /** 这个人的这一段还在不在。 */
+  const segIn = (one: State, id: Id): Ref | null => {
+    const at = splitId(id), person = at && Object.hasOwn(one.people, at.personId) ? one.people[at.personId] : null;
+    const has = person && (person.temps?.some((temp) => temp.id === at!.sub) || joinsOf(person).some((join) => segOf(join) === at!.sub));
+    return has ? { table: 'people', id: person.id, sub: at!.sub } : null;
+  };
   function byId(id: Id): Ref | null {
     if (sheet === 'SR和AR' || sheet === '班次部件') return null;
+    if (sheet === '成员与投入') return segIn(s, id);
     if (sheet === '请假') return leaves().has(id) ? { table: 'people', id: leaves().get(id)!, sub: id } : null;
     if (sheet === '交付目标' && Object.hasOwn(s.contents, id)) return { table: 'contents', id };
     const table = TABLE[sheet];
@@ -114,6 +123,15 @@ export function locator(x: Job, sheet: SheetName, base: State | null, ids: boole
         const leave = s.people[id].leaves.find((one) => one.from === from);
         return leave ? found({ table: 'people', id, sub: leave.id }) : fresh(pair(id, from), nameKey('leaves', id, from));
       }
+      case '成员与投入': {
+        const id = at.person(need(row, 'person'), '姓名'), team = at.need('group', need(row, 'group'), '组'), kind = need(row, 'kind'), from = oneOf(row, 'from');
+        const person = s.people[id], temp = kind === '临时支援';
+        const all = temp ? (person.temps ?? []).filter((one) => one.to >= s.today && one.groupId === team)
+          : rowsFrom(person, s.today).filter((one) => one.groupId === team).map((one) => ({ ...one, id: segOf(one) }));
+        // 日子写的是以后的，就是另加一段；没写、写着已经开始的，说的是正在走的这一段
+        const hit = all.find((one) => (one.from ?? '') === (from ?? '')) ?? (temp || (from ?? '') > s.today ? undefined : all.find((one) => (one.from ?? '') <= s.today));
+        return hit ? found({ table: 'people', id, sub: hit.id }) : fresh(pair(id, team, kind, from));
+      }
       case '需求外工作': return otherOf(row);
       case '组': return named(row, 'group');
       case '火车': return named(row, 'train');
@@ -155,7 +173,8 @@ export function locator(x: Job, sheet: SheetName, base: State | null, ids: boole
     if (!id || !ids) return byName(row);
     const ref = byId(id);
     if (!ref) {
-      const was = base && Object.keys(TABLE).includes(sheet) && Object.hasOwn(base[TABLE[sheet as keyof typeof TABLE]] as object, id);
+      const was = base && (sheet === '成员与投入' ? segIn(base, id)
+        : Object.keys(TABLE).includes(sheet) && Object.hasOwn(base[TABLE[sheet as keyof typeof TABLE]] as object, id));
       return bad(was ? '这一条在文件导出后已被删除。如仍需要，请清空编号，按新增处理' : `未找到编号“${id}”。新增的行请不要填写编号`, '编号');
     }
     // 导出时还没选火车的内容，填上火车就是加一个交付目标

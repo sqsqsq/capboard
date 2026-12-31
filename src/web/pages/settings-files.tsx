@@ -15,7 +15,6 @@ import {
 
 const { C } = U;
 const { useEffect, useRef, useState } = U.hooks as typeof import('preact/hooks');
-const SHOWN = 50; // 一次先列这么多，再多的看问题清单文件或点开
 
 const words = (error: unknown) => (error instanceof Failed ? error.message : '读取文件时出现异常，请重新选择');
 const empty = () => !Object.keys(store.state.people).length;
@@ -111,20 +110,10 @@ export function Counts({ got }: { got: Preview }) {
   );
 }
 
-/** 列表先露前 50 条，点了再全放出来 */
-function useSome<T>(rows: T[]): [T[], preact.ComponentChildren] {
-  const [all, setAll] = useState(false);
-  const rest = rows.length - SHOWN;
-  return [
-    all ? rows : rows.slice(0, SHOWN),
-    rest > 0 && !all && <button type="button" class="team-more" onClick={() => setAll(true)}>展开其余 {rest} 条{U.icon('down', 12)}</button>,
-  ];
-}
-
 interface IssuesProps { got: Preview; take: string[]; onTake: (take: string[]) => void; onSave: () => void }
 export function Issues({ got, take, onTake, onSave }: IssuesProps) {
   const [picked, setOnly] = useState(false), both = got.errors > 0 && got.warnings > 0, only = picked && both;
-  const [some, more] = useSome(issuesIn(got, only));
+  const { rows: some, pager, from } = U.usePages('im.issues', issuesIn(got, only), '条', { by: String(only) });
   const note = issuesNote(got), head = `${got.errors} 个错误`;
   return (
     <C.Sec
@@ -144,7 +133,7 @@ export function Issues({ got, take, onTake, onSave }: IssuesProps) {
         <C.Table
           name="im-issues"
           label="需要核对的内容"
-          rows={some.map((issue, id) => ({ ...issue, id }))}
+          rows={some.map((issue, i) => ({ ...issue, id: from + i }))}
           cols={[
             { key: 'level', label: '类型', width: '88px', render: (row: Issue) => (
               <C.Status t={row.level === '错误' ? 'bad' : 'warn'} text={row.level} />
@@ -165,7 +154,7 @@ export function Issues({ got, take, onTake, onSave }: IssuesProps) {
             ) },
           ]}
         />
-        {more}
+        {pager}
         <Rest n={only ? got.errors - issuesIn(got, true).length : got.more?.issues}>请下载问题清单查看</Rest>
       </section>
     </C.Sec>
@@ -183,14 +172,14 @@ const Change = ({ kind, one }: { kind: RowChange['kind']; one: RowChange['fields
 };
 
 export function Rows({ got }: { got: Preview }) {
-  const [some, more] = useSome(got.rows);
+  const { rows: some, pager, from } = U.usePages('im.rows', got.rows, '条', { by: '' });
   return (
     <C.Sec title="将写入的内容" note={`${written(got)} 条`}>
       <section class="panel">
         <C.Table
           name="im-rows"
           label="将写入的内容"
-          rows={some.map((row, id) => ({ ...row, id }))}
+          rows={some.map((row, i) => ({ ...row, id: from + i }))}
           cols={[
             { key: 'kind', label: '变化', width: '88px', render: (row: RowChange) => <C.Tag>{row.kind}</C.Tag> },
             { key: 'name', label: '名称', width: '280px', render: (row: RowChange) => (
@@ -211,7 +200,7 @@ export function Rows({ got }: { got: Preview }) {
             ) },
           ]}
         />
-        {more}
+        {pager}
         <Rest n={got.more?.rows} />
       </section>
     </C.Sec>

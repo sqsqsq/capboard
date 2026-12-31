@@ -1,6 +1,7 @@
 // 登录、加入、身份：首页上没进来的人看到的那一块，右上角的身份菜单，两个抽屉（选身份、加入看板）。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { act, levelOf } from '../plan/act.ts';
+import { groupsFrom } from '../plan/crew.ts';
 import { stateNow } from '../plan/ctx.ts';
 import type { Id, Role } from '../plan/types.ts';
 import { Failed, guard, join, linkNow, login, session, start, swapScene, troubleOf, withdrawJoin, type Joining, type Outcome } from './client.ts';
@@ -341,8 +342,8 @@ export function MeMenu() {
   const s = session(), stage = stageOf(s);
   if (stage !== 'in')
     return <Btn sm pri={stage === 'pick' || stage === 'login' || stage === 'join'} onClick={() => signIn()}>{TOP[stage]}</Btn>;
-  const { people, groups } = stateNow(), me = people[s.me!], m = menuOf(s), roles = me.roles.join('、') || '暂无角色';
-  const facts = [roles, `${s.level} 级`, groups[me.groupId ?? '']?.name].filter(Boolean).join(' · ');
+  const { people, groups, today } = stateNow(), me = people[s.me!], m = menuOf(s), roles = me.roles.join('、') || '暂无角色';
+  const facts = [roles, `${s.level} 级`, groupsFrom(me, today).map((g) => groups[g].name).join('、')].filter(Boolean).join(' · ');
   const item = (name: string, ic: string, go: () => void) => (
     <button type="button" class="mi one" onClick={go}>{icon(ic, 14)}<span>{name}</span></button>
   );

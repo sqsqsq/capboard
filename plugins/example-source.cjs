@@ -67,7 +67,16 @@ exports.source = function source(options, ctx) {
     },
     async listVersions({ component }, call) {
       await reach(call);
-      return found(`v:${component.name}`, versions.filter((v) => same(v.component, component)).map((v) => v.version), call);
+      // basis 写 registry：清单出自平台的版本库，在里面的就算核实过。是从 SR、AR 里归出来的，写 reference 或不写
+      return { ...found(`v:${component.name}`, versions.filter((v) => same(v.component, component)).map((v) => v.version), call), basis: 'registry' };
+    },
+    // 可以不写。写了，看板按完整版本号核实登记过的版本；只比完整的名称，不替人找相近的
+    async checkVersion({ component, version }, call) {
+      await reach(call);
+      const hit = versions.filter((v) => same(v.component, component) && same(v.version, version)).map((v) => v.version);
+      // 部件都对不上的，分不清是没有这个版本，还是部件没关联好，不能答 none
+      const known = versions.some((v) => same(v.component, component));
+      return hit.length ? { status: 'complete', items: hit } : { status: scene === 'unsure' || !known ? 'unknown' : 'none' };
     },
     async getRR({ no }, call) {
       await reach(call);
@@ -110,6 +119,7 @@ exports.source = function source(options, ctx) {
   if (scene === 'noVersions') {
     delete provider.findComponents;
     delete provider.listVersions;
+    delete provider.checkVersion;
   }
   if (scene === 'rrOnly') {
     delete provider.listSR;

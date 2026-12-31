@@ -208,7 +208,11 @@ t('G1、G2 上级待核实的：写清谁查的；看得到了刷新就认出来
   ]);
   eq(orphans(), ['SR-9012', 'SR-9013', 'SR-9014'], '只认出来，不替人引入');
   has(go('se2', 'source.refresh', { scope: 'all' }).title, '未发现变化');
-  eq(go('se1', 'import.version', { shiftId: 'tc-3' }).title, '已新增 2 条需求，2 个 SR 已归入需求');
+  const kept = () => ['SR-9012', 'SR-9013'].map((no) => !!st().srs[no].managed);
+  eq(kept(), [false, false]);
+  const got = go('se1', 'import.version', { shiftId: 'tc-3' });
+  eq([got.title, kept()], ['已引入 2 条需求（2 个 SR、2 个 AR），2 个 SR 已归入需求', [true, true]]);
+  has(got.changes.join('；'), '此前已记录、本次纳入管理：');
 });
 t('G3 看过的每条 RR 各记一笔；没连上的、没看到的不算；只按版本查到的写明', () => {
   fresh();
@@ -319,7 +323,7 @@ t('R40 引入的和只记下的分开说；刷新一个班次，预览和记录�
     .flatMap(r => [r.no, ...r.ars.map(a => a.no)])
     .filter(k => !['SR-9004', 'AR-9004'].includes(k)),
     r = go('se1', 'import.version', { shiftId: 'tb-3' }, { manage: off });
-  eq(r.title, '已引入 1 个 SR、1 个 AR');
+  eq(r.title, '已引入 1 条需求（1 个 SR、1 个 AR）');
   has(r.changes.join('；'), '引入，暂不纳入管理：1 个 SR、1 个 AR');
   eq([st().srs['SR-9004'].managed, st().ars['AR-9004'].managed], [false, false]);
   fresh();

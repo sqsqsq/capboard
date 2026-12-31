@@ -206,8 +206,11 @@ function People({ d }: { d: ShiftPage }) {
       : h('section', { class: 'panel pad mut' }, '本班次不安排全量测试。'),
     h(C.Sec, { title: '本班次投入人员', note: rest > 0 ? `另有 ${rest} 人的任务已完成` : '' },
       h('section', { class: 'panel' },
-        h(C.Table<Worker & { cur: Worker['items'] }>, {
-          name: 'people',
+        h(U.List<Worker & { cur: Worker['items'] }>, {
+          view: 'shift.people',
+          unit: '人',
+          file: '本班次投入人员',
+          label: '本班次投入人员',
           rows: busy,
           to: (p) => ['person', p.id],
           empty: h(C.Empty, { title: '暂无投入人员' }, d.count.total ? '任务待分配，或均已完成。' : '本班次暂无交付计划。'),
@@ -216,11 +219,15 @@ function People({ d }: { d: ShiftPage }) {
               key: 'name',
               label: '人员',
               width: '150px',
+              must: true,
+              by: (p) => p.name,
+              text: (p) => `${p.name}（${p.group}）`,
               render: (p) => [h(C.Name, { to: ['person', p.id] }, p.name), h('div', { class: 'cap' }, p.group)]
             },
             {
               key: 'w',
               label: '本班次的任务',
+              text: (p) => p.cur.map((i) => `${i.name}，每天 ${i.ratio}%，${say.range(i.from, i.to)}`).join('；'),
               render: (p) => h('ul', { class: 'ver-ws' },
                 p.cur.map((i) => h('li', { key: i.id },
                   h('span', { class: 'cut' }, i.demand && !i.name.includes(i.demand) ? `${i.demand} · ${i.name}` : i.name),
@@ -233,6 +240,7 @@ function People({ d }: { d: ShiftPage }) {
               key: 'busy',
               label: '全部任务合计负载',
               width: '230px',
+              text: (p) => p.busy.text,
               render: (p) => h(C.Status, {
                 text: p.busy.text,
                 t: ({ bad: 'bad', warn: 'same', ok: 'ok', idle: 'open' } as Record<string, string | undefined>)[p.busy.tone],
@@ -264,8 +272,11 @@ function Versions({ d }: { d: ShiftPage }) {
       imp && real && (no ? h(C.Btn, { sm: true, why: no }, '按部件版本引入') : h(C.Act, { act: imp, sm: true }, '按部件版本引入')),
       map && h(C.Act, { act: map, sm: true })
     ),
-    h(C.Table<Comp & { id: Id }>, {
-      name: 'vers',
+    h(U.List<Comp & { id: Id }>, {
+      view: 'shift.vers',
+      unit: '个部件',
+      file: '部件版本',
+      label: '部件版本',
       rows: d.comps.map((x) => ({ ...x, id: x.componentId })),
       empty: h(C.Empty, { title: '暂未选择部件', action: map && h(C.Act, { act: map }, '选择部件版本') },
         no === '' ? '未选择时也可排期。选择版本后，可查询 DevOps，核对是否有遗漏的需求。' : '未选择时也可排期。选择版本后，可查看与其他班次的共用情况。'
@@ -284,9 +295,13 @@ function Versions({ d }: { d: ShiftPage }) {
         {
           key: 'name',
           label: '部件版本',
+          must: true,
+          by: (x) => x.name,
+          text: (x) => [x.name, store.state.versions[x.versionId ?? '']?.no ?? '未选择'].join(' '),
           render: (x) => [
             h(C.Part, { id: x.componentId, versionId: x.versionId }),
-            h('div', { class: 'cap' }, [x.project, x.guess && `预计 ${x.guess}`].filter(Boolean).join('，')),
+            h('div', { class: 'cap' }, [x.project, x.guess && `预计 ${x.guess}`, x.was && `发布时为 ${x.was}`].filter(Boolean).join('，')),
+            x.check && !x.draft && h('div', { class: 'cap', ...U.tip(x.check.text) }, h(C.Status, { text: x.check.word, tone: x.check.tone })),
             ifCan(x.settle) && h(C.Act, { act: x.settle!, sm: true, quiet: !x.draft }),
             h(C.TwinNote, { componentId: x.componentId, versionId: x.versionId })
           ]
@@ -295,6 +310,7 @@ function Versions({ d }: { d: ShiftPage }) {
           key: 'o',
           label: '共用班次',
           width: '250px',
+          text: (x) => x.others.map((o) => say.shift(o.shiftId, 'short')).join('、'),
           render: (x) => (
             x.others.length
               ? h('div', null,
@@ -308,6 +324,7 @@ function Versions({ d }: { d: ShiftPage }) {
           key: 'by',
           label: '代码就绪截止日',
           width: '200px',
+          by: (x) => x.codeBy,
           render: (x) => [
             h('span', { class: 'nw' }, say.dateW(x.codeBy)),
             h('div', { class: 'cap' }, x.lead ? `封版前 ${x.lead} 个工作日` : '封版当天')
@@ -315,8 +332,10 @@ function Versions({ d }: { d: ShiftPage }) {
         },
         {
           key: 'n',
-          label: h('span', null, '已管理 ', h(C.Term, { k: 'SR' })),
+          label: '已管理 SR',
+          head: h('span', null, '已管理 ', h(C.Term, { k: 'SR' })),
           width: '120px',
+          by: (x) => srs(x).length,
           align: 'right',
           render: (x) => (srs(x).length ? `${srs(x).length} 个` : h('span', { class: 'mut' }, '无'))
         },

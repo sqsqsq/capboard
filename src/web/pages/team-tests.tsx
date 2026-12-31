@@ -7,7 +7,7 @@ import '../ui/shell.tsx';
 import type { Day, Id } from '../../plan/types.ts';
 import type { Kids } from '../ui/kit.tsx';
 import type { Act, TaskRow, TeamsView, TestsShift, TestsView } from './types.ts';
-import { Bar, askWho, assignAll, byCount, crumb, myLevel, toneSay } from './team.tsx';
+import { Bar, askWho, assignAll, byCount, crumb, runs, toneSay } from './team.tsx';
 
 const C = U.C, { h, cx } = U;
 const SPAN = 25; // 五周，看得到后面几班
@@ -108,7 +108,7 @@ function Cal({ d, wide }: { d: TestsView; wide: TeamsView }) {
         ),
         h('div', { class: 'team-c-v' },
           h(C.Status, { text: todo ? say.fullLack(f.short) : '已安排', tone: todo ? 'warn' : 'ok' }),
-          myLevel() >= 3 && (
+          runs() && (
             todo
               ? h(C.Act, { act: f.act, sm: true }, !f.arranged ? '安排' : f.noPeople ? '分配人员' : '补充人员')
               : h(C.More, { acts: [{ ...f.act, label: '调整安排' }], sm: true, label: '调整安排' })
@@ -137,7 +137,7 @@ const row = (name: Kids, mid: Kids, end: Kids) => h('div', { class: 'team-t-r' }
   h('div', { class: 'r' }, end)
 );
 const nm = (t: TaskRow) => h(C.Name, { to: ['task', t.id] }, t.fullName);
-const act = (t: TaskRow, type: string, label: string) => myLevel() >= 3 && h(C.Act, { type, payload: { taskId: t.id }, sm: true }, label);
+const act = (t: TaskRow, type: string, label: string) => runs() && h(C.Act, { type, payload: { taskId: t.id }, sm: true }, label);
 // 过了截止日就和截止日比（和工作台一个说法），没过、只比计划晚的才写比计划
 const late = (t: TaskRow) => (
   !t.overdue && /晚于/.test(t.dueText) ? t.dueText.replace('，封版日', '').replace(/^预计.*?完成，/, '') /* 哪天完成，左边一格已写 */ : t.lateText
@@ -204,13 +204,14 @@ export const Tests = ({ teams }: { teams: TeamsView }) => {
     wide = q.teams({ days: SPAN }),
     rows = d.shifts.filter((s) => any(s) && see.has(s.shift.trainId)).map((s) => ({ ...s, id: s.shift.id, name: s.shift.shortName }));
   const hot = rows.find((s) => s.unassigned.length || s.back.length || s.ready.length) || rows[0], need = d.noPeople[0];
+  U.useFilters('tests', [], { see });
   U.useKeep<Record<Id, boolean>>('open:tests', () => (hot ? { [hot.id]: true } : {}));
   return [
     h(C.Head, {
       crumb: crumb(teams.groups, 'tests', '测试安排'),
       say: toneSay(d.line, ''),
       sub: '各班次的全量测试单独安排',
-      actions: myLevel() >= 3 && (
+      actions: runs() && (
         assignAll(d.unassigned, { pri: true }) || (
           need?.act && h(C.Act, { act: need.act, pri: true }, sp(`安排全量测试：${need.name.split('（')[0]}`))
         )
@@ -218,10 +219,13 @@ export const Tests = ({ teams }: { teams: TeamsView }) => {
     }),
     h(Bar, { groups: teams.groups, cur: 'tests' }, askWho('测试组长')),
     h(Cal, { d, wide }),
-    h(C.Sec, { title: '各班次测试进度', note: '按发布日期排列', extra: h(C.Scope, { s: see }) },
+    h(C.Sec, { title: '各班次测试进度', note: '按发布日期排列。筛选火车只影响此处，上方为所有班次的安排', extra: h(C.Scope, { s: see }) },
       h('section', { class: 'panel' },
-        h(C.Table<Row>, {
-          name: 'tests',
+        h(U.List<Row>, {
+          view: 'tests',
+          unit: '个班次',
+          file: '各班次测试进度',
+          label: '各班次测试进度',
           rows,
           expand: (s) => h(Shift, { s }),
           empty: h(C.Empty, { title: '暂无测试任务' }, '需求分工并包含测试任务后，将在此显示。'),
@@ -230,22 +234,26 @@ export const Tests = ({ teams }: { teams: TeamsView }) => {
               key: 'n',
               label: '班次',
               width: '214px',
+              must: true,
+              text: (s) => [s.shift.shortName, s.shift.datesText].join('，'),
               render: (s) => [
                 h(C.Name, { to: ['shift', s.id] }, h(C.Train, { color: s.shift.color, name: s.shift.shortName })),
                 h('div', { class: 'cap' }, s === rows[0] ? h(C.Terms, { text: s.shift.datesText }) : s.shift.datesText)
               ]
             },
-            { key: 'l', label: '需求测试', width: '26%', render: (s) => s.line },
+            { key: 'l', label: '需求测试', width: '26%', text: (s) => s.line, render: (s) => s.line },
             {
               key: 'x',
               label: '优先处理',
+              text: (s) => s.next?.text,
               render: (s) => (
                 s.next ? h(C.Status, { text: s.next.text, tone: s.next.tone, wrap: true }) : h('span', { class: 'mut' }, '暂无待处理事项')
               )
             },
             {
               key: 'a',
-              label: h('span', { class: 'vh' }, '操作'),
+              label: '操作',
+              act: true,
               width: '136px',
               align: 'right',
               render: (s) => s.next && s.next.act && s.next.act.ok && h(C.Act, { act: s.next.act, sm: true })

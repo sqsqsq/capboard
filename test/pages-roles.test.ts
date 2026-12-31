@@ -90,7 +90,7 @@ test('A-22 C-25 改不了的地方写明要几级、现在几级、找谁；日�
 test('H-30 名单每一行的按钮带人名，读屏听得出是谁的', async (t) => {
   const pages = await startPages(t);
   await pages.as('dm');
-  const labels = pages.go('#/settings/people').all('tr').flatMap((row) => row.all('button')).map(({ props }) => String(props['aria-label'] ?? ''));
+  const labels = pages.go('#/settings/people').all('tr', (row) => /main-tr/.test(String(row.props.class))).flatMap((row) => row.all('button')).map(({ props }) => String(props['aria-label'] ?? ''));
   assert.ok(labels.includes('编辑人员：开发 5'), labels.slice(0, 6).join('、'));
   assert.ok(labels.every((label) => /：.+/.test(label)), labels.filter((label) => !/：.+/.test(label)).join('、'));
 });

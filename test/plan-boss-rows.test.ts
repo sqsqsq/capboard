@@ -100,20 +100,20 @@ const away = (who: Id[]) => who.forEach(personId => go('dla', 'leave.add', { per
 t('A27 两个组各卡一头：同一个目标两行里都有；一头解决了，另一头还在、班次仍标红', () => {
   m('s0');
   away(['dev1', 'dev2', 'dev6', 'dev8']);
-  eq([names('today'), tab('today')[0].who], [['协调同步接口'], '云服务组 · 开发组长乙']);
+  eq(tab('today').map(r => [r.title, r.who]), [['协调登录安全', '客户端组 · 开发组长甲'], ['协调同步接口', '云服务组 · 开发组长乙']]);
   const four = the(tab('later').find(r => r.kind === 'late'));
-  eq([four.title, four.who, four.items!.length], ['Android · 9.3 有 4 个目标预计延期', '客户端组 · 开发组长甲', 4]);
-  eq(new Set(four.items!.map(q => q.title)).size, 4);
+  eq([four.title, four.who, four.items!.length], ['Android · 9.3 有 3 个目标预计延期', '客户端组 · 开发组长甲', 3]);
+  eq(new Set(four.items!.map(q => q.title)).size, 3);
   for (const q of four.items!) {
     ok(/按现在的安排 .+日才完成/.test(q.why), q.why);
     ok(CB.q.bossPlan(q.id), `${q.title} 有自己的入口`);
   }
-  ok(four.aims.includes('T3') && tab('today')[0].aims.includes('T3'), '多端同步被两项工作卡住，两行里都有');
+  ok(four.aims.includes('T3') && tab('today')[1].aims.includes('T3'), '多端同步被两项工作卡住，两行里都有');
   eq([cell('am-9.3').mark, cell('am-9.3').text], ['bad', '同步接口晚 3 天']);
   go('dlb', 'task.split', { taskId: 'K104' }, {
     rows: [{ personId: 'dev4', pd: 1.5, ratio: 50, startOn: D(3, 4) }, { personId: 'dev5', pd: 1.5, ratio: 50, startOn: D(3, 4) }, { personId: 'dev10', pd: 4, ratio: 100, startOn: D(3, 4) }]
   });
-  eq([names('today'), cell('am-9.3').mark, cell('am-9.3').text], [[], 'bad', '4 个目标预计延期']);
+  eq([names('today'), cell('am-9.3').mark, cell('am-9.3').text], [['协调登录安全'], 'bad', '3 个目标预计延期']);
   // 办掉一部分的，行里只剩没办的
   m('s0');
   away(['dev8']);
@@ -211,23 +211,14 @@ t('A30 连续超限：满两个工作日、或者本组没有人能接的才进�
   const s = T('K105').segs[0];
   T('K105').segs = [{ ...s, to: D(3, 4) }, { ...s, from: D(3, 8), to: null }];
   eq([C().pday('dev3', D(3, 5)).over, the(over()).tab], [0, 'wait']);
-  // 今天不超、以后才超
+  // 今天不超、以后才超。请假顺延的不算超，只看会不会晚
   m('s0');
-  away(['dev1']);
-  ok(the(every().find(r => r.people?.includes('dev1'))).tab === 'wait');
+  away(['dev1', 'dev2', 'dev6', 'dev8']);
+  eq([every().filter(r => r.people?.some(i => ['dev1', 'dev2', 'dev6', 'dev8'].includes(i))).length, the(row('over:t2')).tab], [0, 'wait']);
   // 本组谁都接不下
   m('s0');
   for (const p of list(st().people).filter(p => p.groupId === 'gcl' && p.id !== 'dev3')) p.leaves.push({ id: `lv-${p.id}`, from: D(3, 4), to: D(3, 9), why: '请假' });
   eq([the(over()).tab, the(over()).why], ['today', '3 月 4～9 日超出 20%，本组这几天没有人能再接一项']);
-  // 请假的也写为什么轮到我：没有人能接，或者已超几天；归别人的才写请组长先调
-  const off = (from: Day, who = 'dev1') => {
-    m('s0');
-    st().people[who].leaves.push({ id: `lv-${who}`, from, to: D(3, 5), why: '请假' });
-    return (r => [r.tab, r.why])(the(row(`over:${who}`)));
-  };
-  eq(off(D(3, 4)), ['today', '3 月 4～5 日请假，本组这几天没有人能再接一项']);
-  eq(off(D(3, 2)), ['today', '3 月 4～5 日请假，已超 2 个工作日，本组这几天没有人能再接一项']);
-  eq(off(D(3, 4), 'dev2'), ['wait', '3 月 4～5 日请假，本组有人有空余，请组长先调']);
   m('s0');
   Object.assign(st().people.dm, { roles: ['开发经理', '开发组长'], groupId: 'gcl' });
   st().groups.gcl.leadId = 'dm';
@@ -512,9 +503,9 @@ t('A37 全部起点、全部开发经理：看得见的哪天、哪一班缺人�
 });
 t('A30 超限有几段的：页签按今天那段定，后面几段也写出来，占着的班次画成关联', () => {
   m('s0');
-  go('tl', 'leave.add', { personId: 't2' }, { from: D(3, 17), to: D(3, 18) });
+  for (const day of [D(3, 16), D(3, 19)]) go('tl', 'other.add', { personId: 't2' }, { name: '值班', ratio: 50, from: day, to: day, reason: '轮到' });
   see();
-  const t2 = the(row('over:t2')), text = '测试 2 3 月 18 日也会超限，其中有这一班的任务';
+  const t2 = the(row('over:t2')), text = '测试 2 3 月 19 日也会超限，其中有这一班的任务';
   eq([t2.shifts, t2.near], [['im-9.1'], [{ shiftId: 'a8-8.7', text }]]);
   ok(cell('a8-8.7').notes.includes(text));
   // 两个人合成一行，各在一班的：在哪一班就写哪一个
@@ -524,10 +515,11 @@ t('A30 超限有几段的：页签按今天那段定，后面几段也写出来�
   m('s0');
   ok(!the(row('over:dev3')).why.includes('也会超限'));
   m('s0');
-  const p = st().people.dev3, on = C().cal.next(C().overs('person', 'dev3').at(-1)!.to);
-  // 后面某天请假，那天手上还有活
-  const d = C().cal.range(on, D(4, 9)).find(d => C().pday('dev3', d).items.some(i => i.taskId && T(i.taskId).serves.some(g => st().trains[G(g).trainId].managers.includes('dm'))));
-  p.leaves.push({ id: 'lv-more', from: the(d), to: the(d), why: '请假' });
+  const on = C().cal.next(C().overs('person', 'dev3').at(-1)!.to);
+  // 后面某天要值班，那天手上还有活
+  const d = C().cal.range(C().cal.next(on), D(4, 9)).find(d => C().pday('dev3', d).items.some(i => i.taskId && T(i.taskId).serves.some(g => st().trains[G(g).trainId].managers.includes('dm'))));
+  go('dla', 'other.add', { personId: 'dev3' }, { name: '值班', ratio: 100, from: the(d), to: the(d), reason: '轮到' });
+  see();
   const l = C().overs('person', 'dev3'), r = the(row('over:dev3'));
   ok(l.length > 1, J(l));
   eq(r.tab, 'wait');

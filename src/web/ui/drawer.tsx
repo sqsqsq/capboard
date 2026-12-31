@@ -42,6 +42,7 @@ const REDDEN = ['text', 'area', 'num', 'pct', 'date', 'select'];
 type Was<T> = [was: T | null, now: T | null];
 interface ImTarget { name: string; plan: Was<Id>; forecast: Was<Id>; fit?: Was<string>; fitText: Was<string>; text?: string }
 interface ImLoad { name: string; from?: Day; to: Day; load: Was<number>; over?: [number, number] | null; n?: number; text: string }
+interface ImShared { name: string; from: Day; to: Day; lack: [number, number]; n: number }
 interface ImTask { name: string; end: Was<Day>; guess?: boolean }
 interface ImNeed { name: string; due?: string; must: Was<Day>; status?: string | null; note?: string; text?: string }
 
@@ -75,10 +76,11 @@ const personRow = (p: ImLoad): GroupRow => ({
 });
 export const impactGroups = (im: Preview['impact']): Group[] => {
   if (!im) return [];
-  const { targets, people, groups, tasks, needs }: {
+  const { targets, people, groups, shared, tasks, needs }: {
     targets?: ImTarget[];
     people?: ImLoad[];
     groups?: ImLoad[];
+    shared?: ImShared[];
     tasks?: ImTask[];
     needs?: ImNeed[];
   } = im;
@@ -88,6 +90,12 @@ export const impactGroups = (im: Preview['impact']): Group[] => {
     {
       title: '组',
       rows: (groups ?? []).map((p) => ({ name: p.name, sub: when(p), from: pct(p.load[0]), to: pct(p.load[1]), note: p.text }))
+    },
+    {
+      title: '共用人员',
+      rows: (shared ?? []).map((p) => ({
+        name: p.name, sub: span(p.from, p.to), status: p.lack[1] > 0 ? say.sp(`${p.n > 1 ? '每天' : ''}合计缺 ${Math.round(p.lack[1] / 10) / 10} 人，需要协调`) : '不再冲突'
+      }))
     },
     {
       title: '任务',
@@ -304,7 +312,7 @@ export const Drawer = ({ at }: { at: Opened }) => {
   const onPage = (e: FieldError) => !!e.field && names.has(e.field);
   const loose = errs.filter((e) => !onPage(e)), missing = errs.filter((e) => onPage(e) && e.field !== 'reason'), bad = errs.length > 0;
   // 还没动过、也没点过保存：缺什么用灰字写，不标红
-  const fresh = !all && !back.length && !Object.keys(seen).length;
+  const fresh = !all && !back.length && !Object.keys(seen).length, calm = fresh || !all && loose.every((e) => e.soft);
 
   // 点了保存没过的，页面上得看得见是哪句。有的那一格没画出来、有的表单不列影响：看不见的写到底部“需修改”下面
   const [lost, setLost] = useState<string[]>([]);
@@ -324,6 +332,7 @@ export const Drawer = ({ at }: { at: Opened }) => {
   const main = can.ok && def.main ? def.main(v, ctx) : null;
   const wide = typeof def.wide === 'function' ? can.ok && def.wide(v, ctx) : def.wide;
   const done = (r: Outcome & { ok: true }) => {
+    at.onDone?.(r.receipt);
     // 从别的抽屉里来的：回到那一个，不跳页，办好了什么写在它上面。那件事已经不用办了，就一起收掉
     while (at.from && !canOf(at.from)) {
       drop(at.from, true);
@@ -399,7 +408,7 @@ export const Drawer = ({ at }: { at: Opened }) => {
   // 谁超出了，下面“人”里那一行写全了，黄条就不再说一遍（人多时只摆前三行，收起来的照旧用黄条说）
   const seat = groups.filter((x) => x.title === '人').flatMap((x) => (x.rows.length > 4 ? x.rows.slice(0, 3) : x.rows));
   const twice = loads.filter((p) => seat.some((r) => r.name === p.name && r.to === pct(p.load[1]) && r.sub === when(p))).map((p) => p.text);
-  const told = pv.notify.map((x) => x.name).join('、');
+  const told = pv.notify.map((x) => x.name).join('、'), tally = can.ok && !look ? def.tally?.(v, ctx) : null;
 
   const head = see ?? first;
   const no = !can.ok && (<div class="dw-no">
@@ -416,9 +425,9 @@ export const Drawer = ({ at }: { at: Opened }) => {
   const impact = can.ok && !def.noImpact && !look && (<section class="dw-im" aria-live="polite">
       <h3>{def.heading || '保存后的变化'}</h3>
       <Impact
-        errors={fresh ? [] : loose.map((e) => e.text)}
+        errors={calm ? [] : loose.map((e) => e.text)}
         warnings={missing.length ? [] : pv.warnings.filter((t) => !twice.includes(t))}
-        wait={missing.length ? def.wait || '完成以上内容后，将在此显示影响。' : fresh && loose.length ? loose.map((e) => e.text).join('；') : null}
+        wait={missing.length ? def.wait || '完成以上内容后，将在此显示影响。' : calm && loose.length ? loose.map((e) => e.text).join('；') : null}
         groups={groups}
       />
     </section>);
@@ -438,8 +447,7 @@ export const Drawer = ({ at }: { at: Opened }) => {
           {sending && checking() ? '连接中断。恢复后自动核对这次是否已保存，不会重复保存。'
             : asking ? '正在查询 DevOps，可能需要几十秒…'
             : all && bad ? <><span class="st t-bad"><Mark t="bad" />{`有 ${errs.length} 项需修改`}</span>{lost.map((t) => <div key={t} class="dw-lost">{t}</div>)}</>
-            : told && !bad ? `${def.told || '保存后通知'}：${told}`
-            : null}
+            : <>{tally && <b>{tally}</b>}{told && !bad && <div>{`${def.told || '保存后通知'}：${told}`}</div>}</>}
           {def.local && linked().on && <div class="cap">{say.local}</div>}
         </span>
         <Btn quiet onClick={ask}>取消</Btn>
@@ -454,7 +462,7 @@ export const Drawer = ({ at }: { at: Opened }) => {
   };
   return (<dialog
       ref={dlg}
-      class={cx('dw', wide && 'wide', out && 'out', look && 'look')}
+      class={cx('dw', wide && 'wide', wide === 'full' && 'full', out && 'out', look && 'look')}
       aria-labelledby={'dw-t' + at.key}
       onCancel={ask}
       onClick={(e) => { if (e.target === dlg.current) ask(); }}

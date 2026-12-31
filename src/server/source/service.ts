@@ -139,7 +139,7 @@ export function asking({
       seen.add(answer.next);
       const now = await once(what, p, answer.next),
         next = now.next ?? (now.more ? answer.next : undefined),
-        { next: _, ...both } = join(answer, now);
+        { next: _, ...both } = join(answer, now, !from);
       answer = next ? { ...both, next } : both;
       if (now.more && !now.next) break;                       // 断了或者到点了：记号留着，接着取从这里开始
     }
@@ -216,6 +216,11 @@ const ROUTES: Record<string, (body: Body, state: State) => Asked> = {
     const asked = { text: some(text, '请填写要查的部件') };
     return { payload: asked, want: () => P.want.components(asked) };
   },
+  check({ versionIds }, { versions }) {
+    const asked = listOf(versionIds, 'versionIds').map((id) => (has(versions, id) ? id : badRequest('没有这个部件版本')));
+    if (!asked.length || asked.length > 20) return badRequest('一次核实 1～20 个版本');
+    return { type: 'ver.check', payload: {}, want: () => P.want.check(asked) };
+  },
   'component-versions'({ components: list }, { components }) {
     const asked = {
       list: listOf(list, 'components').map((one) => {
@@ -238,6 +243,13 @@ function allow({ me }: Ctx, type: string | undefined, payload: object): void {
 
 // 一个数字都没有的认不出写法，不用
 const versionExample = ({ versionExample: at }: SourceProvider) => { const text = keyText(at); return text ? { versionExample: text } : {}; };
+/** 只认带 {version} 的写法 */
+const versionFormat = ({ versionFormat: at }: SourceProvider) => {
+  const good = (one: unknown): one is string => typeof one === 'string' && one.length <= 200 && one.split('{version}').length === 2;
+  if (good(at)) return { versionFormat: { '': at } };
+  const all = typeof at === 'object' && at ? Object.entries(at).filter(([, one]) => good(one)) : [];
+  return all.length ? { versionFormat: Object.fromEntries(all) } : {};
+};
 const exampleOf = ({ example }: SourceProvider) => (/\d/.test(keyText(example) ?? '') ? keyText(example) : undefined);
 export interface SourceInfo { name: string; able: Ability[]; error?: string }
 
@@ -249,7 +261,7 @@ export function createSourceService({ source, info, log, now, today, totalMs }: 
   today: () => string;
   totalMs?: number;
 }) {
-  const pass = gate(limitsOf(source).parallel);
+  const pass = gate(limitsOf(source).parallel), slow = gate(Math.min(2, limitsOf(source).parallel));
   // ponytail: 只存在内存里，重启就没有了，页面会请人重新查；要跨重启再落库
   let kept = new Map<string, Pull>();
 
@@ -259,7 +271,7 @@ export function createSourceService({ source, info, log, now, today, totalMs }: 
   ): Promise<Pull> {
     // 查的时候整库换了，查到的照旧数据来，不放进新的那份
     const mine = kept;
-    const began = Date.now(), ask = asking({ source: from, asker, log, totalMs, ...(args.file ? { maxRows: Infinity } : { pass }) });
+    const began = Date.now(), ask = asking({ source: from, asker, log, totalMs, ...(args.file ? { maxRows: Infinity } : { pass: kind === '核实' ? slow : pass }) });
     const steps = pullSteps(kind, args, { id: randomUUID(), by: asker.id, on: today(), at: now(), able: from ? ableOf(from) : [], board }, old);
     let step = steps.next();
     while (!step.done) step = steps.next(await Promise.all(step.value.map(ask.answer)));
@@ -289,7 +301,7 @@ export function createSourceService({ source, info, log, now, today, totalMs }: 
   }
 
   return {
-    /** 网页的 `POST /source/{查法}`。查法有 rr、versions、refresh、components、component-versions、more。 */
+    /** 网页的 `POST /source/{查法}`。查法有 rr、versions、check、refresh、components、component-versions、more。 */
     async query(how: string, body: Body, { ctx, asker }: How): Promise<PullWire> {
       const route = Object.hasOwn(ROUTES, how) ? ROUTES[how] : undefined;
       if (!route && how !== 'more') return missing('没有这种查法');
@@ -318,7 +330,7 @@ export function createSourceService({ source, info, log, now, today, totalMs }: 
       return packPull(pull);
     },
     /** 给网页和核心的 platform：接的是什么、有哪几项能力。没接、加载不了的是 undefined。 */
-    platform: source ? { key: info?.name ?? source.name ?? '来源', able: ableOf(source), example: exampleOf(source), ...versionExample(source) } : undefined,
+    platform: source ? { key: info?.name ?? source.name ?? '来源', able: ableOf(source), example: exampleOf(source), ...versionExample(source), ...versionFormat(source) } : undefined,
     info, run, more,
     /** 一个人自己取的那些，交给 within 的 ctx.pulls。别人取的看不到：平台准不准给别人看还没有规定，先收紧。 */
     pullsOf: (personId: string | undefined): Map<string, Pull> => new Map([...kept].filter(([, pull]) => pull.by === personId)),

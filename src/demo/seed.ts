@@ -53,6 +53,8 @@ DATA.seed = () => {
     needs: {},
     rounds: {},
     others: {},
+    loans: {},
+    hands: {},
     diffs: {},
     applies: {},
     refresh: { last: null, at: {}, runs: [], gaps: [] },
@@ -101,6 +103,8 @@ DATA.seed = () => {
   P('dma', '开发经理甲', ['开发经理'], null, 0);
   P('dmb', '开发经理乙', ['开发经理'], null, 0);
   P('dmc', '开发经理丙', ['开发经理'], null, 0);
+  // 管哪些组由管理员定：定了的才能直接划转、更正历史。别的几位没定
+  s.people.dmc.scope = '全部';
   // 两个同名的，在两个组
   P('dev12', '开发 12', ['开发'], 'gcl');
   P('dev13', '开发 12', ['开发'], 'gsv');

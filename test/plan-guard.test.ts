@@ -47,7 +47,7 @@ t('测试通过、完成任务都不能早于开始那天', () => {
 t('中途改过投入的，完成日往前记，前面几段跟着收，投入不会空', () => {
   fresh();
   const k = T('K604');
-  CB.exec.close(Object.assign(k, { segs: [{ from: D(3, 3), to: D(3, 5), ratio: 50 }, { from: D(3, 8), to: null, ratio: 100 }] }), D(3, 4));
+  CB.exec.close(CB.calc(st()), Object.assign(k, { segs: [{ from: D(3, 3), to: D(3, 5), ratio: 50 }, { from: D(3, 8), to: null, ratio: 100 }] }), D(3, 4));
   eq(k.segs, [{ from: D(3, 3), to: D(3, 4), ratio: 50 }]);
 });
 t('分工：已开始的不改工作量，别的需求的任务和目标不收，已取消的需求不能分工', () => {

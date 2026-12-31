@@ -2,21 +2,23 @@ import type { AccountRules } from '../core/role-levels.ts';
 import type { Client, FrozenDay as FrozenRow, NewImport, StoreProvider } from '../data/store.ts';
 import { act as plan, diff, simulate } from '../plan/act.ts';
 import { notOwn } from '../plan/act-join.ts';
+import { needOf } from '../plan/act-past.ts';
 import { calc } from '../plan/calc.ts';
 import { applyChanges, diffState, MARKS, same, type Change } from '../plan/changes.ts';
 import { within, type Ctx } from '../plan/ctx.ts';
 import { readAll } from '../plan/fields.ts';
+import type { Edits } from '../plan/past.ts';
 import { defs } from '../plan/registry.ts';
 import { say } from '../plan/say.ts';
-import type { Day, Id, Level, LogLine, Notice, Person, State } from '../plan/types.ts';
+import type { Day, FrozenDay, Id, Level, LogLine, Notice, Person, State } from '../plan/types.ts';
 import { setImmediate as breathe } from 'node:timers/promises';
 import type { Clock } from './clock.ts';
-import { dayWork, filled, freeze, gaps, refreeze, replacedLines } from './daily.ts';
+import { carried, dayWork, filled, freeze, gaps, recount, replacedLines, traced } from './daily.ts';
 import { ApiError, invalid, swapped } from './errors.ts';
 import { IMPORTED } from './notice-kind.ts';
 import type { SendNotices } from './providers.ts';
 import { holders } from './people.ts';
-import { DAILY, hrefText, settled, toNotification, type Act, type World, type Worlds } from './world.ts';
+import { addDays, CARRIED, hrefText, settled, toNotification, type Act, type World, type Worlds } from './world.ts';
 
 /** 办事的人：名单里的有 `id`；统一账号模式下还没加入的只有账号。写进记录的都从这里来，不看请求内容。 */
 export interface Actor { person: Person | null; key: string; name: string; level: Level }
@@ -67,6 +69,9 @@ const counts = (change: Change) =>
   && change.key !== 'refresh'
   && !(change.field !== undefined && MARKS.has(change.field))
   && (change.key !== 'order' || reordered(change));
+
+/** 只换每天的人力记录、别的都不动的两种更正。 */
+const REWRITES = new Set(['past.plan', 'past.real']);
 
 type Touched = (change: Change) => boolean;
 /** 这几处在 `since` 以后被谁改过。 */
@@ -161,17 +166,41 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
     return next;
   };
 
-  /** 那天收工时的数据。体验实例带着起点以前的人力记录，那几天没有数据可看，按现在的算。 */
-  async function evening(day: Day, now: State): Promise<State> {
-    try { return (await worlds.at(day)).state; } catch (error) {
-      if (error instanceof ApiError) return now;
+  /**
+   * 更正了任务、请假的日子，动到的每一天都重算。没有记录的那几天没什么可换。
+   * 体验实例带着起点以前的人力记录，那几天没有当时的数据可看，按现在的算。
+   */
+  async function redo(world: World, next: State, days: readonly Day[]): Promise<Edits> {
+    const had = await worlds.frozen(world, days[0], days.at(-1)!), some = days.filter((day) => had[day]), then = new Map<Day, State>();
+    for (const day of some) if (day < world.base.day) then.set(day, await worlds.at(day).then(({ state }) => state, (error) => {
+      if (error instanceof ApiError) return world.state;
       throw error;
-    }
+    }));
+    for await (const { day, state } of worlds.each(some.filter((day) => day >= world.base.day))) then.set(day, state);
+    const again = recount(world.state, next);
+    return Object.fromEntries(some.flatMap((day) => {
+      const fix = again(had[day], day, then.get(day)!);
+      return fix ? [[day, fix]] : [];
+    }));
   }
 
   let retryAt = 0;
+  /** 旧库第一次用 2.2.0 打开，赶在每天的事前面做一次；写进库就是做过了。 */
+  let carriedOver = false;
+  async function carryOver(): Promise<void> {
+    if (carriedOver) return;
+    const world = await worlds.now();
+    const old = (await store.schemaHistory()).some(({ version }) => version < 5);
+    if (old && !world.acts.some(({ type }) => type === CARRIED)) {
+      const entry = await carried(world, worlds, clock.now());
+      await worlds.commit(entry);
+      log?.('upgrade-tasks', { tasks: entry.payload.logs.length });
+    }
+    carriedOver = true;
+  }
   /** 新的一天第一次有人用、或者定时器到点时做一次。写进库就是做过了，重启、同时来几个请求都不会再做。 */
   async function newDay(): Promise<void> {
+    await carryOver();
     const world = await worlds.now();
     if (world.day >= world.state.today || Date.now() < retryAt) return;
     try {
@@ -215,11 +244,43 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
       log?.('daily-error', { message: error instanceof Error ? error.stack ?? error.message : String(error) });
     }
   }
+  /** 旧版冻结的那些天补上归属，汇报才说得清哪天算哪个组。逐天看当时的数据，算一天让一步；补过的不再补。 */
+  async function trace(): Promise<void> {
+    try {
+      const world = await worlds.now(), all = await worlds.frozen(world, '', addDays(world.state.today, -1));
+      const days = Object.keys(all).filter((day) => !all[day].full).sort();
+      if (!days.length) return;
+      const rows = new Map<Day, FrozenDay>(), at = clock.now(), since = days.filter((day) => day >= world.base.day);
+      for await (const { day, state } of worlds.each(since)) {
+        rows.set(day, traced(all[day], day, state));
+        await breathe();
+      }
+      // 起点以前的：1.x 升上来的能重放，别的没有当天的数据
+      for (const day of days) if (day < world.base.day) {
+        rows.set(day, traced(all[day], day, await worlds.at(day).then(({ state }) => state, (error) => {
+          if (error instanceof ApiError) return undefined;
+          throw error;
+        })));
+        await breathe();
+      }
+      await queue(async () => {
+        const now = await worlds.now();
+        // 算的这会儿有人更正过的那几天，下次再补
+        const again = new Set(now.acts.flatMap(({ seq, days: hit }) => seq > world.version ? hit ?? [] : []));
+        const frozen = [...rows].filter(([day]) => !again.has(day)).map(([day, data]): [Day, FrozenRow] => [day, { data, dataVersion: world.version, frozenAt: at, corrected: true }]);
+        return worlds.commit(filled(now, clock.now(), '已补齐以前人力记录的归属'), { frozen });
+      });
+      log?.('daily-traced', { from: days[0], to: days.at(-1), days: days.length });
+    } catch (error) {
+      log?.('daily-error', { message: error instanceof Error ? error.stack ?? error.message : String(error) });
+    }
+  }
   let filledOn: Day = '';
   let filling = Promise.resolve();
 
   /** 当天的数据。换日的事没做的先做。 */
   async function today(): Promise<World> {
+    if (!carriedOver) await queue(carryOver);
     let world = await worlds.now();
     if (Date.now() < retryAt) return world;
     if (world.day < world.state.today) {
@@ -228,7 +289,7 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
     }
     if (filledOn !== world.state.today && world.day >= world.state.today) {
       filledOn = world.state.today;
-      filling = fill();
+      filling = fill().then(trace);
     }
     return world;
   }
@@ -297,15 +358,19 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
     const { state } = world;
     known(world, baseVersion, mark);
     const me = meIn(state, actor);
-    const ctx: Ctx = { state, me, past: world.past, logs: [...world.logs], ...rules ? { rules } : {}, ...source };
+    // 更正每天的人力记录：手上只有近一段，更早的照选的日子到库里取，整段一起算
+    const need = REWRITES.has(type) && actor.level >= 4 ? needOf({ from: payload.from as Day, to: payload.to as Day }) : null;
+    const older = need && await worlds.frozen(world, need.from, need.to);
+    const ctx: Ctx = { state, me, past: world.past, first: world.first, ...older ? { older } : {}, logs: [...world.logs], ...rules ? { rules } : {}, ...source };
     const pointed = named(payload);
     // 说的是一条加入申请：那个人被别人办过了，也要说得出是谁、什么时候
     const asked = state.applies[String(payload.applyId)]?.empNo;
     for (const { id, empNo } of Object.values(state.people)) if (asked && empNo === asked) pointed.add(id);
     // 刚加入的人进哪个组由别人定，等级够也不能自己办（1.2.0 照旧）
-    const { personId, groupId = me?.groupId, apart } = payload;
+    const { personId, groupId, joins, apart } = payload;
     const own = type === 'apply.keep' ? asked && asked === me?.empNo
-      : type === 'person.edit' && personId === me?.id && (groupId !== me?.groupId || apart);
+      : personId === me?.id && (type === 'group.member'
+        || type === 'person.edit' && (groupId !== undefined && groupId !== me?.groupId || Array.isArray(joins) && joins.length > 0 || apart));
     if (me && own) {
       const why = within(ctx, () => notOwn(state, me, me.id));
       if (why) throw new ApiError(403, 'FORBIDDEN', why);
@@ -317,7 +382,7 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
       if (can.code === 'type') throw new ApiError(404, 'NOT_FOUND', can.reason);
       if (can.code === 'level') throw tooLow(state, can.reason, can.need, actor.level);
       if (can.code === 'me') throw new ApiError(403, 'FORBIDDEN', can.reason);
-      if (can.code === 'train' || can.code === 'role')
+      if (can.code === 'train' || can.code === 'role' || can.code === 'group')
         throw new ApiError(403, 'FORBIDDEN', can.reason, { need: can.need, have: actor.level });
       const acts = changedSince(world, baseVersion, late);
       if (acts.length) throw conflict(acts);
@@ -352,11 +417,18 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
 
     unchanged(world, baseVersion, changes, lent);
     const { receipt, logs, notices } = result;
-    // 更正过去的事时，选了哪一天就只重算哪一天的冻结，别的天不动
-    const day = type === 'past.fix' ? String(payload.refreeze) : undefined;
-    if (day && !world.past[day]) return invalid('这一天没有人力记录，请另选一天', { errors: [{ field: 'refreeze', text: '这一天没有人力记录，请另选一天' }] });
-    const fixed = day ? refreeze(world.past[day], state, next, day, await evening(day, state)) : undefined;
-    const past = day && fixed ? { [day]: fixed.data } : undefined;
+    // 更正过去的事：动到的每一天都换，别的天不动。只改每日记录的自己算好了；改了任务、请假的，以当天的记录为底加减
+    const fixes = result.edits ?? (result.again?.length ? await redo(world, next, result.again) : {});
+    // 人力记录不在改动里：打开以后别人更正过同几天的，也要先看过再存
+    if (result.edits) {
+      const who = (lines: readonly LogLine[]) => lines.filter(({ kind }) => kind === 'person').map(({ objId }) => objId), mine = who(logs);
+      const acts = world.acts.filter((act) => {
+        const theirs = who(act.logs);
+        return act.seq > baseVersion && act.days?.some((day) => fixes[day]) && (!mine.length || !theirs.length || theirs.some((id) => mine.includes(id)));
+      });
+      if (acts.length) throw conflict(acts);
+    }
+    const past = result.edits || result.again ? Object.fromEntries(Object.entries(fixes).map(([date, { data }]) => [date, data])) : undefined;
     const told = notices.map(({ to }) => ({ to, name: next.people[to]?.name ?? to }));
     const same = {
       version: world.version,
@@ -369,7 +441,7 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
     };
     if (preview) return { ...same, changes };
     // 什么都没变：不留一条空记录，版本不动
-    if (!changes.some(({ key }) => key !== 'seq') && !logs.length && !past) return { ...same, notices: [] };
+    if (!changes.some(({ key }) => key !== 'seq') && !logs.length && !Object.keys(fixes).length) return { ...same, notices: [] };
 
     const at = clock.now();
     const by = { at, by: actor.key, byName: me?.name ?? actor.name, client, baseVersion };
@@ -386,8 +458,8 @@ export function createWriter({ worlds, store, clock, rules, send, log }: {
           title: receipt.title,
           changes,
           logs: [...logs, ...ripples(result.impact.targets, next, logs, logs[0]?.text ?? '')],
-          lines: [...receipt.changes ?? [], ...fixed ? replacedLines(fixed, next) : []],
-          ...day && fixed ? { replaced: { [day]: fixed.replaced } } : {},
+          lines: [...receipt.changes ?? [], ...result.again ? replacedLines(fixes, next) : []],
+          ...Object.keys(fixes).length ? { replaced: Object.fromEntries(Object.entries(fixes).map(([date, { replaced }]) => [date, replaced])) } : {},
           ...saveId ? { saveId } : {}
         },
       },

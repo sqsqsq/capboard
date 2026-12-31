@@ -1,17 +1,16 @@
 // 排期：产品期望、最早能到、现在计划三样摆在一起，挑几条一起排。抽屉（排期、排序）在 version-forms.js。
 import { store } from '../ui/store.ts';
-import { say } from '../../plan/say.ts';
+import { say, sp } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
 import { U } from '../ui/base.tsx';
 import '../ui/shell.tsx';
 import type { Id } from '../../plan/types.ts';
 import { UrgentText } from './demand-more.tsx';
 import { Groups, findAct, ifCan, isMine, managesAny, targetActs, trainOrder } from './version.tsx';
-import { useRows } from './rest-rows.tsx';
 import { given, type PlanTarget } from './types.ts';
 
 const C = U.C, { h, icon, cx } = U;
-const VIEWS = [['', '待处理'], ['unplanned', '未排期'], ['dispute', '与期望不符'], ['noexpect', '未设置期望'], ['late', '预计延期'], ['all', '全部']];
+const VIEWS = [['', '待处理'], ['unplanned', '未排期'], ['dispute', '与期望不符'], ['noexpect', '未设置期望'], ['late', '预计延期'], ['all', '全部目标']];
 const warn = (t: PlanTarget) => t.compare.tone === 'warn', late = (t: PlanTarget) => t.fit.code === '赶不上';
 // 哪些算哪一类由 core 分；“待处理”是未排期、与期望不符、预计延期三类合起来
 const kinds = (trainIds: Id[]) => {
@@ -40,8 +39,7 @@ const Now = ({ t }: { t: PlanTarget }) => {
 function Plan() {
   const [view, setView] = U.useQuery('only', ''),
     S = U.useTrains('plan'),
-    [text, setText] = U.useQuery('q', ''),
-    [sel, setSel] = U.useKeep<Id[]>('sel', []);
+    [text, setText] = U.useQuery('q', '');
   const all = q.plan({ trainIds: S.ids }),
     d = text ? q.plan({ trainIds: S.ids, text }) : all,
     of = kinds(S.ids),
@@ -50,7 +48,13 @@ function Plan() {
   const rows = d.rows.map((r) => ({ ...r, targets: r.targets.filter(hit) })).filter(
     (r) => r.targets.length || (view === 'all' && r.missing)
   );
-  const some = useRows(`plan:${view}`, rows.length);
+  const favs = U.useFilters('plan', ['only', 'q'], { see: S });
+  const seen = rows.flatMap((r) => r.targets.filter((t) => isMine(t.trainId)).map((t) => t.id)),
+    { sel: picked, setSel, note, bulk } = U.useSel({
+      view: 'plan', unit: '个目标', rows: seen.map((id) => ({ id })), name: say.target,
+      every: Object.values(store.state.targets).filter((t) => !t.withdrawn && !t.released && isMine(t.trainId))
+    });
+  const some = U.usePages('plan', rows, '条需求', { by: JSON.stringify([view, text, S.ids]) });
   // 一个目标都还没有：不说“均已排期”
   if (!all.rows.length && !Object.keys(store.state.targets).length)
     return [
@@ -67,8 +71,7 @@ function Plan() {
     ];
   const nth = trainOrder().ids,
     mgr = managesAny(),
-    seen = rows.flatMap((r) => r.targets.filter((t) => isMine(t.trainId)).map((t) => t.id)),
-    picked = sel.filter((i) => seen.includes(i));
+    here = some.rows.flatMap((r) => r.targets.filter((t) => isMine(t.trainId)).map((t) => t.id)); // 表头只管这一页
   const order = ifCan(findAct(all.acts, 'plan.order')),
     set = ifCan(findAct(all.acts, 'plan.set')),
     n = all.rows.flatMap((r) => r.targets).filter((t) => !t.plan && t.ready && isMine(t.trainId)).length,
@@ -83,10 +86,11 @@ function Plan() {
         order && h(C.Act, { act: order, ...U.tip('排在前面的需求优先安排人力') }),
         set
           && given(set).items!.some((i) => isMine(store.state.targets[i.targetId]?.trainId))
-          && h(C.Act, { act: set, pri: true }, n > 0 ? `批量排期（${n} 个）` : '批量排期')
+          && h(C.Act, { act: set, pri: true, ...U.tip(`${S.text}中由我管理、尚未排期的目标全部列入，不受下方分类和关键词影响`) }, n > 0 ? `排期全部待排目标（${n} 个）` : '排期全部待排目标')
       ],
     }),
-    h('div', { class: 'bar ver-bar' }, h(C.Scope, { s: S }), h('span', { class: 'sp' }), h(C.Search, { value: text, onChange: setText })),
+    favs.note,
+    h('div', { class: 'bar ver-bar' }, h(C.Scope, { s: S }), h('span', { class: 'sp' }), h(C.Search, { value: text, onChange: setText, placeholder: '搜索需求、单号' })),
     h('div', { class: 'bar ver-bar' },
       h(C.Seg<string>, {
         label: '筛选目标',
@@ -97,18 +101,20 @@ function Plan() {
         )
       })
     ),
+    note,
     h('section', { class: cx('panel ver-plan', !mgr && 'nock') },
+      h('div', { class: 'list-h' }, favs.count(rows.reduce((n, r) => n + r.targets.length, 0), all.rows.reduce((n, r) => n + r.targets.length, 0), '个目标'), h('span', { class: 'sp' }), favs.menu),
       rows.length > 0 && h('div', { class: 'ver-pl-h' },
         h('span', null, '需求（按优先顺序）'),
-        mgr && !seen.length && h('span', null),
+        mgr && !here.length && h('span', null),
         mgr
-          && seen.length > 0
+          && here.length > 0
           && h(C.Check, {
             hide: true,
-            label: '全选',
-            checked: seen.length > 0 && picked.length === seen.length,
+            label: '选择本页全部',
+            checked: here.every((i) => picked.includes(i)),
             some: picked.length > 0,
-            onChange: (on) => setSel(on ? seen : [])
+            onChange: (on) => setSel(on ? [...new Set([...picked, ...here])] : picked.filter((i) => !here.includes(i)))
           }),
         h('span', null, '交付目标'),
         h('span', null, '产品期望'),
@@ -117,7 +123,7 @@ function Plan() {
         h('span', null, '按期情况'),
         h('span', null, '各组接单情况')
       ),
-      rows.slice(0, some.n).map((r) => h('div', { key: r.demandId, class: 'ver-pl', role: 'group', 'aria-label': r.name },
+      some.rows.map((r) => h('div', { key: r.demandId, class: 'ver-pl', role: 'group', 'aria-label': r.name },
         h('div', { class: 'ver-pl-d' },
           h('span', { class: 'num', ...U.tip(`优先顺序第 ${nth.indexOf(r.demandId) + 1} 位`) }, nth.indexOf(r.demandId) + 1),
           h('div', null,
@@ -156,19 +162,19 @@ function Plan() {
           !r.targets.length && h('p', { class: 'mut ver-pl-no' }, '未设置交付目标。', h(C.Go, { to: ['demand', r.demandId] }, '前往设置'))
         )
       )),
-      some.more,
       !rows.length && (
         text
-          ? h(C.Empty, { title: '暂无符合条件的需求', action: h(C.Btn, { onClick: () => setText('') }, '清除筛选') }, '请调整关键词，或查看全部火车。')
+          ? h(C.Empty, { title: sp(`没有匹配“${text}”的交付目标`), action: flat.length > 0 && h(C.Btn, { onClick: () => setView('all') }, '在全部目标中查找') }, sp(`查找范围：${S.text}，${VIEWS.find(([v]) => v === view)?.[1] ?? '待处理'}`))
           : h(
             C.Empty,
             {
               title: view === '' ? '暂无待处理的交付目标' : '暂无符合条件的交付目标',
-              action: flat.length > 0 && h(C.Btn, { onClick: () => setView('all') }, '查看全部')
+              action: flat.length > 0 && h(C.Btn, { onClick: () => setView('all') }, '查看全部目标')
             },
             '新增的交付目标须排期时，将在此显示。'
           )
-      )
+      ),
+      some.pager
     ),
     view === ''
       && rows.length > 0
@@ -179,7 +185,7 @@ function Plan() {
           icon('right', 12)
         )
       ),
-    h(C.Bulk, { n: picked.length, unit: '个目标', onClear: () => setSel([]) },
+    h(C.Bulk, bulk,
       h(C.Act, { type: 'plan.set', payload: { items: picked.map((targetId) => ({ targetId })) }, sm: true, pri: true },
         `批量排期（${picked.length} 个）`
       )

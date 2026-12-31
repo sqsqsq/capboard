@@ -4,7 +4,8 @@ import * as B from './base.ts';
 import { started, stateNow } from './ctx.ts';
 import { calc, isOpen } from './calc.ts';
 import { ver } from './source.ts';
-import { assigner, byRole, levelOf, mgrs, seAll } from './act.ts';
+import { assigners, byRole, headsTold, mgrs, seAll } from './act.ts';
+import { dutyOf, groupsOn, headsOf } from './crew.ts';
 import { exec } from './act-exec.ts';
 import type { BusyItem, Calc, DayLoad, DepLink, Stretch, TaskDates, Want } from './calc.ts';
 import type { Ar, Ask, Day, Demand, Id, Link, Need, Other, Person, Reply, ShiftRule, Sr, State, Target, Task, Train, TrainRule } from './types.ts';
@@ -128,6 +129,10 @@ export interface Say extends Words {
   taskFull(id: Id): string;
   subject(t: Task): string;
   who(t: Task): string;
+  /** 差人的时候说清楚：剩余的几份各是多少，补齐了哪天做完。不差人是空的 */
+  spread(t: Task): string;
+  /** 每天投入多少；逐人不一样的分别写 */
+  pace(t: Task): string;
   owner(t: Task): string;
 
   shared(id: Id): boolean;
@@ -146,7 +151,12 @@ export interface Say extends Words {
   keep(gid: Id | null): string;
   assign(gid: Id | null): string;
   toAssign(gid: Id | null): string;
+  /** 这个组找谁：在岗的正副组长，正组长在前；都请假了就是正组长 */
   leadOf(gid: Id | null): Person | null;
+  /** 这个人今天在哪几个组，写在一起 */
+  homes(id: Id): string;
+  /** 组长的名字，几位都写 */
+  leadNames(gid: Id | null): string;
   /** 这项工作现在找谁：负责人，没定人的是组长，没分工的是 SE */
   whose(t: Task): string;
   /** 这条需求的分工等谁：指定的 SE，没指定的是 SE 组长 */
@@ -453,11 +463,26 @@ export const sayer = (c: Calc): Say => {
     const q = S.nameParts(t);
     return sp(`${q.head}${q.tail}`);
   };
-  S.who = t => (
-    t.people.length ? S.people(t.people)
+  S.who = t => {
+    // 按名单的组先定了几个人、还没点够名的，差几个写出来
+    const more = t.state !== '等分配' && S.man(t.groupId) === '定人' ? Math.max(0, (t.count || 0) - t.people.length) : 0, lack = more ? `${B.num(more)} 人待分配` : '';
+    return t.people.length ? [S.people(t.people), lack].filter(Boolean).join('、')
+      : lack ? lack
       : t.groupId ? (t.state === '等分配' ? S.toAssign(t.groupId) : `${S.group(t.groupId)} ${c.size(t)} 人`)
-      : '待指定负责组'
-  );
+      : '待指定负责组';
+  };
+  S.pace = t => {
+    const own = t.people.filter(i => t.ratios?.[i] !== undefined);
+    return !own.length ? `每天投入 ${t.ratio}%`
+      : `每天投入${t.people.map(i => `${S.person(i)} ${t.ratios![i] ?? t.ratio}%`).join('、')}${(t.count || 0) > t.people.length ? `，待分配的每人 ${t.ratio}%` : ''}`;
+  };
+  S.spread = t => {
+    const k = c.spread(t), n = c.crew(t).gap, end = c.fillEnd(t);
+    return !n || !(k.gap + k.later) ? '' : sp([
+      `剩余 ${B.num(c.leftNow(t))} 人天：${[k.doing && `已安排 ${B.num(k.doing)} 人天`, k.gap && `待分配 ${B.num(k.gap)} 人天`, k.later && `待重排 ${B.num(k.later)} 人天（已过原计划）`].filter(Boolean).join('、')}`,
+      end && `补齐 ${B.num(n)} 人后预计 ${md(end)}完成`
+    ].filter(Boolean).join('；'));
+  };
   S.owner = t => (t.ownerId ? S.person(t.ownerId) : '负责人待定');
 
   /* ---- 没定人的任务现在怎样、在谁手上：字和记号都从这里取，页面不自己拼 ---- */
@@ -526,8 +551,13 @@ export const sayer = (c: Calc): Say => {
   S.assign = gid => (S.man(gid) === '定人' ? '分配人员' : '安排人数');
   S.toAssign = gid => (S.man(gid) === '定人' ? '待分配' : '待安排人数');
   S.leadOf = gid => {
-    const p = B.pick(s.people, groupOf(gid)?.leadId);
-    return p && p.active ? p : null;
+    const id = dutyOf(s, gid)[0] || headsOf(s, gid)[0];
+    return id ? s.people[id] : null;
+  };
+  S.homes = id => F.join(groupsOn(s.people[id], s.today).map(S.group), 4);
+  S.leadNames = gid => {
+    const l = dutyOf(s, gid);
+    return F.join((l.length ? l : headsOf(s, gid)).map(S.person), 3);
   };
   S.seOf = did => {
     const l = seAll(s, s.demands[did]), lead = byRole(s, 'SE 组长');
@@ -549,7 +579,7 @@ export const sayer = (c: Calc): Say => {
   // 组长不在：请假到哪天，或者没有组长
   S.leadAway = gid => {
     const p = S.leadOf(gid), l = p && c.leave(p.id, s.today);
-    return !p ? sp(`${S.group(gid)}暂无组长`) : l ? sp(`组长请假至 ${md(l.to)}`) : '';
+    return !p ? sp(`${S.group(gid)}暂无组长`) : l ? sp(headsOf(s, gid).length > 1 ? '正副组长今日均请假' : `组长请假至 ${md(l.to)}`) : '';
   };
   // 晚几天：给了任务的，写明晚的是联调、提测还是测试，不和版本延期混
   S.late = (w, t) => sp(`${t && t.phase ? S.point(t) : ''}晚 ${w.late} 天${S.wantAt(w) ? `（${S.wantAt(w)}）` : ''}`);
@@ -584,9 +614,8 @@ export const sayer = (c: Calc): Say => {
     };
     if (t.state !== '等分配') return r('', '', '', []);
     const p = S.leadOf(t.groupId),
-      lead = [p && p.id],
-      // 接单对本人放到 1 级，仍找组长；分配要 3 级，组长不够就找能分的人（H-45）
-      boss = p && levelOf(p, s.roleLevels) < 3 ? [assigner(s, t.groupId)] : lead,
+      // 正副组长都能接单、分人；都不在岗的，找代办的人
+      lead = assigners(s, t.groupId),
       a = t.reply,
       se = () => {
         const [own] = seAll(s, s.demands[t.demandId]);
@@ -599,13 +628,13 @@ export const sayer = (c: Calc): Say => {
       return r('等分工', '待分工', 'idle', own ? l : byRole(s, 'SE'), own ? {} : { whoText: 'SE' });
     }
     if (a && a.how === '退回') return r('退回', `已退回：${a.reason}`, 'warn', se());
-    if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', p ? boss : [assigner(s, t.groupId)]);
+    if (a === null && t.had) return r('待核实', '已登记，待核实投入', 'idle', lead);
     if (a === null && ['开发', '测试'].includes(t.phase))
       return r('等接单', p ? '待接单' : `待接单，${S.leadAway(t.groupId)}`, 'idle', lead, { sub: p ? S.leadAway(t.groupId) : '' });
-    if (!a) return r('等定人', S.toAssign(t.groupId), 'idle', boss);
+    if (!a) return r('等定人', S.toAssign(t.groupId), 'idle', lead);
     const { readyOn } = a, front = S.noDate(t);
-    if (!readyOn) return r('等定人', front ? `已接单，待 ${S.task(front)} 确定就绪日` : '已接单，就绪日待定', 'idle', boss);
-    if (c.stale(t)) return r('过期', `回复的就绪日 ${md(readyOn)}已过，仍${S.toAssign(t.groupId)}`, 'bad', boss);
+    if (!readyOn) return r('等定人', front ? `已接单，待 ${S.task(front)} 确定就绪日` : '已接单，就绪日待定', 'idle', lead);
+    if (c.stale(t)) return r('过期', `回复的就绪日 ${md(readyOn)}已过，仍${S.toAssign(t.groupId)}`, 'bad', lead);
     const w = c.needsOf(t).filter(k => !tid || k.targetId === tid),
       bad = w.filter(k => k.ok === false),
       end = md(c.endOf(t) || readyOn),
@@ -616,27 +645,27 @@ export const sayer = (c: Calc): Say => {
       && bad.every(k => k.by && readyOn <= k.by)
       && t.after.map(i => s.tasks[i]).filter(k => k && isOpen(k)).sort(B.by(k => c.task[k.id].end || '')).pop();
     if (held)
-      return r('等定人', `已按期接单，${S.toAssign(t.groupId)}`, 'warn', boss, {
+      return r('等定人', `已按期接单，${S.toAssign(t.groupId)}`, 'warn', lead, {
         late: true,
         held: held.id,
         mark: 'warn',
         sub: sp(`受前序任务“${S.task(held.id)}”影响，预计 ${end}完成`)
       });
     if (bad.length)
-      return r('等定人', `已接单，${end}${S.can(t)}`, 'bad', boss, {
+      return r('等定人', `已接单，${end}${S.can(t)}`, 'bad', lead, {
         late: true,
         sub: sp([S.join(bad.map(k => S.late(k, t)), 2), sub].filter(Boolean).join('，'))
       });
-    if (!w.some(k => k.by)) return r('等定人', `已接单，最早 ${end}${S.can(t)}`, 'idle', boss, { sub });
+    if (!w.some(k => k.by)) return r('等定人', `已接单，最早 ${end}${S.can(t)}`, 'idle', lead, { sub });
     const unsure = w.find(k => k.ok && k.unsure)?.unsure;
     if (unsure) {
       const soft = S.unsized(unsure);
-      return r('等定人', `已接单，${end}${S.can(t)}`, 'idle', boss, {
+      return r('等定人', `已接单，${end}${S.can(t)}`, 'idle', lead, {
         sub: [soft, sub].filter(Boolean).join('，'),
         brief: sp(`${end}${S.can(t)}，${soft}`)
       });
     }
-    return r('等定人', `已按期接单，${S.toAssign(t.groupId)}`, 'ok', boss, { sub });
+    return r('等定人', `已按期接单，${S.toAssign(t.groupId)}`, 'ok', lead, { sub });
   };
   // 没人做的任务，全站只用这一句：两项以内写部件名，再多写几项；退回来的在前，brief 是短的一句。没有就是空串
   S.unsplit = (ts, brief) => {
@@ -783,7 +812,7 @@ export const sayer = (c: Calc): Say => {
     const i = datesOf(t), w = dueAt(t), end = !i.guess && i.end;
     return sp(
       [
-        end ? `预计 ${md(end)}完成` : '',
+        c.stalled(t) ? '等待接手，预计完成日待定' : end ? `预计 ${md(end)}完成` : '',
         !w ? ''
           : end === w.by ? `当日即${S.dueName(t)}`
           : end && end > w.by ? `晚于${S.dueName(t)}（${md(w.by)}${w.seal ? '，封版日' : ''}）${B.daysBetween(w.by, end)} 天`
@@ -839,7 +868,7 @@ export const sayer = (c: Calc): Say => {
     if (t.state === '等确认返修') return { word: taskWord.等确认返修, tone: 'warn' };
     if (t.state === '等修复') return { word: taskWord.等修复, tone: 'warn' };
     if (t.state === '进行中')
-      return i.overdue ? { word: '已到期', tone: 'bad' } : { word: t.phase === '测试' ? (t.retest ? '复测中' : '测试中') : `${t.phase}中`, tone: 'ok' };
+      return c.stalled(t) ? { word: '等待接手', tone: 'bad' } : i.overdue ? { word: '已到期', tone: 'bad' } : { word: t.phase === '测试' ? (t.retest ? '复测中' : '测试中') : `${t.phase}中`, tone: 'ok' };
     const w = t.after.map(id => s.tasks[id]).filter(x => x && isOpen(x));
     if (w.length) return { word: '等待前序任务', tone: 'idle' };
     return { word: t.retest ? '待复测' : '可开始', tone: 'ok' };
@@ -889,7 +918,6 @@ export const sayer = (c: Calc): Say => {
   const lackCodes = (tid: Id) => c.work(tid).filter(k => k.state === '等分配').map(k => S.hand(k).code);
   S.lackWord = tid => S.bare(tid) || S.codeWord(lackCodes(tid));
 
-  const leadId = (gid: Id | null) => groupOf(gid)?.leadId;
   const lateBy = (due: Day | null, on: Day | null) => (due && on ? B.daysBetween(due, on) : 0);
   const planLate = (l: DepLink) => lateBy(l.by, l.planEnd);
 
@@ -953,7 +981,7 @@ export const sayer = (c: Calc): Say => {
   };
   // 依赖一句结论：计划哪天完成、晚几天；按当前进度能否按期；需要谁做什么
   S.linkSay = l => {
-    const lead = (k: Task) => S.person(leadId(k.groupId)),
+    const lead = (k: Task) => S.leadNames(k.groupId) || '待分配',
       up = l.taskIds.map(id => s.tasks[id]),
       k = up.find(isOpen) || up[0] as Task | undefined,
       by = md(l.by);
@@ -1081,7 +1109,7 @@ export const sayer = (c: Calc): Say => {
       targetId: tid,
       linkId: linkId || null
     });
-    const doers = (k: Task) => [k.ownerId, leadId(k.groupId)];
+    const doers = (k: Task) => [k.ownerId, ...headsTold(s, k.groupId)];
     if (t.plan && x.forecast !== t.plan) {
       const k = S.causes(tid, t.plan)[0] as Cause | undefined, up = (k?.taskIds || []).map(id => s.tasks[id]);
       add(
@@ -1136,7 +1164,7 @@ export const sayer = (c: Calc): Say => {
             '对方没安排', '依赖项尚未分配人员',
             `${name}尚未分配人员${l.by ? `，截止日为 ${md(l.by)}` : ''}`,
             'warn',
-            k ? [leadId(k.groupId)] : [],
+            k ? headsTold(s, k.groupId) : [],
             to,
             k ? { type: 'task.assign', payload: { taskId: k.id } } : null,
             l.id
@@ -1157,7 +1185,7 @@ export const sayer = (c: Calc): Say => {
             `依赖项计划晚 ${planLate(l)} 天`,
             `${name}：${S.linkSay(l).text}`,
             'warn',
-            k ? [leadId(k.groupId)] : [],
+            k ? headsTold(s, k.groupId) : [],
             to,
             k ? { type: 'task.replan', payload: { taskId: k.id } } : null,
             l.id
@@ -1208,17 +1236,17 @@ export const sayer = (c: Calc): Say => {
               o.last.leave ? '请假与工作冲突' : '人员负载超限',
               S.overText(p, o),
               'warn',
-              [leadId(s.people[p].groupId)],
+              groupsOn(s.people[p], s.today).flatMap(g => headsTold(s, g)),
               { kind: 'person', id: p },
               { type: 'task.swap', payload: { taskId: k.id, fromId: p } }
             );
           }
         }
-    if (t.recheck && !t.merged && t.plan !== t.recheck.from) {
-      const leads = w.filter(k => k.phase === '测试').map(k => leadId(k.groupId)).filter(i => !!i);
+    if (t.recheck && !t.merged && (t.recheck.ver || t.plan !== t.recheck.from)) {
+      const leads = w.filter(k => k.phase === '测试').flatMap(k => headsTold(s, k.groupId));
       add(
         '测试待核实', '原测试结论待核实',
-        `已由 ${S.no(t.recheck.from)}改至当前班次，请核实原测试结论是否仍有效`,
+        t.recheck.ver ? `部件版本由 ${t.recheck.ver} 更正，请重新登记合入，并核实原测试结论是否仍有效` : `已由 ${S.no(t.recheck.from)}改至当前班次，请核实原测试结论是否仍有效`,
         'warn',
         leads.length ? leads : byRole(s, '测试经理').slice(0, 1),
         { kind: 'target', id: tid }
@@ -1253,7 +1281,7 @@ export const sayer = (c: Calc): Say => {
     } else {
       const k = open.find(k => k.state === '等分配');
       if (k)
-        add('没定人', S.lackWord(tid), S.lack(tid).join('，'), 'idle', [leadId(k.groupId)], { kind: 'task', id: k.id }, {
+        add('没定人', S.lackWord(tid), S.lack(tid).join('，'), 'idle', headsTold(s, k.groupId), { kind: 'task', id: k.id }, {
           type: 'task.assign',
           payload: { taskId: k.id }
         });

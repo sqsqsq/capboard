@@ -7,8 +7,8 @@ import '../ui/shell.tsx';
 import type { TargetedMouseEvent } from 'preact';
 import type { Demand, Id } from '../../plan/types.ts';
 import { UrgentTag, urgentWord } from './demand-more.tsx';
-import { useRows } from './rest-rows.tsx';
 import { One } from './demand-one.tsx';
+import { DemandTabs, Tasks } from './demand-tasks.tsx';
 import type { DemandCard, TargetRow } from './types.ts';
 
 const C = U.C, { h, cx, icon } = U;
@@ -131,7 +131,7 @@ const Fit = ({ r, plain }: { r: DemandCard; plain?: boolean }) => [
 ];
 
 function List() {
-  const me = store.person()!, product = me.roles.includes('产品') && me.roles.length === 1;
+  const me = store.person()!, role = U.myRole(['开发经理', 'SE 组长', 'SE', '产品']), product = me.roles.includes('产品') && me.roles.length === 1;
   const [mine, setMine] = U.useQuery('mine', product ? '1' : '0'),
     [state, setState] = U.useQuery('state', 'all'),
     [text, setText] = U.useQuery('q', ''),
@@ -169,19 +169,17 @@ function List() {
     : !all ? '暂无需求'
     : top ? [`${where}${sp(`待处理 ${n('todo')} 条 · `)}`, top]
     : `${where}${rest0 || calm}`;
-  const clear = () => {
-    see.set({ mode: 'all' });
-    U.go('demand', product ? { mine: '0' } : {});
-  };
-  const filtered = state !== 'all' || !!trainIds || text || only;
+  // “我提出的”对产品是默认的范围，对别的人是筛选
+  const favs = U.useFilters('demand', ['mine', 'state', 'only', 'q'], { see, range: product ? ['mine'] : [] });
+  const total = favs.on ? q.demands({ mine: product && arg.mine, trainIds, ...(only === 'ended' ? { ended: true } : {}) }).rows.filter((r) => only === 'ended' || !S().demands[r.id].end).length : rows.length;
 
   const inMx = rows.filter((r) => !r.noTrain && r.targets.length), rest = rows.filter((r) => r.noTrain || !r.targets.length);
   const mx = q.matrix(arg),
     by = Object.fromEntries(mx.rows.map((r) => [r.demandId, r])),
     byId = Object.fromEntries(rows.map((r) => [r.id, r]));
   const inMxRows = inMx.map((r) => by[r.id]).filter(Boolean),
-    seen = useRows('demand', view === 'matrix' ? inMxRows.length : 0),
-    data = view === 'matrix' && inMx.length ? U.as.matrix({ ...mx, rows: inMxRows.slice(0, seen.n) }) : null;
+    seen = U.usePages('demand.matrix', view === 'matrix' ? inMxRows : [], '条', { by: JSON.stringify([state, text, only, mine, trainIds]) }),
+    data = view === 'matrix' && inMx.length ? U.as.matrix({ ...mx, rows: seen.rows }) : null;
   // 只看自己提的：没涉及的列不出；最新提的那条涉及的列排最前，提完回来一眼看得到
   if (data && arg.mine) {
     const on = (r?: DemandCard): Id[] => (r ? r.targets.map((t) => t.trainId) : []),
@@ -193,14 +191,20 @@ function List() {
     (r) => ({ ...r, sub: [urgentWord(r.id), r.sub, !arg.mine && byId[r.id].by].filter(Boolean).join('　') })
   );
 
-  const none = h('section', { class: 'panel' },
+  // 矩阵和清单同一行工具：左边几条，右边常用筛选。零结果也在原处
+  const tools = h('div', { class: 'list-h' }, favs.count(rows.length, total, '条需求'), h('span', { class: 'sp' }), favs.menu);
+  const none = h('section', { class: 'panel' }, tools,
     h(
       C.Empty,
       {
-        title: filtered ? '未找到符合条件的需求' : arg.mine ? '尚未提出需求' : '暂无需求',
-        action: filtered || arg.mine ? h(C.Btn, { onClick: clear }, '查看全部需求') : h(C.Act, { type: 'demand.create' }, '提需求')
+        title: favs.on ? '未找到符合条件的需求' : arg.mine ? '尚未提出需求' : trainIds ? '所选火车暂无需求' : '暂无需求',
+        // 清除筛选在上面工具行里，这里只给放宽范围的
+        action: arg.mine ? h(C.Btn, { onClick: () => setMine('0') }, favs.on ? '在全部需求中查找' : '查看全部需求')
+          : favs.on ? null
+          : trainIds ? h(C.Btn, { onClick: () => see.load('all') }, '查看全部火车的需求')
+          : h(C.Act, { type: 'demand.create' }, '提需求')
       },
-      filtered ? '请调整筛选条件，或查看全部需求。' : '填写需求名称即可提交，RR 可在封版前关联。'
+      favs.on ? sp(`查找范围：${arg.mine ? '我提出的需求，' : ''}${see.text}`) : arg.mine || trainIds ? '' : '填写需求名称即可提交，RR 可在封版前关联。'
     )
   );
   // 一条需求都还没有：不摆筛选，不写一排 0
@@ -225,6 +229,8 @@ function List() {
       sub: only === 'ended' ? '默认不显示在需求列表中，可在需求页恢复' : sp(top && rest0 ? `${rest0}。${sum}` : sum),
       actions: [h(ImportMenu, null), h(C.Act, { type: 'demand.create', payload: {}, pri: true, icon: 'plus' }, '提需求')]
     }),
+    h(DemandTabs, { cur: 'list' }),
+    favs.note,
     h('div', { class: 'bar demand-bar' },
       // 收了尾的不再分待处理、未排期
       only !== 'ended' && h(C.Seg<string>, {
@@ -232,20 +238,20 @@ function List() {
         value: state,
         onChange: setState,
         options: [
-          { v: 'all', label: '全部', n: n('all') },
+          { v: 'all', label: '全部状态', n: n('all') },
           { v: 'todo', label: '待处理', n: n('todo') },
           { v: 'unplanned', label: '未排期', n: n('unplanned') },
           { v: 'done', label: '已交付', n: n('done') }
         ]
       }),
-      h(C.Scope, { s: see, all: '全部火车' }),
+      h(C.Scope, { s: see }),
       h(C.Check, { label: '我提出的', checked: mine === '1', onChange: (v) => setMine(v ? '1' : '0') }),
       h(
         C.Pop,
         {
           width: '168px',
           button: (p) => h('button', { type: 'button', class: cx('btn sm', !only && 'quiet'), 'aria-label': '按紧急程度和状态筛选', ...p },
-            only ? ONLY[only].label : '筛选',
+            ONLY[only].label,
             icon('down', 12)
           )
         },
@@ -280,9 +286,8 @@ function List() {
     !rows.length ? none
       : view === 'matrix' ? [
         lines
-          ? h('section', { class: 'panel' }, h(C.Matrix, { ...data!, rows: lines, name: 'all', onCell: (x) => U.to('target', x.id) }))
-          : null,
-        seen.more,
+          ? h('section', { class: 'panel' }, tools, h(C.Matrix, { ...data!, rows: lines, name: 'all', onCell: (x) => U.to('target', x.id) }), seen.pager)
+          : h('section', { class: 'panel' }, tools, h('p', { class: 'mut list-0' }, '符合条件的需求均未列入矩阵，见下方清单')),
         rest.length > 0 && h(
           C.Sec,
           {
@@ -293,15 +298,22 @@ function List() {
         )
       ]
       : h('section', { class: 'panel' },
-        h(C.Table<DemandCard>, {
-          name: 'demands',
+        h(U.List<DemandCard>, {
+          view: 'demand.list',
+          unit: '条需求',
+          file: '需求清单',
           label: '需求清单',
+          by: JSON.stringify(trainIds),
           rows,
+          filter: favs,
+          total,
           to: (r) => ['demand', r.id],
           cols: [
             {
               key: 'name',
               label: '需求',
+              must: true,
+              by: (r) => r.name,
               render: (r) => [
                 h(C.Name, { to: ['demand', r.id] }, r.name),
                 ' ',
@@ -309,26 +321,37 @@ function List() {
                 h('div', { class: 'cap' }, r.rrText)
               ]
             },
-            { key: 'fit', label: '按期情况', width: '212px', render: (r) => h(Fit, { r }) },
-            { key: 'plan', label: '计划', width: '212px', render: (r) => h(Plan, { r }) },
+            { key: 'rr', label: 'RR', width: '150px', off: true, by: (r) => S().demands[r.id]?.rr, render: (r) => S().demands[r.id]?.rr || '' },
+            { key: 'fit', label: '按期情况', width: '212px', by: (r) => r.fit.word, text: (r) => [r.fit.word, whyOf(r)].filter(Boolean).join('：'), render: (r) => h(Fit, { r }) },
+            { key: 'plan', label: '计划', width: '212px', text: (r) => r.targets.map((t) => `${t.train}：${t.plan ? t.plan.short : '未排期'}`).join('；'), render: (r) => h(Plan, { r }) },
             {
               key: 'prog',
               label: '进度',
               width: '168px',
+              by: (r) => (r.counts.total ? r.counts.released / r.counts.total : null),
+              text: (r) => (r.counts.total ? `已发布 ${r.counts.released} / ${r.counts.total}` : ''),
               render: (r) => (
                 r.counts.total
                   ? [h(C.Progress, { done: r.counts.released, total: r.counts.total }), heard(r) && h('div', { class: 'cap' }, heard(r))]
                   : h('span', { class: 'cap' }, r.openTasks ? `${r.openTasks} 项任务未完成` : '未开始')
               )
             },
-            { key: 'by', label: '提出人', width: '116px', render: (r) => r.by },
+            { key: 'by', label: '提出人', width: '116px', off: role === 'SE 组长', by: (r) => r.by, render: (r) => r.by },
+            { key: 'want', label: '产品期望', width: '148px', off: role !== '产品', by: (r) => r.want, render: (r) => r.want },
+            { key: 'wait', label: '等待谁处理', width: '132px', off: role !== '产品', by: (r) => r.wait, render: (r) => r.wait },
+            { key: 'se', label: '分工 SE', width: '104px', off: role !== 'SE 组长', by: (r) => r.se, render: (r) => r.se || h('span', { class: 'mut' }, '未指定') },
+            { key: 'todo', label: '待分工', width: '88px', num: true, off: role !== 'SE 组长' && role !== 'SE', by: (r) => r.todo, render: (r) => r.todo || '' },
+            { key: 'back', label: '被退回', width: '88px', num: true, off: role !== 'SE 组长', by: (r) => r.back, render: (r) => r.back || '' },
+            { key: 'need', label: '最早需要日', width: '116px', off: role !== 'SE 组长', by: (r) => r.need, render: (r) => (r.need ? U.cn(r.need) : '') }
           ]
         })
       ),
   ];
 }
-const Rest = ({ rows }: { rows: DemandCard[] }) => h(C.Table<DemandCard>, {
-  name: 'rest',
+const Rest = ({ rows }: { rows: DemandCard[] }) => h(U.List<DemandCard>, {
+  view: 'demand.rest',
+  unit: '条需求',
+  file: '未列入矩阵的需求',
   label: '未列入矩阵的需求',
   rows,
   to: (r) => ['demand', r.id],
@@ -336,6 +359,8 @@ const Rest = ({ rows }: { rows: DemandCard[] }) => h(C.Table<DemandCard>, {
     {
       key: 'name',
       label: '需求',
+      must: true,
+      by: (r) => r.name,
       render: (r) => [
         h(C.Name, { to: ['demand', r.id] }, r.name),
         ' ',
@@ -347,6 +372,7 @@ const Rest = ({ rows }: { rows: DemandCard[] }) => h(C.Table<DemandCard>, {
       key: 'fit',
       label: '当前状态',
       width: '340px',
+      by: (r) => r.fit.text,
       render: (r) => [
         h(C.Status, { text: r.fit.word, tone: r.fit.tone }),
         r.fit.text !== r.fit.word && h('div', { class: 'cap demand-why' }, r.fit.text)
@@ -356,11 +382,13 @@ const Rest = ({ rows }: { rows: DemandCard[] }) => h(C.Table<DemandCard>, {
       key: 'due',
       label: '要求完成日期',
       width: '168px',
+      by: (r) => r.dueOn,
       render: (r) => (r.dueOn ? U.cn(r.dueOn) : r.noTrain ? '未设置' : h('span', { class: 'cap' }, '交付火车待定'))
     },
   ]
 });
 
+U.page('demand/tasks', { title: '任务', render: () => h(Tasks, null) });
 U.page('demand', {
   title: (p) => (p.id && S().demands[p.id] ? S().demands[p.id].name : '需求'),
   render: (p) => (p.id ? h(One, { key: p.id, id: p.id, ...p }) : h(List, null))

@@ -22,7 +22,7 @@ test('A-15 同一级里分本人和别人：产品只改得了自己提的需求
   await b.go('pm2', 'demand.edit', { demandId: 'D9' }, { desc: '改' });
   await b.go('adm', 'level.set', {}, ({ levels }) => ({ levels: { ...levels, 测试组长: 2 }, reason: '试' }));
   assert.equal(b.state.tasks.K1002.ownerId, null);
-  await b.no(/当前身份为 2 级（测试）/, 't3', 'task.start', { taskId: 'K1002' }, {}, 403);
+  await b.no(/也可由测试一组的组长办理（测试组长甲）/, 't3', 'task.start', { taskId: 'K1002' }, {}, 403);
   await b.go('tl', 'task.start', { taskId: 'K1002' });
   assert.equal(b.state.tasks.K1002.state, '进行中');
 });

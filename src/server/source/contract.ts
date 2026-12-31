@@ -2,7 +2,7 @@
 // 插件给什么都不信：只抄认得的字段，对不上的丢掉并降结论，绝不把“没取全”读成“取全了”。
 import type { IncomingMessage } from 'node:http';
 import {
-  ABILITIES, blank, type Ability, type Answer, type Comp, type Item, type Params, type Reason, type Result, type Row, type Ver, type Who, type Why
+  ABILITIES, blank, itemKey, type Ability, type Answer, type Comp, type Item, type Params, type Reason, type Result, type Row, type Ver, type Who, type Why
 } from '../../plan/pull.ts';
 
 /** 每次调用的第二个参数。 */
@@ -29,6 +29,11 @@ export interface SourceAnswer {
   reason?: 'notReady' | 'stale' | 'updateFailed';
   /** 2.1.0 起可选：这份清单是什么时候生成的（ISO 时间）。 */
   asOf?: string;
+  /**
+   * 2.2.0 起可选，listVersions 用：这份清单从哪里来。registry 是平台的版本库，查到就算核实过；
+   * reference 是从需求单据里收集的，只能证明有单据写过这个版本号。不写按 reference 算。
+   */
+  basis?: 'registry' | 'reference';
 }
 
 type Ref = { id: string | null; name: string };
@@ -41,6 +46,11 @@ export interface SourceProvider {
   example?: string;
   /** 2.1.0 起可选：一个完整版本号的例子，照平台上的写法。只作填写提示，不拿它校验或改写。 */
   versionExample?: string;
+  /**
+   * 2.2.0 起可选：完整版本号怎么写，{component} 是部件名，{version} 是人填的那段。例如 '{component} {version}'。
+   * 各部件不一样的写成对照表，键是部件的标识或名称。没写的部件，人填什么就存什么。
+   */
+  versionFormat?: string | Record<string, string>;
   limits?: { batch?: number; parallel?: number; timeoutMs?: number };
   findComponents?(query: { text: string }, call: SourceCall): Reply;
   listVersions?(query: { component: Ref }, call: SourceCall): Reply;
@@ -52,9 +62,14 @@ export interface SourceProvider {
   getParents?(query: { nos: string[] }, call: SourceCall): Reply;
   getPeople?(query: { nos: string[] }, call: SourceCall): Reply;
   getWork?(query: { nos: string[] }, call: SourceCall): Reply;
+  /**
+   * 2.2.0 起可选：核实一个完整版本号在平台的版本库里有没有。查到答 complete，只给一条 { id, name }，已删除的加 deleted: true；
+   * 确认没有答 none；只查得到版本计划、分不清有没有的答 unknown，不能答 none。答 partial 或给了几条的，看板都不自动匹配。
+   */
+  checkVersion?(query: { component: Ref; version: Ref }, call: SourceCall): Reply;
 }
 
-export type Method = Exclude<keyof SourceProvider, 'name' | 'example' | 'versionExample' | 'limits'>;
+export type Method = Exclude<keyof SourceProvider, 'name' | 'example' | 'versionExample' | 'versionFormat' | 'limits'>;
 export const METHODS: Record<Ability, Method> = {
   搜部件: 'findComponents',
   列版本: 'listVersions',
@@ -66,6 +81,7 @@ export const METHODS: Record<Ability, Method> = {
   取上级: 'getParents',
   取人员: 'getPeople',
   取工作量: 'getWork',
+  核实版本: 'checkVersion',
 };
 export const ableOf = (source: SourceProvider): Ability[] => ABILITIES.filter((what) => typeof source[METHODS[what]] === 'function');
 
@@ -76,7 +92,7 @@ export function queryOf(what: Ability, p: Params): Record<string, unknown> {
   if (what === '看RR') return { no: p.no };
   if (what === '列SR') return { rr: p.no };
   if (what === '列AR') return { sr: p.no };
-  if (what === '按版本查') return { component: { ...p.comp }, version: { id: p.ver!.id, name: p.ver!.no } };
+  if (what === '按版本查' || what === '核实版本') return { component: { ...p.comp }, version: { id: p.ver!.id, name: p.ver!.no } };
   return { nos: [...p.nos!] };
 }
 
@@ -205,7 +221,7 @@ function verOf(value: unknown, note: Note): Ver | undefined {
     note('有一个版本没有 name');
     return undefined;
   }
-  return { id: keyText(from!.id) ?? null, no };
+  return { id: keyText(from!.id) ?? null, no, ...(from!.deleted === true ? { gone: true as const } : {}) };
 }
 
 /** 看板收到的一次回答。notes 是不合规的地方，extra 是多给了、看板丢掉的字段：自查命令用，平时不看。 */
@@ -235,7 +251,7 @@ export function read(
   let spare = 0;
   const read1 = (value: unknown): Item | undefined => {
     if (what === '搜部件') return compOf(value, note);
-    if (what === '列版本') return verOf(value, note);
+    if (what === '列版本' || what === '核实版本') return verOf(value, note);
     const row = rowOf(value, type, note, (field) => extra.add(field));
     if (row && !type && ['按编号看', '按版本查'].includes(what) && row.kind !== 'SR' && row.kind !== 'AR') {
       note(`${row.no} 的 type 要写 SR 或 AR`);
@@ -249,11 +265,7 @@ export function read(
     return row;
   };
   const good = list.slice(0, max).map(read1).filter((item): item is Item => !!item);
-  const items = [
-    ...new Map(
-      good.map((item) => [(item as Row).no ?? (item as Comp).id ?? `${(item as Comp).name}|${(item as Comp).project}`, item])
-    ).values()
-  ];
+  const items = [...new Map(good.map((item) => [itemKey(item), item])).values()];
   if (items.length < good.length) note('同一次回答里有重复的编号，只留了后一条');
   const missing = (Array.isArray(from.missing) ? from.missing : []).slice(0, max).flatMap((gap) => {
     const one = record(gap);
@@ -263,6 +275,7 @@ export function read(
   const reason = own(REASON, from.reason), asOf = timeOf(from.asOf);
   if (from.reason !== undefined && !reason) note('reason 认不得，当没写');
   if (from.asOf !== undefined && !asOf) note('asOf 不是 ISO 时间，当没写');
+  if (from.basis !== undefined && from.basis !== 'registry' && from.basis !== 'reference') note('basis 只能写 registry 或 reference，当没写');
   const next = typeof from.next === 'string' && from.next && from.next.length <= 4000 ? from.next : undefined;
   // 说得比给得多的，往保守里改。丢掉的记成“少了一条”：翻到后面几页也不会忘
   const lost = list.length - spare - good.length;
@@ -277,5 +290,5 @@ export function read(
   }
   if (['没权限', '没连上'].includes(result) && items.length) result = '取到一部分';
   if (lost || (result === '取全了' && missing.length)) result = '取到一部分';
-  return { result, items, missing, total, more: !!next || result === '没连上', ...(next ? { next } : {}), ...(reason ? { reason } : {}), ...(asOf ? { asOf } : {}) };
+  return { result, items, missing, total, more: !!next || result === '没连上', ...(next ? { next } : {}), ...(reason ? { reason } : {}), ...(asOf ? { asOf } : {}), ...(from.basis === 'registry' ? { sure: true as const } : {}) };
 }

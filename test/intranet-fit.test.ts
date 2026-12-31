@@ -94,8 +94,8 @@ test('C05 同一个标识改了名：只写出来，不改看板的，也不多�
 test('C06 移出备选：班次、任务、单据照旧指着它，再获取也不自己回来；可以恢复，又被手填就恢复', () => {
   const b = board(scene('normal'), { me: 'dma' }), id = 'v-cle-1.0.199.399', { maps } = b.state.shifts['ta-3'];
   b.save('ver.off', { versionId: id });
-  const list = () => within(b.ctx(), () => Q.options('partVersions', CLE)).find((v) => v.id === id)!;
-  assert.ok(list().off && /用于.*班次/.test(list().use));
+  const list = () => within(b.ctx(), () => Q.parts().rows).find((v) => v.id === id)!;
+  assert.ok(list().off && /个班次/.test(list().use));
   assert.deepEqual(b.state.shifts['ta-3'].maps, maps);
   assert.equal(b.can('ver.off', { versionId: id }).ok, false);
   b.save('ver.off', { versionId: id, back: true });
@@ -168,7 +168,7 @@ test('C09 AR 可以挂到测试任务，几张 AR 可以挂到同一条开发任
   assert.equal(Object.keys(b.state.tasks).length, n, '挂上已有任务，不另外加人力');
 });
 
-test('C10 原来的插件不用改：没写新字段的回答和 2.0.0 一样，写了不认得的也不影响结论', () => {
+test('Y22 C10 原来的插件不用改：没写新字段的回答和 2.0.0 一样，写了不认得的也不影响结论', () => {
   const raw = { status: 'complete', items: [{ id: '1', name: '1.0.1' }], total: 1 };
   const old = read('列版本', raw, 100), odd = read('列版本', { ...raw, reason: 'later', asOf: '昨天', message: '内部地址' }, 100);
   assert.deepEqual(old, { result: '取全了', items: [{ id: '1', no: '1.0.1' }], missing: [], total: 1, more: false });

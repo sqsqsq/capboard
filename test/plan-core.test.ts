@@ -19,7 +19,7 @@ test('State 里没有变更记录、通知和模拟情况；场景取两次是�
   assert.deepEqual(
     Object.keys(s).sort(),
     [
-      'applies', 'ars', 'calendar', 'components', 'contents', 'demands', 'diffs', 'groups', 'needs', 'order', 'others', 'people', 'refresh',
+      'applies', 'ars', 'calendar', 'components', 'contents', 'demands', 'diffs', 'groups', 'hands', 'loans', 'needs', 'order', 'others', 'people', 'refresh',
       'roleLevels', 'rounds', 'seq', 'shifts', 'sourceOn', 'srs', 'targets', 'tasks', 'today', 'trains', 'v', 'versions'
     ]
   );

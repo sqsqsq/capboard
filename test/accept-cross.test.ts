@@ -49,6 +49,10 @@ test('权限：每种操作让差一级的人去办，都拦住；批量里夹�
   const [need] = list(b.state.needs);
   await b.go('开发组长乙', 'leave.add', {}, { personId: b.id('开发 11'), from: '2027-03-08', to: '2027-03-08', why: '私事' });
   await b.go('开发组长乙', 'other.add', {}, { name: '值班', personId: b.id('开发 11'), ratio: 20 });
+  const span = { from: '2027-03-08', to: '2027-03-12', ratio: 50 };
+  await b.go('管理员', 'temp.set', {}, { rows: [{ personId: b.id('开发 11') }], groupId: byName(b.state.groups, '客户端组').id, ...span, reason: '支援' });
+  await b.go('管理员', 'loan.add', {}, { fromId: byName(b.state.groups, '云服务组').id, groupId: byName(b.state.groups, '客户端组').id, ...span, count: 1, reason: '支援' });
+  await b.go('管理员', 'hand.add', { taskIds: [work.id] }, { toId: byName(b.state.groups, '客户端组').id });
   const joined = await b.call('/join', 'V777', { name: '新人', roles: ['开发经理'], groupId: null });
   assert.equal(joined.status, 200);
   await b.refresh();
@@ -60,7 +64,7 @@ test('权限：每种操作让差一级的人去办，都拦住；批量里夹�
   b.login.set('V778', 'V778');
   const payload: Json = {
     demandId: up.id, demandIds: [up.id], contentId: contentsOf(b, one.id)[0].id, targetId: ga.id, targetIds: [ga.id], trainId: A, shiftId: a1.id, taskId: work.id, taskIds: [work.id], needId: need.id,
-    personId: pid, leaveId: b.state.people[pid].leaves[0].id, otherId: list(b.state.others)[0].id, groupId: byName(b.state.groups, '云服务组').id, applyId: list(b.state.applies).find((k) => k.status === '待批')!.id, componentId: list(b.state.components)[0].id, versionId: list(b.state.versions)[0].id,
+    personId: pid, leaveId: b.state.people[pid].leaves[0].id, otherId: list(b.state.others)[0].id, groupId: byName(b.state.groups, '云服务组').id, applyId: list(b.state.applies).find((k) => k.status === '待批')!.id, componentId: list(b.state.components)[0].id, versionId: list(b.state.versions)[0].id, tempId: b.state.people[pid].temps![0].id, loanId: list(b.state.loans!)[0].id, handId: list(b.state.hands!)[0].id,
     kind: '取消', scope: 'all', on: true, levels: { 开发: 5 }, order: [], roles: ['管理员'], items: [{ targetId: ga.id, taskId: work.id, shiftId: a1.id, how: '上车' }], nos: ['SR-1'], reason: '试试', name: '试试', date: '2027-03-06',
   };
   // 更正记录要的 kind、id 和别的不一样，单给一份真的

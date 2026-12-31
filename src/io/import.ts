@@ -1,11 +1,13 @@
 // 导入：读好的文件和现在的数据比一遍，算出导入以后是什么样、每一行怎么处理的。不碰库、不碰网络。
 // 三条底线：有错的行整行不采用，别的行照常；文件比库里旧的，逐条提醒，默认不采用；已经开工、上车、发布的不接受改动。
-import { levelOf, mgrs } from '../plan/act.ts';
+import { headsTold, levelOf, mgrs } from '../plan/act.ts';
 import { isDate, list } from '../plan/base.ts';
 import { isOpen, type Calc } from '../plan/calc.ts';
 import { diffState, same } from '../plan/changes.ts';
+import { groupsFrom, headIds, joinsOf } from '../plan/crew.ts';
 import { within, type Ctx } from '../plan/ctx.ts';
 import { sp, taskWord } from '../plan/say.ts';
+import { ver } from '../plan/source.ts';
 import type { Day, Id, Link, LogLine, Notice, Person, State } from '../plan/types.ts';
 import { Bad, bad, dayText, read, split, textOf, type Value } from './cells.ts';
 import { finder, pair, type Finder } from './find.ts';
@@ -13,12 +15,13 @@ import { KEYS, locator } from './locate.ts';
 import { asOf, goneOf, markOf, recOf, stepsOf, undo, type PastAct, type Step } from './past.ts';
 import type { ExcelValue } from './read-xlsx.ts';
 import {
-  saveComponent, saveGroup, saveLead, saveLeave, saveMap, saveOther, savePerson, saveShift, saveTrain, shiftCalc, shiftLock, trainLock, trimPerson,
+  saveComponent, saveGroup, saveLeave, saveMap, saveOther, savePerson, saveShift, saveTrain, shiftCalc, shiftLock, trainLock, trimPerson,
 } from './rules-base.ts';
+import { checkCrew, saveHeads, saveShare, trimGroup } from './rules-crew.ts';
 import { addContents, checkUrgent, saveDemand, saveDoc, saveTarget, trimDemand, trimTarget } from './rules-demand.ts';
 import { afterTasks, saveTask, trimTask } from './rules-task.ts';
 import {
-  cellsOf, columnsOf, keyOf, look, refsOf, sheetNames, type Book, type Cell, type Column, type Look, type Ref, type SheetName,
+  cellsOf, columnsOf, keyOf, look, refsOf, segOf, sheetNames, type Book, type Cell, type Column, type Look, type Ref, type SheetName,
 } from './sheets.ts';
 
 export type AccountRules = NonNullable<Ctx['rules']>;
@@ -151,13 +154,13 @@ const TABLES = [
 
 /** 读好的几格里，本人没有权限改的先拿掉、写明由谁改。别的格子照常。 */
 const TRIM: Partial<Record<SheetName, (x: Job, row: Row) => void>> = {
-  人员: trimPerson, 需求: trimDemand, 交付目标: trimTarget, 任务: trimTask,
+  组: trimGroup, 人员: trimPerson, 需求: trimDemand, 交付目标: trimTarget, 任务: trimTask,
 };
 
 const OLD_SHEETS: Record<string, string> = {
   人员: '表中的“所在池”“所在组”“工具角色”已改为“组”“角色”，组单独填写一张表',
   事务: '表已改为“需求”“交付目标”“任务”三张表',
-  请假和借调: '表已改为“请假”，借调请通过调整所在组登记',
+  请假和借调: '表已改为“请假”，借调请在看板中通过“安排借调”登记',
   并行占用: '表已改为“需求外工作”',
   班次参数: '表已改为“火车”“班次”“班次部件”三张表',
 };
@@ -259,21 +262,29 @@ class Import {
     }
   }
   skip(row: Row): void { this.counts[row.sheet]!.skipped++; }
+  /** 已经存了、合起来看又不行的一行：退回去。 */
+  drop(row: Row, message: string, field: string): void {
+    this.done.splice(this.done.findIndex((one) => one.row === row), 1);
+    this.say(row, '错误', message, field);
+    this.skip(row);
+  }
 
   run(): Imported {
     if (this.book.old.length) return this.oldBook();
     // 就算看板里的每一行都原样在里面，多出来的也超了，不用往下比
     this.odd(sheetNames.reduce((n, sheet) => n + (this.book.sheets[sheet]?.rows.length ?? 0) - refsOf(this.now, sheet).length, 0));
     const { x } = this, rows = this.rows();
-    // 组要先有，人才进得去；组长要等人员读完再找
-    const groups = this.sheet(rows, '组', saveGroup);
-    this.sheet(rows, '人员', savePerson);
+    // 组要先有，人才进得去；各组投入接着人读；正副组长要等人和投入都有了再找
+    const groups = this.sheet(rows, '组', saveGroup), people = this.sheet(rows, '人员', savePerson), mid = { ...x.s.people };
+    // 长期的先存，临时支援是在它上面调的
+    rows.成员与投入?.sort((a, b) => Number(a.raw.kind === '临时支援') - Number(b.raw.kind === '临时支援'));
+    for (const { row, text, field } of checkCrew(x, people, this.sheet(rows, '成员与投入', saveShare), mid)) this.drop(row, text, field);
     x.at = finder(x.s, x.was);
-    for (const { row, saved } of groups) {
+    for (const only of ['lead', 'deputies'] as const) for (const { row, saved } of groups) {
       // 组已经收下了，只是组长认不出
-      try { saveLead(x, row, saved.ref.id); } catch (error) {
+      try { saveHeads(x, row, saved.ref.id, only); } catch (error) {
         if (!(error instanceof Bad)) throw error;
-        this.say(row, '提醒', `${error.message}。组长未采用`, '组长');
+        this.say(row, '提醒', `${error.message}。${error.field ?? '组长'}未采用`, error.field ?? '组长');
       }
     }
     this.sheet(rows, '请假', saveLeave);
@@ -488,6 +499,10 @@ class Import {
   fixed({ sheet, ref }: Row): string {
     const { was: s, today } = this.x, { id, sub } = ref!;
     switch (sheet) {
+      case '成员与投入': {
+        const temp = s.people[id].temps?.find((one) => one.id === sub), to = temp?.to ?? joinsOf(s.people[id]).find((one) => segOf(one) === sub)?.to;
+        return temp?.loanId ? '这段支援属于组间借调。请在看板中调整' : to && to < today ? '这段安排已结束。登记有误的，由有权限的人员更正' : '';
+      }
       case '请假': return s.people[id].leaves.some((one) => one.id === sub && one.to < today) ? '这段请假已结束。登记有误的，由管理员更正' : '';
       case '需求外工作': return s.others[id].to < today ? '这项工作已结束。登记有误的，由管理员更正' : '';
       case '火车': return s.trains[id].status === '归档' ? '火车已归档' : trainLock(this.x, id);
@@ -568,12 +583,15 @@ class Import {
       rows.push({ sheet: row.sheet, row: row.line, kind: fresh ? '新增' : '更新', name: saved.name, fields });
     }
     this.check();
+    ver.keep(x.was, x.s);
     return this.result(x.s, rows, !this.stop);
   }
   /** 存过以后真的不一样了没有。 */
   moved(ref: Ref, row: Row): boolean {
     const { s, was } = this.x, contentOf = (one: State) => one.contents[one.targets[ref.id]?.contentId];
     if (row.give.versions !== undefined && Object.keys(s.versions).length > Object.keys(was.versions).length) return true;
+    // 一个人好几行的，只看这一行说的那一段
+    if (row.sheet === '成员与投入') return !same(cellsOf(this.now, row.sheet, row.ref!), cellsOf(look(s), row.sheet, ref));
     return !same(recOf(was, ref), recOf(s, ref)) || (ref.table === 'targets' && !same(contentOf(was), contentOf(s)));
   }
 
@@ -648,8 +666,8 @@ class Import {
     for (const { row: { sheet }, saved: { ref, name } } of this.done) {
       if (sheet === '任务' && !same(was.tasks[ref.id], s.tasks[ref.id])) {
         const { groupId, people, reply } = s.tasks[ref.id], link: Link = { kind: 'task', id: ref.id };
-        if (groupId && !reply) add(s.groups[groupId].leadId, `新任务待接单：${name}`, link);
-        if (groupId && reply && !was.tasks[ref.id]) add(s.groups[groupId].leadId, `新任务已安排人员，请核对：${name}`, link);
+        const news = !groupId ? '' : !reply ? '新任务待接单' : !was.tasks[ref.id] ? '新任务已安排人员，请核对' : '';
+        if (news) for (const head of headsTold(s, groupId)) add(head, `${news}：${name}`, link);
         for (const id of people) if (!was.tasks[ref.id]?.people.includes(id)) add(id, `新任务：${name}`, link);
       }
       if (sheet === '班次' && was.shifts[ref.id] && !same(was.shifts[ref.id].over, s.shifts[ref.id].over)) {
@@ -670,6 +688,7 @@ class Import {
         add(demand.by, `已排期：${name}，计划 ${s.shifts[target.plan!].no}`, { kind: 'target', id: ref.id });
       }
     }
+    this.crewNews(add);
     const left = list(this.counts).reduce((n, one) => n + one.skipped, 0);
     if (me && (left || this.issues.length)) {
       const what = left ? `${left} 行未采用，` : '', where = '各表数量见改动记录，重新校验该文件可查看逐条说明';
@@ -682,5 +701,25 @@ class Import {
       id: this.x.id('M'), to, on: today, by: this.x.by, link, read: false, lines,
       text: lines.length === 1 ? lines[0] : `Excel 导入中有 ${lines.length} 项安排与你有关，包括“${lines[0]}”`,
     }));
+  }
+  /** 换了组、改了投入、任免了组长：和网页上改一样，告诉本人和相关的组。 */
+  crewNews(add: (to: Id | null | undefined, text: string, link: Link) => void): void {
+    const { s, was, today } = this.x;
+    for (const id of new Set(this.done.flatMap(({ row: { sheet }, saved: { ref } }) => (sheet === '人员' || sheet === '成员与投入' ? [ref.id] : [])))) {
+      const now = s.people[id], old = was.people[id] as Person | undefined, link: Link = { kind: 'person', id };
+      const [a, b] = [old, now].map((one) => (one ? groupsFrom(one, today) : []));
+      const moved = [...a.filter((one) => !b.includes(one)), ...b.filter((one) => !a.includes(one))], where = b.map((one) => s.groups[one].name).join('、') || '未分组';
+      if (old && !moved.length && same([old.joins, old.temps], [now.joins, now.temps])) continue;
+      add(id, moved.length ? `你的所属组已调整：${where}` : '你在各组的投入已调整', link);
+      for (const head of new Set((moved.length ? moved : b).flatMap((one) => headsTold(s, one)))) {
+        if (head !== id) add(head, moved.length ? `${now.name}的所属组已调整：${where}` : `${now.name}在各组的投入已调整`, link);
+      }
+    }
+    for (const { row: { sheet }, saved: { ref } } of this.done) {
+      if (sheet !== '组') continue;
+      const now = s.groups[ref.id], old = was.groups[ref.id] as State['groups'][Id] | undefined, link: Link = { kind: 'group', id: ref.id };
+      for (const id of headIds(now)) if (!headIds(old).includes(id) || (id === now.leadId) !== (id === old?.leadId)) add(id, `你已成为${now.name}的${id === now.leadId ? '组长' : '副组长'}`, link);
+      for (const id of headIds(old)) if (!headIds(now).includes(id)) add(id, `你不再担任${now.name}的${id === old!.leadId ? '组长' : '副组长'}`, link);
+    }
   }
 }

@@ -1100,7 +1100,7 @@ t('加 18 更新版本候选：勾了的才登记，看板上原来有的不动'
     };
   const l = upd(id);
   ok(l.length > 60, String(l.length));
-  eq(CB.q.options('partVersions', id).map(v => v.no), l, '从新到旧，和查到的次序一样');
+  eq(CB.q.parts().rows.filter(v => v.componentId === id).map(v => v.no), l, '从新到旧，和查到的次序一样');
   upd(id);
   eq(of(id).length, l.length);
   const e = list(st().components).find(k => k.name === 'CloudE')!.id, was = of(e).map(v => v.id);
@@ -1206,7 +1206,7 @@ t('加 22 按版本引入：早就在管、没挂任务的 AR 不再带一遍任
       f = CB.act.form('import.version', { shiftId, pullId: CB.pull.versions({ shiftId }).id }),
       p = CB.act.preview('import.version', f.vals);
     ok(f.vals.manage.includes(no));
-    eq([p.ok, p.errors, p.toPick!.n, p.changes.filter(l => !l.startsWith('沿用看板已有的')), f.opts.ars], [true, [], 0, [], []]);
+    eq([p.ok, p.errors, p.toPick!.n, p.changes.filter(l => !l.endsWith('此前已纳入管理，不计入本次引入')), f.opts.ars], [true, [], 0, [], []]);
     go('se1', 'import.version', f.vals);
     eq(Object.keys(st().tasks).length, n);
   }

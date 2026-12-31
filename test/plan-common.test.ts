@@ -24,7 +24,7 @@ t(`每种写操作都能办成，预览不改数据、和保存一致（${Object
   }
   eq(bad, []);
 });
-t('排到请假那几天和排得超出，原因和按钮分开说', () => {
+t('排到请假那几天的顺延，不要原因；排得超出的要写原因', () => {
   fresh();
   CB.store.setMe('dla');
   const pv = <K extends OpName>(type: K, p: Payload<K>, set: Partial<Payload<K>>) => {
@@ -32,12 +32,12 @@ t('排到请假那几天和排得超出，原因和按钮分开说', () => {
     return [r.needReason, r.force, r.forceText];
   },
     sw = (to: Id) => pv('task.swap', { taskId: 'K105', fromId: 'dev3' }, { toId: to });
-  eq(sw('dev8'), ['开发 8 在 3 月 18～19 日请假，请填写原因', true, '仍然安排（请假期间）']);
+  eq(sw('dev8'), ['', false, '']);
   eq(sw('dev1'), ['负载将超出上限，请填写原因', true, '仍然安排（超出上限）']);
   eq(sw('dev6'), ['', false, '']);
   eq(
     pv('task.assign', { taskId: 'K109' }, { people: ['dev8'], ownerId: 'dev8', startOn: D(3, 8), pd: 10 }),
-    ['开发 8 在 3 月 18～19 日请假，另有人员负载超限，请填写原因', true, '仍然安排（请假期间，超出上限）']
+    ['负载将超出上限，请填写原因', true, '仍然安排（超出上限）']
   );
 });
 t('取消、没填原因、没有权限：什么都不改', () => {
@@ -166,21 +166,18 @@ t('目标的原因短句十个字以内；交付内容有一句期望、一句�
   eq(k('消息置顶与免打扰').expectText, '两列火车的期望不同');
   eq(CB.q.demand('D1')!.contents.find(q => q.name === '多端同步')!.line, k('多端同步').line);
 });
-t('组的结论把请假和超出分开；变化先说这次改的，再说谁超出、哪个目标变了，说明放最后', () => {
+t('接手的人请假：工作顺延，完成日跟着变，组里不报超出；变化先说这次改的，再说谁超出、哪个目标变了，说明放最后', () => {
   fresh();
   const g = () => CB.q.group('gcl')!;
   has(CB.q.teams({}).groups.find(q => q.id === 'gcl')!.line, '开发 3 在 3 月 4～9 日已排 120%，2 项待接单，4 项待分配');
   CB.store.setMe('dla');
   const r = act('dla', 'task.swap', { taskId: 'K105', fromId: 'dev3' }, { toId: 'dev8', reason: '开发 3 忙不过来' }).receipt!.changes,
     at = (w: string) => r.findIndex(l => l.includes(w));
-  eq(at('3 月 4 日起由开发 8 接手'), 0);
+  eq(at('3 月 4 日起由开发 8 接手，预计完成日 3 月 24 日 → 3 月 26 日'), 0);
   eq(at('不再超出'), 1);
-  ok(at('期间请假') === 2 && at('配合测试任务一并转给开发 8') > 2);
+  ok(at('配合测试任务一并转给开发 8') > 1);
   eq(at('3 月 3 日及以前的投入仍计入开发 3'), r.length - 1);
-  for (const l of [CB.q.teams({}).groups.find(q => q.id === 'gcl')!.line, CB.q.teams({}).line]) {
-    has(l, '开发 8 在 3 月 18～19 日请假，期间仍安排了工作');
-    ok(!/负载超限|超出上限/.test(l), l);
-  }
+  for (const l of [CB.q.teams({}).groups.find(q => q.id === 'gcl')!.line, CB.q.teams({}).line]) ok(!/负载超限|超出上限|期间仍安排/.test(l), l);
   fresh();
   const s = act('dlb', 'task.ratio', { taskId: 'K104' }, { ratio: 100, reason: '赶一赶' });
   ok(s.ok);

@@ -21,7 +21,7 @@ export type Fill = Json | ((vals: any) => Json);
 export function bare(state: State, lines: string[]): string[] {
   const names = Object.values(state).flatMap((all) => all && typeof all === 'object' ? Object.values(all).map((one: any) => one?.name ?? one?.no) : [])
     .filter((name) => typeof name === 'string' && /\d/.test(name)).toSorted((a, b) => b.length - a.length);
-  return lines.filter((line) => /(?<![\d.])\d+(?:\.\d+)?(?![\d.])(?!\s*(?:→|人|天|个|项|条|班|级|次|%|年))/.test(names.reduce((text, name) => text.split(name).join('·'), line)
+  return lines.filter((line) => /(?<![\d.])\d+(?:\.\d+)?(?![\d.])(?!\s*(?:→|人|天|个|项|条|班|级|次|%|年|月))/.test(names.reduce((text, name) => text.replaceAll(name, (hit: string, at: number) => (/^\d/.test(hit) && /[\d.]/.test(text[at - 1] ?? '') ? hit : '·')), line)
     .replace(/[A-Z]+-\d+|第 \d+/g, '·').replace(/\d+ 月 \d+(?:[、～]\d+)* 日/g, '·').replace(/\d+(?:[、～]\d+)* 日/g, '·').replace(/\d+\.\d+(?:\.\d+)?(?= →|；|，|。|$)/g, '·')));
 }
 

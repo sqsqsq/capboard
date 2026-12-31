@@ -4,9 +4,11 @@ import * as B from './base.ts';
 import { within } from './ctx.ts';
 import { calcFresh, isOpen } from './calc.ts';
 import { sayer, sp } from './say.ts';
-import { byRole, mgrs } from './act.ts';
+import { byRole, headsTold, mgrs } from './act.ts';
+import { handMgrs, handName, handTold, relayLine } from './act-hand.ts';
+import { handGone, handsOf, pending, settleHands } from './hand.ts';
 import { toBoard } from './act-version.ts';
-import type { Id, Link, Notice, State, Target } from './types.ts';
+import type { Id, Link, LogLine, Notice, State, Target } from './types.ts';
 
 /** 发一条。out 是网页上翻一天时列出来的那几句 */
 const say = (s: State, told: Notice[], ids: Id | null | Id[], raw: string, link: Link, out: string[], todo: string | null = null) => {
@@ -77,8 +79,45 @@ const day = (s: State, told: Notice[], out: string[]) => {
   }
 };
 
-export const tick = (state: State): { state: State; notices: Notice[]; events: string[] } => {
-  const s = B.clone(state), told: Notice[] = [], events: string[] = [];
-  within({ state: s, me: null }, () => day(s, told, events));
-  return { state: s, notices: told, events };
+/** 约好日子的转交：到日子的换过去，告诉两边。对方一直没答复的仍归原组，到日子那天提醒两边和管火车的人 */
+const hands = (was: State, s: State, told: Notice[], out: string[], logs: LogLine[]) => {
+  if (!handsOf(s).some(h => h.items.some(pending))) return;
+  const due = new Map(handsOf(was).map(h => [h.id, new Set(h.items.filter(i => i.state === '待生效').map(i => i.taskId))]));
+  settleHands(s, s.today);
+  const c = calcFresh(s), S = sayer(c), t = s.today;
+  for (const h of handsOf(s)) {
+    const link: Link = { kind: 'hand', id: h.id }, mine = h.items.filter(i => due.get(h.id)!.has(i.taskId)), on = mine.filter(i => i.state === '已生效'), pair = handName(S, h);
+    if (on.length) {
+      for (const k of handTold(S, h, on, was.tasks)) say(s, told, k.ids, k.text, link, []);
+      out.push(sp(`${pair}${h.personId ? `：${on.length} 项` : `的 ${on.length} 项工作`}已生效`));
+    }
+    for (const i of on)
+      logs.push({
+        id: '', on: t, by: null, type: h.personId ? 'hand.crew' : 'hand.add', kind: 'task', objId: i.taskId, demandId: s.tasks[i.taskId].demandId, reason: h.reason, from: '看板',
+        text: sp(h.personId ? `按约定 ${S.date(i.done!.on)}起，${relayLine(S, h, i)}` : `按约定 ${S.date(i.done!.on)}起，${i.repair ? '后续返修' : ''}由${pair}负责${i.done!.left ? `，剩余 ${B.num(i.done!.left)} 人天` : ''}`)
+      });
+    // 任务自己先有了结果的，不用再等
+    const gone = h.items.filter(i => pending(i) && handGone(s, h, i));
+    for (const i of gone) Object.assign(i, { state: '不再转交', why: handGone(s, h, i) });
+    const off = [...mine.filter(i => i.state === '不再转交'), ...gone.filter(i => !mine.includes(i))];
+    if (off.length && !h.personId)
+      say(s, told, [...headsTold(s, h.fromId), ...headsTold(s, h.toId)], `${pair}：${off.length} 项不再转交，${S.join(off.map(i => `${S.task(i.taskId)}（${i.why}）`), 2)}`, link, []);
+    // 到期日那天服务可能停着，之后头一次跑的时候补上；同一个日子只提醒一次
+    const wait = h.items.filter(i => i.state === '待接收').length, due1 = h.day && h.day <= t ? h.day : h.replyBy && h.replyBy < t ? h.replyBy : null;
+    if (!wait || !due1 || h.nudged === due1) continue;
+    h.nudged = due1;
+    if (due1 === h.day)
+      say(s, told, [...headsTold(s, h.fromId), ...headsTold(s, h.toId), ...handMgrs(s, h)], `${pair}：约定 ${S.date(h.day)}生效，仍有 ${wait} 项未答复，暂由${S.group(h.fromId)}继续负责`, link, out, `hand|hand:${h.id}`);
+    else
+      say(s, told, headsTold(s, h.toId), `${pair}：${wait} 项工作已过答复日期，请尽快答复`, link, out, `hand|hand:${h.id}`);
+  }
+};
+
+export const tick = (state: State): { state: State; notices: Notice[]; events: string[]; logs: LogLine[] } => {
+  const s = B.clone(state), told: Notice[] = [], events: string[] = [], logs: LogLine[] = [];
+  within({ state: s, me: null }, () => {
+    hands(state, s, told, events, logs);
+    day(s, told, events);
+  });
+  return { state: s, notices: told, events, logs };
 };

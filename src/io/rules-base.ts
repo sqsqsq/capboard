@@ -1,14 +1,16 @@
 // 人员、组、请假、需求外工作、部件、火车、班次：表里的一行怎么变成一条记录。检查用核心里的同一套话。
-import { V, levelOf, notMine, trainShort } from '../plan/act.ts';
-import { evenly } from '../plan/act-base.ts';
+import { V, levelOf, linksAll, notMine, trainShort } from '../plan/act.ts';
+import { evenly, regroup } from '../plan/act-base.ts';
 import { notOwn } from '../plan/act-join.ts';
 import { addDays, cal, list } from '../plan/base.ts';
 import { calcFresh, isOpen, type Calc } from '../plan/calc.ts';
+import { groupsFrom, headcountOn, manned, relay, rowsFrom, simple } from '../plan/crew.ts';
 import { ver } from '../plan/source.ts';
 import type { Component, Day, Group, Id, Leave, Other, Person, Role, Shift, ShiftRule, State, Train } from '../plan/types.ts';
 import { bad, dayText, pass, textOf } from './cells.ts';
 import { pair } from './find.ts';
 import type { Job, Row, Saved } from './import.ts';
+import { headsIn, mayTouch, runs, trimCrew } from './rules-crew.ts';
 import { readCycle } from './sheets.ts';
 
 export const str = (row: Row, key: string): string | undefined => row.give[key] as string | undefined;
@@ -34,6 +36,13 @@ const limitOf = (x: Job): number => Math.min(3, x.rules?.approveFromLevel ?? 3);
 /** 角色和工号先按权限筛一遍：不能改的这一格不采用，这一行别的照常。 */
 export function trimPerson(x: Job, row: Row): void {
   const was = row.ref ? x.s.people[row.ref.id] : null, levels = x.s.roleLevels;
+  const team = str(row, 'group')?.split('、').sort().join('、');
+  if (was && team !== undefined && (team.includes('、') || !simple(was, x.today))) {
+    delete row.give.group;
+    const now = [...new Set(rowsFrom(was, x.today).map(({ groupId }) => x.was.groups[groupId]?.name))].sort().join('、');
+    if (team !== now) x.warn(row, '在几个组、只投入一部分或分时段的，请在“成员与投入”表中调整，“组”未采用', '组');
+  }
+  trimCrew(x, row);
   const own = was && row.give.group !== undefined ? notOwn(x.was, x.me, was.id) : null;
   if (own) {
     delete row.give.group;
@@ -74,59 +83,70 @@ export function savePerson(x: Job, row: Row): Saved {
   const was = row.ref ? x.s.people[row.ref.id] : null;
   const name = nameOf(row, was?.name, '姓名'), group = str(row, 'group');
   const apart = group === undefined ? was?.apart : group === '不分组' ? true : undefined;
-  const groupId = group === undefined ? was?.groupId ?? null : apart ? null : x.at.need('group', group, '组');
+  // 新加的人在几个组的：各组投入由“成员与投入”表写，这里先看组名对不对
+  const teams = group === undefined || apart ? [] : group.split('、').map((one) => x.at.need('group', one, '组'));
+  const groupId = group === undefined ? was?.groupId ?? null : teams[0] ?? null;
   const kind = groupId ? x.s.groups[groupId].kind : null;
   const roles = names(row, 'roles') as Role[] | undefined;
   if (!was && !roles && !kind) bad('未加入组的人员须填写角色；已加入组的可不填写，按组的类型确定', '角色');
   const joinOn = str(row, 'joinOn') ?? was?.joinOn, leaveOn = str(row, 'leaveOn') ?? was?.leaveOn;
-  if (joinOn && leaveOn && joinOn > leaveOn) bad('离组日不能早于进组日', '离组日');
+  if (joinOn && leaveOn && joinOn > leaveOn) bad('最后在职日不能早于到岗日', '最后在职日');
   const empNo = str(row, 'empNo') ?? was?.empNo;
   if (row.give.empNo !== undefined && (empNo!.length > 40 || /\s/.test(empNo!))) bad('工号无效，请重新填写', '工号');
   if (was?.empNo && x.rules?.admins.includes(was.empNo) && ((was.active && row.give.active === '否') || (!was.leaveOn && leaveOn))) {
-    bad('该人员是服务配置指定的管理员，请先在服务配置中移除', row.give.active === '否' ? '在名单中' : '离组日');
+    bad('该人员是服务配置指定的管理员，请先在服务配置中移除', row.give.active === '否' ? '在名单中' : '最后在职日');
   }
   if (was && was.empNo && !row.byId && was.empNo === textOf('code', row.raw.empNo ?? null) && was.name !== name) {
     x.warn(row, `工号 ${was.empNo} 在名单中对应${was.name}，导入后姓名将改为${name}。如不是同一人，请更正工号后重新导入`, '姓名');
   }
   const usual = kind && !roles && !was ? ROLE_OF[kind] : null, over = usual && !x.top && x.s.roleLevels[usual] >= limitOf(x);
   if (over) x.warn(row, `${usual}为 ${x.s.roleLevels[usual]} 级角色，须由管理员指定，本次导入暂不设置角色`, '角色');
-  const { apart: _apart, ...rest } = was ?? { apart: undefined };
+  const { apart: _apart, offOn, ...rest } = was ?? { apart: undefined };
+  const active = row.give.active === undefined ? was?.active ?? true : row.give.active === '是';
   const next: Person = {
-    leaves: [], ...rest, id: was?.id ?? x.id('p'), name, ...some('empNo', empNo),
-    roles: roles ?? was?.roles ?? (usual && !over ? [usual] : []), groupId, max: numb(row, 'max') ?? was?.max ?? 100,
-    active: row.give.active === undefined ? was?.active ?? true : row.give.active === '是',
+    leaves: [], groupId: teams.length > 1 ? null : groupId, ...rest, id: was?.id ?? x.id('p'), name, ...some('empNo', empNo),
+    roles: roles ?? was?.roles ?? (usual && !over ? [usual] : []), max: numb(row, 'max') ?? was?.max ?? 100, active,
     ...some('joinOn', joinOn), ...some('leaveOn', leaveOn), ...some('apart', apart),
+    // 移出名单从今天起不算在职，以前的照旧
+    ...active ? {} : some('offOn', was?.active ? x.today : offOn),
   };
+  if (!next.roles.includes('开发经理')) delete next.scope;
+  if (was) {
+    // 只在一个组的，投入跟着每天最多投入走。换组从今天起，今天以前的归属不动
+    if (group !== undefined) regroup(next, { groupId }, x.today, was.max);
+    if (next.joins && next.max !== was.max && simple(was, x.today)) relay(next, rowsFrom(next, x.today).map((one) => ({ ...one, ratio: next.max })), x.today);
+    if (rowsFrom(next, x.today).length) delete next.apart;
+  }
   x.s.people[next.id] = next;
-  if (was && (was.active && !next.active || was.groupId !== next.groupId)) {
+  if (was && (was.active && !active || groupsFrom(was, x.today).some((one) => !groupsFrom(next, x.today).includes(one)))) {
     const busy = list(x.s.tasks).filter((task) => isOpen(task) && task.people.includes(was.id)).length;
-    if (busy) x.warn(row, `${name}仍有 ${busy} 项未完成的任务，导入后须更换人员`);
+    if (busy) x.warn(row, `${name}仍有 ${busy} 项未完成的任务，导入后停止推进，等待接手`);
   }
   return { ref: { table: 'people', id: next.id }, kind: 'person', name };
 }
 
 /* ---------- 组 ---------- */
 
-/** 组长要等人员表读完再找，见 saveLead。 */
+/** 正副组长要等人员和投入都读完再找，见 saveHeads。 */
 export function saveGroup(x: Job, row: Row): Saved {
   const was = row.ref ? x.s.groups[row.ref.id] : null;
   const name = nameOf(row, was?.name, '组名'), kind = (str(row, 'kind') ?? was!.kind) as Group['kind'];
-  const headcount = numb(row, 'headcount') ?? was?.headcount ?? 0;
+  const headcount = numb(row, 'headcount') ?? (was ? headcountOn(was, x.today) : 0), heads = headsIn(x, row);
   const mode = (str(row, 'mode') ?? was?.mode ?? '名单') as Group['mode'];
   if (mode === '人数' && !(headcount > 0)) bad('按人数管理的组须填写总人数', '总人数');
   if (was && kind !== was.kind && list(x.s.tasks).some((task) => task.groupId === was.id && isOpen(task))) {
     bad('组内仍有未结束的任务，不能更改类别', '类型');
   }
-  const next: Group = { leadId: null, ...was, id: was?.id ?? x.id('g'), name, kind, mode, headcount: mode === '人数' ? headcount : 0 };
+  if (mode === '人数' && Math.round(headcount * 10) !== headcount * 10) bad('人数最多保留一位小数', '总人数');
+  if (mode === '人数' && headcount > 999) bad('总人数不能超过 999', '总人数');
+  if (heads && mode !== '人数') bad('按名单管理的组不用填写以后的人数', '以后的人数');
+  if (was && mode !== was.mode) {
+    x.warn(row, mode === '人数' ? '改为按人数管理后，每天产能以填写的人数为准，不再按成员计算' : '改为按名单管理后，每天产能按成员投入计算，只有人数的任务需要点名', '管理方式');
+  }
+  const { heads: _heads, ...rest } = was ?? {} as Partial<Group>;
+  const next: Group = { leadId: null, ...rest, id: was?.id ?? x.id('g'), name, kind, mode, ...manned(was, mode, headcount, heads, x.today) };
   x.s.groups[next.id] = next;
   return { ref: { table: 'groups', id: next.id }, kind: 'group', name };
-}
-export function saveLead(x: Job, row: Row, id: Id): void {
-  const lead = str(row, 'lead');
-  if (!lead) return;
-  const leadId = x.at.person(lead, '组长');
-  if (levelOf(x.s.people[leadId], x.s.roleLevels) < 3) bad(`${x.s.people[leadId].name}的角色低于 3 级，不能担任组长。请先由管理员调整角色`, '组长');
-  x.s.groups[id] = { ...x.s.groups[id], leadId };
 }
 
 /* ---------- 请假、需求外工作 ---------- */
@@ -151,6 +171,7 @@ const crossText = (x: Job, hit: { from: Day; to: Day }) =>
 export function saveLeave(x: Job, row: Row): Saved {
   const person = x.s.people[row.ref?.id ?? x.at.person(str(row, 'person')!, '姓名')];
   const was = person.leaves.find(({ id }) => id === row.ref?.sub);
+  mayTouch(x, person.id);
   const day = span(x, row, was), why = str(row, 'why');
   if ((why?.length ?? 0) > 100) bad('原因最多 100 个字', '原因');
   const next: Leave = { id: was?.id ?? x.id('lv'), ...day, why: why && why !== '不在' ? why : was?.why ?? '请假' };
@@ -183,12 +204,19 @@ function effort(x: Job, row: Row, was: Other | null, personId: Id | null, day: {
 
 export function saveOther(x: Job, row: Row): Saved {
   const was = row.ref ? x.s.others[row.ref.id] : null;
-  const name = nameOf(row, was?.name, '工作内容'), keep = (str(row, 'kind') ?? was?.kind) === '预留';
+  const name = nameOf(row, was?.name, '工作内容'), keep = str(row, 'kind') === '机动人力' || was?.kind === '预留';
   const person = str(row, 'person'), group = str(row, 'group');
   const personId = person ? x.at.person(person, '人员') : was?.personId ?? null;
-  const groupId = personId ? x.s.people[personId].groupId : group ? x.at.need('group', group, '组') : was?.groupId ?? null;
-  if (keep && personId) bad('预留人力只能填写组，不能填写人员', '人员');
+  const team = group ? x.at.need('group', group, '组') : undefined, at = personId ? groupsFrom(x.s.people[personId], x.today) : [];
+  // 只在一个组的不用写组；同时在几个组的要写清占的是哪个组的投入
+  const groupId = !personId ? team ?? was?.groupId ?? null
+    : at.length < 2 ? (was?.personId === personId ? was.groupId : at[0]) ?? null
+    : team && !at.includes(team) ? bad(`${x.s.people[personId].name}不在${x.s.groups[team].name}`, '组')
+    : team ?? (was?.personId === personId ? was.groupId
+      : bad(`${x.s.people[personId].name}同时在${at.map((id) => x.s.groups[id].name).join('、')}，请填写占用哪个组的投入`, '组'));
+  if (keep && personId) bad('机动人力只能填写组，不能填写人员', '人员');
   if (!personId && !groupId) bad('人员和组至少填写一项', '组');
+  mayTouch(x, personId, groupId);
   const day = span(x, row, was);
   const next: Other = {
     ...was, id: was?.id ?? x.id('O'), name, personId, groupId, ...effort(x, row, was, personId, day), ...day,
@@ -208,10 +236,11 @@ export function saveOther(x: Job, row: Row): Saved {
 /** 版本：有就用，没有就加上。只差大小写、空格的当成同一个，提醒一句。 */
 export function versionOf(x: Job, row: Row, componentId: Id, no: string): Id {
   const key = pair(componentId, no), known = x.at.has.version.get(key);
-  if (known) return known;
+  if (known && !x.s.versions[known].into) return known;
   const { hit, like } = ver.find(x.s, { componentId, no }), found = hit ?? like;
   if (found) {
-    if (!hit) x.warn(row, `“${no}”与已有版本“${found.no}”仅大小写或空格不同，按同一版本处理`, '版本号');
+    if (known) x.warn(row, `“${no}”已合并到“${found.no}”，按合并后的版本处理`, '版本号');
+    else if (!hit) x.warn(row, `“${no}”与已有版本“${found.no}”仅大小写或空格不同，按同一版本处理`, '版本号');
     return found.id;
   }
   const id = x.id('V');
@@ -224,8 +253,19 @@ const groupsOf = (x: Job, row: Row, key: string, kind: Group['kind'], head: stri
   const id = x.at.need('group', name, head);
   return x.s.groups[id].kind === kind ? id : bad(`“${name}”不是${kind}组`, head);
 });
+/** 负责组只能动归本人管的那几个，和网页一样。 */
+function trimLinks(x: Job, row: Row, was: Component | null): void {
+  if (!x.me || x.top || linksAll(x.was, x.me)) return;
+  for (const [key, kind, head] of [['devGroups', '开发', '开发负责组'], ['testGroups', '测试', '测试负责组']] as const) {
+    const next = groupsOf(x, row, key, kind, head), old = was?.[key] ?? [];
+    if (!next || [...next, ...old].every((id) => (next.includes(id) && old.includes(id)) || runs(x, id))) continue;
+    delete row.give[key];
+    x.warn(row, '只能调整本组负责的部件，其他组由该组组长或开发经理调整，未采用', head);
+  }
+}
 export function saveComponent(x: Job, row: Row): Saved {
   const was = row.ref ? x.s.components[row.ref.id] : null;
+  trimLinks(x, row, was);
   const name = nameOf(row, was?.name, '部件');
   const next: Component = {
     srcId: null, by: '文件', ...was, id: was?.id ?? '', name, project: str(row, 'project') ?? was?.project ?? '',

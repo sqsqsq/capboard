@@ -4,9 +4,9 @@ import { say } from '../../plan/say.ts';
 import type { Day, Id } from '../../plan/types.ts';
 import { as, type RawRound } from './from.ts';
 import { Rounds } from './charts.tsx';
-import { cn, cx, day, md, span, type Kids, type Todo } from './kit.tsx';
+import { cn, cx, day, href, md, span, type Kids, type Todo } from './kit.tsx';
 import { Needs, TaskPart, type NeedCard } from './marks.tsx';
-import { Acts, Name, Status, Tag } from './parts.tsx';
+import { Acts, Name, Note, Status, Tag } from './parts.tsx';
 import { act, store } from './store.ts';
 
 const pc = (n: number) => n + '%';
@@ -37,6 +37,8 @@ interface Card {
   waits: Link[];
   after?: Link[];
   needs?: NeedCard[];
+  /** 正在转交的写一句 */
+  moving: string;
   saidText?: string;
   shared?: boolean;
   serves: { id: Id; fullName: string; shiftId?: Id | null }[];
@@ -98,6 +100,22 @@ const Days = ({ t, today }: { t: Card; today: Day }) => {
 const Box = ({ title, children }: { title: Kids; children: Kids }) => <section class="ti-x"><h4>{title}</h4>{children}</section>;
 const join = (l: unknown[]) => l.filter(Boolean).join('，');
 
+/** 从首页、通知、搜索点名要看的任务不在这一页：写明去了哪里、现在归谁，不留一张没有它的清单 */
+export const TaskAway = ({ id, mine = false }: { id: Id; mine?: boolean }) => {
+  const s = store.state, t = s.tasks[id], to = (t?.splitTo ?? []).filter((k) => s.tasks[k]), who = t?.ownerId ? s.people[t.ownerId]?.name : '';
+  if (!t) return <Note tone="warn" title="未找到要查看的任务">可能已删除，或不在当前账号的查看范围内</Note>;
+  const why = to.length ? `已拆分为 ${to.length} 项任务`
+    : t.state === '已取消' ? `已取消${t.reason ? `，原因：${t.reason}` : ''}`
+    : t.state === '已完成' ? say.sp(`已于 ${cn(t.doneOn!)}完成`)
+    : !mine ? '已移到其他需求'
+    : who ? `现由${who}负责` : '尚未分配负责人';
+  const next = to.map((k) => ({ k, name: say.taskFull(k) }));
+  return (<Note title={say.sp(`“${say.taskFull(id)}”${mine ? '不在我的任务中' : '不在当前分工中'}：${why}`)}
+    action={(mine || !s.demands[t.demandId]) && s.demands[t.demandId] ? <a class="btn sm" href={href('demand', { id: t.demandId, tab: 'work', task: to[0] ?? id })}>在需求中查看</a> : null}>
+    {next.length > 0 && next.map(({ k, name }, i) => <span key={k}>{i ? '、' : ''}<Name to={['task', k]}>{name}</Name></span>)}
+  </Note>);
+};
+
 export interface TaskInfoProps { id: Id; /** 外面已经放了按钮的不再放 */ acts?: boolean; /** 放在很窄的地方时不画日子 */ days?: boolean }
 export const TaskInfo = ({ id, acts = true, days = true }: TaskInfoProps) => {
   const t: Card | null = q.task(id);
@@ -112,6 +130,7 @@ export const TaskInfo = ({ id, acts = true, days = true }: TaskInfoProps) => {
   const facts: [string, Kids][] = [
     ['部件', !!store.state.tasks[id]?.componentId && <TaskPart id={id} />],
     ['人员', people],
+    ['转交', t.moving],
     ['进度', !!t.ownerId && !t.doneOn && say.sp(`由${t.owner}更新`)],
     ['投入', !t.doneOn && join([t.ratioText, t.leftText])],
     ['已投入', !!t.spentText && !/ 0 人天/.test(t.spentText) && t.spentText.replace(/^(已投入|已做) /, '')],

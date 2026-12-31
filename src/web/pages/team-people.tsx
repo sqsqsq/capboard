@@ -1,4 +1,4 @@
-// 人员、请假、需求外工作和预留人力、更正记录的抽屉。权限、影响、原因、回执都由抽屉管，这里只写“填什么”。
+// 人员、请假、需求外工作和机动人力、更正记录的抽屉。权限、影响、原因、回执都由抽屉管，这里只写“填什么”。
 import type { Payload } from '../../plan/ops.ts';
 import type { Day, Id, Other, Person, Preview } from '../../plan/types.ts';
 import { sp } from '../../plan/say.ts';
@@ -54,23 +54,85 @@ const Roles = (f: Put, v: PersonForm, { opts, set }: PersonCtx, has = v.roles ||
 
 // 暂未分组的还要组长处理；明确不分组的（经理、产品）以后不再提醒
 const APART = 'apart';
-const Team = (f: Put, v: PersonForm & { apart?: boolean | null }, { opts, set }: PersonCtx) => [
-  f('groupId', {
-    kind: 'select',
-    label: '所属组',
-    options: [
-      ...opts.groups.map((g) => ({ v: g.id, label: g.name })),
-      { v: '', label: '暂未分组（待组长确定）' },
-      { v: APART, label: '不分组（不参与任务安排）' },
-    ],
-    value: v.groupId ?? (v.apart ? APART : ''),
-    onChange: (x: string) => {
-      const groupId = x && x !== APART ? x : null;
-      set({ groupId, apart: x === APART, ...groupId && !v.max ? { max: 100 } : {} });
-    },
-  }),
-  v.groupId && f('max', { kind: 'pct', label: '每天最多投入', note: '有管理或会议等固定事务的，可适当调低' }),
-];
+type JoinRow = NonNullable<PersonForm['joins']>[number];
+type TeamForm = PersonForm & { /** 只在抽屉里用：点开了逐段填 */ many?: boolean };
+/** 分了几段的，要一段一段填 */
+const split = (l: readonly JoinRow[]) => l.length > 1 || l.some((j) => !!j.to || (j.from || '') > today());
+/** 一段一行：哪个组、多少、哪天到哪天 */
+function Joins({ rows, groups, max, set }: { rows: JoinRow[]; groups: { id: Id; name: string }[]; max: number; set: (rows: JoinRow[]) => void }) {
+  const put = (i: number, part: Partial<JoinRow>) => set(rows.map((r, k) => (k === i ? { ...r, ...part } : r)));
+  const now = rows.filter((r) => (r.from || '') <= today() && (!r.to || r.to >= today())), sum = now.reduce((n, r) => n + (r.ratio || 0), 0);
+  return (<div class="team-sp">
+      <div class="team-sp-r team-jn th"><span>组</span><span>每天投入</span><span>开始日期</span><span>结束日期</span><span /></div>
+      {rows.map((r, i) => {
+        const at = `第 ${i + 1} 段，`;
+        return (<div class="team-sp-r team-jn" key={i}>
+            <C.Select value={r.groupId ?? ''} aria-label={`${at}组`} onChange={(x) => put(i, { groupId: x })} options={groups.map((g) => ({ v: g.id, label: g.name }))} />
+            <C.Num value={r.ratio ?? null} unit="%" max={100} step={10} aria-label={`${at}每天投入`} onChange={(x) => put(i, { ratio: x })} />
+            {r.from && r.from < today()
+              ? <span class="mut fixed num">{U.md(r.from)} 起</span>
+              : <C.Date plain value={r.from || undefined} min={today()} aria-label={`${at}开始日期，不填即今日起`} onChange={(d) => put(i, { from: d || null })} />}
+            <C.Date plain value={r.to || undefined} min={r.from && r.from > today() ? r.from : today()} aria-label={`${at}结束日期，不填即长期`} onChange={(d) => put(i, { to: d || null })} />
+            <C.IconBtn icon="x" sm label={`删除第 ${i + 1} 段`} onClick={() => set(rows.filter((_, k) => k !== i))} />
+          </div>);
+      })}
+      <div class="team-sp-f">
+        <C.Btn sm icon="plus" onClick={() => set([...rows, { groupId: groups.find((g) => !rows.some((r) => r.groupId === g.id))?.id ?? null, ratio: Math.max(0, max - sum), from: null, to: null }])}>添加一段</C.Btn>
+        <span class={sum > max ? 't-bad' : 'cap'}>{sp(`今日合计 ${sum}%，每天最多投入 ${max}%`)}</span>
+      </div>
+    </div>);
+}
+const Team = (f: Put, v: TeamForm, { opts, set }: PersonCtx) => {
+  const rows = v.joins ?? [], many = v.many ?? split(rows), max = v.max ?? 100;
+  return [
+    many
+      ? f('joins', {
+        label: '所属组和投入',
+        note: '不填开始日期即今日起，不填结束日期即长期。今日以前的记录不变',
+        render: () => <Joins rows={rows} groups={opts.groups} max={max} set={(joins) => set({ joins, ...joins.length ? { apart: false } : {} })} />,
+      })
+      : f('groupId', {
+        kind: 'select',
+        label: '所属组',
+        options: [
+          ...opts.groups.map((g) => ({ v: g.id, label: g.name })),
+          { v: '', label: '暂未分组（待组长确定）' },
+          { v: APART, label: '不分组（不参与任务安排）' },
+        ],
+        value: v.groupId ?? (v.apart ? APART : ''),
+        onChange: (x: string) => {
+          const groupId = x && x !== APART ? x : null;
+          set({ groupId, joins: null, apart: x === APART, ...groupId && !v.max ? { max: 100 } : {} });
+        },
+      }),
+    (many || v.groupId) && f('max', { kind: 'pct', label: '每天最多投入', note: many ? '各组投入合计不能超过此数' : '有管理或会议等固定事务的，可适当调低' }),
+    !many && v.groupId && (<p class="team-hint" key="many">
+        同时参加几个组，或者先后在不同的组？
+        <C.Btn sm onClick={() => set({ many: true, joins: [{ groupId: v.groupId, ratio: max, from: rows[0]?.from ?? null, to: null }] })}>分段填写</C.Btn>
+      </p>),
+  ];
+};
+
+/** 开发经理管哪些组。只有管理员能定 */
+const Scope = (f: Put, v: PersonForm, { opts, set }: PersonCtx) => {
+  if (!v.roles?.includes('开发经理')) return null;
+  const some = Array.isArray(v.scope), text = v.scope === '全部' ? '全部组' : Array.isArray(v.scope) ? v.scope.map((i) => opts.groups.find((g) => g.id === i)?.name).join('、') || '无' : '未指定';
+  return f('scope', {
+    label: '管理的组',
+    note: '指定以后，可以直接划转工作和更正这些组的历史；未指定的只办日常事务',
+    render: (p) => (store.me().level < 5
+      ? <p class="mut r">{text}<span class="cap r">{icon('lock', 12)}由管理员指定</span></p>
+      : <>
+          <C.Seg<string>
+            label="管理的组"
+            value={some ? '几个' : v.scope === '全部' ? '全部' : ''}
+            onChange={(x) => set({ scope: x === '全部' ? '全部' : x ? [] : null })}
+            options={[{ v: '', label: '未指定' }, { v: '全部', label: '全部组' }, { v: '几个', label: '指定的组' }]}
+          />
+          {some && <C.TagPick id={p.id} value={v.scope as Id[]} placeholder="添加组" options={opts.groups} onChange={(scope) => set({ scope })} />}
+        </>),
+  });
+};
 
 const EmpNo = (f: Put, v: PersonForm) => {
   // 统一账号登录的，工号就是账号，只有管理员能改
@@ -83,8 +145,8 @@ const EmpNo = (f: Put, v: PersonForm) => {
     });
 };
 const Dates = (f: Put, set: PersonCtx['set']) => (<div class="team-f2" key="dates">
-    {f('joinOn', { kind: 'date', label: '进组日', hint: '不填即今日起计入', onChange: (d: Day) => set({ joinOn: d || null }) })}
-    {f('leaveOn', { kind: 'date', label: '离组日', hint: '计入至当日', onChange: (d: Day) => set({ leaveOn: d || null }) })}
+    {f('joinOn', { kind: 'date', label: '到岗日', hint: '不填即今日起计入', onChange: (d: Day) => set({ joinOn: d || null }) })}
+    {f('leaveOn', { kind: 'date', label: '最后在职日', hint: '计入至当日', onChange: (d: Day) => set({ leaveOn: d || null }) })}
   </div>);
 
 form('person.add', {
@@ -94,7 +156,8 @@ form('person.add', {
     f('name', { label: '姓名' }),
     Team(f, v, ctx),
     Roles(f, v, ctx),
-    <Fold key="more" label="工号、进组日和离组日（选填）" open={!!(v.empNo || v.joinOn || v.leaveOn)}>
+    Scope(f, v, ctx),
+    <Fold key="more" label="工号、到岗日和最后在职日（选填）" open={!!(v.empNo || v.joinOn || v.leaveOn)}>
       {EmpNo(f, v)}
       {Dates(f, ctx.set)}
     </Fold>,
@@ -118,10 +181,12 @@ form('person.edit', {
     const q0 = store.state.people[v.personId];
     return [
       Team(f, v, ctx),
+      ctx.opts.past.length > 0 && <p class="cap" key="past">{sp(`以前：${ctx.opts.past.join('；')}`)}</p>,
       Roles(f, v, ctx),
+      Scope(f, v, ctx),
       <Fold
         key="more"
-        label={['姓名', v.empNo ? `工号 ${v.empNo}` : '工号', '进组日和离组日'].join('、')}
+        label={['姓名', v.empNo ? `工号 ${v.empNo}` : '工号', '到岗日和最后在职日'].join('、')}
         open={v.name !== q0?.name || !!(v.joinOn || v.leaveOn) || wrong(ctx.pv, 'name', 'empNo', 'joinOn', 'leaveOn')}
       >
         {f('name', { label: '姓名' })}
@@ -180,7 +245,7 @@ form('leave.add', {
   submit: '登记请假',
   impact: leaveImpact,
   body: (f, v, ctx) => [
-    // 从谁那里进来的就是谁：只读。不参与排期的人（产品）下拉里没有，摆空的会以为没选上
+    // 从谁那里进来的就是谁：只读
     ctx.payload.personId
       ? f('personId', { label: '请假人员', render: () => <b>{store.state.people[ctx.payload.personId!].name}</b> })
       : f('personId', { kind: 'select', label: '请假人员', options: byGroups(ctx.opts.people) }),
@@ -206,10 +271,10 @@ export const leaveActs = (personId: Id, l: Range & { id: Id }) => {
   const fix = actsOf([['past.fix', { kind: 'leave', id: l.id, personId }, '更正']]);
   return l.to < today() ? fix : [...actsOf([['leave.edit', p, '调整'], ['leave.remove', p, begun(l) ? '提前结束' : '撤销']]), ...begunFix(l, fix)];
 };
-/** 已经开始、还没结束的：以前的日子只有 5 级能更正，别人不摆这个按钮 */
+/** 已经开始、还没结束的：以前的日子要管理员或管这个组的开发经理更正，别人不摆这个按钮 */
 const begunFix = (x: Range, fix: ReturnType<typeof actsOf>) => (begun(x) ? fix.filter((a) => a.ok) : []);
 
-/* ───── 需求外工作，和预留人力 ───── */
+/* ───── 需求外工作，和机动人力 ───── */
 
 interface OtherForm {
   name?: string | null;
@@ -244,7 +309,7 @@ function Much(f: Put, v: OtherForm, set: FormCtx['set'], one: boolean, words: [c
   ];
 }
 form('other.add', {
-  submit: (v) => (v.kind ? '预留人力' : '登记需求外工作'),
+  submit: (v) => (v.kind ? '机动人力' : '登记需求外工作'),
   // 按总人天填的，约每天几人写在“变更内容”里
   impact: (pv, v) => (v.pd ? listFirst(pv, v) : peopleFirst(() => [v.personId])(pv, v)),
   reasons: ['补登记', '短期超出，可以承担'],
@@ -259,14 +324,14 @@ form('other.add', {
           group: g.name,
           items: [
             { v: WHO + g.id, label: `${g.name}（暂不指定人员）` },
-            ...opts.people.filter((p) => p.groupId === g.id).map((p) => ({ v: p.id, label: p.name })),
+            ...opts.people.filter((p) => p.groupIds.includes(g.id)).map((p) => ({ v: `${p.id}@${p.groupIds.length > 1 && v.personId === p.id && !v.groupId ? '' : g.id}`, label: p.name })),
           ],
         })),
-        value: v.personId || (v.groupId ? WHO + v.groupId : null),
+        value: v.personId ? `${v.personId}@${v.groupId ?? ''}` : v.groupId ? WHO + v.groupId : null,
         onChange: (x: string) => set(
           x.startsWith(WHO)
             ? { personId: null, groupId: x.slice(WHO.length) }
-            : { personId: x, groupId: opts.people.find((p) => p.id === x)!.groupId, count: 1, pd: null }
+            : { personId: x.split('@')[0], groupId: x.split('@')[1] || null, count: 1, pd: null }
         ),
       }),
     Much(f, v, set, !!v.personId, v.kind ? ['预留人数', '每人每天预留'] : ['安排人数', '每天投入']),
@@ -330,19 +395,13 @@ form('past.fix', {
         onChange: (x: Day | number) => set({ fields: { ...v.fields, [key]: x } }),
       }))}
     </div>,
-    f('refreeze', {
-      kind: 'date',
-      label: '重新计算哪一天的人力',
-      note: '只重新计算这一天',
-      max: U.iso(U.day(today()) - 1),
-    }),
     f('fields', { render: () => null }),
   ],
 });
 export const personNote = (p: Person) => sp(
   [
-    p.joinOn && p.joinOn > today() && `${U.cn(p.joinOn)}进组`,
-    p.leaveOn && `${U.cn(p.leaveOn)}离组`,
+    p.joinOn && p.joinOn > today() && `${U.cn(p.joinOn)}到岗`,
+    p.leaveOn && `最后在职日 ${U.cn(p.leaveOn)}`,
   ]
     .filter(Boolean)
     .join('，')

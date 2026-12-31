@@ -82,7 +82,7 @@ test('同一结果：其余操作各办一遍，数对得上；增量、全量�
   assert.deepEqual([applyOf('V501').status, applyOf('V502').status, applyOf('V503').status], ['已驳回', '已撤回', '已批']);
   // 等级表：提一级马上生效
   await b.no(403, /./, 'SE 1', 'task.ratio', { taskId: k1.id }, { ratio: 25 });
-  await b.go('管理员', 'level.set', {}, ({ levels }) => ({ levels: { ...levels, SE: 3 }, reason: 'SE 也排人' }));
-  await b.go('SE 1', 'task.ratio', { taskId: k1.id }, { ratio: 25 });
+  await b.go('管理员', 'level.set', {}, ({ levels }) => ({ levels: { ...levels, SE: 3 }, reason: 'SE 也管部件' }));
+  await b.no(403, /由.+的组长办理/, 'SE 1', 'task.ratio', { taskId: k1.id }, { ratio: 25 }); // 等级高了也不等于管得了别的组
   await b.same();
 });

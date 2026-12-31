@@ -91,6 +91,8 @@ const VARIANTS: Record<string, Json[]> = {
   'plan.set': [{ targetId: 'T211', shiftId: 'ta-4' }, { targetId: 'X-far', shiftId: 'tc-4' }]
     .map((one, n, all) => ({ items: all.slice(0, n + 1) })),
   'shift.report': [{ defects: 3 }],
+  // 自己的一班照常改；班次换成别人的、版本换成别的火车在用的，都由 swaps 去换
+  'shift.vers': ['ta-3', 'ta-4'].map((shiftId) => ({ trainId: 'ta', cells: [{ shiftId, componentId: 'c-cle', no: '9.9.9', add: true }] })),
   'target.merge': [{ targetIds: ['T211'] }],
   'ver.settle': [true, false].map((all) => ({ no: '9.9.9', all })),
   'work.ask': [{ taskIds: ['K2101'] }]

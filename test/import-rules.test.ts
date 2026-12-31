@@ -305,7 +305,7 @@ test('F-07 / H-25 旧工号给了新人：是新的一个人，不接上原来�
 });
 
 test('H-11 改角色要 5 级：4 级导入时角色不采用，别的格照常；5 级导入就采用', () => {
-  const file: Sheets = { 人员: [{ 姓名: '开发 2', 角色: '开发组长、开发', 离组日: '2027-06-30' }] }, low = office(), high = office();
+  const file: Sheets = { 人员: [{ 姓名: '开发 2', 角色: '开发组长、开发', 最后在职日: '2027-06-30' }] }, low = office(), high = office();
   assert.deepEqual(says(low.load(file)), ['提醒 人员2 角色：修改角色需 5 级权限，未采用']);
   assert.deepEqual([low.person('开发 2').roles, low.person('开发 2').leaveOn], [['开发'], '2027-06-30']);
   assert.deepEqual(says(high.load(file, '管理员甲')), []);
@@ -323,8 +323,8 @@ test('H-25 / H-26 4 级加的新人给不了 3 级以上的角色；开发改成
 
 test('A-18 / H-18 统一账号模式：改工号也要 5 级；“管理员”只由配置给，写了不采用', () => {
   const desk = office(), rules = { admins: ['E001'], approveFromLevel: 3 } as const;
-  const low = desk.check({ 人员: [{ 姓名: '开发 2', 工号: 'E012', 离组日: '2027-06-30' }] }, '开发经理甲', { rules });
-  assert.deepEqual([says(low), low.rows[0]!.fields.map(({ field }) => field)], [['提醒 人员2 工号：修改工号需 5 级权限，未采用'], ['离组日']]);
+  const low = desk.check({ 人员: [{ 姓名: '开发 2', 工号: 'E012', 最后在职日: '2027-06-30' }] }, '开发经理甲', { rules });
+  assert.deepEqual([says(low), low.rows[0]!.fields.map(({ field }) => field)], [['提醒 人员2 工号：修改工号需 5 级权限，未采用'], ['最后在职日']]);
   const high = desk.check({ 人员: [{ 姓名: '开发 2', 工号: 'E012', 角色: '开发、管理员' }] }, '管理员甲', { rules });
   assert.deepEqual([says(high), high.rows[0]!.fields.map(({ field }) => field)], [['提醒 人员2 角色：管理员由服务配置指定，不能通过文件修改，未采用'], ['工号']]);
 });
@@ -352,7 +352,7 @@ test('E-29 / F-57 文件里没列出的人不动，换组的写清从哪到哪�
     ['更新', '开发 1', [{ field: '组', from: '开发甲组', to: '外协组' }]],
     ['新增', '新人甲', [{ field: '姓名', from: null, to: '新人甲' }, { field: '角色', from: null, to: '产品' }, { field: '组', from: null, to: '不分组' }]],
   ]);
-  assert.deepEqual(says(done), ['提醒 人员2：开发 1 仍有 1 项未完成的任务，导入后须更换人员']);
+  assert.deepEqual(says(done), ['提醒 人员2：开发 1 仍有 1 项未完成的任务，导入后停止推进，等待接手']);
   assert.deepEqual([Object.keys(done.counts), desk.person('开发 2').groupId], [['人员'], named(desk.state.groups, '开发甲组').id]);
 });
 
@@ -420,7 +420,7 @@ test('R-19 等接单的任务只有本组组长和 5 级能直接安排人；工
   assert.equal(named(fresh.after.tasks, '回归').reply!.how, '接');
 });
 
-test('R-25 等接单的任务换了组、同时写上人，也要等新的组接单；接过单的换组也一样，换过去再换回来绕不开', () => {
+test('H10 R-25 等接单的任务换了组、同时写上人，也要等新的组接单；接过单的不能用表格换组', () => {
   const desk = two();
   desk.edit('管理员甲', (s) => {
     const lead = { ...named(s.people, '测试组长甲'), id: 'lead2', name: '测试组长乙', groupId: 'g2' };
@@ -438,10 +438,14 @@ test('R-25 等接单的任务换了组、同时写上人，也要等新的组接
   assert.ok(done.notices.some(({ to, text }) => to === 'lead2' && /新任务待接单/.test(text)), JSON.stringify(done.notices));
   // 新组的组长自己换过来、5 级，都能直接安排
   for (const as of ['测试组长乙', '管理员甲']) assert.deepEqual(task(move(as, '测试二组', '测试 2', as === '测试组长乙' ? { level: 4 } : {}).after)[1], ['t2']);
-  // 原来的组接过单，换了组不能算新的组也接了
+  // 原来的组接过单，换组要对方接收：表格里改不了，谁导都一样
   desk.keep(move('管理员甲', '测试一组', '测试 1').after, '管理员甲');
   assert.equal(named(desk.state.tasks, '扫码测试').reply!.how, '接');
-  assert.deepEqual(task(move('开发经理乙', '测试二组', '测试 2').after), ['g2', [], 4, '等分配', null]);
+  for (const as of ['开发经理乙', '管理员甲']) {
+    const no = move(as, '测试二组', '测试 2');
+    assert.deepEqual([no.errors, no.changed], [1, false]);
+    assert.match(JSON.stringify(says(no)), /测试一组已接单.*转交其他组/);
+  }
 });
 
 test('X-09 先写了依赖、后来从表里加的任务也要等上游；只挑了其中几条来等的，不替人挑', () => {
@@ -463,7 +467,7 @@ test('X-09 先写了依赖、后来从表里加的任务也要等上游；只挑
   assert.deepEqual([picked.blocks, picked.starts], [[], [false, false]]);
 });
 
-test('H-37 R-19 刚加入的人 4 级也不能用表格给自己定组；H-39 组长要 3 级', () => {
+test('H-37 R-19 刚加入的人 4 级也不能用表格给自己定组；组长按任职算，不看等级，要在职', () => {
   const desk = two(), rules = { admins: ['E001'], approveFromLevel: 3 as const };
   desk.edit('管理员甲', (s) => {
     const me = named(s.people, '开发经理乙');
@@ -479,7 +483,10 @@ test('H-37 R-19 刚加入的人 4 级也不能用表格给自己定组；H-39 �
   assert.match(says(own)[0]!, /本人不能确定自己的所属组，请联系/);
   assert.equal(desk.check(row, '开发经理甲', { rules }).changed, true);
   const lead = desk.check({ 组: [{ 组名: '开发甲组', 组长: '开发 1' }] });
-  assert.deepEqual([lead.changed, says(lead)[0]], [false, '提醒 组2 组长：开发 1 的角色低于 3 级，不能担任组长。请先由管理员调整角色。组长未采用']);
+  assert.deepEqual([says(lead), named(lead.after.groups, '开发甲组').leadId], [[], desk.person('开发 1').id]);
+  desk.edit('管理员甲', (s) => { named(s.people, '开发 2').leaveOn = '2027-03-01'; });
+  const gone = desk.check({ 组: [{ 组名: '开发甲组', 组长: '开发 2' }] });
+  assert.deepEqual([gone.changed, says(gone)], [false, ['提醒 组2 组长：开发 2 不在职，不能担任组长。组长未采用']]);
 });
 
 /* ---------- 不能被一份文件拖垮（R-20） ---------- */

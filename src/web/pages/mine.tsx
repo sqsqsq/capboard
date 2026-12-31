@@ -2,10 +2,11 @@
 import { act, store } from '../ui/store.ts';
 import { say as cbSay } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
+import { groupsOn } from '../../plan/crew.ts';
 import { U } from '../ui/base.tsx';
 import '../ui/shell.tsx';
 import type { Day, Id, Preview } from '../../plan/types.ts';
-import type { Col } from '../ui/parts.tsx';
+import type { ListCol } from '../ui/list.tsx';
 import type { Kids } from '../ui/kit.tsx';
 import { form, type Put } from './forms.ts';
 import type { Act, LoadBar, TaskFull, TaskRow } from './types.ts';
@@ -30,9 +31,11 @@ const about = (t: TaskRow): Kids[] => {
   const done = full(t).rounds, last = done[done.length - 1], no = `第 ${done.length + (t.doneOn ? 0 : 1)} 轮`;
   return [!last || t.doneOn ? no : last.result === '退回' ? `${no}，上一轮退回原因：${last.reason}` : `${no}，上一轮已通过，因共用任务返修须重新测试`, use(t)];
 };
-const name: Col<TaskRow> = {
+const name: ListCol<TaskRow> = {
   key: 'name',
   label: '任务',
+  must: true,
+  by: (t) => t.fullName,
   render: (t) => [
     h('div', { class: 'nm-l' },
       h(C.Clip, { tag: 'b', class: 'nm', text: t.fullName }),
@@ -44,16 +47,18 @@ const name: Col<TaskRow> = {
     )
   ]
 };
-const state: Col<TaskRow> = {
+const state: ListCol<TaskRow> = {
   key: 'state',
   label: '当前进度',
   width: '136px',
+  by: (t) => t.stateText,
   render: (t) => h(C.Status, { text: t.stateText, tone: t.tone })
 };
-const when = (label: string, own: (end: Day, t: TaskRow) => Kids): Col<TaskRow> => ({
+const when = (label: string, own: (end: Day, t: TaskRow) => Kids): ListCol<TaskRow> => ({
   key: 'end',
   label,
   width: '168px',
+  by: (t) => t.doneOn || t.end,
   render: (t) => [
     h('div', { class: 'num' }, t.doneOn ? U.cn(t.doneOn) : t.end ? own(t.end, t) : '日期待定'),
     t.lateText && !t.doneOn
@@ -83,10 +88,11 @@ export const firstNote = (l: TaskRow[]) => {
   const x = l.filter((t) => !t.participant).slice().sort((a, b) => gap(a) - gap(b)), t = x[0];
   return t ? cbSay.sp(`${x.length > 1 ? '优先处理：' : ''}${t.name}　${(t.dueText || t.leftText || t.stateText).replace('完成，', '完成　')}`) : '';
 };
-const due: Col<TaskRow> = {
+const due: ListCol<TaskRow> = {
   key: 'must',
   label: '最晚就绪日',
   width: 'clamp(168px, 17vw, 228px)',
+  by: mustOf,
   render: (t) => {
     const m = mustOf(t), g = gap(t), end = t.end ? sp(`预计 ${U.cn(t.end)}完成`) : '';
     return [
@@ -97,6 +103,12 @@ const due: Col<TaskRow> = {
     ];
   }
 };
+// 同时在几个组的人要看清替哪个组做、每天投多少；只在一个组的默认不占地方，可以在“显示列”里打开
+const forGroup = (off: boolean): ListCol<TaskRow> => ({ key: 'group', label: '负责组', width: '120px', off, by: (t) => t.group, render: (t) => t.group }),
+  daily = (off: boolean): ListCol<TaskRow> => {
+    const mine = (t: TaskRow) => { const task = store.state.tasks[t.id]; return t.participant ? null : task?.ratios?.[store.me().id] ?? t.ratio; };
+    return { key: 'ratio', label: '每天投入', width: '96px', num: true, off, by: mine, render: (t) => (mine(t) === null ? '' : `${mine(t)}%`) };
+  };
 // 做到一半的露两个：提测和更新剩余；测试到了出结论的时候是通过和退回，没到只露更新剩余。还没开始的只露“开始”，点了就办。其余进 ···
 export const keepOf = (l: Act[]) => (
   l.length < 2 || l[0].type === 'task.start' || (l[0].type === 'task.left' && l[1].type === 'test.pass') ? 1 : 2
@@ -104,9 +116,10 @@ export const keepOf = (l: Act[]) => (
 // 忘了点、要记成别的日子的，在 ··· 里
 export const backOf = (t: TaskRow | null) => ((t && t.more) || []).filter((a) => a.ok && a.type === 'task.start');
 const both = (l: Act[]) => keepOf(l) > 1;
-const acts = (first: Id | undefined, wide: boolean): Col<TaskRow> => ({
+const acts = (first: Id | undefined, wide: boolean): ListCol<TaskRow> => ({
   key: 'act',
-  label: h('span', { class: 'vh' }, '操作'),
+  label: '操作',
+  act: true,
   width: wide ? '216px' : '144px',
   align: 'right',
   render: (t) => {
@@ -116,7 +129,7 @@ const acts = (first: Id | undefined, wide: boolean): Col<TaskRow> => ({
 });
 
 function Mine({ at }: { at?: string | null }) {
-  const M = q.mine(), [past, setPast] = U.useKeep<boolean | null>('past', null), [col, setCol] = U.useKeep(`col:${store.me().id}`, '');
+  const M = q.mine(), [past, setPast] = U.useKeep<boolean | null>('past', null), [col] = U.useQuery('train');
   // 每列火车几条。只筛清单，不筛上面的负载：人是同一个人
   const open = [...M.now, ...M.doing, ...M.waiting, ...M.joined],
     colsOf = (t: TaskRow): Id[] => (t.serves.length ? [...new Set(t.serves.map((x) => x.trainId))] : ['none']),
@@ -127,31 +140,43 @@ function Mine({ at }: { at?: string | null }) {
     ...Object.keys(T).filter((c) => count[c]).map((c) => ({ id: c, name: T[c].name, color: T[c].color, n: count[c] })),
     ...(count.none ? [{ id: null, name: '不随火车', n: count.none }] : [])
   ],
+    // 点名要看的那一条不在上次筛的火车里：这一次先看全部，上次的筛选还在，离开再进来照旧
+    held = U.lastOf('mine').train ?? '',
+    aimed = at ? [...open, ...M.done].find((t) => t.id === at) : undefined,
+    aside = !!aimed && !col && !!count[held] && !colsOf(aimed).includes(held),
+    nameOf = (id: Id) => (id === 'none' ? '不随火车' : T[id].name),
+    setCol = (train: string) => U.setQuery({ train, task: '' }),
     cur = count[col] ? col : '',
     keep = (l: TaskRow[]) => (cur ? l.filter((t) => colsOf(t).includes(cur)) : l);
+  U.useFilters('mine', ['train'], { aim: aside });
   // 先做最紧的：要的日子减去做完的日子，小的在前
   const doing = keep(M.doing).slice().sort((a, b) => gap(a) - gap(b)),
     now = [...keep(M.now), ...doing],
     waiting = keep(M.waiting),
     joined = keep(M.joined),
+    ended = keep(M.done),
     first = now[0] && now[0].id,
     wide = [...now, ...waiting].some((t) => both(t.acts.filter((a) => a.ok))),
-    [head, ...rest] = M.line.split('；');
+    [head, ...rest] = M.line.split('；'),
+    one = groupsOn(store.person(), store.today()).length < 2, plus = [forGroup(one), daily(one)];
   const say = !cur && !M.now.length && doing.length ? firstWork(doing)
     : cur ? cbSay.sp(
-      `${cur === 'none' ? '不随火车' : T[cur].name}：${now.length ? `当前 ${now.length} 项` : '暂无当前任务'}${waiting.length ? `，后续 ${waiting.length} 项` : ''}`
+      `${nameOf(cur)}：${now.length ? `当前 ${now.length} 项` : '暂无当前任务'}${waiting.length ? `，后续 ${waiting.length} 项` : ''}`
     )
     : head;
-  const tbl = (rows: TaskRow[], cols: Col<TaskRow>[], key: string) => h(C.Table<TaskRow>, {
-    name: key,
-    rows, cols, at,
+  const tbl = (rows: TaskRow[], cols: ListCol<TaskRow>[], key: string) => h(U.List<TaskRow>, {
+    view: `mine.${{ 当前任务: 'now', 后续任务: 'wait', 参与中: 'join', 近期完成: 'done' }[key]}`,
+    file: key,
+    rows, at,
+    by: cur,
+    cols: [cols[0], ...plus, ...cols.slice(1)],
     label: key,
     expand: (t) => h(C.TaskInfo, { id: t.id, acts: false })
   });
   // 手上没活的，最近做完的直接展开
   const days = M.load.slice(0, 10).map((b) => ({ pct: b.used, cap: b.cap, leave: !!b.leave })),
     none = !open.length,
-    done = (past ?? none) || M.done.some((t) => t.id === at);
+    done = (past ?? none) || ended.some((t) => t.id === at);
   // 筛到一列时，忙的那一天别的列占多少
   const peak = M.load.slice(0, 10).reduce<Pick<LoadBar, 'used' | 'items'>>((m, b) => (b.used > m.used ? b : m), { used: 0, items: [] }),
     others = cur ? Math.round(peak.items.filter((x) => (x.trainId || 'none') !== cur).reduce((n, x) => n + x.ratio, 0)) : 0;
@@ -170,6 +195,11 @@ function Mine({ at }: { at?: string | null }) {
         )
       ]
     }),
+    at && !aimed && h(C.TaskAway, { id: at, mine: true }),
+    aside && h(C.Note, {
+      title: sp(`正在查看“${aimed!.fullName}”`),
+      action: h(C.Btn, { sm: true, onClick: () => setCol(held) }, sp(`恢复筛选：${nameOf(held)}`))
+    }, sp(`该任务不属于已筛选的${nameOf(held)}，暂时显示全部火车的任务`)),
     none && h('section', { class: 'panel' }, h(C.Empty, { title: '组长分配后会发送通知。', action: h(C.Btn, { href: U.href('demand') }, '查看需求') })),
     tags.length > 1 && h('div', { class: 'bar' }, h(C.TrainTags, { trains: tags, value: cur, onChange: setCol })),
     now.length > 0 && h('section', { class: 'panel', key: 'now' },
@@ -186,6 +216,7 @@ function Mine({ at }: { at?: string | null }) {
             key: 'why',
             label: '依赖项',
             width: '28%',
+            text: (t) => t.waits.map((w) => w.text).join('；'),
             render: (t) => (
               t.waits.length ? t.waits.map((w) => h(C.Clip, { key: w.id, tag: 'div', class: 'wt', text: w.text }))
                 : t.state === '等分配' ? '待组长分配'
@@ -202,16 +233,16 @@ function Mine({ at }: { at?: string | null }) {
       h('div', { class: 'panel-h' }, h('h3', null, '参与中'), h('span', { class: 'cap' }, '进度由负责人更新，参与人无需操作')),
       tbl(
         joined,
-        [name, state, when('预计完成日', (end) => U.cn(end)), { key: 'own', label: '进度更新人', width: '180px', render: (t) => t.owner }],
+        [name, state, when('预计完成日', (end) => U.cn(end)), { key: 'own', label: '进度更新人', width: '180px', by: (t) => t.owner, render: (t) => t.owner }],
         '参与中'
       )
     ),
-    M.done.length > 0 && h('section', { class: 'panel', key: 'done' },
+    ended.length > 0 && h('section', { class: 'panel', key: 'done' },
       h('button', { type: 'button', class: 'fold', 'aria-expanded': done, onClick: () => setPast(!done) },
         U.icon('right', 14),
-        h('b', null, `近期完成 ${M.done.length} 项`)
+        h('b', null, `近期完成 ${ended.length} 项`)
       ),
-      done && tbl(M.done, [name, state, when('完成日期', () => '')], '近期完成')
+      done && tbl(ended, [name, state, when('完成日期', () => '')], '近期完成')
     ),
   ];
 }
@@ -403,6 +434,11 @@ form('fix.confirm', {
         f('startOn', { kind: 'date', label: '开始日期', min: today() }),
         f('left', { kind: 'num', label: '返修工作量', unit: '人天', step: 0.5 })
       ),
+      opts.cands.length > 0 && f('people', {
+        label: '返修人员',
+        note: '默认由原执行人返修，可调整',
+        render: (p) => h(C.TagPick, { id: p.id, bad: p.bad, value: v.people ?? [], placeholder: '添加人员', options: opts.cands.map((k) => ({ id: k.id, name: k.name, note: k.text })), onChange: (people: Id[]) => set({ people }) })
+      }),
       'ratio' in v && f('ratio', { kind: 'pct', label: '每天投入' }),
       tip && h('div', { class: 'fit', key: 'fit' },
         h(C.Mark, { t: 'warn' }),

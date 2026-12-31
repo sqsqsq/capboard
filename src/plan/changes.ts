@@ -37,14 +37,17 @@ const HOW = {
   needs: 'table',
   rounds: 'table',
   others: 'table',
+  loans: 'table',
+  hands: 'table',
   diffs: 'table',
   applies: 'table',
-} as const satisfies Record<keyof State, 'skip' | 'calendar' | 'one' | 'object' | 'table'>;
+} as const satisfies Record<keyof Required<State>, 'skip' | 'calendar' | 'one' | 'object' | 'table'>;
 
 /** 系统记的标记，查冲突时不算 */
 export const MARKS: ReadonlySet<string> = new Set(['called', 'nudged', 'canOn', 'rrAsk']);
 
 type Obj = Record<string, unknown>;
+const NONE: Obj = {};
 const has = (o: object, k: string) => Object.hasOwn(o, k);
 
 /** 内容一样，键的先后不算 */
@@ -90,7 +93,7 @@ function table(name: string, a: Obj, b: Obj, out: Change[]) {
 export function diffState(before: State, after: State): Change[] {
   const out: Change[] = [], A: Obj = { ...before }, Z: Obj = { ...after };
   for (const [k, how] of Object.entries(HOW)) {
-    if (how === 'table') table(k, A[k] as Obj, Z[k] as Obj, out);
+    if (how === 'table') table(k, (A[k] ?? NONE) as Obj, (Z[k] ?? NONE) as Obj, out);   // 以前没有的表当成空的
     else if (how === 'calendar') table(k, before.calendar.edits, after.calendar.edits, out);
     else if (how === 'object') {
       if (A[k] !== Z[k]) fields(k, A[k] as Obj, Z[k] as Obj, out);

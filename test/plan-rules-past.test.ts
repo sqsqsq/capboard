@@ -4,19 +4,22 @@ import type { Id } from '../src/plan/types.ts';
 
 const K = (id: Id) => st().tasks[id],
   // 有的故意写错，照宽的来
-  fix = (o: { kind?: string; id?: string; personId?: Id } = {}, set: { fields?: object; refreeze?: unknown; reason?: string } = {}): [
+  fix = (o: { kind?: string; id?: string; personId?: Id } = {}, set: { fields?: object; reason?: string } = {}): [
     type: string,
     p: object,
     set: object
-  ] => ['past.fix', { kind: 'task', id: 'K801', ...o }, { refreeze: D(3, 3), reason: '登记有误', ...set }];
+  ] => ['past.fix', { kind: 'task', id: 'K801', ...o }, { reason: '登记有误', ...set }];
 
-t('A-05 X-03 X-10 更正任务的实际日子：5 级、写原因、选一天；投入的那几段跟着改', () => {
+t('A-05 X-03 X-10 更正任务的实际日子：管理员或指定过范围的开发经理、写原因；投入的那几段跟着改', () => {
   fresh();
-  no('需 5 级权限', 'dma', ...fix({}, { fields: { startedOn: D(2, 23) } }));
+  no('历史记录由管理员，或管理相关组的开发经理更正', 'dla', ...fix({}, { fields: { startedOn: D(2, 23) } }));
+  no('管理员尚未指定你管理哪些组', 'dma', ...fix({}, { fields: { startedOn: D(2, 23) } }));
+  st().people.dma.scope = ['gsv'];
+  no('不在你的管理范围内', 'dma', ...fix({}, { fields: { startedOn: D(2, 23) } }));
   no('请填写更正原因', 'adm', ...fix({}, { fields: { startedOn: D(2, 23) }, reason: '' }));
   no('内容未变化', 'adm', ...fix());
   const n = st().notices.length;
-  go('adm', ...fix({}, { fields: { startedOn: D(2, 23), doneOn: D(3, 1) }, refreeze: D(3, 1) }));
+  go('adm', ...fix({}, { fields: { startedOn: D(2, 23), doneOn: D(3, 1) } }));
   const k = K('K801');
   eq([k.startedOn, k.doneOn, k.segs[0].from, k.segs.at(-1)!.to], [D(2, 23), D(3, 1), D(2, 23), D(3, 1)]);
   ok(st().notices.slice(n).some(x => x.to === 'dev3'));
@@ -34,17 +37,18 @@ t('A-05 正在做的任务改实际开始日：没更新过剩余的，剩余从
   eq([K('K1601').startedOn, K('K1601').leftFrom, K('K1601').segs[0].from], [D(3, 3), D(3, 3), D(3, 3)]);
   ok(C().leftNow(K('K1601'), D(3, 5)) <= left);
 });
-t('X-10 选的那天要是今天以前的工作日；更正不止一天的，说清只重算哪天', () => {
+t('X-10 更正涉及的每个工作日都重算；没有记录的日子说清', () => {
   fresh();
-  for (const refreeze of [D(3, 4), D(2, 27), '2026-11-02', null])
-    no('请选择今日以前的一个工作日', 'adm', ...fix({}, { fields: { startedOn: D(2, 24) }, refreeze }));
-  no('日期无效', 'adm', ...fix({}, { fields: { startedOn: D(2, 24) }, refreeze: 5 }));
-  const pv = (set: { fields: object; refreeze: string }) => {
+  no('日期无效', 'adm', ...fix({}, { fields: { startedOn: 5 } }));
+  const pv = (fields: object) => {
     CB.store.setMe('adm');
-    return CB.act.preview('past.fix', { kind: 'task', id: 'K801', reason: '甲', ...set }).warnings.join();
+    return CB.act.preview('past.fix', { kind: 'task', id: 'K801', reason: '甲', fields });
   };
-  has(pv({ fields: { startedOn: D(2, 24) }, refreeze: D(2, 22) }), '更正涉及 2 个工作日，只重新计算 2 月 22 日');
-  has(pv({ fields: { startedOn: D(2, 24) }, refreeze: D(3, 3) }), '不在其中');
+  has(pv({ startedOn: D(2, 24) }).warnings.join(), '更正涉及的日期没有人力记录');
+  CB.store.keepPast();
+  const { warnings, changes } = pv({ startedOn: D(2, 24) });
+  eq(warnings, []);
+  has(changes.join(), '共 2 个工作日的人力记录重新计算');
 });
 t('X-03 更正请假和需求外工作：已经开始、已经结束的才走这里', () => {
   fresh();
@@ -55,7 +59,7 @@ t('X-03 更正请假和需求外工作：已经开始、已经结束的才走这
   no('尚未开始，请直接调整', 'adm', ...fix({ kind: 'leave', personId: 'dev8', id: 'lv1' }, { fields: { to: D(3, 18) } }));
   no('尚未开始', 'adm', ...fix({ kind: 'other', id: 'O1' }));
   CB.store.advanceTo(D(4, 2));
-  go('adm', ...fix({ kind: 'other', id: 'O1' }, { fields: { to: D(3, 30), ratio: 30 }, refreeze: D(3, 30) }));
+  go('adm', ...fix({ kind: 'other', id: 'O1' }, { fields: { to: D(3, 30), ratio: 30 } }));
   eq([st().others.O1.to, st().others.O1.ratio], [D(3, 30), 30]);
   no('不能更正人数', 'adm', ...fix({ kind: 'other', id: 'O1' }, { fields: { count: 2 } }));
   no('选项无效', 'adm', ...fix({ kind: 'toString', id: 'x' }));

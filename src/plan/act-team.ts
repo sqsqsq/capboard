@@ -6,7 +6,8 @@ import { calcFresh, isOpen, tooLong } from './calc.ts';
 import { same as alike } from './changes.ts';
 import { sayer } from './say.ts';
 import { linked, who } from './source.ts';
-import { V, act, assigner, byRole, levelOf, mgrs, simulate, standsFor } from './act.ts';
+import { V, act, assigner, headsTold, byRole, levelOf, mgrs, simulate, standsFor } from './act.ts';
+import { groupsFrom, groupsOn, headsOf, isHead, ledBy, linkedOn, linksIn, plain } from './crew.ts';
 import { exec } from './act-exec.ts';
 import { askOf, helper, newTask, work } from './act-work.ts';
 import { barsOn } from './query.ts';
@@ -24,9 +25,11 @@ type One = Args<typeof ONE>;
 export const SEAT = {
   groupId: fill(id('groups')),
   people: list(id('people'), 200),
-  /** 按人数安排的组才填 */
+  /** 一共要几人。按名单的组可以比点了名的多，多出来的先占组里的人手，以后再点名 */
   count: num(0, 999),
   ratio: fill(num(5, 100)),
+  /** 每天投入和 ratio 不一样的几个人 */
+  each: list(obj({ personId: fill(id('people'), '请选择人员'), ratio: fill(num(5, 100)) }), 200),
   /** 谁更新进度 */
   ownerId: id('people'),
   pd: num(0, 999),
@@ -40,9 +43,30 @@ type Err = FieldError | null;
 /** 默认的人是怎么来的 */
 type From = '平台带的' | '按空闲挑的' | '按答的' | '做开发的' | '不在名单里' | '';
 /** 一条任务安排好以后的样子 */
-type Seat = Pick<Task, 'groupId' | 'people' | 'count' | 'ratio' | 'ownerId' | 'pd' | 'startOn'>;
+type Seat = Pick<Task, 'groupId' | 'people' | 'count' | 'ratio' | 'ownerId' | 'pd' | 'startOn'> & { each?: Each[] | null };
+type Each = { personId: Id; ratio: number };
+/** 逐人填的收成任务上的样子：和统一比例一样的不留 */
+const ratiosOf = (people: readonly Id[], ratio: number, each: readonly Each[] | null | undefined): Task['ratios'] => {
+  const l = (each || []).filter(k => people.includes(k.personId) && k.ratio !== ratio);
+  return l.length ? Object.fromEntries(l.map(k => [k.personId, k.ratio])) : undefined;
+};
+const eachOf = (t: Pick<Task, 'ratios'>): Each[] => Object.entries(t.ratios || {}).map(([personId, ratio]) => ({ personId, ratio }));
+const setRatios = (t: Task, ratios: Task['ratios']) => {
+  if (ratios) t.ratios = ratios;
+  else delete t.ratios;
+};
+/** 要几人：按名单的组不能少于点了名的 */
+const needOf = (g: Group | null | undefined, people: readonly Id[], count: number | null | undefined): number => (
+  g?.mode === '人数' ? count ?? 1 : Math.max(people.length, count || 0)
+);
+const crewErr = (people: readonly Id[], count: number | null | undefined, each: readonly Partial<Record<keyof Each, unknown>>[] | null | undefined, f: string): Err[] => [
+  count === null || count === undefined || (Number.isInteger(count) && count <= 50) ? null : { field: f + 'count', text: '需要的人数须为 50 以内的整数' },
+  ...(each || []).filter(k => people.includes(k.personId as Id)).map(k => V.ratio(k.ratio, f + 'each'))
+];
 
 const T = (c: Calc, p: { taskId: Id }): Task => c.s.tasks[p.taskId], link = (t: Task): Link => ({ kind: 'task', id: t.id });
+/** 今天起能不能在这个组接活：长期在组、临时支援，或者以后才来的 */
+const canJoin = (c: Calc, id: Id | null | undefined, gid: Id | null | undefined): boolean => !!gid && linksIn(B.pick(c.s.people, id), gid).some(([, to]) => to >= c.today);
 /** 任务所在的组；还没分工的是 undefined */
 const groupOf = (c: Calc, t: Pick<Task, 'groupId'>): Group | undefined => B.pick(c.s.groups, t.groupId);
 const byCount = (c: Calc, t: { groupId?: Id | null }): boolean => B.pick(c.s.groups, t.groupId)?.mode === '人数';
@@ -63,11 +87,13 @@ const left = (c: Calc, pid: Id, d: Day, skip: Id[]) => {
   return { free, leave: x.leave, d };
 };
 // 组里装不装得下：给全量测试留的人手也算；换人这种组里总量不变的不算挤
-const groupOk = (c: Calc, gid: Id, d: Day, skip: Id[], add: number) => {
-  const y = c.gday(gid, d);
-  return y.used - B.sum(y.items.filter(mine(skip)), i => i.ratio) + add <= Math.max(y.cap, y.used);
+const groupRoom = (c: Calc, gid: Id, d: Day, skip: Id[]): number => {
+  const y = c.gday(gid, d), own = mine(skip);
+  let n = Math.max(y.cap, y.used) - y.used;
+  for (const i of y.items) if (own(i)) n += i.ratio;
+  return n;
 };
-// 从 from 起，最早哪天开始能连着排完、天天不超：请假也算没空。九十个工作日内都没有就是 null
+// 从 from 起，最早哪天开始能连着排完、天天不超：中间请假的顺延，不算没空。九十个工作日内都没有就是 null
 const fitStart = (
   c: Calc,
   gid: Id,
@@ -77,17 +103,15 @@ const fitStart = (
   ratio: number,
   units: number,
   from: Day,
-  room = (d: Day): boolean => groupOk(c, gid, d, skip, n * ratio)
+  room = (d: Day, one: number): boolean => n * one <= groupRoom(c, gid, d, skip)
 ): Day | null => {
-  const need = Math.max(1, Math.ceil(units / (n * ratio)));
+  const need = Math.max(1, Math.ceil(units / (n * ratio))), rest = Math.ceil(units / n - (need - 1) * ratio);   // 最后一天只要还差的
   let d = c.cal.from(from), at: Day | null = null, run = 0;
   for (let i = 0; i < 90; i++, d = c.cal.next(d)) {
-    if (
-      room(d) && ids.every(id => {
-        const x = left(c, id, d, skip);
-        return !x.leave && x.free >= ratio;
-      })
-    ) {
+    const now = ids.map(id => left(c, id, d, skip));
+    if (now.some(x => x.leave)) continue;
+    const one = run === need - 1 ? rest : ratio;
+    if (room(d, one) && now.every(x => x.free >= one)) {
       at = at || d;
       if (++run === need) return at;
     } else {
@@ -103,7 +127,7 @@ export const soonest = (c: Calc, kind: Group['kind'], pd: number, from: Day) => 
     .filter(g => g.kind === kind)
     .flatMap(
       g => (
-        g.mode === '人数' ? [{ ids: [], ratio: 100 }] : c.members(g.id).filter(q => q.max > 0).map(q => ({ ids: [q.id], ratio: q.max }))
+        g.mode === '人数' ? [{ ids: [], ratio: 100 }] : c.pool(g.id).filter(q => q.max > 0).map(q => ({ ids: [q.id], ratio: q.max }))
       ).map(k => {
         const at = fitStart(c, g.id, k.ids, 1, [], k.ratio, pd * 100, from);
         return at && c.cal.add(at, Math.max(1, Math.ceil(pd * 100 / k.ratio)) - 1);
@@ -131,6 +155,10 @@ export interface Candidate {
   /** 排得下 */
   ok: boolean;
   isLead: boolean;
+  /** 不影响别的组已经答应的事，每天最多还能给多少 */
+  clear: number;
+  /** 同时在几个组、或有临时投入的：这几个数分开写 */
+  note: string;
   start: Day | null;
   end: Day | null;
   /** 最早从哪天起排得下 */
@@ -155,56 +183,74 @@ export const candidates = (c: Calc, t: Task, o: Look = {}): Candidate[] => {
     id => (c.task[id] ? c.task[id].days.filter(d => d >= c.today).map(d => ({ d, need: c.s.tasks[id].ratio })) : [])
   );
   // 组里哪天还装得下，几个人看的是同几天
-  const at = new Map<Day, boolean>(), room = (d: Day): boolean => B.ensure(at, d, () => groupOk(c, gid, d, skip, n * ratio));
-  return c.members(gid)
+  const at = new Map<Day, number>(), room = (d: Day, one: number): boolean => n * one <= B.ensure(at, d, () => groupRoom(c, gid, d, skip));
+  return c.pool(gid)
     .filter(p => p.max > 0 && !keep.includes(p.id))
     .map(p => {
-      const days = sup
-        ? c.task[t.id].days.filter(d => d >= c.today)
-        : c.run(Object.assign({}, t, { people: [p.id], count: 1, ratio }), from, units / n);
-      let free = p.max, over = 0;
-      const lv: Day[] = [],
-        look = (d: Day, need: number): void => {
+      const run = sup ? null : c.run(Object.assign({}, t, { people: [p.id], count: 1, ratios: undefined, ratio }), from, units / n);
+      const days: Day[] = run || c.task[t.id].days.filter(d => d >= c.today), needOn = (d: Day): number => (run?.tail?.on === d ? run.tail.n : ratio);
+      let free = p.max, over = 0, own = p.max, need = 0, clear = p.max;
+      const lv: Day[] = [], stuck: Day[] = [], hit = new Set<Id>(), mixed = !plain(p),
+        look = (d: Day, need1: number, fixed: boolean): void => {
           const x = left(c, p.id, d, skip);
+          // 请假的顺延；配合测试的日子跟着测试走，挪不动
+          if (x.leave) (fixed ? stuck : lv).push(d);
+          if (x.leave && !fixed) return;
           free = Math.min(free, x.free);
-          over = Math.max(over, need - x.free);
-          if (x.leave) lv.push(d);
+          over = Math.max(over, need1 - x.free);
+          if (!mixed || !linkedOn(p, gid, d)) return;
+          const r = c.room(p.id, gid, d, skip);
+          own = Math.min(own, r.own);
+          clear = Math.min(clear, r.clear);
+          need = Math.max(need, r.need);
+          for (const g of r.hit) if (g !== gid) hit.add(g);
         };
-      for (const d of days) look(d, ratio);
-      for (const k of extra) look(k.d, k.need);
-      const full = days.filter(d => !room(d)), fine = over <= 0 && !full.length, can = free, more = over;
+      for (const d of days) look(d, needOn(d), sup);
+      for (const k of extra) look(k.d, k.need, true);
+      if (!mixed) own = clear = free;
+      // 支援到期、要离开的，做不到头
+      const till = run?.stuck ? c.spanOf(p.id, gid)?.[1] ?? null : null;
+      const full = days.filter(d => !room(d, needOn(d))), fine = over <= 0 && !full.length && !till && days.length > 0, can = Math.max(0, free), more = over;
       let fit: Day | null | undefined;
+      const others = [...hit].map(S.group).join('、');
       // 后面三样要用的时候才算：排人手时一次试很多人，多数只看空不空
       return {
         id: p.id,
         name: p.name,
-        free: Math.max(0, can),
+        free: can,
         over: more,
         ok: fine,
-        isLead: g.leadId === p.id,
+        isLead: isHead(c.s, g.id, p.id),
+        clear: Math.max(0, Math.min(can, clear)),
+        note: !mixed ? '' : S.sp(`本组约定内可用 ${Math.max(0, own)}%，个人未安排 ${can}%${need ? `；${others || '其他组'}预留需要 ${need}%，无冲突可用 ${Math.max(0, clear)}%` : ''}`),
         start: days[0] || null,
         end: days[days.length - 1] || null,
         get fitFrom() {
           if (fit === undefined)
-            fit = fine ? days[0] || from : on || sup ? null : fitStart(c, gid, [p.id], n, skip, ratio, units, from, room);
+            fit = fine ? days[0] || from : on || sup || till ? null : fitStart(c, gid, [p.id], n, skip, ratio, units, from, room);
           return fit;
         },
         get fitText() {
-          return S.sp(ratio > p.max ? `每天最多投入 ${p.max}%` : this.fitFrom ? `${S.date(this.fitFrom)}起可安排` : on || sup ? '' : '近期均无法安排');
+          return S.sp(ratio > p.max ? `每天最多投入 ${p.max}%` : this.fitFrom ? `${S.date(this.fitFrom)}起可安排` : on || sup || till ? '' : '近期均无法安排');
         },
         get text() {
           return S.sp(
-            lv.length ? `${S.range(lv[0], lv[lv.length - 1])}请假`
+            stuck.length ? `${S.range(stuck[0], stuck[stuck.length - 1])}请假`
+              : till || !days.length ? till ? `在本组到 ${S.date(till)}，届时未完成` : '在此期间不在本组'
               : more > 0 ? `将超出上限 ${more} 个百分点`
               : full.length
                 ? `${c.spans(full.map(d => c.gday(gid, d)), () => true).slice(0, 2).map(x => S.range(x.from, x.to)).join('、')}组内已排满`
-              : `每天可投入 ${can}%`
+              : mixed && clear < ratio ? `影响${others || '其他组'}的预留`
+              : mixed && own < ratio ? `超出本组约定 ${ratio - Math.max(0, own)} 个百分点`
+              : `每天可投入 ${can}%${lv.length ? `，${S.range(lv[0], lv[lv.length - 1])}请假，工作顺延` : ''}`
           );
         }
       };
     })
     .sort((a, b) =>
       +b.ok - +a.ok
+      // 不占别的组预留的在前
+      || (a.ok ? +(b.clear >= ratio) - +(a.clear >= ratio) : 0)
       || +a.isLead - +b.isLead
       || (
         a.ok ? b.free - a.free
@@ -236,8 +282,10 @@ export const fitRatio = (c: Calc, t: Task, units: number, from: Day) => {
 // 挑谁：排得下的优先，其次最早有空的
 const pickOne = (cand: Candidate[]): Candidate | null =>
   (cand[0] && cand[0].ok ? cand[0] : cand.filter(k => k.fitFrom).sort(B.by('fitFrom'))[0]) || null;
+/** 办一条任务，动到的是它的负责组 */
+const ofTask = (c: Calc, p: { taskId: Id }) => [B.pick(c.s.tasks, p.taskId)?.groupId];
 const groupsFor = (c: Calc, t: Task) => B.list(c.s.groups).filter(g => g.id === t.groupId).map(
-  g => ({ id: g.id, name: g.name, mode: g.mode, lead: g.leadId })
+  g => ({ id: g.id, name: g.name, mode: g.mode, lead: headsOf(c.s, g.id)[0] || null })
 );
 
 /* ---------- 分配 ---------- */
@@ -246,7 +294,7 @@ const ownerErr = (c: Calc, gid: Id | null | undefined, people: Id[], id: Id | nu
   const g = B.pick(c.s.groups, gid);
   if (!id || !g) return null;
   if (people.length) return people.includes(id) ? null : { field, text: '进度更新人须从已选人员中选择' };
-  return g.mode !== '人数' || id === g.leadId || c.members(g.id).some(q => q.id === id) ? null : { field, text: `进度更新人须为${g.name}的成员` };
+  return isHead(c.s, g.id, id) || c.pool(g.id).some(q => q.id === id) ? null : { field, text: `进度更新人须为${g.name}的成员` };
 };
 const asErr = (c: Calc, p: Put, S: Say, f = ''): Err[] => {
   const t = T(c, p), g = B.pick(c.s.groups, p.groupId), ppl = p.people || [];
@@ -256,12 +304,13 @@ const asErr = (c: Calc, p: Put, S: Say, f = ''): Err[] => {
       : t.groupId && p.groupId !== t.groupId ? { field: f + 'groupId', text: `该任务已分派给${S.group(t.groupId)}，如需更换负责组，请在“分工”中调整` }
       : g.kind !== KIND[t.phase] ? { field: f + 'groupId', text: `${t.phase}任务须由${KIND[t.phase]}组负责` }
       : g.mode === '人数' ? (ppl.length ? { field: f + 'people', text: `${g.name}按人数安排，不指定具体人员` } : V.pos(p.count, f + 'count', '请填写安排人数'))
-      : !ppl.length ? { field: f + 'people', text: '请选择人员' }
-      : ppl.some(i => !c.s.people[i] || !c.s.people[i].active || c.s.people[i].groupId !== p.groupId) ? {
+      : !ppl.length && !((p.count || 0) > 0 && t.phase !== '配合测试') ? { field: f + 'people', text: '请选择人员' }
+      : ppl.some(i => !canJoin(c, i, p.groupId)) ? {
         field: f + 'people',
         text: `只能选择${g.name}的成员`
       }
       : null,
+    ...(g?.mode === '名单' ? crewErr(ppl, p.count, p.each, f) : []),
     V.ratio(p.ratio, f + 'ratio'),
     t.phase === '配合测试' ? null : V.pos(p.pd, f + 'pd', '请填写预估工作量'),
     p.span === undefined || p.span === null ? null
@@ -274,17 +323,17 @@ const asErr = (c: Calc, p: Put, S: Say, f = ''): Err[] => {
 };
 /** 登记给一个组的工作，由谁核实 */
 export const checkBy = (c: Calc, S: Say, gid: Id | null): string => {
-  const who = assigner(c.s, gid), own = !!who && B.pick(c.s.groups, gid)?.leadId === who;
+  const who = assigner(c.s, gid), own = !!who && isHead(c.s, gid, who);
   return S.sp(own ? `由${S.group(gid)}${S.person(who)}核实投入` : `由${who ? S.person(who) : '管理员'}代${S.group(gid)}核实投入`);
 };
-// 还没接单的，只有本组组长能直接分人（保存就算接了）；换组回分工去办
+// 还没接单的，只有替本组办事的人能直接分人（保存就算接了）；换组回分工去办
 const asGate = (c: Calc, p: One, S: Say, me: Person | null): string | null => {
   const t = T(c, p), h = t && S.hand(t), g = t && groupOf(c, t);
   if (h && h.code === '等分工') return '任务待分工，请先由 SE 指定负责组';
   if (h && h.code === '退回') return '已退回 SE，待重新分工';
   if (h && h.code === '待核实' && !standsFor(c.s, t.groupId, me)) return checkBy(c, S, t.groupId);
-  if (h && h.code === '等接单' && me && levelOf(me) < 5 && g && g.leadId !== me.id)
-    return `${g.name}尚未接单，请先由${S.leadOf(t.groupId) ? S.person(g.leadId) : '组长'}接单`;
+  if (h && h.code === '等接单' && me && g && !standsFor(c.s, g.id, me))
+    return `${g.name}尚未接单，请先由${S.leadNames(t.groupId) || '组长'}接单`;
   return !t ? '该任务已不存在'
     : ['等分配', '等开始'].includes(t.state) ? null
     : t.state === '进行中' && t.phase === '配合测试' ? '配合测试已随测试开始，人员随开发任务一并调整'
@@ -303,7 +352,7 @@ const whyNot = (c: Calc, S: Say, t: Task, names = namesOf(t)) => S.sp(
 // 同名的几个里有本组的，是要认一下，不是另外找人
 const pickSay = (c: Calc, S: Say, t: Task) => {
   const l = namesOf(t),
-    dup = l.filter(n => (who.find(c.s, n).many || []).some(i => c.s.people[i].groupId === t.groupId)),
+    dup = l.filter(n => (who.find(c.s, n).many || []).some(i => linkedOn(c.s.people[i], t.groupId, c.today))),
     no = l.filter(n => !dup.includes(n));
   return [dup.length && `${whyNot(c, S, t, dup)}，请确认具体人员`, no.length && `${whyNot(c, S, t, no)}，请另选人员`].filter(Boolean).join('；');
 };
@@ -326,14 +375,14 @@ type Form = Seat & { cand: Candidate[]; by: From; byText: string };
 const asForm = (c: Calc, t: Task, avoid: Id[] = [], want?: number | null): Form => {
   const gid = t.groupId,
     g = groupOf(c, t),
-    sug = sugIds(c, t).filter(i => c.s.people[i].groupId === gid),
+    sug = sugIds(c, t).filter(i => linkedOn(c.s.people[i], gid, c.today)),
     devs = t.phase === '配合测试' && !t.people.length && !sug.length ? devsOf(c, t) : [],
-    crew = B.uniq(devs.flatMap(k => k.people)).filter(i => B.pick(c.s.people, i)?.active && c.s.people[i].groupId === gid),
+    crew = B.uniq(devs.flatMap(k => k.people)).filter(i => B.pick(c.s.people, i)?.active && linkedOn(c.s.people[i], gid, c.today)),
     ids = sug.length ? sug : crew,
     ratio = want || (t.state === '等分配' && t.suggest ? t.suggest.ratio : t.ratio),
     pd = (t.retest ? t.left : t.pd) || (t.suggest && t.suggest.pd) || 0;
   const cand = candidates(c, t, { groupId: gid, ratio, pd }),
-    one = t.people.length || ids.length || !g || g.mode !== '名单' ? null : pickOne(cand.filter(k => !avoid.includes(k.id))) || pickOne(cand),
+    one = t.people.length || ids.length || (t.state !== '等分配' && (t.count || 0) > 0 && g?.mode === '名单') || !g || g.mode !== '名单' ? null : pickOne(cand.filter(k => !avoid.includes(k.id))) || pickOne(cand),
     people = t.people.length ? t.people : ids.length ? ids : one ? [one.id] : [];
   // 默认打开就不超出：今天起排不下的，从最早排得下的那天开始
   const S = sayer(c),
@@ -346,10 +395,11 @@ const asForm = (c: Calc, t: Task, avoid: Id[] = [], want?: number | null): Form 
   return {
     groupId: gid,
     people,
-    count: g && g.mode === '人数' ? t.count || Math.max(1, ...devs.map(k => k.count || 0)) : people.length,
+    count: g && g.mode === '人数' ? t.count || Math.max(1, ...devs.map(k => k.count || 0)) : Math.max(people.length, t.state === '等分配' ? 0 : t.count || 0),
     ratio,
+    each: eachOf(t),
     ownerId: (t.ownerId && (!people.length || people.includes(t.ownerId)) ? t.ownerId : people[0]) || (
-      g && g.mode === '人数' ? g.leadId : null
+      g && g.mode === '人数' ? headsOf(c.s, g.id)[0] || null : null
     ),
     pd,
     startOn: fit && fit > from
@@ -371,6 +421,7 @@ const withSeat = (c: Calc, t: Task, v: Seat) => calcFresh(
         count: v.count,
         ownerId: v.ownerId,
         ratio: v.ratio,
+        ratios: ratiosOf(v.people, v.ratio, v.each),
         pd: v.pd,
         left: t.retest ? v.pd : t.left,
         startOn: v.startOn,
@@ -445,12 +496,17 @@ const landed = (c: Calc, S: Say, id: Id): Landed => {
       .map(o => `${S.person(p)}在 ${S.range(o.from, o.to)}${o.last.leave ? '请假，期间仍有安排' : `负载将达 ${o.last.used}%，超出上限 ${o.last.over} 个百分点`}`)
   );
   const gid = t.groupId;
-  if (!t.people.length && gid)
+  if (gid && (t.count || 0) > t.people.length)
     hit.push(
       ...c.spans(days.map(d => c.gday(gid, d)).filter(d => d.over > 0), () => true)
         .slice(0, 1)
         .map(o => `${S.group(t.groupId)}在 ${S.range(o.from, o.to)}人力不足`)
     );
+  // 没超个人上限的两种轻提示：超出和本组的约定、占了别的组预留要用的
+  const most = (p: Id) => Math.max(0, ...days.map(d => (linkedOn(c.s.people[p], gid, d) ? B.sum(c.pday(p, d).items, k => (k.groupId === gid ? k.ratio : 0)) - c.share(p, gid!, d) : 0)));
+  const mixed = gid ? t.people.filter(p => !plain(c.s.people[p])) : [], beyond = hit.length ? [] : mixed.flatMap(p => (n => (n > 0 ? [`${S.person(p)}超出本组约定 ${n} 个百分点`] : []))(most(p)));
+  const clash = mixed.length || (t.count || 0) > t.people.length ? days.map(c.tightOn).find(k => k.lack && (k.groups.includes(gid!) || mixed.some(p => groupsOn(c.s.people[p], c.today).some(g => k.groups.includes(g))))) : null;
+  const soft = [...beyond, clash ? `与${clash.groups.filter(g => g !== gid).map(S.group).join('、') || '其他组'}共用人员不足，需要协调` : ''].filter(Boolean);
   if (S.stuck(t))
     return {
       taskId: id,
@@ -485,8 +541,8 @@ const landed = (c: Calc, S: Say, id: Id): Landed => {
     ok: !hit.length,
     late,
     lateText: S.sp(lateText),
-    tone: hit.length ? 'bad' : late ? 'warn' : 'ok',
-    text: S.sp([hit.length ? hit.join('；') : `${i.guess ? '预计 ' : ''}${S.range(i.start, i.end)}，人力充足`, lateText].filter(Boolean).join('，'))
+    tone: hit.length ? 'bad' : late || clash ? 'warn' : 'ok',
+    text: S.sp([hit.length ? hit.join('；') : `${i.guess ? '预计 ' : ''}${S.range(i.start, i.end)}，${soft.length ? soft.join('；') : '人力充足'}`, lateText].filter(Boolean).join('，'))
   };
 };
 const lateTip = (S: Say, r: Landed, name?: boolean) => (
@@ -521,9 +577,10 @@ const assign = (x: Run, p: Full<typeof PUT>, known = false): boolean => {
   const again = t.state === '等开始', was = t.people.slice(), g = x.s.groups[p.groupId], old = x.c.s.tasks[t.id];
   t.groupId = p.groupId;
   t.people = (p.people || []).slice();
-  t.count = g.mode === '人数' ? p.count ?? 1 : t.people.length;
+  t.count = needOf(g, t.people, p.count);
   t.ratio = p.ratio;
-  t.ownerId = p.ownerId || t.people[0] || g.leadId;
+  setRatios(t, ratiosOf(t.people, p.ratio, p.each));
+  t.ownerId = p.ownerId || t.people[0] || headsOf(x.s, g.id)[0] || null;
   if (t.phase !== '配合测试') t.pd = p.pd ?? t.pd;
   // 只配合前几个工作日；清空就是全程
   else if (p.span) t.span = p.span;
@@ -540,7 +597,7 @@ const assign = (x: Run, p: Full<typeof PUT>, known = false): boolean => {
     if (t.plan) t.plans.push(Object.assign({ on: x.today, by: x.by, reason: x.reason }, t.plan));
     t.plan = i.start ? { start: i.start, end: i.end } : null;
     t.firstPlan = t.firstPlan || (t.plan && Object.assign({}, t.plan));
-    x.line(`${S.task(t.id)}：${S.who(t)}，每天投入 ${t.ratio}%，${S.days(t)}${i.guess && i.start ? '（前序任务尚未分配，日期为预估）' : ''}`);
+    x.line(`${S.task(t.id)}：${S.who(t)}，${S.pace(t)}，${S.days(t)}${i.guess && i.start ? '（前序任务尚未分配，日期为预估）' : ''}`);
     x.tell(
       [t.ownerId],
       `${again ? '任务安排已调整' : '新任务'}：${S.taskFull(t.id)}，${S.stuck(t) ? '日期待前序任务估算后确定' : S.range(i.start, i.end)}`,
@@ -559,7 +616,7 @@ const assign = (x: Run, p: Full<typeof PUT>, known = false): boolean => {
       );
     x.log(
       'task', t.id,
-      `将“${S.task(t.id)}”分配给${S.who(t)}，每天投入 ${t.ratio}%，${t.phase === '配合测试' ? '随测试进行' : `工作量 ${B.num(t.pd)} 人天`}${saidOn(c, S, t)}`,
+      `将“${S.task(t.id)}”分配给${S.who(t)}，${S.pace(t)}，${t.phase === '配合测试' ? '随测试进行' : `工作量 ${B.num(t.pd)} 人天`}${saidOn(c, S, t)}`,
       {
         demandId: t.demandId,
         said
@@ -624,7 +681,7 @@ const passNeeds = (x: Run, t: Task, b: Task) => {
   if (!downs.length) return;
   const who = x.S.join(B.uniq(downs).map(i => x.S.target(i)), 3);
   x.line(`${who}改为等待“${x.S.task(b.id)}”`, 1);
-  if (isOpen(b)) x.tell([b.ownerId, B.pick(s.groups, b.groupId)?.leadId], `${who}依赖“${x.S.task(b.id)}”，请按期就绪`, { kind: 'task', id: b.id });
+  if (isOpen(b)) x.tell([b.ownerId, ...headsTold(s, b.groupId)], `${who}依赖“${x.S.task(b.id)}”，请按期就绪`, { kind: 'task', id: b.id });
 };
 const same = (x: Run, tid: Id, bid: Id) => {
   const s = x.s, t = s.tasks[tid], b = s.tasks[bid];
@@ -650,7 +707,7 @@ type EndIf = (o: Partial<Task>, at: Day) => string;
 const oneMore = (c: Calc, S: Say, t: Task, from: Day, units: number, end: EndIf) => {
   const n = c.size(t) + 1, gid = t.groupId;
   if (gid && byCount(c, t))
-    return c.run({ ...t, count: n }, from, units).some(d => !groupOk(c, gid, d, [t.id], n * t.ratio)) ? '组内人力已排满' : end({ count: n }, from);
+    return (l => l.some(d => (l.tail?.on === d ? l.tail.n : n * t.ratio) > groupRoom(c, gid, d, [t.id])))(c.run({ ...t, count: n }, from, units)) ? '组内人力已排满' : end({ count: n }, from);
   const list = candidates(c, t, { count: n, exclude: t.people, startOn: from }),
     ok = list.find(k => k.ok),
     next = B.min(list.map(k => k.fitFrom));
@@ -789,6 +846,7 @@ export const taskAssign = def('task.assign', {
     return num ? (again ? '调整人数' : '安排人数') : again ? '调整人员' : '分配人员';
   },
   need: 3,
+  groups: (c, p) => [B.pick(c.s.tasks, p.taskId)?.groupId || p.groupId],
   load: true,
   gate: asGate,
   form: (c, p, S) => {
@@ -808,7 +866,7 @@ export const taskAssign = def('task.assign', {
         s
           ? `DevOps 参考值（${s.ar}）：${(s.names || []).length ? s.names.join('、') : '人员未填写'}，工作量 ${s.work && s.work !== '没写' ? s.work : '未填写'}`
           : null,
-        s && s.names.length && !sugIds(c, t).some(i => c.s.people[i].groupId === t.groupId) ? pickSay(c, S, t) : null,
+        s && s.names.length && !sugIds(c, t).some(i => linkedOn(c.s.people[i], t.groupId, c.today)) ? pickSay(c, S, t) : null,
         m ? `依赖此任务的交付目标，最早截止日为 ${S.date(m)}` : null,
         need || (t.serves.length ? `交付目标：${t.serves.map(i => S.target(i)).join('、')}` : null)
       ],
@@ -889,12 +947,16 @@ const earlier = (x: Run, c: Calc, S: Say, ids: Id[]) => {
       w = c.needsOf(t).find(k => k.ok === false && k.push && !was.some(o => o.targetId === k.targetId && o.ok === false));
     if (!w) continue;
     x.tell(
-      x.s.groups[t.groupId].leadId,
+      headsTold(x.s, t.groupId),
       `截止日提前：${S.task(id)}，${S.dueName(t)}为 ${S.date(w.by)}（${S.wantWhy(w)}）。${t.state === '等分配' ? '已回复的就绪日' : '目前预计完成日'}为 ${S.date(w.end)}，晚 ${w.late} 天`,
       link(t)
     );
   }
 };
+/** 批量分配只管分到人：清空了人的那一行照样要选，先定人数的到单条里办 */
+const manyErr = (c: Calc, p: Put, S: Say, f = ''): Err[] => (
+  !p.people?.length && T(c, p) && B.pick(c.s.groups, p.groupId)?.mode === '名单' && p.groupId === T(c, p).groupId ? [{ field: f + 'people', text: '请选择人员' }] : asErr(c, p, S, f)
+);
 /** 批量分配预览的一行 */
 type ManyRow = Landed & { hint?: string };
 export const kit = { asForm, asErr, assign, landed, askDone, same, joined, earlier, devsOf };
@@ -903,11 +965,13 @@ export const taskAssignMany = def('task.assignMany', {
   in: { items: fill(list(obj({ ...PUT, by: text(20) }), 200)), taskIds: list(id('tasks')), groupId: id('groups') },
   name: '批量分配',
   need: 3,
+  groups: (c, p, me) => (p.items || p.taskIds?.map(taskId => ({ taskId })))?.map(i => B.pick(c.s.tasks, i.taskId)?.groupId)
+    || (p.groupId ? [p.groupId] : ledBy(c.s, me?.id).map(g => g.id)),
   load: true,
   // 默认只带已经接了单、等定人的。等接单的在“接单”里一起办
   // 一条接一条算：前面几条已经占上的人，后面的看得见。平台没带人的按空闲挑；挑不出人、没估工作量的先不勾
   form: (c, p, S, me) => {
-    const lead = B.list(c.s.groups).filter(g => me && g.leadId === me.id).map(g => g.id),
+    const lead = ledBy(c.s, me?.id).map(g => g.id),
       ids = p.taskIds || B.list(c.s.tasks)
         .filter(t =>
           ['等定人', '过期'].includes(S.hand(t).code) && (
@@ -977,7 +1041,7 @@ export const taskAssignMany = def('task.assignMany', {
       };
     }
     const items = p.items || [],
-      bad = Object.fromEntries(items.map(k => [k.taskId, asGate(c, k, S, me) || asErr(c, k, S).find(Boolean)?.text])),
+      bad = Object.fromEntries(items.map(k => [k.taskId, asGate(c, k, S, me) || manyErr(c, k, S).find(Boolean)?.text])),
       good = items.filter(k => !bad[k.taskId]),
       // simulate 按名字办哪种操作都行，它交出来的 extra 是什么样只有这里知道
       part = good.length && good.length < items.length
@@ -1005,7 +1069,7 @@ export const taskAssignMany = def('task.assignMany', {
       p.items?.length ? null : { field: 'items', text: '请至少选择 1 项任务' },
       ...(p.items || []).flatMap((k, i, items) => {
         const g = items.findIndex(q => q.taskId === k.taskId) < i ? '该任务重复选择，请保留一项' : asGate(c, k, S, me);
-        return g ? [{ field: `items.${i}`, text: g }] : asErr(c, k, S, `items.${i}.`);
+        return g ? [{ field: `items.${i}`, text: g }] : manyErr(c, k, S, `items.${i}.`);
       })
     ]
   }),
@@ -1025,7 +1089,7 @@ const activeGate = (c: Calc, p: One, _S: Say) => {
 const cut = (x: Run, t: Task) => {
   if (t.state !== '进行中') return;
   const left = x.c.leftNow(x.c.s.tasks[t.id]);
-  close(t, x.c.cal.prev(x.today));
+  close(x.c, t, x.c.cal.prev(x.today));
   t.left = left;
   t.leftFrom = x.today;
 };
@@ -1040,6 +1104,7 @@ export const taskRatio = def('task.ratio', {
   in: { ...ONE, ratio: fill(num(5, 100)), left: num(0, 999) },
   name: '调整投入',
   need: 3,
+  groups: ofTask,
   load: true,
   gate: activeGate,
   form: (c, p, S) => {
@@ -1047,7 +1112,7 @@ export const taskRatio = def('task.ratio', {
       i = c.task[t.id],
       m = c.must(t.id),
       from = t.state === '进行中' ? c.today : i.start,
-      try1 = (r: number) => (i.end && from && c.run({ ...t, ratio: r }, from, c.leftNow(t) * 100).pop()) || null;
+      try1 = (r: number) => (i.end && from && c.run({ ...t, ratio: r, ratios: undefined }, from, c.leftNow(t) * 100).pop()) || null;
     const opts = [25, 50, 75, 100].filter(r => r !== t.ratio).map(
       r => ({ ratio: r, end: try1(r), text: i.end ? `${r}%：预计 ${S.date(try1(r))}完成` : `${r}%` })
     ),
@@ -1055,9 +1120,9 @@ export const taskRatio = def('task.ratio', {
     return {
       title: `调整投入：${S.taskFull(t.id)}`,
       now: [
-        `当前：${S.who(t)}，每天投入 ${t.ratio}%，${S.doneBy(t)}`,
+        `当前：${S.who(t)}，${S.pace(t)}，${S.doneBy(t)}`,
         m ? `依赖此任务的交付目标，最早截止日为 ${S.date(m)}` : null,
-        t.people.length > 1 ? '所有人员将统一调整为同一比例。如需分别设置，请使用“拆分给多人”' : null
+        t.people.length > 1 ? '所有人员将统一调整为同一比例。如需逐人设置，请使用“调整参与人员”' : null
       ],
       vals: { ratio: p.ratio || (fit ? fit.ratio : t.ratio), reason: '' },
       opts: { quick: opts, left: B.num(c.leftNow(t)) }
@@ -1067,7 +1132,7 @@ export const taskRatio = def('task.ratio', {
     errors: [
       V.ratio(p.ratio),
       leftErr(T(c, p), p.left),
-      p.ratio === T(c, p).ratio && (p.left ?? null) === null ? { field: 'ratio', text: '与当前投入相同，请重新填写' } : null
+      p.ratio === T(c, p).ratio && !T(c, p).ratios && (p.left ?? null) === null ? { field: 'ratio', text: '与当前投入相同，请重新填写' } : null
     ]
   }),
   extra: (c, p, S, r) => ({ needReason: slipWhy(c, r, (p.left ?? 0) > c.leftNow(T(c, p))) }),
@@ -1076,6 +1141,7 @@ export const taskRatio = def('task.ratio', {
     cut(x, t);
     if (left !== undefined && left !== null && t.state === '进行中') t.left = left;
     t.ratio = x.p.ratio;
+    delete t.ratios;
     reopen(x, t);
     x.focus = t.people;
     x.link = link(t);
@@ -1115,6 +1181,7 @@ export const taskSwap = def('task.swap', {
   in: { ...ONE, fromId: fill(id('people'), '请选择原人员'), toId: fill(id('people'), '请选择接手人员'), withIds: list(id('tasks')), left: num(0, 999) },
   name: '换人',
   need: 3,
+  groups: ofTask,
   load: true,
   gate: (c, p, S) => {
     const t = T(c, p), g = activeGate(c, p, S);
@@ -1132,7 +1199,7 @@ export const taskSwap = def('task.swap', {
     return {
       title: `换人：${S.taskFull(t.id)}`,
       now: [
-        `当前：${S.who(t)}，每天投入 ${t.ratio}%，${i.end ? S.range(B.max(i.start, t.state === '进行中' && c.today), i.end) : S.waitDay(t)}`,
+        `当前：${S.who(t)}，${S.pace(t)}，${i.end ? S.range(B.max(i.start, t.state === '进行中' && c.today), i.end) : S.waitDay(t)}`,
         o ? `${S.overText(from, o)}` : null
       ],
       vals: Object.assign(
@@ -1156,7 +1223,7 @@ export const taskSwap = def('task.swap', {
       errors: [
         t.people.includes(from) ? null : { field: 'fromId', text: '请选择原人员' },
         !q ? { field: 'toId', text: '请选择接手人员' }
-          : !q.active || q.groupId !== t.groupId ? { field: 'toId', text: `接手人员须为${S.group(t.groupId)}的成员` }
+          : !linkedOn(q, t.groupId, c.today) ? { field: 'toId', text: `接手人员须为${S.group(t.groupId)}的成员` }
           : t.people.includes(q.id) ? { field: 'toId', text: `${q.name}已参与该任务` }
           : null,
         leftErr(t, p.left),
@@ -1171,6 +1238,10 @@ export const taskSwap = def('task.swap', {
       go = (k: Task) => {
         cut(x, k);
         k.people = k.people.map(i => (i === p.fromId ? p.toId : i));
+        if (k.ratios?.[p.fromId] !== undefined) {
+          const { [p.fromId]: ratio, ...rest } = k.ratios;
+          k.ratios = { ...rest, [p.toId]: ratio };
+        }
         if (k.ownerId === p.fromId) k.ownerId = p.toId;
         reopen(x, k);
       };
@@ -1212,16 +1283,108 @@ export const taskSwap = def('task.swap', {
   }
 });
 
-const bossOf = (c: Calc, t: Task): Id | null => t.ownerId || groupOf(c, t)?.leadId || null;
+// 已经开始的任务加人、减人、逐人定投入，也定一共要几人：先占着组里的人手、以后逐个点名的，在这里落实
+export const taskCrew = def('task.crew', {
+  in: {
+    ...ONE,
+    people: list(id('people'), 200),
+    count: num(0, 999),
+    ratio: fill(num(5, 100)),
+    each: SEAT.each,
+    ownerId: id('people'),
+    left: num(0, 999)
+  },
+  name: '调整参与人员',
+  need: 3,
+  groups: ofTask,
+  load: true,
+  gate: (c, p, S) => {
+    const t = T(c, p);
+    return activeGate(c, p, S) || (t.phase === '配合测试' ? '配合测试的人员随开发任务一并调整'
+      : t.state === '等开始' ? '任务尚未开始，请使用“调整人员”'
+      : byCount(c, t) ? `${S.group(t.groupId)}按人数安排，不指定具体人员` : null);
+  },
+  form: (c, p, S) => {
+    const t = T(c, p), gone = c.crew(t).gone, stay = t.people.filter(i => !gone.includes(i)), cand = candidates(c, t, { ratio: t.ratio }),
+      first = stay.length ? null : pickOne(cand), people = p.people || (first ? [first.id] : stay);
+    return {
+      title: `调整参与人员：${S.taskFull(t.id)}`,
+      now: [
+        `当前：${S.who(t)}，${S.pace(t)}，${c.stalled(t) ? '等待接手' : S.doneBy(t)}`,
+        gone.length ? `${S.people(gone)}已不在${S.group(t.groupId)}` : null
+      ],
+      vals: {
+        people,
+        count: Math.max(c.size(t), people.length),
+        ratio: t.ratio,
+        each: eachOf(t),
+        ownerId: t.ownerId && (people.includes(t.ownerId) || !people.length) ? t.ownerId : people[0] || t.ownerId,
+        reason: '',
+        ...(t.state === '进行中' ? { left: c.leftNow(t) } : {})
+      },
+      opts: { people: cand },
+      note: '今日起按新安排推进，此前的投入仍计入原人员'
+    };
+  },
+  check: (c, p, S) => {
+    const t = T(c, p), l = p.people || [];
+    return {
+      errors: [
+        l.length || (p.count || 0) > 0 ? null : { field: 'people', text: '请选择人员，或填写需要的人数' },
+        l.some(i => !linkedOn(c.s.people[i], t.groupId, c.today)) ? { field: 'people', text: `只能选择${S.group(t.groupId)}的成员` } : null,
+        ...crewErr(l, p.count, p.each, ''),
+        V.ratio(p.ratio),
+        ownerErr(c, t.groupId, l, p.ownerId, 'ownerId'),
+        leftErr(t, p.left)
+      ],
+      warnings: [
+        !l.length ? '保存后没有执行人，任务暂停推进，等待接手' : null
+      ]
+    };
+  },
+  extra: (c, p, S, r) => ({
+    needReason: slipWhy(c, r, (p.left ?? 0) > c.leftNow(T(c, p))),
+    ...(r && { rows: [landed(r.c, r.S, p.taskId)], spread: r.S.spread(r.c.s.tasks[p.taskId]) })
+  }),
+  run: x => {
+    const p = x.p, t = x.s.tasks[p.taskId], people = (p.people || []).slice(), was = t.people.slice(), e0 = x.c.task[t.id].end, said = answer(x, t);
+    const more = people.filter(i => !was.includes(i)), less = was.filter(i => !people.includes(i));
+    cut(x, t);
+    if (p.left !== undefined && p.left !== null && t.state === '进行中') t.left = p.left;
+    t.people = people;
+    t.count = needOf(groupOf(x.c, t), people, p.count);
+    t.ratio = p.ratio;
+    setRatios(t, ratiosOf(people, p.ratio, p.each));
+    t.ownerId = p.ownerId || people[0] || headsOf(x.s, t.groupId)[0] || null;
+    reopen(x, t);
+    x.focus = B.uniq([...was, ...people]);
+    x.link = link(t);
+    x.title = `已调整参与人员：${x.S.task(t.id)}`;
+    x.after((c, S) => {
+      const e = c.task[t.id].end, gap = S.spread(t);
+      x.line(`${S.who(t)}，${S.pace(t)}`);
+      x.line(c.stalled(t) ? '暂无执行人，等待接手，预计完成日待定' : !e ? S.waitDay(t) : e === e0 ? `预计完成日仍为 ${S.date(e)}` : e0 ? `预计完成日 ${S.date(e0)} → ${S.date(e)}` : `预计 ${S.date(e)}完成`);
+      if (gap) x.line(gap, 1);
+      if (hist(x, t)) x.line(hist(x, t, S.people(was)), 9);
+      x.tell(more, `参与任务：${S.taskFull(t.id)}，${S.doneBy(t)}`, link(t), `从 ${S.date(x.today)}起参与“${S.task(t.id)}”`);
+      x.tell(less, `已移出任务：${S.taskFull(t.id)}，无需继续处理`, link(t));
+      x.tell(people.filter(i => was.includes(i)), `任务人员已调整：${S.taskFull(t.id)}，${S.who(t)}，${S.pace(t)}`, link(t));
+      x.log('task', t.id, `调整“${S.task(t.id)}”的参与人员：${S.who(x.c.s.tasks[t.id])} → ${S.who(t)}，${S.pace(t)}${saidOn(c, S, t)}`, { demandId: t.demandId, said });
+    });
+    tellSaid(x, said ? [t.id] : []);
+  }
+});
+const bossOf = (c: Calc, t: Task): Id | null => t.ownerId || headsOf(c.s, t.groupId)[0] || null;
 // 只换谁更新进度：人、日子、剩余都不动
 export const taskOwner = def('task.owner', {
   in: { ...ONE, ownerId: fill(id('people'), '请选择负责人') },
   name: '更换负责人',
   need: 3,
+  groups: ofTask,
   gate: activeGate,
   form: (c, p, S) => {
     const t = T(c, p), g = groupOf(c, t), at = bossOf(c, t);
-    const ids = t.people.length ? t.people : g ? B.uniq([...(g.leadId ? [g.leadId] : []), ...c.members(g.id).map(q => q.id)]) : [];
+    const ids = t.people.length ? t.people : g ? B.uniq([...headsOf(c.s, g.id), ...c.members(g.id).map(q => q.id)]) : [];
     return {
       title: `更换负责人：${S.taskFull(t.id)}`,
       now: [`当前负责人：${S.person(at)}`],
@@ -1263,6 +1426,7 @@ export const taskSplit = def('task.split', {
   },
   name: '拆分给多人',
   need: 3,
+  groups: ofTask,
   load: true,
   gate: (c, p, S) =>
     activeGate(c, p, S) || (
@@ -1301,7 +1465,7 @@ export const taskSplit = def('task.split', {
       errors: [
         rows.length < 2 ? { field: 'rows', text: '请至少拆分为 2 项' } : null,
         ...rows.flatMap((r, i) => [
-          gid && c.members(gid).some(q => q.id === r.personId)
+          canJoin(c, r.personId, gid)
             ? null
             : { field: `rows.${i}.personId`, text: `请选择${S.group(t.groupId)}的成员` },
           V.pos(r.pd, `rows.${i}.pd`, '请填写工作量'),
@@ -1350,7 +1514,7 @@ export const taskSplit = def('task.split', {
       }
       ids.push(id);
     }
-    close(t, x.c.cal.prev(x.today));
+    close(x.c, t, x.c.cal.prev(x.today));
     t.state = '已取消';
     t.splitTo = ids;
     t.reason = '已拆分给多人';
@@ -1418,6 +1582,7 @@ export const taskReplan = def('task.replan', {
   in: { ...ONE, end: fill(day, '请选择计划完成日') },
   name: '调整任务计划',
   need: 3,
+  groups: ofTask,
   gate: activeGate,
   form: (c, p, S) => {
     const t = T(c, p), i = c.task[t.id], m = c.must(t.id);
@@ -1466,6 +1631,7 @@ export const taskCancel = def('task.cancel', {
   in: ONE,
   name: '取消任务',
   need: 3,
+  groups: ofTask,
   gate: (c, p) => {
     const t = T(c, p);
     return isOpen(t) ? null : '任务已结束';
@@ -1491,7 +1657,7 @@ export const taskCancel = def('task.cancel', {
   }),
   run: x => {
     const t = x.s.tasks[x.p.taskId];
-    if (t.segs.length) close(t, x.today);
+    if (t.segs.length) close(x.c, t, x.today);
     t.state = '已取消';
     t.doneOn = x.today;
     t.reason = x.reason;
@@ -1535,15 +1701,16 @@ const fillFull = (c: Calc, id: Id, gid: Id | null | undefined, pd: number, kind:
   if (!g || g.mode === '人数' || !ds.length) return [];
   let want = Math.ceil((pd * 100) / ds.length / 5) * 5;
   const out = [];
-  for (const p of c.members(g.id)
+  for (const p of c.pool(g.id)
     .map(q => ({
       id: q.id,
-      lead: g.leadId === q.id,
+      lead: isHead(c.s, g.id, q.id),
+      // 不超个人上限，也不超分给本组的
       free: Math.floor(
         Math.min(
           ...ds.map(d => {
-            const y = c.pday(q.id, d);
-            return y.cap - B.sum(y.items.filter(ofShift(id)), i => i.ratio);
+            const y = c.pday(q.id, d), l = y.items.filter(ofShift(id));
+            return Math.min(y.cap - B.sum(l, i => i.ratio), c.share(q.id, g.id, d) - B.sum(l, i => (i.groupId === g.id ? i.ratio : 0)));
           })
         ) / 5
       ) * 5
@@ -1672,6 +1839,14 @@ export const fullSet = def('full.set', {
   in: FULL_SET,
   name: '安排全量测试',
   need: 3,
+  // 不到 3 级的组长只安排自己组的那几行，总量和别的组的不能动
+  groups: (c, _p, me) => (levelOf(me) >= 3 ? [] : [ledBy(c.s, me?.id).filter(g => g.kind !== 'SE').map(g => g.id)]),
+  deny: (c, p, me) => {
+    if (levelOf(me) >= 3) return null;
+    const x = c.shift[p.shiftId], others = (l: readonly Row[]) => l.filter(r => !isHead(c.s, r.groupId, me?.id));
+    return FULL.some(q => (p[q.f] ?? x[q.f]) !== x[q.f]) || (p.rows && !alike(others(p.rows), others(c.s.shifts[p.shiftId].full)))
+      ? '全量测试的总量和其他组的安排由测试组长、测试经理或火车管理人调整' : null;
+  },
   load: true,
   gate: (c, p) => (c.s.shifts[p.shiftId].released ? '该班次已发布' : c.s.shifts[p.shiftId].off ? '该班次不发车，请先恢复发车' : null),
   form: (c, p, S) => {
@@ -1711,7 +1886,7 @@ export const fullSet = def('full.set', {
           .map(g => ({ id: g.id, name: g.name, mode: g.mode, kind: g.kind })),
         people: Object.fromEntries(
           B.list(c.s.groups).filter(g => g.mode === '名单' && g.kind !== 'SE').map(
-            g => [g.id, c.members(g.id).map(q => freeOf(q, days)).sort((a, b) => b.free - a.free)]
+            g => [g.id, c.pool(g.id).filter(q => !days.length || days.some(d => linkedOn(q, g.id, d))).map(q => freeOf(q, days)).sort((a, b) => b.free - a.free)]
           )
         ),
         days: days.length,
@@ -1778,7 +1953,7 @@ export const fullSet = def('full.set', {
           r.people.some(q => q.id && !c.s.people[q.id].active && !was.includes(q.id))
             ? { field: `rows.${i}.people`, text: '已停用的人员不能安排，请重新选择' }
             : null,
-          r.people.some(q => !q.id || kindOf(c, c.s.people[q.id].groupId) !== kindOf(c, r.groupId))
+          r.people.some(q => !q.id || !groupsFrom(c.s.people[q.id], c.today).some(g => kindOf(c, g) === kindOf(c, r.groupId)))
             ? { field: `rows.${i}.people`, text: `只能选择${kindOf(c, r.groupId) || '本'}组的成员` }
             : null
         ])

@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 // 说明书验收用例那一章“怎么验”写“自动”的用例，每条都要有通过的测试；测试靠名字里的用例编号对上。
 const root = fileURLToPath(new URL('../', import.meta.url));
-// 带横线的和 L1～L7 是 1.2.0 就有的编号，A01、B01、N01 这种是 2.0.0 加的，C01、P01、M01 是 2.1.0 加的：A-01 和 A01 是两条
-const ids = /\b(?:[A-Z]-\d{2}|L[1-7]|[ABCMNP]\d{2})\b/g;
+// 带横线的和 L1～L7 是 1.2.0 就有的编号，A01、B01、N01 这种是 2.0.0 加的，C01、P01、M01 是 2.1.0 加的，V01、G01、H01、Y01 是 2.2.0 加的：A-01 和 A01 是两条
+const ids = /\b(?:[A-Z]-\d{2}|L[1-7]|[ABCGHMNPVY]\d{2})\b/g;
 const ways = ['自动', '人工', '未做', '取代'];
 const cases = new Map(), totals = [];
-for (const [name, title] of [['2.0.0详细设计说明书', /^## 13\. /m], ['2.1.0设计说明', /^## \d+\. 验收用例/m]]) {
+for (const [name, title] of [['2.0.0详细设计说明书', /^## 13\. /m], ['2.1.0设计说明', /^## \d+\. 验收用例/m], ['2.2.0设计说明', /^## \d+\. 验收用例/m]]) {
   const chapter = readFileSync(new URL(`../docs/输出/${name}.md`, import.meta.url), 'utf8').split(title)[1]?.split(/^## /m)[0];
   if (!chapter) throw new Error(`${name}里没有找到验收用例一章`);
   const own = [];

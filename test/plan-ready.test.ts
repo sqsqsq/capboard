@@ -64,7 +64,7 @@ test('H-31 空库四个阶段：没建组、没建火车的不写成已就绪；
   // 只有管理员
   let got = see();
   assert.deepEqual(undone(got), ['people', 'capacity', 'handover', 'roles', 'comps', 'trains']);
-  assert.deepEqual(later(got), ['groups', 'leads', 'managers', 'shifts', 'maps', 'dates', 'tests', 'demand'], '前面没办的另放，不写成已就绪');
+  assert.deepEqual(later(got), ['groups', 'leads', 'reach', 'managers', 'shifts', 'maps', 'dates', 'tests', 'demand'], '前面没办的另放，不写成已就绪');
   assert.deepEqual([said(got, 'calendar'), said(got, 'capacity'), said(got, 'trains')],
     ['好｜已维护 2027 年节假日和调休', '缺｜尚未建组，任务无法分配', '缺｜尚未新建火车']);
   assert.deepEqual([got.line, said(got, 'people')], ['6 项配置待完善', '缺｜名单中只有管理员']);
@@ -78,25 +78,20 @@ test('H-31 空库四个阶段：没建组、没建火车的不写成已就绪；
   assert.equal(see(idOf('开发 1')).line, '6 项配置由更高等级的人员处理', '也不写成都好了');
   assert.equal(said(see(), 'people'), '好｜名单中有 2 人');
   // 建组、分组、指定组长
-  await go('capacity', { name: '开发甲组', kind: '开发' });
-  assert.equal(said(see(), 'capacity'), '缺｜尚无测试组，开发甲组暂无可用人员');
-  assert.equal(said(see(), 'leads'), '缺｜开发甲组暂无组长');
-  await go('groups', { groupId: Object.keys(b.state.groups)[0] });
+  // 正组长必填：2 级的也能担任，任命的同时进组
+  await go('capacity', { name: '开发甲组', kind: '开发', leadId: idOf('开发 1') });
+  assert.equal(said(see(), 'capacity'), '缺｜尚无测试组');
+  assert.equal(said(see(), 'leads'), '好｜各组均已指定组长');
   assert.equal(said(see(), 'groups'), '好｜开发、SE、测试均已分组');
-  await go('capacity', { name: '测试一组', kind: '测试', mode: '人数', headcount: 2 });
+  await go('capacity', { name: '测试一组', kind: '测试', mode: '人数', headcount: 2, leadId: idOf('开发 1') });
   assert.equal(said(see(), 'capacity'), '好｜有可用人员的开发组 1 个、测试组 1 个');
   await go('handover', { name: '开发经理甲', empNo: 'V201', roles: ['开发经理'] });
   assert.equal(said(see(), 'handover'), '好｜开发经理甲可管理班次、排期和发布');
-  for (const { id } of Object.values(b.state.groups)) {
-    assert.equal(item(see(), 'leads')?.act?.payload && (item(see(), 'leads')!.act!.payload as { groupId: Id }).groupId, id);
-    await go('leads', { leadId: idOf('开发经理甲') });
-  }
-  assert.equal(said(see(), 'leads'), '好｜各组均已指定组长');
   // 建火车：管火车的几项都出来了
   await go('trains', { name: '安卓主线', managers: [idOf('开发经理甲')], firstOn: '2027-04-01', count: 2 });
   got = see();
   assert.deepEqual([later(got), said(got, 'trains'), said(got, 'managers')], [['maps'], '好｜1 列火车运行中', '好｜各列火车均已指定管理人']);
-  assert.deepEqual(undone(got), ['roles', 'comps', 'shifts', 'dates', 'tests', 'demand']);
+  assert.deepEqual(undone(got), ['reach', 'roles', 'comps', 'shifts', 'dates', 'tests', 'demand']);
   assert.equal(said(got, 'dates'), '缺｜2027 年发布安排未确认：安卓主线');
   // 3 级、4 级只看到自己能做的
   await send('person.add', {}, { name: '测试经理甲', empNo: 'V301', roles: ['测试经理'] });
@@ -109,7 +104,8 @@ test('H-31 空库四个阶段：没建组、没建火车的不写成已就绪；
   await go('tests', {});
   await go('comps', { name: '客户端', project: '手机端' });
   await go('demand', { name: '第一条需求' });
-  assert.deepEqual([undone(see()), later(see())], [['roles', 'maps'], []]);
+  assert.deepEqual([undone(see()), later(see())], [['reach', 'roles', 'maps'], []]);
+  assert.match(see().line, /^2 项配置待完善/, '管理范围不设也能用，不算在待完善里');
 });
 
 /* ---------- 组和人 ---------- */
@@ -255,7 +251,7 @@ test('C-14 后续班次不足写清还有几班、至少要几班；照着加正
 test('C-19 角色没有人：按钮去名单，不去权限等级说明；N-09 没选部件版本的班次写明只数近 60 个工作日，和首页同一个数', () => {
   const state = demo((s) => { for (const p of Object.values(s.people)) p.roles = p.roles.filter((r) => r !== '测试经理'); });
   const roles = item(look(state, 'adm'), 'roles')!;
-  assert.deepEqual([roles.text, roles.to, roles.toText, roles.act], ['测试经理暂无人员', { page: 'settings', params: { tab: 'people' } }, '去名单加角色', null]);
+  assert.deepEqual([roles.text, roles.to, roles.toText, roles.act], ['测试经理暂无人员', { page: 'settings', params: { tab: 'people', anew: '1' } }, '去名单加角色', null]);
   const maps = item(look(state, 'adm'), 'maps')!, n = within({ state, me: null }, () => noMaps(calc(state)).length);
   assert.equal(maps.text, `近 60 个工作日内有 ${n} 个班次未选择部件版本`);
 });
@@ -270,13 +266,17 @@ test('A-14 每级能做什么和登记表逐项对得上：等级一致，归本
   };
   const written = new Set<string>();
   within({ state, me: state.people.adm }, () => {
-    for (const level of LEVELS) for (const { say, ops, own } of DOES[level]) for (const op of ops) {
+    for (const level of LEVELS) for (const { say, ops, own, team } of DOES[level]) for (const op of ops) {
       const [type, payload] = typeof op === 'string' ? [op, sample[op] ?? {}] as const : op;
       written.add(type);
       const d = defs[type];
       assert.ok(d, `没有这个操作：${type}`);
       if (type === 'diff.handle') continue;                      // 等级看是哪种变化，最低 2 级，见下
       const need = typeof d.need === 'function' ? d.need(c, payload) : d.need;
+      if (team) {
+        assert.ok(d.groups, `${say}（${type}）：没有写动到哪个组`);
+        continue;
+      }
       if (!own) {
         assert.equal(need, level, `${say}（${type}）`);
         continue;

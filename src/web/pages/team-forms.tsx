@@ -1,6 +1,7 @@
 // 团队和设置的写操作抽屉。只写“填什么”，权限、影响、原因、回执都由抽屉管。
 import type { TargetedEvent } from 'preact';
 import { act, store } from '../ui/store.ts';
+import { groupsFrom } from '../../plan/crew.ts';
 import { say, sp } from '../../plan/say.ts';
 import { candidates } from '../../plan/act-team.ts';
 import { q } from '../../plan/query.ts';
@@ -82,6 +83,37 @@ const Support = ({ f, set, v, tests }: SupportProps) => h('div', { class: 'team-
     f('support.span', { ...HELP_DAYS, value: v.support.span, onChange: (x: number | null) => set({ support: { ...v.support, span: x } }) })
   )
 );
+// 选了人以后要几人跟着变：先定了人数、名字还没点够的，点一个少一个待分配，总数不变
+type CrewVals = { people?: Id[] | null; count?: number | null; ratio?: number | null; each?: { personId?: Id | null; ratio?: number | null }[] | null };
+const countFor = (v: CrewVals, ids: Id[]) => ((v.count || 0) > (v.people || []).length ? Math.max(v.count!, ids.length) : ids.length);
+/** 一共几人、逐人每天多少：分配和调整参与人员共用 */
+const CrewMore = ({ f, v, set }: { f: Put; v: CrewVals; set: (part: CrewVals) => void }) => {
+  const people = v.people || [], gap = Math.max(0, (v.count || 0) - people.length), each = v.each || [], own = each.length > 0;
+  const of = (i: Id) => each.find((k) => k.personId === i)?.ratio ?? v.ratio ?? 100;
+  return h('div', { class: 'team-crew' },
+    f('count', {
+      kind: 'num', label: '需要人数', unit: '人', step: 1, min: Math.max(1, people.length),
+      hint: gap ? sp(`${gap} 人待分配：先占用本组人力，分配到人后再计入个人`) : '可以先填写人数，以后再分配到人'
+    }),
+    people.length > 1 && h('div', { class: 'team-each' },
+      h(C.Check, {
+        checked: own,
+        label: '逐人设置每天投入',
+        onChange: (on) => set({ each: on ? people.map((personId) => ({ personId, ratio: of(personId) })) : [] })
+      }),
+      own && f('each', {
+        label: '各人每天投入',
+        render: () => h('div', { class: 'team-each-l' }, people.map((i) => h('label', { key: i },
+          h('span', null, say.person(i)),
+          h(C.Select, {
+            sm: true, value: String(of(i)), options: pcts(of(i)), 'aria-label': `${say.person(i)}，每天投入`,
+            onChange: (x) => set({ each: people.map((personId) => ({ personId, ratio: personId === i ? +x : of(personId) })) })
+          })
+        )))
+      })
+    )
+  );
+};
 form('task.assign', {
   // 没接单的，组长在这里保存就算接了
   reasons: WHY,
@@ -91,6 +123,7 @@ form('task.assign', {
     const n = (v.people || []).length, t = q.task(v.taskId)!;
     return n === 1 ? sp(`分配给${say.person(v.people[0])}`)
       : n > 1 ? `分配给 ${n} 人`
+      : !byCount(t.groupId) && v.count > 0 ? `预留 ${v.count} 人`
       : byCount(t.groupId) ? (v.count > 0 ? `安排 ${v.count} 人` : '安排人数')
       : t.state === '等分配' ? '分配'
       : act.name('task.assign', { taskId: t.id });
@@ -98,11 +131,11 @@ form('task.assign', {
   body: (f, v: AssignVals, { opts, set, pv }: AssignCtx) => {
     const gr = opts.groups.find((x) => x.id === v.groupId),
       byName = !gr || gr.mode === '名单',
-      ask = { groupId: v.groupId, ratio: v.ratio, pd: v.pd, startOn: v.startOn, count: (v.people || []).length || 1 };
+      ask = { groupId: v.groupId, ratio: v.ratio, pd: v.pd, startOn: v.startOn, count: Math.max(v.count || 0, (v.people || []).length, 1) };
     const list = byName ? q.candidates(v.taskId, ask) : [], people = v.people || [], when = span(pv, v.taskId);
     // 前面的还没估，日子算不出来：开始日就空着，不替他填
     const stuck = (ids: Id[], pd = v.pd) => {
-      const at = act.preview('task.assign', { ...v, pd, people: ids, count: ids.length, ownerId: ids[0], startOn: null }) as AssignView;
+      const at = act.preview('task.assign', { ...v, pd, people: ids, count: countFor(v, ids), ownerId: ids[0], startOn: null }) as AssignView;
       return !!at.rows?.[0]?.noDate;
     };
     // 换了人，开始日跟着换成他排得下的那天；自己填过日子的不动
@@ -111,7 +144,7 @@ form('task.assign', {
       picked: true,
       ...day(ids),
       people: ids,
-      count: ids.length,
+      count: countFor(v, ids),
       ownerId: ids.includes(v.ownerId!) ? v.ownerId : ids[0] || null
     });
     const fit = byName && people.length === 1 && list.find((p) => p.id === people[0]);
@@ -134,14 +167,14 @@ form('task.assign', {
       ? f('people', {
         kind: 'people',
         label: '负责人',
-        note: `${opts.by === '按答的' && !v.picked ? `${opts.byText}。` : ''}可选多人。深色为加入此任务后的负载`,
+        note: `${opts.by === '按答的' && !v.picked ? `${opts.byText}。` : ''}可选多人，也可以只填写人数，以后再分配。深色为加入此任务后的负载`,
         people: U.as.people(list, { taskId: v.taskId, ratio: v.ratio, ...when }),
         onChange: pick
       })
       : f('count', { kind: 'num', label: '安排人数', unit: '人', note: sp(`${gr!.name}按人数安排，不指定具体人员`) });
     if (blank && !(v.pd > 0))
       return [
-        cantPick(t, list),
+        cantPick(t, list, v.ratio),
         est({ value: null, onChange: fill, hint: '请先估算工作量，填写后显示开始日期和完成日期' }),
         pickWho, took
       ];
@@ -156,7 +189,7 @@ form('task.assign', {
       hint = startHint(t, at),
       each = f('ratio', {
         kind: 'select',
-        label: '每人每天投入',
+        label: v.each?.length ? '其余人员每天投入' : '每人每天投入',
         options: pcts(v.ratio),
         onChange: (x: string) => set({ ratio: +x })
       }),
@@ -184,7 +217,7 @@ form('task.assign', {
         ]
       });
     return [
-      cantPick(t, list),
+      cantPick(t, list, v.ratio),
       blank && est({ onChange: fill }),
       pickWho,
       people.length > 1 && f('ownerId', {
@@ -206,6 +239,7 @@ form('task.assign', {
           h('summary', null, sp(`按${help ? '' : ` ${v.pd} 人天、`}每人每天 ${v.ratio}% 计算，展开可调整`)),
           more, sn
         ),
+      byName && !help && h(CrewMore, { key: 'crew', f, v, set }),
       byName && sn,
       pv.hint && h('p', { class: 'cap team-took', key: 'ahead' }, pv.hint),
       fit
@@ -419,6 +453,33 @@ form('task.owner', {
   })
 });
 
+// 已经开始的：加人、减人、逐人定投入，一共要几人
+form('task.crew', {
+  reasons: WHY,
+  wait: '选择人员后，将在此显示负载变化和预计完成日。',
+  impact: peopleFirst(),
+  submit: (v) => ((v.people || []).length ? '保存安排' : '保存，等待接手'),
+  body: (f, v, { opts, set, pv }) => {
+    const t = q.task(v.taskId)!, people = v.people || [], list = q.candidates(v.taskId, { left: v.left, ratio: v.ratio, count: Math.max(v.count || 0, people.length, 1) }) || opts.people;
+    return [
+      f('people', {
+        kind: 'people',
+        label: '参与人员',
+        note: '可选多人。深色为加入此任务后的负载',
+        people: U.as.people(list, { taskId: v.taskId, ratio: v.ratio, from: store.today(), to: t.end }),
+        onChange: (ids: Id[]) => set({ people: ids, count: countFor(v, ids), ownerId: ids.includes(v.ownerId!) ? v.ownerId : ids[0] || v.ownerId })
+      }),
+      people.length > 1 && f('ownerId', { kind: 'seg', label: '进度更新人', options: people.map((i) => ({ v: i, label: say.person(i) })) }),
+      h('div', { class: 'team-f2', key: 'n' },
+        f('ratio', { kind: 'select', label: v.each?.length ? '其余人员每天投入' : '每人每天投入', options: pcts(v.ratio), onChange: (x: string) => set({ ratio: +x }) }),
+        'left' in v && f('left', { kind: 'num', label: '今日起剩余工作量', unit: '人天', step: 0.5 })
+      ),
+      h(CrewMore, { key: 'crew', f, v, set }),
+      pv.spread && h('p', { class: 'team-sum', key: 's', role: 'status' }, pv.spread)
+    ];
+  }
+});
+
 form('task.swap', {
   reasons: WHY,
   wait: '选择接手人员后，将在此显示双方的负载变化。',
@@ -445,7 +506,7 @@ form('task.swap', {
         options: opts.from.map((p) => ({ v: p.id, label: p.name })),
         onChange: (id: Id) => set({ fromId: id, withIds: act.form('task.swap', { taskId: v.taskId, fromId: id }).vals.withIds })
       }),
-      cantPick(t, list),
+      cantPick(t, list, t.ratio),
       list.length
         ? f('toId', {
           kind: 'person',
@@ -685,14 +746,15 @@ form('task.cancel', {
   body: () => null
 });
 
-// 名单里有重名的：重名的带上组名，收起来也分得清
+// 名单里有重名的：重名的带上组名，收起来也分得清。在几个组的，每个组下面都有
 interface Named { id: Id; name: string }
+const teamsOf = (id: Id): (Id | null)[] => (l => (l.length ? l : [null]))(groupsFrom(S().people[id], store.today()));
 const who = (all: Named[]) => (p: Named) => {
-  const g = S().groups[S().people[p.id].groupId ?? ''];
+  const g = S().groups[teamsOf(p.id)[0] ?? ''];
   return { v: p.id, label: g && all.some((x) => x.id !== p.id && x.name === p.name) ? `${p.name}（${g.name}）` : p.name };
 };
 export const byGroups = (all: Named[]) => [...Object.values(S().groups), null]
-  .map((g) => ({ group: g ? g.name : '未分组', items: all.filter((p) => (S().people[p.id].groupId || null) === (g && g.id)).map(who(all)) }))
+  .map((g) => ({ group: g ? g.name : '未分组', items: all.filter((p) => teamsOf(p.id).includes(g && g.id)).map(who(all)) }))
   .filter((x) => x.items.length);
 // ───── 全量测试安排 ─────
 // 一个组一块：几人天、用哪几个人。有空的人摆出来，排满的和别的组的收着，要用再点开
@@ -898,35 +960,93 @@ form('full.set', {
 });
 
 // ───── 组、接入 ─────
+type GroupOpts = OptsOf<'group.edit'>;
+/** 选人：组里的在前，别处的写上在哪几个组 */
+const teamFirst = (l: GroupOpts['people']) => [
+  { group: '本组成员', items: l.filter((p) => p.in).map((p) => ({ v: p.id, label: p.name })) },
+  { group: '其他人员', items: l.filter((p) => !p.in).map((p) => ({ v: p.id, label: p.groups.length ? `${p.name}（${p.groups.join('、')}）` : p.name })) }
+].filter((x) => x.items.length);
 form('group.edit', {
   submit: (v) => (v.groupId ? '保存' : '新建组'),
   impact: listFirst,
-  body: (f, v, { opts }) => [
-    f('name', { label: '组名' }),
-    h('div', { class: 'team-f2', key: 'k' },
-      f('kind', { kind: 'seg', label: '组类别', options: opts.kinds }),
-      f('mode', { kind: 'seg', label: '管理方式', options: [{ v: '名单', label: '按名单' }, { v: '人数', label: '按人数' }] })
-    ),
-    v.mode === '人数' && f('headcount', { kind: 'num', label: '总人数', unit: '人' }),
-    f('leadId', { kind: 'select', label: '组长', note: '须为 3 级及以上', options: opts.people.map((p) => ({ v: p.id, label: p.name })) }),
-    v.groupId
-      && v.mode === '名单'
-      && !v.leadId
-      && !opts.people.some((p) => S().people[p.id].groupId === v.groupId)
-      && h('p', { class: 'team-hint', key: 'lead' },
-        '本组还没有 3 级人员，先在名单里加角色。',
-        h(
-          C.Btn,
-          {
-            sm: true,
-            onClick: () => {
-              U.close();
-              U.go('settings/people', { group: v.groupId! });
-            }
-          },
-          '前往名单'
-        )
+  body: (f, v, { opts, set }) => {
+    const by = new Map(opts.people.map((p) => [p.id, p])), deputies = v.deputyIds || [], heads = v.heads || [], members = v.members || [],
+      fresh = [...new Set([v.leadId, ...deputies])].flatMap((i) => (i && by.get(i) && !by.get(i)!.in ? [by.get(i)!] : []));
+    const put = (personId: Id, part: Partial<(typeof members)[number]>) => {
+      const was = members.find((m) => m.personId === personId) ?? { personId, ratio: by.get(personId)!.ratio, from: null };
+      set({ members: [...members.filter((m) => m.personId !== personId), { ...was, ...part }] });
+    };
+    return [
+      f('name', { label: '组名' }),
+      h('div', { class: 'team-f2', key: 'k' },
+        f('kind', { kind: 'seg', label: '组类别', options: opts.kinds }),
+        f('mode', { kind: 'seg', label: '管理方式', options: [{ v: '名单', label: '按名单' }, { v: '人数', label: '按人数' }] })
       ),
-  ]
+      v.mode === '人数' && f('headcount', { kind: 'num', label: '今日起的总人数', unit: '人', step: 0.5 }),
+      v.mode === '人数' && f('heads', {
+        label: '以后的人数',
+        render: () => h('div', { class: 'team-sp' },
+          heads.map((x, i) => h('div', { class: 'team-sp-r team-hc', key: i },
+            h(C.Date, { plain: true, min: store.today(), value: x.from ?? undefined, 'aria-label': `第 ${i + 1} 次变化，从哪天起`, onChange: (from) => set({ heads: heads.map((k, n) => (n === i ? { ...k, from } : k)) }) }),
+            h(C.Num, { value: x.count ?? null, unit: '人', step: 0.5, 'aria-label': `第 ${i + 1} 次变化，总人数`, onChange: (count) => set({ heads: heads.map((k, n) => (n === i ? { ...k, count } : k)) }) }),
+            h(C.IconBtn, { icon: 'x', sm: true, label: `删除第 ${i + 1} 次变化`, onClick: () => set({ heads: heads.filter((_, n) => n !== i) }) })
+          )),
+          h('div', { class: 'team-sp-f' }, h(C.Btn, { sm: true, icon: 'plus', onClick: () => set({ heads: [...heads, { from: null, count: v.headcount ?? 0 }] }) }, '添加人数变化'))
+        )
+      }),
+      opts.mayLead
+        ? f('leadId', { kind: 'select', label: '正组长', options: teamFirst(opts.people) })
+        : f('leadId', { label: '正组长', render: () => h('p', { class: 'mut r' }, by.get(v.leadId ?? '')?.name || '未指定', h('span', { class: 'cap r' }, U.icon('lock', 12), '更换正组长由开发经理或管理员办理')) }),
+      f('deputyIds', {
+        label: '副组长',
+        note: '选填。副组长可以接单、分配人员、增减成员',
+        render: (p) => h(C.TagPick, {
+          id: p.id, bad: p.bad,
+          value: deputies,
+          placeholder: '添加副组长',
+          options: opts.people.filter((k) => k.id !== v.leadId).sort((a, b) => +b.in - +a.in).map((k) => ({ id: k.id, name: k.name, note: k.in ? '本组成员' : k.groups.join('、') || '未分组' })),
+          onChange: (deputyIds) => set({ deputyIds })
+        })
+      }),
+      fresh.length > 0 && h('div', { class: 'team-new', key: 'fresh' },
+        h('p', { class: 'cap' }, sp(`${fresh.map((p) => p.name).join('、')}还不在本组，保存后同时成为本组成员${v.mode === '人数' ? '。按人数管理，不改变总人数' : ''}`)),
+        fresh.map((p) => {
+          const m = members.find((k) => k.personId === p.id);
+          return h('div', { class: 'team-f2', key: p.id },
+            v.mode === '人数' ? null : f(`members.${p.id}`, { kind: 'pct', label: `${p.name}在本组每天投入`, hint: p.groups.length ? sp(`其他组的约定不变，最多还能分出 ${p.free}%`) : undefined, value: m?.ratio ?? p.ratio, onChange: (ratio: number | null) => put(p.id, { ratio: ratio ?? 0 }) }),
+            f(`from.${p.id}`, { kind: 'date', label: '从哪天起', hint: '不填即今日起', min: store.today(), value: m?.from ?? undefined, onChange: (from: Day) => put(p.id, { from: from || null }) })
+          );
+        })
+      ),
+    ];
+  }
 });
+form('group.member', {
+  submit: (v) => (v.out ? '移出本组' : '保存'),
+  impact: listFirst,
+  body: (f, v, { opts, set, payload }) => {
+    const p = opts.people.find((k) => k.id === v.personId);
+    return [
+      payload.personId
+        ? f('personId', { label: '成员', render: () => h('b', null, say.person(payload.personId as Id)) })
+        : f('personId', {
+          kind: 'select',
+          label: '人员',
+          options: opts.people.map((k) => ({ v: k.id, label: `${k.name}（${k.groups.join('、') || '未分组'}）` })),
+          onChange: (personId: Id) => set({ personId, ratio: opts.people.find((k) => k.id === personId)?.ratio ?? 0 })
+        }),
+      v.out
+        ? f('last', { kind: 'date', label: '最后在组日', hint: '计入至当日' })
+        : [
+          opts.mode === '名单' && f('ratio', {
+            kind: 'pct',
+            label: '在本组每天投入',
+            hint: p ? (p.groups.length ? sp(`其他组的约定不变，最多还能分出 ${p.free}%`) : undefined) : payload.personId ? sp(`本组最多 ${opts.max}%`) : undefined
+          }),
+          f('from', { kind: 'date', label: '从哪天起', min: store.today() })
+        ]
+    ];
+  }
+});
+form('group.remove', { submit: '删除组', body: () => null });
 form('source.toggle', { submit: (v) => (v.on ? '接入 DevOps' : '断开 DevOps'), body: () => null });

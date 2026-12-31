@@ -1,7 +1,7 @@
 // 连接服务端：取数、定时拿增量、保存、认人、看过去某一天。
 // 页面要的数还是问核心的 q、act；这里只把服务端的数据搬进 use()，变了就叫大家重画。
 import { applyChanges, type Change } from '../plan/changes.ts';
-import { use, type Platform } from '../plan/ctx.ts';
+import { use, type Need, type Platform } from '../plan/ctx.ts';
 import { unpackPull, type Pull, type PullWire } from '../plan/pull.ts';
 import type { Apply, Day, FieldError, Id, Level, LogLine, Notice, Past, Person, Receipt, Role, State } from '../plan/types.ts';
 
@@ -40,7 +40,10 @@ interface Data {
   me: Id | null;
   platform: Platform | null;
   state: State;
+  /** 只有近一段 */
   past: Past;
+  /** 最早有人力记录的那天，只有全量带 */
+  first?: Day;
   /** 升级以前的日子 */
   old?: boolean;
   filling?: Filling;
@@ -62,7 +65,7 @@ interface Details { errors?: FieldError[]; conflicts?: Clash[]; /** 传来的文
 /* ───── 一次请求 ───── */
 
 // 相对地址：看板挂在网关的子路径下也能用
-const API = 'api/v2/';
+export const API = 'api/v2/';
 
 /** status 是 0：没有得到服务端的回答，办没办成不知道 */
 export class Failed extends Error {
@@ -93,8 +96,8 @@ const failed = (status: number, got: unknown): Failed => {
 export const stamped = (): Record<string, string> => (live?.mark ? { 'X-Capboard-Data': live.mark } : {});
 /** 就是来取新数据的，不管手上是哪一份 */
 const whichever = new Set(['session', 'state', 'login', 'scene']);
-interface CallOptions { signal?: AbortSignal; ms?: number }
-export async function call<T>(path: string, body?: unknown, { signal, ms = 30_000 }: CallOptions = {}): Promise<T> {
+interface CallOptions { signal?: AbortSignal; ms?: number; /** 页面关了、刷新了也要送到 */ keep?: boolean }
+export async function call<T>(path: string, body?: unknown, { signal, ms = 30_000, keep }: CallOptions = {}): Promise<T> {
   const raw = body instanceof Blob, stop = AbortSignal.timeout(ms);
   let reply: Response, got: unknown;
   const { mark } = live ?? {};
@@ -102,6 +105,7 @@ export async function call<T>(path: string, body?: unknown, { signal, ms = 30_00
     reply = await fetch(API + path, {
       signal: signal ? AbortSignal.any([signal, stop]) : stop,
       credentials: 'same-origin',
+      ...keep && new Blob([JSON.stringify(body)]).size < 60_000 ? { keepalive: true } : {}, // 浏览器只替关掉的页面送 64 KB
       ...body === undefined
         ? {}
         : {
@@ -156,6 +160,10 @@ export const on = (f: () => void): (() => void) => {
   return () => ears.delete(f);
 };
 const tell = () => ears.forEach((f) => f());
+/** 换了身份、换了一份数据：页面上临时记着的（勾选、展开、翻到第几页）是上一位的，都不算了 */
+export const door = { swapped: (): void => {} };
+/** 不在数据里的事变了（后台核实到第几个），叫大家重画 */
+export const redraw = tell;
 function flag(part: Partial<Link>) {
   if (Object.entries(part).every(([k, v]) => link[k as keyof Link] === v)) return;
   link = { ...link, ...part };
@@ -176,11 +184,13 @@ const order = ({ id }: LogLine) => {
 /** 没选身份、没登录、没加入的人：什么都能看，一个角色也没有。页面和核心就不用处处判断有没有人 */
 const VISITOR: Person = { id: '', name: '', roles: [], groupId: null, max: 100, leaves: [], active: false };
 function show() {
-  const { state, past, me, platform, limits, today: day } = back ?? live!, approveFromLevel = who!.approveFromLevel;
+  const { state, past, first, me, platform, limits, today: day } = back ?? live!, approveFromLevel = who!.approveFromLevel;
   // 统一账号下，服务端已经照配置把“管理员”算进各人的角色，从角色就认得出；配置里的工号不用发到网页
   const admins = Object.values(state.people).flatMap((p) => (p.empNo && p.roles.includes('管理员') ? [p.empNo] : []));
   use({
-    state, past,
+    state, past, awaiting,
+    ...first ? { first } : {},
+    ...older ? { older } : {},
     me: state.people[me ?? ''] ?? VISITOR,
     pulls,
     ...platform ? { platform } : {},
@@ -196,6 +206,48 @@ function show() {
   tell();
 }
 
+/* 更正历史时要的更早几天：全量只带近一段，别的按日期、按人取。抽屉会叠着开，各自取到的都留着 */
+let older: Past | null = null;
+/** 取到过哪几段、是哪一版的；正在取的、没取成的 */
+const held = new Map<string, number>(), getting = new Set<string>(), missed = new Set<string>();
+const forget = () => { older = null; for (const x of [held, getting, missed]) x.clear(); };
+const needKey = ({ from, to, ids }: Need) => [from, to, ...ids].join('|');
+/** 用不用得着去取：选的日子里，有记录而手上没有的 */
+const beyond = ({ from, to }: Need) => {
+  const { first, past, today: day } = live!, near = Object.keys(past)[0] ?? day;
+  return !!first && first < near && from < near && to >= first;
+};
+const awaiting = (need: Need): string | null => (
+  !beyond(need) || held.has(needKey(need)) ? null : missed.has(needKey(need)) ? '未能读取所选日期的人力记录，正在重试' : '正在读取所选日期的人力记录'
+);
+/** 手上没有就去取，取到了会重画，表单照常重算。别人更正过的跟着换新 */
+export function wantPast(need: Need | null): void {
+  if (back || !need || !beyond(need)) return;
+  const { mark: data, me, version: now } = live!, key = needKey(need), once = `${key}|${now}`, gone = () => live!.mark !== data || live!.me !== me;
+  if (getting.has(once) || (held.get(key) ?? -1) >= now) return;
+  getting.add(once);
+  call<{ past: Past }>(`past?${new URLSearchParams({ from: need.from, to: need.to, people: need.ids.join(',') })}`).then(
+    (got) => {
+      if (gone()) return;
+      getting.delete(once);
+      if ((held.get(key) ?? -1) >= now) return; // 后发的先回来了
+      held.set(key, now);
+      missed.delete(key);
+      older = { ...older, ...Object.fromEntries(Object.entries(got.past).map(([day, one]) => [day, { ...one, people: { ...older?.[day]?.people, ...one.people } }])) };
+      show();
+    },
+    () => {
+      if (gone()) return;
+      missed.add(key);
+      tell();
+      setTimeout(() => {
+        getting.delete(once);
+        if (!gone()) tell();
+      }, AGAIN);
+    }
+  );
+}
+
 /* ───── 取数 ───── */
 
 /** 有没有填了没保存的。界面登记；有的话不自动换身份 */
@@ -203,6 +255,44 @@ export const guard = { dirty: (): boolean => false };
 
 const whole = () => call<Data>('state');
 const mail = async () => { notices = live!.me ? (await call<{ notices: Notice[] }>('notices')).notices : []; };
+
+/* 本人的列表设置。改了先用上再存：点一下就定的马上存，拖动、键入的攒一会儿；离开页面、换身份以前都送出去 */
+let prefs: Record<string, unknown> = {}, later: ReturnType<typeof setTimeout> | undefined, line: Promise<unknown> = Promise.resolve();
+/** 改了还没存住的 */
+const owed = new Set<string>();
+const loadPrefs = async () => {
+  prefs = {};
+  owed.clear();
+  if (live!.me) prefs = (await call<{ prefs: Record<string, unknown> }>('prefs')).prefs;
+};
+const flushPrefs = (): Promise<unknown> => {
+  clearTimeout(later);
+  return Promise.all([...owed].map((key) => {
+    owed.delete(key);
+    return call('prefs', { key, value: prefs[key] ?? null }, { keep: true }).catch(() => owed.add(key)); // 没存住的下次一起补
+  }));
+};
+if (typeof addEventListener === 'function') addEventListener('pagehide', () => { void flushPrefs(); });
+export const prefOf = (key: string): unknown => prefs[key];
+export function setPref(key: string, value: unknown, now = false): void {
+  if (value === null) delete prefs[key];
+  else prefs[key] = value;
+  tell();
+  // 看过去的数据时改的不存
+  if (!live!.me || back) return;
+  owed.add(key);
+  clearTimeout(later);
+  if (now) line = line.then(flushPrefs);
+  else later = setTimeout(() => { line = line.then(flushPrefs); }, 600);
+}
+/** 明确点了“保存”的：拿最新的一份来改，存住了才算；没存住抛出原因。另一个标签页刚存的不会被盖掉 */
+export async function keepPref<T>(key: string, edit: (now: T | undefined) => T): Promise<void> {
+  const { me } = live!, value = edit((await call<{ prefs: Record<string, unknown> }>('prefs')).prefs[key] as T | undefined);
+  await call('prefs', { key, value }, { keep: true });
+  if (live!.me !== me) return;
+  prefs[key] = value;
+  tell();
+}
 
 /** 第一次打开、登录、加入、换身份以后：从头取一遍 */
 export async function start(): Promise<void> {
@@ -212,17 +302,20 @@ export async function start(): Promise<void> {
   while (s.mark !== d.mark);
   asking++; // 换身份以前点的日子不算数了
   if (live?.mark !== d.mark) mine.clear();
+  const other = !!live && (live.mark !== d.mark || live.me !== d.me);
   who = s;
   live = d;
+  if (other) door.swapped();
   back = null;
   did = [];
   notices = [];
   logs.clear();
   asked.clear();
   pulls.clear();
+  forget();
   link = { ...link, lost: null };
-  // 通知取不到不耽误看别的
-  await mail().catch(() => undefined);
+  // 通知、个人设置取不到不耽误看别的
+  await Promise.all([mail(), loadPrefs()].map((one) => one.catch(() => undefined)));
   show();
 }
 
@@ -485,11 +578,14 @@ export async function commit(type: string, payload: Record<string, unknown> = {}
 /* ───── 登录、加入 ───── */
 
 export async function login(id: Id): Promise<void> {
+  await flushPrefs();
   await call('login', { id });
   await start();
 }
 /** 切换演示场景：整库换掉，身份换成它建议的那个 */
 export async function swapScene(id: string): Promise<void> {
+  clearTimeout(later);
+  owed.clear();
   await call('scene', { id }, { ms: 60_000 });
   await start();
 }

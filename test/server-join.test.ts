@@ -58,7 +58,7 @@ test('H-18 空库：配置里的管理员第一次来自动进名单、5 级；�
   const { state, me } = await s.state('V900');
   assert.equal(Object.keys(state.people).length, 1);
   assert.deepEqual([state.people[me].name, state.people[me].roles, (await s.call('/session', 'V900')).body.level], ['管理员甲', ['管理员'], 5]);
-  await s.done('group.edit', { name: '客户端组', kind: '开发', mode: '名单', headcount: 0, leadId: null }, 'V900');
+  await s.done('group.edit', { name: '客户端组', kind: '开发', mode: '名单', headcount: 0, leadId: me }, 'V900');
 });
 
 test('H-26 换了配置里的管理员：原来的按自己的角色算，新管理员重名时名字带工号；存着的“管理员”不算', async (t) => {
@@ -145,9 +145,9 @@ test('H-37 H-38 定了不分组：不再催；没选组的找其他能办的人'
   assert.equal((await s.act('apply.keep', { applyId: apply.id }, 'V702')).status, 422);
 });
 
-test('H-35 选的组组长办不了（不到 3 级、没配工号）：告诉其他能办的人；没工号的登录不了，不告诉', async (t) => {
+test('G08 H-35 选的组组长不限等级，都告诉；没配工号的登录不了，换成管这个组的开发经理', async (t) => {
   const want = { roles: ['开发'], groupId: 'gcl' };
-  for (const lead of ['低等级', '没工号']) {
+  for (const [lead, told] of [['低等级', ['dla']], ['没工号', ['dma']]] as const) {
     const s = await startServer(t, joinable({
       prepare: ({ people }) => {
         if (lead === '低等级') people.dla.roles = ['开发'];
@@ -158,8 +158,7 @@ test('H-35 选的组组长办不了（不到 3 级、没配工号）：告诉其
     const people = Object.values<Person>((await s.state('V900')).state.people);
     const got = await Promise.all(people.map(async ({ id }) =>
       (await s.store.listNotifications(id)).some(({ data }) => data!.text.includes('开发 30')) ? [id] : []));
-    // 同样是 3 级的 dlc、sel 没配工号
-    assert.deepEqual(got.flat().toSorted(), ['dlb', 'dma', 'tl'], lead);
+    assert.deepEqual(got.flat().toSorted(), told, lead);
   }
 });
 
@@ -284,7 +283,7 @@ test('H-25 A-18 改已有的工号要 5 级，不能和别人重复；改过以�
   const change = (empNo: string, as: As) => s.act('person.edit', { personId: 'dev1', empNo }, as);
   const me = async (as: As) => (await s.call('/session', as)).body.me;
   const { version } = await s.state('V900');
-  for (const [as, level] of [['V703', 3], ['V704', 4]] as const) {
+  for (const [as, level] of [['V701', 4], ['V704', 4]] as const) {
     assert.equal((await s.call('/session', as)).body.level, level);
     const refused = await change('V800', as);
     assert.deepEqual([refused.status, /5 级/.test(refused.body.error.message)], [403, true], JSON.stringify(refused.body));
@@ -432,9 +431,9 @@ test('H-49 H-38 叫人去办的事办完了，通知就算看过：批了申请�
     [['V121', '开发 33'], { groupId: null, active: false }]
   ] as [As, object][]) {
     await join(s, who, { roles: ['开发'], groupId: 'gcl' });
-    assert.equal(await unread('V701', who[1]), 1);
+    assert.equal(await unread('V701', `${who[1]} 已加入看板`), 1);
     await s.done('person.edit', { personId: byNo((await s.state('V900')).state, who[0])!.id, ...edit, ...change }, 'V900');
-    assert.equal(await unread('V701', who[1]), 0, '分了组、停用了，都不用再办');
+    assert.equal(await unread('V701', `${who[1]} 已加入看板`), 0, '分了组、停用了，都不用再办');
   }
   assert.deepEqual((await s.state('V701')).state.applies, {});
 });

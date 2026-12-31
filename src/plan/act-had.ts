@@ -3,7 +3,8 @@ import * as B from './base.ts';
 import { day, fill, id, list, must, num, obj, text, word } from './fields.ts';
 import { def } from './registry.ts';
 import { isOpen } from './calc.ts';
-import { V, act, mgrs, seAll, standsFor } from './act.ts';
+import { V, act, headsTold, mgrs, seAll, standsFor } from './act.ts';
+import { headsOf, isHead, ledBy, linkedOn } from './crew.ts';
 import { begin, checkBy, kit, sugIds } from './act-team.ts';
 import { handOver } from './act-exec.ts';
 import { KIND, linkable, unlinked, unsure, work } from './act-work.ts';
@@ -66,7 +67,7 @@ export const workHand = def('work.hand', {
           refPd: t.refPd || t.pd || null,
           groups: groupsFor(c, t, me)
         })),
-        groups: B.list(c.s.groups).map(g => ({ id: g.id, name: g.name, lead: S.leadOf(g.id) ? S.person(g.leadId) : '' }))
+        groups: B.list(c.s.groups).map(g => ({ id: g.id, name: g.name, lead: S.leadNames(g.id) }))
       },
       note: '登记后由原组核实剩余投入，不需要接单。新增的工作请选择派发'
     };
@@ -107,7 +108,7 @@ export const workHand = def('work.hand', {
     work.relink(s, B.uniq(l.flatMap(i => s.tasks[i.taskId].serves)));
     // 一个组只说一次；只有派发的才请他接单
     for (const g of B.uniq(l.flatMap(i => i.groupId || []))) {
-      const own = had.filter(i => i.groupId === g), fresh = sent.filter(i => i.groupId === g), to = s.groups[g].leadId;
+      const own = had.filter(i => i.groupId === g), fresh = sent.filter(i => i.groupId === g), to = headsTold(s, g);
       x.line(`${S.group(g)}：${[own.length && `登记 ${own.length} 项`, fresh.length && `派发 ${fresh.length} 项`].filter(Boolean).join('，')}`);
       if (own.length) x.tell(to, `已登记${S.group(g)}原有的 ${own.length} 项工作，无需接单，请核实剩余投入`, own.length === 1 ? link(own[0].taskId) : { kind: 'group', id: g }, '核实投入');
       if (fresh.length)
@@ -145,10 +146,10 @@ type Check = Args<typeof CHECK>;
 type Row = NonNullable<Check['items']>[number];
 // 只有本组组长、替没有组长的组办事的人、代办的管理员能核实
 const asked = (c: Calc, p: Check, me: Person | null): Task[] => B.list(c.s.tasks).filter(t => unsure(t) && (
-  p.taskIds ? p.taskIds.includes(t.id) : p.groupId ? t.groupId === p.groupId : !!me && B.pick(c.s.groups, t.groupId)?.leadId === me.id));
+  p.taskIds ? p.taskIds.includes(t.id) : p.groupId ? t.groupId === p.groupId : !!me && isHead(c.s, t.groupId, me.id)));
 const mine = (c: Calc, p: Check, me: Person | null): Task[] => asked(c, p, me).filter(t => standsFor(c.s, t.groupId, me));
 /** 代哪几个组办的 */
-const proxied = (c: Calc, ids: (Id | null)[], me: Person | null): Id[] => B.uniq(ids.flatMap(g => (g && c.s.groups[g].leadId !== me?.id ? g : [])));
+const proxied = (c: Calc, ids: (Id | null)[], me: Person | null): Id[] => B.uniq(ids.flatMap(g => (g && !isHead(c.s, g, me?.id) ? g : [])));
 const twins = (c: Calc, t: Task) => (t.arNos.length
   ? B.list(c.s.tasks).filter(k => k.id !== t.id && k.demandId === t.demandId && k.phase === t.phase && k.groupId === t.groupId && (!k.componentId || !t.componentId || k.componentId === t.componentId) && k.state !== '已取消' && !unsure(k))
   : []);
@@ -163,6 +164,8 @@ export const workCheck = def('work.check', {
   in: CHECK,
   name: '核实投入',
   need: 3,
+  groups: (c, p, me) => (p.items ? p.items.map(i => B.pick(c.s.tasks, i.taskId)?.groupId)
+    : p.taskIds ? p.taskIds.map(i => B.pick(c.s.tasks, i)?.groupId) : p.groupId ? [p.groupId] : ledBy(c.s, me?.id).map(g => g.id)),
   load: true,
   why: p => B.uniq((p.items || []).map(i => (i.reason || '').trim()).filter(Boolean)).join('；'),
   gate: (c, p, S, me) => {
@@ -177,7 +180,7 @@ export const workCheck = def('work.check', {
       vals: {
         reason: '',
         items: p.items || ts.map((t): Row => {
-          const people = sugIds(c, t).filter(i => c.s.people[i].groupId === t.groupId);
+          const people = sugIds(c, t).filter(i => linkedOn(c.s.people[i], t.groupId, c.today));
           return { taskId: t.id, how: null, people, count: people.length || 1, ownerId: people[0] || null, ratio: t.ratio || 100, left: t.pd || null, startedOn: null, on: c.today, sameId: null, reason: '' };
         })
       },
@@ -191,7 +194,7 @@ export const workCheck = def('work.check', {
         })),
         people: Object.fromEntries(B.uniq(ts.map(t => t.groupId!)).map(g => [g, c.members(g).map(q => ({ id: q.id, name: q.name }))]))
       },
-      now: by.length ? [`代${by.map(g => S.group(g)).join('、')}核实${by.some(g => c.s.groups[g].leadId) ? '，保存后通知组长' : ''}`] : [],
+      now: by.length ? [`代${by.map(g => S.group(g)).join('、')}核实${by.some(g => headsOf(c.s, g).length) ? '，保存后通知组长' : ''}`] : [],
       note: '安排剩余工作后占用人力。未处理的保留，可继续核实'
     };
   },
@@ -271,7 +274,7 @@ export const workCheck = def('work.check', {
     for (const g of by) {
       const n = l.filter(i => x.c.s.tasks[i.taskId].groupId === g).length;
       x.line(`代${S.group(g)}核实 ${n} 项`, 1);
-      x.tell(s.groups[g].leadId, `${S.person(x.by)}已代${S.group(g)}核实 ${n} 项工作的投入，请核对`, { kind: 'group', id: g });
+      x.tell(headsOf(s, g), `${S.person(x.by)}已代${S.group(g)}核实 ${n} 项工作的投入，请核对`, { kind: 'group', id: g });
     }
     if (back.length) {
       const to = B.uniq(back.flatMap(i => S.hand(s.tasks[i.taskId]).who)), g = B.uniq(back.map(i => S.group(s.tasks[i.taskId].groupId))).join('、');

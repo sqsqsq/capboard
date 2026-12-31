@@ -1,6 +1,7 @@
 // 顶栏搜索：按 / 就能用，上下键选，回车直接去。需求、单号、人、班次、能做的事一起搜。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { q as ask } from '../../plan/query.ts';
+import { say } from '../../plan/say.ts';
 import type { Id } from '../../plan/types.ts';
 import { cx, hrefOf, icon, visit, type Where } from './kit.tsx';
 import { drawer, open, type Vals } from './stack.ts';
@@ -61,14 +62,16 @@ const look = (text: string): Row[] => {
   if (!k) return [];
   const found: { kind: string; id: Id; name: string; sub?: string; to: Where | null }[] = ask.find(text);
   const rows = [...doing(k), ...found.map(({ to, ...r }) => ({ ...r, href: hrefOf(to) })).filter((r) => r.href)];
-  return rows.sort((a, b) => near(a.name, k) - near(b.name, k)).slice(0, 14);
+  return rows.sort((a, b) => near(a.name, k) - near(b.name, k));
 };
 
+/** 先列多少条，没列出来的写明还有几条 */
+const MOST = 14;
 const LABEL = '搜索需求、单号、人员、班次、操作';
 export function Find() {
   const [text, setText] = useState(''), [i, setI] = useState(0), [on, setOn] = useState(false);
   const box = useRef<HTMLDivElement>(null), inp = useRef<HTMLInputElement>(null);
-  const rows = on ? look(text) : [], at = Math.min(i, rows.length - 1);
+  const all = on ? look(text) : [], rows = all.slice(0, MOST), at = Math.min(i, rows.length - 1);
   const type = (t: string) => {
     setText(t);
     setI(0);
@@ -159,7 +162,7 @@ export function Find() {
       {!text && <kbd aria-hidden="true">/</kbd>}
       {on && text.trim() && (
         <div class="find-l" id="find-l" role="listbox" aria-label="搜索结果">
-          {rows.length ? rows.map(row) : (
+          {rows.length ? [...rows.map(row), all.length > MOST && <p key="more" class="find-0">{say.sp(`显示前 ${MOST} 项，另有 ${all.length - MOST} 项。请输入更完整的名称或单号`)}</p>] : (
             <p class="find-0">
               {`未找到与“${text.trim()}”匹配的内容。可搜索需求名称、RR、SR、AR、人员、班次、部件、版本，也可搜索“补丁”“请假”等操作。`}
             </p>

@@ -19,7 +19,7 @@ const TABS: [Tab, string, none: string][] = [
 const COUNTS = [['bad', '有目标预计延期'], ['warn', '有风险'], ['open', '待安排或核实'], ['ok', '按计划'], ['none', '未排内容']] as const;
 /** 下半部点开的是什么：一件事、一个班次、一列火车、一列里没摆出来的那几班。空的就是清单 */
 interface At { k: 'row' | 'shift' | 'train' | 'off'; id: string; key?: string }
-interface Kept { tab?: Tab; path: At[]; all: Record<string, boolean> }
+interface Kept { tab?: Tab; /** 从别处点过来要看的那一行 */ aim?: string; path: At[]; all: Record<string, boolean> }
 
 const Sw = ({ c }: { c?: number | null }) => h('i', { class: 'sw', 'data-t': c || 0 });
 const Sign = ({ m, size = 12 }: { m: BossCard['mark']; size?: number }) => (
@@ -182,10 +182,10 @@ const Row = ({ r, shift, n, pri, point, pick }: RowProps) => {
 interface PaneProps extends Pick<RowProps, 'point' | 'pick'> { kept: Kept; set: (v: Partial<Kept>) => void }
 /** 一张单子：先露 8 行，多的就地展开 */
 const Rows = ({ id, l, shift, pri, kept, set, ...rest }: PaneProps & { id: string; l: BossRow[]; shift?: Id; pri?: (r: BossRow) => boolean }) => {
-  const box = useRef<HTMLUListElement>(null), some = kept.all[id] || l.length <= MOST + 1 ? l : l.slice(0, MOST);
+  const box = useRef<HTMLUListElement>(null), open = kept.all[id] || l.length <= MOST + 1, pages = U.usePages<BossRow>(`boss.${shift ? 'shift' : id}`, l, '项', { at: open && kept.aim ? l.findIndex((r) => r.id === kept.aim) : -1, by: shift ?? id }), some = open ? pages.rows : l.slice(0, MOST);
   return [
-    h('ul', { key: 'l', ref: box }, some.map((r, i) => h(Row, { key: r.id, r, shift, n: shift ? i + 1 : undefined, pri: pri?.(r), ...rest }))),
-    some.length < l.length && h(
+    h('ul', { key: 'l', ref: box }, some.map((r, i) => h(Row, { key: r.id, r, shift, n: shift ? i + 1 + (open ? pages.from : 0) : undefined, pri: pri?.(r), ...rest }))),
+    open ? pages.pager : h(
       'button',
       {
         key: 'm',
@@ -355,7 +355,7 @@ export const Boss = ({ b, more = 0 }: { b: BossView; more?: number }) => {
         void li.offsetWidth;
         li.classList.add('hot');
       };
-      return set({ path: [], tab: id, ...b.rows[id].findIndex((r) => r.id === x.id) >= MOST && { all: { ...kept.all, [id]: true } } });
+      return set({ path: [], tab: id, aim: x.id, ...b.rows[id].findIndex((r) => r.id === x.id) >= MOST && { all: { ...kept.all, [id]: true } } });
     }
     // 再点一下同一个班次、同一列就收回去；从看板、名字条点的从头来，从单子里点的接着往下
     if (at && at.k === x.k && at.id === x.id && x.k !== 'row') return back();

@@ -28,8 +28,7 @@ test('A16 甲管 A、B，乙共管 B，丙管 C：甲改 B，甲乙看到同一�
 
 test('A17 部件关联三个开发组、两个测试组；这条需求少用一组，版本先空着：只派给实际的组，下一条默认不变；没关联的组选不了', async (t) => {
   const b = await office(t);
-  await b.go('管理员', 'group.edit', {}, { name: '平台组', kind: '开发' });
-  await b.go('管理员', 'group.edit', { groupId: byName(b.state.groups, '平台组').id }, { leadId: b.id('开发组长甲') });
+  await b.go('管理员', 'group.edit', {}, { name: '平台组', kind: '开发', leadId: b.id('开发组长甲') });
   const group = (name: string) => byName(b.state.groups, name).id;
   const am = await train(b, 'Android 主线', '2027-03-25'), [a1] = shiftsOf(b, am);
   await b.go('开发经理甲', 'comp.add', {}, { name: 'IM', project: '端', devGroups: [group('客户端组'), group('云服务组')], testGroups: [group('测试一组'), group('测试二组')] });

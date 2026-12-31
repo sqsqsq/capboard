@@ -58,17 +58,19 @@ t('E-27 H-03 至少留一名 5 级，和一名 4 级及以上', () => {
   go('adm', 'person.edit', { personId: 'dla' }, { roles: ['开发组长', '管理员'] });
   go('adm', 'person.edit', { personId: 'adm' }, { roles: ['开发经理'] });
 });
-t('P-01 P-04 H-40 进组日、离组日：能提前填，调组写清哪天起算哪个组', () => {
+t('P-01 P-04 H-40 到岗日、最后在职日：能提前填，调组写清哪天起算哪个组', () => {
   fresh();
-  no('离组日不能早于进组日', 'dla', 'person.edit', { personId: 'dev5' }, { joinOn: D(3, 20), leaveOn: D(3, 10) });
-  no('涉及今日以前，请填写原因', 'dla', 'person.edit', { personId: 'dev5' }, { joinOn: D(3, 1) });
-  const pv = preview('dla', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl', joinOn: D(3, 8) });
+  no('最后在职日不能早于到岗日', 'dlb', 'person.edit', { personId: 'dev5' }, { joinOn: D(3, 20), leaveOn: D(3, 10) });
+  no('涉及今日以前，请填写原因', 'dlb', 'person.edit', { personId: 'dev5' }, { joinOn: D(3, 1) });
+  no('由云服务组的组长办理（开发组长乙）', 'dla', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl' });
+  ok(!preview('dlb', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl' }).ok, '跨组的长期调整要开发经理');
+  const pv = preview('dm', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl', joinOn: D(3, 8) });
   has(said(pv), '今日起不再计入云服务组');
   has(said(pv), '3 月 8 日起计入客户端组，在此之前不计入任何组');
   has(said(pv), '项未完成任务');
-  go('dla', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl', joinOn: D(3, 8), leaveOn: D(6, 30) });
+  go('dm', 'person.edit', { personId: 'dev5' }, { groupId: 'gcl', joinOn: D(3, 8), leaveOn: D(6, 30) });
   eq([P('dev5').groupId, P('dev5').joinOn, P('dev5').leaveOn], ['gcl', D(3, 8), D(6, 30)]);
-  go('dla', 'person.edit', { personId: 'dev5' }, { joinOn: null, leaveOn: null });
+  go('dm', 'person.edit', { personId: 'dev5' }, { joinOn: null, leaveOn: null });
   ok(!('joinOn' in P('dev5')) && !('leaveOn' in P('dev5')));
 });
 t('H-22 明确不分组：记得下来，分到组就去掉', () => {
@@ -76,23 +78,27 @@ t('H-22 明确不分组：记得下来，分到组就去掉', () => {
   go('dla', 'person.edit', { personId: 'dev1' }, { groupId: null, apart: true });
   eq([P('dev1').groupId, P('dev1').apart], [null, true]);
   no('不能同时设为不分组', 'dla', 'person.edit', { personId: 'dev1' }, { groupId: 'gcl', apart: true });
-  go('dla', 'person.edit', { personId: 'dev1' }, { groupId: 'gsv', apart: false });
+  go('dlb', 'person.edit', { personId: 'dev1' }, { groupId: 'gsv', apart: false });
   ok(!('apart' in P('dev1')));
 });
 t('H-39 H-42 改人员：只改今天起，说清还有几项任务、哪列火车没人管', () => {
   fresh();
-  has(said(preview('dla', 'person.edit', { personId: 'dev5' }, { max: 80 })), '今日以前的人力记录不变');
+  has(said(preview('dlb', 'person.edit', { personId: 'dev5' }, { max: 80 })), '今日以前的人力记录不变');
   has(said(preview('adm', 'person.edit', { personId: 'dma' }, { roles: ['开发'] })), '火车 A 将没有管理人');
-  eq(preview('dla', 'person.edit', { personId: 'dev5' }, {}).title, '内容未变化');
+  eq(preview('dlb', 'person.edit', { personId: 'dev5' }, {}).title, '内容未变化');
 });
-t('组：同名、类别、组长查过才存', () => {
+t('组：同名、类别、正组长查过才存；建组归开发经理，正副组长不限等级、不能是同一人', () => {
   fresh();
-  no('已有同名的组', 'dla', 'group.edit', {}, { name: '客户端组' });
-  no('选项无效，请重新选择', 'dla', 'group.edit' as string, {}, { name: '新组', kind: '产品' });
-  no('组长须为 3 级及以上', 'dla', 'group.edit', {}, { name: '新组', leadId: 'dev1' });
-  no('不能更改类别', 'dla', 'group.edit', { groupId: 'gcl' }, { kind: '测试' });
-  go('dla', 'group.edit', {}, { name: '新组' });
-  no('所选内容已不存在', 'dla', 'group.edit', { groupId: 'g0' });
+  no('新建组由开发经理或管理员办理', 'dla', 'group.edit', {}, { name: '新组', leadId: 'dev1' });
+  no('已有同名的组', 'dm', 'group.edit', {}, { name: '客户端组', leadId: 'dev1' });
+  no('选项无效，请重新选择', 'dm', 'group.edit' as string, {}, { name: '新组', kind: '产品', leadId: 'dev1' });
+  no('请选择正组长', 'dm', 'group.edit', {}, { name: '新组' });
+  no('不能更改类别', 'dm', 'group.edit', { groupId: 'gcl' }, { kind: '测试' });
+  ok(preview('dm', 'group.edit', { groupId: 'gcl' }, { deputyIds: ['dla'] }).errors.length, '同一个人不能又正又副');
+  const g = list(st().groups).length;
+  go('dm', 'group.edit', {}, { name: '新组', leadId: 'dev1', members: [{ personId: 'dev1', ratio: 0, from: null }] });
+  eq([list(st().groups).length - g, list(st().groups).find(x => x.name === '新组')!.leadId], [1, 'dev1']);
+  no('所选内容已不存在', 'dm', 'group.edit', { groupId: 'g0' });
 });
 
 t('P-02 P-03 H-29 L4 请假：没开始的随便改，开始了的只能改结束日，撤销算到昨天', () => {
@@ -114,34 +120,34 @@ t('P-02 P-03 H-29 L4 请假：没开始的随便改，开始了的只能改结�
   eq([P('dev8').leaves[0].from, P('dev8').leaves[0].to], [D(3, 1), D(3, 3)]);
   eq(C().cap('dev8', D(3, 2)), 0);
   no('该请假已结束', 'dla', 'leave.remove', { personId: 'dev8', leaveId: l.id });
-  no('需 3 级权限', 'dev8', 'leave.add', { personId: 'dev8' });
+  no('由客户端组的组长办理（开发组长甲）', 'dev8', 'leave.add', { personId: 'dev8' });
 });
-t('H-41 借调：只扣原来的组，列出期间已安排的任务；原因不进通知和变更记录', () => {
+t('H-41 请假：任务顺延，说清是哪几项；老写法“借调”只扣原来的组，提醒改用安排借调；原因不进通知和变更记录', () => {
   fresh();
   const p = { personId: 'dev4' },
     set = { from: D(3, 8), to: D(3, 19), why: '借调到客户端组' },
     pv = preview('dlb', 'leave.add', p, set),
     cap = C().gcap('gcl', D(3, 9));
-  has(said(pv), '借调期间只从云服务组扣减人力，借入的组不增加人力');
-  has(said(pv), '请假期间仍安排了');
+  has(said(pv), '借调请改用“安排借调”登记，调入的组才会增加人力');
+  has(said(pv), '2 项任务会顺延');
   const n = st().logs.length, m = st().notices.length;
   go('dlb', 'leave.add', p, set);
   eq(C().gcap('gcl', D(3, 9)), cap);
   ok(!J([st().logs.slice(n), st().notices.slice(m)]).includes('借调'), '请假原因漏出去了');
 });
 
-t('U-04 预留人力：只挂组、4 级登记和动用，占组的额度；动用就是改小或提前结束', () => {
+t('U-04 机动人力：只挂组、本组组长或开发经理登记和动用，占组的额度；动用就是改小或提前结束', () => {
   fresh();
   const set = { name: '线上应急', groupId: 'gcl', count: 2, ratio: 100, from: D(3, 8), to: D(4, 9), reason: '春季大促' },
     used = () => C().gday('gcl', D(3, 10)).used,
     was = used();
-  no('每天投入须在', 'dla', 'other.edit', { otherId: 'O1' }, { ratio: null, name: '改名' });
-  no('需 4 级权限', 'tl', 'other.add', { kind: '预留' }, set);
+  no('每天投入须在', 'tl', 'other.edit', { otherId: 'O1' }, { ratio: null, name: '改名' });
+  no('由客户端组的组长办理（开发组长甲）', 'tl', 'other.add', { kind: '预留' }, set);
   no('只能按组登记', 'dma', 'other.add', { kind: '预留' }, { ...set, personId: 'dev1' });
   const id = go('dma', 'other.add', { kind: '预留' }, set) && list(st().others).pop()!.id;
   eq([st().others[id].kind, used() - was], ['预留', 200]);
-  no('需 4 级权限', 'tl', 'other.edit', { otherId: id }, { count: 1 });
-  has(go('dma', 'other.edit', { otherId: id }, { count: 1 }).title, '已动用预留人力');
+  no('由客户端组的组长办理（开发组长甲）', 'tl', 'other.edit', { otherId: id }, { count: 1 });
+  has(go('dma', 'other.edit', { otherId: id }, { count: 1 }).title, '已动用机动人力');
   eq(used() - was, 100);
   go('dma', 'other.remove', { otherId: id });
   ok(!st().others[id]);
@@ -264,14 +270,14 @@ t('H-79 V-29 只换负责人：按人数的组也能换，不能换成外面的�
   no('须从已选人员中选择', 'dla', 'task.owner', { taskId: 'K1001' }, { ownerId: 'dev1' });
   no('与当前负责人相同', 'dla', 'task.owner', { taskId: 'K1001' }, { ownerId: 'dev2' });
   no('尚未分配', 'dla', 'task.owner', { taskId: 'K1101' }, { ownerId: 'dev1' });
-  no('需 3 级权限', 'dev8', 'task.owner', { taskId: 'K1001' }, { ownerId: 'dev8' });
+  no('由客户端组的组长办理（开发组长甲）', 'dev8', 'task.owner', { taskId: 'K1001' }, { ownerId: 'dev8' });
   st().people.dev13.groupId = 'gin';
   no('的成员', 'dlc', 'task.owner', { taskId: 'K1401' }, { ownerId: 'dev1' });
   const was = JSON.stringify(C().task.K1401);
   go('dlc', 'task.owner', { taskId: 'K1401' }, { ownerId: 'dev13' });
   eq([st().tasks.K1401.ownerId, st().tasks.K1401.people, JSON.stringify(C().task.K1401)], ['dev13', [], was]);
 });
-t('H-79 还没分组的人分到组：本人收到“你已分到…”；换组、确定不分组的不发这条', () => {
+t('H-79 还没分组的人分到组：本人收到“你已分到…”；换组的说清现在在哪个组、投入多少，确定不分组的不发', () => {
   fresh();
   st().people.dev1.groupId = null;
   const got = (f: () => void) => {
@@ -282,7 +288,7 @@ t('H-79 还没分组的人分到组：本人收到“你已分到…”；换组
     set = (more: Partial<Payload<'person.edit'>>) => () => go('adm', 'person.edit', { personId: 'dev1' }, more);
   eq(got(set({ apart: true })), []);
   eq(got(set({ groupId: 'gsv', apart: false, roles: ['测试'] })), ['你已分到云服务组']);
-  eq(got(set({ groupId: 'gcl' })), []);
+  eq(got(set({ groupId: 'gcl' })), ['你的所属组已调整：客户端组 100%']);
 });
 t('V-26 调整投入、换人时顺手改剩余：负数、0、超大、不是数的都不收，没开始的不能改', () => {
   fresh();
@@ -388,7 +394,7 @@ t('K-10 分配的预览写出最晚哪天开始；正好卡在截止日的写时
   ok(!line({ pd: 5 }).includes('最晚'));
   eq(JSON.stringify(st()), was);
 });
-t('H-05 组从按人数改成按名单、改人数：保存以前写清产能从多少变多少，按人数排的任务照旧，改回去就恢复', () => {
+t('G12 H-05 组从按人数改成按名单、改人数：保存以前写清产能从多少变多少，按人数排的任务照旧，改回去就恢复', () => {
   fresh();
   const g = list(st().groups).find(g => g.mode === '人数' && list(st().tasks).some(k => k.groupId === g.id && k.count > 0))!,
     day = D(3, 8),
@@ -412,25 +418,26 @@ noBadText();
 t('H-06 开发任务换了组：还没分配的配合测试跟着换到同一个组，回执写一句；已经分配的不动，只提醒', () => {
   const swap = (v: Vals) => ({ rows: v.rows.map(r => (r.id === 'K902' ? { ...r, groupId: 'gsv' } : r)), reason: '改由服务组做' });
   const help = () => list(st().tasks).find(k => k.phase === '配合测试' && k.after.includes('K903'))!;
-  fresh();
+  // 开发组还没接单的，分工时才能换组
+  const open = () => { fresh(); Object.assign(st().tasks.K902, { state: '等分配', reply: null, people: [], count: 0, ownerId: null, startOn: null, plan: null }); };
+  open();
   go('adm', 'work.split', { demandId: 'D9' }, addHelp);
   const n = st().notices.length, r = go('adm', 'work.split', { demandId: 'D9' }, swap);
   eq([st().tasks.K902.groupId, help().groupId, help().state], ['gsv', 'gsv', '等分配']);
   has(JSON.stringify(r), `随开发任务改由${S().group('gsv')}负责`);
   ok(st().notices.slice(n).some(x => x.to === 'dlb' && /登录安全/.test(x.text)), '新的组长知道');
-  fresh();
+  open();
   go('adm', 'work.split', { demandId: 'D9' }, addHelp);
   go('adm', 'task.assign', { taskId: help().id }, { reason: '甲' });
   const who = help().people.slice(), q = go('adm', 'work.split', { demandId: 'D9' }, swap);
   eq([st().tasks.K902.groupId, help().groupId, help().people], ['gsv', 'gcl', who]);
   has(JSON.stringify(q), '请确认是否需要调整');
 });
-t('H-39 把组长的角色降到 3 级以下，保存前提示先换组长；仍有 3 级、不是组长的不提示', () => {
+t('H-39 改组长的角色：组长不看等级，改完还是组长，不催着换', () => {
   fresh();
-  const say = (personId: Id, roles: Role[]) => said(preview('adm', 'person.edit', { personId }, { roles }));
-  has(say('dla', ['开发']), `${S().person('dla')}仍是${S().group('gcl')}组长，请先更换组长`);
-  ok(!say('dla', ['测试组长']).includes('请先更换组长'));
-  ok(!say('dma', ['开发']).includes('请先更换组长'));
+  ok(!said(preview('adm', 'person.edit', { personId: 'dla' }, { roles: ['开发'] })).includes('更换组长'));
+  go('adm', 'person.edit', { personId: 'dla' }, { roles: ['开发'] });
+  eq([st().groups.gcl.leadId, CB.act.can('task.assign', { taskId: 'K109' }).ok], ['dla', true]);
 });
 t('U-03 需求外工作可按总人天登记：平摊到每天，改起止日总数不变，直接改人数就不再按总数算；只限挂在组上的', () => {
   fresh();
@@ -454,6 +461,6 @@ t('U-03 需求外工作可按总人天登记：平摊到每天，改起止日总
   no('不能按总工作量登记', 'dma', 'other.edit', { otherId: 'O1' }, { pd: 5 });
   go('dma', 'other.edit', { otherId: id }, { pd: 10, reason: '必须做' });
   CB.store.advanceTo(D(3, 15));
-  go('adm', 'past.fix', { kind: 'other', id }, { fields: { to: D(3, 10) }, refreeze: D(3, 9), reason: '登记有误' });
+  go('adm', 'past.fix', { kind: 'other', id }, { fields: { to: D(3, 10) }, reason: '登记有误' });
   eq([O(id).pd, O(id).count, O(id).ratio, O(id).to], [10, 4, 83, D(3, 10)]);
 });

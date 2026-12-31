@@ -6,6 +6,7 @@ type Got<K extends keyof typeof q> = NonNullable<ReturnType<(typeof q)[K]>>;
 
 export type MineView = Got<'mine'>;
 export type TaskRow = MineView['now'][number];
+export type TaskLine = Got<'tasks'>['rows'][number];
 export type TaskFull = Got<'task'>;
 export type LoadBar = MineView['load'][number];
 export type OverRow = MineView['overs'][number];
@@ -49,6 +50,7 @@ export type TeamsView = Got<'teams'>;
 export type GroupCard = TeamsView['groups'][number];
 export type PersonCard = GroupCard['people'][number];
 export type GroupView = Got<'group'>;
+export type HandView = Got<'hand'>;
 export type PersonView = Got<'person'>;
 export type TestsView = Got<'tests'>;
 export type TestsShift = TestsView['shifts'][number];
@@ -56,6 +58,7 @@ export type RepliesView = Got<'replies'>;
 export type Pile = RepliesView['piles'][number];
 export type PileRow = Pile['rows'][number];
 
+export type PartRow = Got<'parts'>['rows'][number];
 export type TimelineView = Got<'timeline'>;
 export type TrainLine = TimelineView['trains'][number];
 export type ShiftCard = TrainLine['shifts'][number];

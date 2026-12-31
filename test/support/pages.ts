@@ -18,7 +18,7 @@ type Node = El | string;
 interface VNode { type: unknown; props: Props; __c?: object; __?: VNode }
 /** 页面上的一个操作：点了就打开它的抽屉 */
 export interface Act { type: string; payload: object }
-interface Preact { options: Record<string, ((vnode: VNode) => void) | undefined>; Fragment: unknown; h(type: unknown, props: Props): VNode }
+interface Preact { options: Record<string, ((vnode: VNode) => void) | undefined>; Fragment: unknown; h(type: unknown, props: Props): VNode; render(what: unknown, into: object): void }
 
 function draw(preact: Preact, what: unknown, parent?: VNode): Node[] {
   if (what === null || what === undefined || typeof what === 'boolean' || typeof what === 'function') return [];
@@ -96,6 +96,10 @@ interface Web {
   client: typeof import('../../src/web/client.ts');
   act: typeof import('../../src/web/ui/store.ts').act;
   store: typeof import('../../src/web/ui/store.ts').store;
+  checks: typeof import('../../src/web/ui/store.ts').checks;
+  pull: typeof import('../../src/web/ui/store.ts').pull;
+  forms: typeof import('../../src/web/ui/stack.ts').forms;
+  list: typeof import('../../src/web/ui/list.tsx');
   SceneBtn: typeof import('../../src/web/entry.tsx').SceneBtn;
   files: typeof import('../../src/web/pages/import-result.ts');
   intake: typeof import('../../src/web/pages/settings-files.tsx');
@@ -110,7 +114,9 @@ async function pack(dir: string): Promise<Web> {
 export { U };
 export * as preact from 'preact';
 export * as client from './client.ts';
-export { act, store } from './ui/store.ts';
+export { act, checks, pull, store } from './ui/store.ts';
+export { forms } from './ui/stack.ts';
+export * as list from './ui/list.tsx';
 export { SceneBtn } from './entry.tsx';
 export * as files from './pages/import-result.ts';
 export * as intake from './pages/settings-files.tsx';
@@ -133,6 +139,8 @@ export { listText } from './pages/version-more.tsx';`;
   await writeFile(file, made.outputFiles[0].text);
   return await import(pathToFileURL(file).href) as Web;
 }
+/** 页面在 window 上听着的 */
+export const heard: Record<string, () => void> = {};
 /** 页面在画的时候会看的几样：地址、窗口多宽、是不是减少动态 */
 function browser() {
   const place = { hash: '', pathname: '/', search: '', reload() {}, assign() {} };
@@ -140,7 +148,7 @@ function browser() {
   const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   put('location', place);
   put('history', { state: {}, replaceState: go, pushState: go });
-  put('addEventListener', () => {});
+  put('addEventListener', (type: string, f: () => void) => { heard[type] = f; });
   put('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} });
   put('innerWidth', 1366);
   put('innerHeight', 768);
@@ -197,6 +205,23 @@ export async function startPages(t: TestContext, setup: Setup = {}) {
       const { name, params } = U.route(), page = U.pages[name];
       assert.ok(page, `没有这一页：${hash}`);
       return paint(() => page.render(params));
+    },
+    /** 开着不关的一页：最外面那层交给 Preact 跑，取数、换条件都是真的。每画一遍记一份，shown 按先后给出来 */
+    live() {
+      const outs: unknown[] = [], into = { childNodes: [], firstChild: null };
+      const Outer = () => {
+        const { name, params } = U.route(), { type, props } = U.pages[name].render(params) as unknown as VNode;
+        outs.push((type as (props: Props) => unknown)(props));
+        return null;
+      };
+      t.after(() => preact.render(null, into));
+      return {
+        go(hash: string) {
+          location.hash = hash;
+          preact.render(preact.h(Outer, {}), into);
+        },
+        shown: (): Shown[] => outs.map((out) => paint(() => out)),
+      };
     },
     /** 这一页上有哪些操作，去掉重复的 */
     acts(hash: string): Act[] {

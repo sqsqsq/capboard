@@ -314,7 +314,7 @@ export function upgradeState(entries: readonly Entry[], config: CalendarConfig, 
     reserve.set(key, (reserve.get(key) ?? 0) + (toHundredths(use.people) ?? 0));
   }
   for (const { value: work } of old.parallel.values()) {
-    const kind = work.type === '缓冲' ? '预留' : work.type, name = work.name ?? (kind === '预留' ? '预留人力' : kind);
+    const kind = work.type === '缓冲' ? '预留' : work.type, name = work.name ?? (kind === '预留' ? '机动人力' : kind);
     const put = (id: Id, from: Day, to: Day, seat: Pick<Other, 'count' | 'ratio' | 'pd'>) => {
       others[id] = { id, name, personId: work.personId ?? null, groupId: work.personId ? people[work.personId]?.groupId ?? null : work.poolId ?? null, from, to, ...seat, ...kind === '预留' ? { kind } : {} } satisfies Other;
     };
@@ -379,7 +379,7 @@ export function upgradeState(entries: readonly Entry[], config: CalendarConfig, 
   const state: State = {
     v: 2, today, seq, sourceOn: false, roleLevels: { ...old.roleLevels }, calendar: { source, range, holidays, workWeekends, edits: {} }, people, groups,
     components: cloud ? { [cloud]: { id: cloud, name: '云侧', project: '', srcId: null, by: '手填', testToo: true, devGroups: cloudPools.filter((id) => groups[id].kind === '开发'), testGroups: cloudPools.filter((id) => groups[id].kind === '测试') } } : {},
-    versions: {}, trains: calendar.trains.length ? { [trainId]: train } : {}, shifts, demands, order: items.map(({ id }) => id), contents, targets, srs: {}, ars: {}, tasks, needs, rounds, others, diffs: {},
+    versions: {}, trains: calendar.trains.length ? { [trainId]: train } : {}, shifts, demands, order: items.map(({ id }) => id), contents, targets, srs: {}, ars: {}, tasks, needs, rounds, others, loans: {}, hands: {}, diffs: {},
     applies: Object.fromEntries([...old.joins].map(([id, join]) => [id, { ...join }])), refresh: { last: null, at: {}, runs: [], gaps: [] },
   };
   // 落库、冲突检查都不许有 undefined，这里去掉，和存一圈再读出来的一样。NaN 存一圈会悄悄变成 null，所以当场报错，库退回原样

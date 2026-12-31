@@ -6,7 +6,7 @@ import { calcWith, carry, isOpen, type Calc } from './calc.ts';
 import { say, sayer, type Say, type Tone } from './say.ts';
 import type { Pull } from './pull.ts';
 import { nearText, rrNo, rrOwner, source as X } from './source.ts';
-import { V, byRole, levelOf, mgrs, runs, notMine, rolesFrom, seAll } from './act.ts';
+import { V, byRole, headsTold, levelOf, mgrs, runs, notMine, rolesFrom, seAll } from './act.ts';
 import { linkSr } from './act-import.ts';
 import { soonest } from './act-team.ts';
 import { HOLDS } from './act-work.ts';
@@ -803,7 +803,7 @@ export const withdraw = (x: Run, t: Target, reason: string) => {
     x.line(`${undone(ks, '仅用于该目标的 ')}，是否取消由组长决定`);
     for (const g of B.uniq(ks.map(k => k.groupId)))
       x.tell(
-        B.pick(x.s.groups, g)?.leadId,
+        headsTold(x.s, g),
         `交付目标已撤出：${x.S.target(t.id)}，请确认是否取消任务：${ks.filter(k => k.groupId === g).map(k => x.S.task(k.id)).join('、')}`,
         { kind: 'task', id: ks[0].id },
         `确认是否取消任务：${ks.filter(k => k.groupId === g).map(k => x.S.task(k.id)).join('、')}`
@@ -987,11 +987,11 @@ export const demandEnd = def('demand.end', {
     }
     x.title = `${endWord(d)}：${d.name}`;
     x.link = dl(d.id);
-    if (ts.length) x.line(`已撤出 ${ts.length} 个交付目标：${S.join(ts.map(t => S.target(t.id)), 3)}`);
+    if (ts.length) x.line(`撤出 ${ts.length} 个交付目标：${S.join(ts.map(t => S.target(t.id)), 3)}`);
     if (ks.length) x.line(`${undone(ks)}，是否取消由组长决定`);
     for (const g of B.uniq(ks.flatMap(k => k.groupId || []))) {
       const l = ks.filter(k => k.groupId === g), text = `确认是否取消任务：${S.join(l.map(k => S.task(k.id)), 3)}`;
-      x.tell(x.s.groups[g].leadId, `需求已取消：${d.name}，请${text}`, { kind: 'task', id: l[0].id }, text);
+      x.tell(headsTold(x.s, g), `需求已取消：${d.name}，请${text}`, { kind: 'task', id: l[0].id }, text);
     }
     const why = x.reason ? `，原因：${x.reason}` : '', word = `需求${endWord(d)}：${d.name}`;
     x.tell(d.by, `${word}${why}`, dl(d.id));
@@ -1137,7 +1137,7 @@ const upstream = (c: Calc): UpRow[] => [
 
 /** 看板以外的工作变了要告诉谁：受影响任务的组长，和这几列火车的管理人 */
 const outWho = (x: Run, n: Need) => [
-  ...n.blockTaskIds.map(i => B.pick(x.s.groups, B.pick(x.s.tasks, i)?.groupId)?.leadId),
+  ...n.blockTaskIds.flatMap(i => headsTold(x.s, B.pick(x.s.tasks, i)?.groupId)),
   ...mgrs(x.s, B.uniq(n.downTargetIds.map(i => x.s.targets[i].trainId)))
 ];
 const readyText = (S: Say, on: Day | null | undefined) => (on ? `就绪日期为 ${S.date(on)}` : '就绪日期待定');
@@ -1160,7 +1160,7 @@ const tellNeed = (x: Run, c: Calc, n: Need) => {
     x.tell(byRole(x.s, 'SE 组长'), `依赖项待明确：${downs}依赖 ${n.upId}，请确认具体 SR`, dl(c.demandOf(n.downTargetIds[0]).id), `明确所依赖的 ${n.upId} 的具体 SR`);
   else
     x.tell(
-      up.flatMap(t => [t.ownerId, B.pick(x.s.groups, t.groupId)?.leadId]),
+      up.flatMap(t => [t.ownerId, ...headsTold(x.s, t.groupId)]),
       `${downs}依赖“${S.upName(n)}”${by ? `，须在 ${S.date(by)}前就绪` : ''}`,
       up[0] ? { kind: 'task', id: up[0].id } : null,
       !ls.some(l => l.planBad || l.runBad || l.state === '对方没安排') ? '' : by ? `确认能否在 ${S.date(by)}前就绪` : '确认预计就绪日'
@@ -1350,7 +1350,7 @@ export const needRemove = def('need.remove', {
     x.link = dl(d.id);
     x.log('need', n.id, `移除依赖：${name}`, { demandId: d.id });
     x.tell(
-      out ? outWho(x, n) : up.flatMap(t => [t.ownerId, B.pick(x.s.groups, t.groupId)?.leadId]),
+      out ? outWho(x, n) : up.flatMap(t => [t.ownerId, ...headsTold(x.s, t.groupId)]),
       `${n.downTargetIds.map(i => x.S.target(i)).join('、')}不再依赖“${name}”`,
       up[0] ? { kind: 'task', id: up[0].id } : null
     );

@@ -7,7 +7,7 @@ import { calc } from '../src/plan/calc.ts';
 import { within, type Ctx } from '../src/plan/ctx.ts';
 import { q } from '../src/plan/query.ts';
 import { sayer } from '../src/plan/say.ts';
-import type { Day, FrozenDay, Id, Past, State } from '../src/plan/types.ts';
+import type { Day, FrozenDay, FrozenItem, Id, Past, State } from '../src/plan/types.ts';
 import { upgradeState } from '../src/plan/upgrade.ts';
 import saved from './fixtures/upgrade-120.json' with { type: 'json' };
 import { config } from './support/d1.ts';
@@ -15,7 +15,7 @@ import { board } from './support/keep.ts';
 
 /** 在这份数据里看一眼 */
 const at = <T>(state: State, me: Id, look: () => T, more: Partial<Ctx> = {}): T => within({ state, me: state.people[me], ...more }, look);
-const row = (used: number, cap = 100, items: [string, number][] = [], leave = '') => ({ used, cap, leave, items });
+const row = (used: number, cap = 100, items: FrozenItem[] = [], leave = '') => ({ used, cap, leave, items });
 const day = (people: FrozenDay['people'], groups: FrozenDay['groups'] = {}): FrozenDay => ({ v: 2, people, groups });
 
 test('H-15 H-16 团队页从某一天看起：过去的照当天冻结的，今天起照现在排的；没有记录的那天标出来', async (t) => {
@@ -25,7 +25,7 @@ test('H-15 H-16 团队页从某一天看起：过去的照当天冻结的，今�
     who = task.people[0],
     gid = task.groupId!;
   const past: Past = {
-    '2027-03-01': day({ [who]: row(130, 100, [[task.id, 100], ['删掉的', 30]]) }, { [gid]: { used: 160, cap: 300 } }),
+    '2027-03-01': day({ [who]: row(130, 100, [[task.id, 100, gid, 1], ['删掉的', 30]]) }, { [gid]: { used: 160, cap: 300 } }),
     '2027-03-02': day({ [who]: row(0, 0, [], '请假') }, { [gid]: { used: 0, cap: 200 } }),
   };
   const see = (from?: Day) => at(s, 'dm', () => q.person(who, { days: 5, from })!, { past });

@@ -82,12 +82,12 @@ test('L3 H-12 没上车的，下一班只能选晚于本班的；选了就改到
   assert.deepEqual([b.state.targets.T3.plan, b.state.targets.T3.firstPlan], ['am-9.4', first]);
 });
 
-test('L4 P-03 请假只让本人超出：组的产能少一个人，已排的人数不变，组不报超出', async (t) => {
+test('G25 L4 P-03 请假：组的产能少一个人，当天不推进也不占用，组和本人都不报超出', async (t) => {
   const b = await board(t), group = () => [b.c.gcap('gcl', '2027-03-09'), b.c.gday('gcl', '2027-03-09').used];
   assert.deepEqual(group(), [650, 490]);
   await b.go('dla', 'leave.add', {}, { personId: 'dev3', from: '2027-03-08', to: '2027-03-09' });
-  assert.deepEqual([group(), b.c.overs('group', 'gcl')], [[550, 490], []]);
-  assert.ok(b.c.pday('dev3', '2027-03-09').over > 0);
+  assert.deepEqual([group(), b.c.overs('group', 'gcl')], [[550, 370], []]);
+  assert.deepEqual([b.c.pday('dev3', '2027-03-09').used, b.c.pday('dev3', '2027-03-09').over], [0, 0]);
 });
 
 test('H-04 L4 P-01 P-04 加一个人，组的产能当天就多；离组日当天还算，次日起不算', async (t) => {
@@ -170,10 +170,10 @@ test('L3 X-01 开发剩余改长，后面的测试被推到测试 2 已排满的
   assert.ok((await b.notices('tl')).some((one) => /测试 2.*3 月 19～22 日/.test(one)));
 });
 
-test('H-44 没开始的任务不能更新剩余，从接口改也拦，写明开始以后才能改；预估工作量要 3 级才能改', async (t) => {
+test('H-44 没开始的任务不能更新剩余，从接口改也拦，写明开始以后才能改；预估工作量由本组组长改', async (t) => {
   const b = await board(t), was = JSON.stringify(b.state.tasks.K302);
   for (const who of ['t2', 'tl']) await b.no(/任务开始后才能更新剩余工作量/, who, 'task.left', { taskId: 'K302' }, { left: 5 });
-  await b.no(/需 3 级权限（.*测试组长.*），当前身份为 2 级（测试）/, 't2', 'task.assign', { taskId: 'K302' }, { pd: 5 }, 403);
+  await b.no(/由测试一组的组长办理（测试组长甲）/, 't2', 'task.assign', { taskId: 'K302' }, { pd: 5 }, 403);
   assert.equal(JSON.stringify(b.state.tasks.K302), was);
 });
 

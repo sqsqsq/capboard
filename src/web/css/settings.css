@@ -58,8 +58,11 @@
   .set-people tr:last-child { border-bottom: 0; }
   .set-people .tbl .main-tr > td { grid-column: 1 / -1; padding: 0; border: 0; text-align: left; }
   .set-people .tbl .main-tr > td:first-child { grid-column: 1; }
-  .set-people .tbl .main-tr > td:nth-child(6) { grid-area: 1 / 2; }
-  .set-people td:nth-child(3)::before { content: '组　'; color: var(--ink-3); }
-  .set-people td:nth-child(4)::before { content: '每天最多投入　'; color: var(--ink-3); }
-  .set-people td:nth-child(5):has(:not(:empty))::before { content: '请假　'; color: var(--ink-3); }
+  .set-people .tbl .main-tr > td[data-k=a] { grid-area: 1 / 2; }
+  .set-people td[data-k=g]::before { content: '组　'; color: var(--ink-3); }
+  .set-people td[data-k=m]::before { content: '每天最多投入　'; color: var(--ink-3); }
+  .set-people td[data-k=l]:has(:not(:empty))::before { content: '请假　'; color: var(--ink-3); }
+  .set-people td[data-k=d]:not(:empty)::before { content: '组内职责　'; color: var(--ink-3); }
+  .set-people td[data-k=x]:not(:empty)::before { content: '下次变动　'; color: var(--ink-3); }
+  .set-people td[data-k=o]:not(:empty)::before { content: '等待接手　'; color: var(--ink-3); }
 }

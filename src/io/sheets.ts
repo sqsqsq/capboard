@@ -2,9 +2,11 @@
 // 导出照这里写，导入照这里比：一格和“现在导出会写的”一样，就是没改。所以导出再导入一定没有变化。
 import type { Workbook, Worksheet } from 'exceljs';
 import { list } from '../plan/base.ts';
+import { rateOf } from '../plan/calc.ts';
+import { END, headcountOn, joinsOf, rowsFrom, simple } from '../plan/crew.ts';
 import { taskWord } from '../plan/say.ts';
 import type {
-  Ar, Component, Content, Cycle, Day, Demand, Group, Id, Leave, Other, Person, Shift, ShiftMap, Sr, State, Target, Task, Train,
+  Ar, Component, Content, Cycle, Day, Demand, Group, Id, Join, Leave, Other, Person, Shift, ShiftMap, Sr, State, Target, Task, Train,
 } from '../plan/types.ts';
 import { ApiError } from '../server/errors.ts';
 import { dayText } from './cells.ts';
@@ -25,10 +27,14 @@ export interface Column {
   fixed?: true;
   /** 对应记录的哪几个字段，查“谁改过这一格”用。 */
   of: readonly string[];
+  /** 2.2.0 以前的表头，照样认。 */
+  old?: string;
+  /** 以前的叫法 → 现在的叫法。 */
+  was?: Readonly<Record<string, string>>;
 }
 
 const col = (
-  key: string, head: string, kind: Kind, of: string | readonly string[] = key, more: Pick<Column, 'must' | 'fixed'> = {},
+  key: string, head: string, kind: Kind, of: string | readonly string[] = key, more: Pick<Column, 'must' | 'fixed' | 'old' | 'was'> = {},
 ): Column =>
   ({ key, head, kind, of: typeof of === 'string' ? [of] : of, ...more });
 const must = { must: true } as const;
@@ -50,10 +56,10 @@ export const SHEETS = {
     col('name', '姓名', 'text', 'name', must),
     col('empNo', '工号', 'code'),
     col('roles', '角色', 'list'),
-    col('group', '组', 'text', ['groupId', 'apart']),
+    col('group', '组', 'text', ['groupId', 'apart', 'joins']),
     col('max', '每天最多投入（%）', 'percent'),
-    col('joinOn', '进组日', 'date'),
-    col('leaveOn', '离组日', 'date'),
+    col('joinOn', '到岗日', 'date', 'joinOn', { old: '进组日' }),
+    col('leaveOn', '最后在职日', 'date', 'leaveOn', { old: '离组日' }),
     col('active', '在名单中', YES),
     id,
   ],
@@ -61,8 +67,20 @@ export const SHEETS = {
     col('name', '组名', 'text', 'name', must),
     col('kind', '类型', ['SE', '开发', '测试'], 'kind', must),
     col('lead', '组长', 'text', 'leadId'),
+    col('deputies', '副组长', 'list', ['deputyIds', 'headTo']),
     col('mode', '管理方式', ['名单', '人数']),
-    col('headcount', '总人数', 'num'),
+    col('headcount', '总人数', 'num', ['headcount', 'heads']),
+    col('heads', '以后的人数', 'list'),
+    id,
+  ],
+  成员与投入: [
+    col('person', '姓名', 'text', [], both),
+    col('group', '组', 'text', [], both),
+    col('kind', '类型', ['长期', '临时支援'], [], both),
+    col('ratio', '每天投入（%）', 'percent', ['joins', 'temps', 'max'], must),
+    col('from', '开始日期', 'date', ['joins', 'temps']),
+    col('to', '结束日期', 'date', ['joins', 'temps']),
+    col('outs', '从哪些组调出', 'list', 'temps'),
     id,
   ],
   请假: [
@@ -74,7 +92,7 @@ export const SHEETS = {
   ],
   需求外工作: [
     col('name', '工作内容', 'text', 'name', must),
-    col('kind', '类型', ['需求外工作', '预留'], 'kind', fixed),
+    col('kind', '类型', ['需求外工作', '机动人力'], 'kind', { fixed: true, was: { 预留: '机动人力' } }),
     col('person', '人员', 'text', 'personId'),
     col('group', '组', 'text', 'groupId'),
     col('count', '人数', 'num'),
@@ -171,7 +189,7 @@ export const SHEETS = {
     col('docs', 'SR、AR 单号', 'list', ['srNo', 'arNos']),
     col('group', '负责组', 'text', 'groupId'),
     col('pd', '工作量（人天）', 'num'),
-    col('people', '人员', 'list'),
+    col('people', '人员', 'list', ['people', 'ratios', 'ratio']),
     col('count', '人数', 'int'),
     col('ratio', '每天投入（%）', 'percent'),
     col('startOn', '计划开始日期', 'date'),
@@ -263,25 +281,40 @@ export function readCycle(text: string): Cycle | null {
 export interface Ref { table: keyof State; id: Id; sub?: Id }
 export const keyOf = ({ table, id: key }: Ref): string => `${table}/${key}`;
 
+const groupNames = (v: Look, ids: readonly Id[]) => join(ids.map((key) => v.s.groups[key]?.name));
 const personCells = (v: Look, one: Person): Cells => ({
   name: one.name, empNo: one.empNo ?? null, roles: join(one.roles), max: one.max,
-  group: one.groupId ? v.s.groups[one.groupId]?.name ?? null : one.apart ? '不分组' : null,
+  // 在几个组、分几段的，各组投入写在“成员与投入”表，这里只写名字
+  group: groupNames(v, [...new Set(rowsFrom(one, v.s.today).map(({ groupId }) => groupId))]) ?? (one.apart ? '不分组' : null),
   joinOn: one.joinOn ?? null, leaveOn: one.leaveOn ?? null, active: yes(one.active), id: one.id,
 });
 const groupCells = (v: Look, one: Group): Cells => ({
   name: one.name, kind: one.kind, lead: v.person(one.leadId), mode: one.mode,
-  headcount: one.mode === '人数' ? one.headcount : null, id: one.id,
+  deputies: join((one.deputyIds ?? []).filter((key) => (one.headTo?.[key] ?? END) >= v.s.today).map(v.person)),
+  headcount: one.mode === '人数' ? headcountOn(one, v.s.today) : null,
+  heads: join((one.heads ?? []).filter(({ from }) => from > v.s.today).map(({ from, count }) => `${from} 起 ${count} 人`)), id: one.id,
 });
+/** 长期的一段靠组和起始日认，临时支援靠自己的编号。 */
+export const segOf = ({ groupId, from }: Pick<Join, 'groupId' | 'from'>): Id => `${groupId}@${from ?? ''}`;
+/** “成员与投入”的编号：人和段写在一起。 */
+export const SEG = '|';
+function shareCells(v: Look, one: Person, sub: Id): Cells | null {
+  const temp = one.temps?.find(({ id: key }) => key === sub), seg = temp ?? joinsOf(one).find((join) => segOf(join) === sub);
+  return seg ? {
+    person: v.person(one.id) ?? one.name, group: v.s.groups[seg.groupId]?.name ?? null, kind: temp ? '临时支援' : '长期', ratio: seg.ratio,
+    from: seg.from ?? null, to: seg.to ?? null,
+    outs: temp ? join(temp.outs.map(({ groupId, ratio }) => `${v.s.groups[groupId]?.name ?? ''}（${ratio}%）`)) : null, id: `${one.id}${SEG}${sub}`,
+  } : null;
+}
 const leaveCells = (v: Look, person: Person, one: Leave): Cells =>
   ({ person: v.person(person.id) ?? person.name, from: one.from, to: one.to, why: one.why || null, id: one.id });
 const otherCells = (v: Look, one: Other): Cells => ({
-  name: one.name, kind: one.kind ?? '需求外工作', person: v.person(one.personId),
+  name: one.name, kind: one.kind === '预留' ? '机动人力' : '需求外工作', person: v.person(one.personId),
   group: one.groupId ? v.s.groups[one.groupId]?.name ?? null : null,
   // 按总人天登记的，人数和每天投入是算出来的，不写
   count: one.personId || one.pd ? null : one.count, ratio: one.pd ? null : one.ratio, pd: one.pd ?? null,
   from: one.from, to: one.to, id: one.id,
 });
-const groupNames = (v: Look, ids: readonly Id[]) => join(ids.map((key) => v.s.groups[key]?.name));
 const componentCells = (v: Look, one: Component): Cells => ({
   name: one.name, project: one.project || null, devGroups: groupNames(v, one.devGroups), testGroups: groupNames(v, one.testGroups),
   testToo: one.testToo ? '是' : null, versions: join(v.versions(one.id)), id: one.id,
@@ -347,7 +380,10 @@ function taskCells(v: Look, one: Task): Cells {
     trains: uniq(targets.map((target) => v.s.trains[target.trainId]?.name)), phase: one.phase, name: one.name,
     component: v.component(one.componentId), docs: join([one.srNo, ...one.arNos]),
     group: one.groupId ? v.s.groups[one.groupId]?.name ?? null : null,
-    pd: one.pd || null, people: join(one.people.map(v.person)), count: one.people.length ? null : one.count || null,
+    pd: one.pd || null, // 和统一的投入不一样的人，后面写上自己的
+    people: join(one.people.map((key) => `${v.person(key)}${one.ratios?.[key] !== undefined && rateOf(one, key) !== one.ratio ? `（${rateOf(one, key)}%）` : ''}`)),
+    // 点了名的正好是这几个人，就不用再写
+    count: one.people.length === one.count ? null : one.count || null,
     ratio: one.state === '等分配' ? null : one.ratio, startOn: one.startOn, startedOn: one.startedOn,
     left: one.startedOn && !one.doneOn ? one.left : null, leftFrom: one.startedOn && !one.doneOn ? one.leftFrom : null,
     info: one.doneOn ? `${taskWord[one.state]}（${dayText(one.doneOn, v.s.today)}）` : taskWord[one.state], id: one.id,
@@ -362,6 +398,7 @@ export function cellsOf(v: Look, sheet: SheetName, ref: Ref, rec?: unknown): Cel
   switch (sheet) {
     case '人员': return personCells(v, one as Person);
     case '组': return groupCells(v, one as Group);
+    case '成员与投入': return shareCells(v, one as Person, ref.sub ?? '');
     case '请假': {
       const leave = (one as Person).leaves.find((leave) => leave.id === ref.sub);
       return leave ? leaveCells(v, one as Person, leave) : null;
@@ -396,6 +433,10 @@ export function refsOf(v: Look, sheet: SheetName): Ref[] {
   switch (sheet) {
     case '人员': return all('people');
     case '组': return all('groups');
+    // 一个组名说不清的才列：在几个组、只投一部分、分时段、有临时支援
+    case '成员与投入': return list(s.people).filter((one) => !simple(one, s.today)).flatMap((one) => [
+      ...rowsFrom(one, s.today).map(segOf), ...(one.temps ?? []).filter(({ to }) => to >= s.today).map(({ id: key }) => key),
+    ].map((sub) => ({ table: 'people', id: one.id, sub } as const)));
     case '请假': return list(s.people).flatMap((one) => one.leaves.map((leave) => ({ table: 'people', id: one.id, sub: leave.id } as const)));
     case '需求外工作': return all('others');
     case '部件': return all('components');
@@ -433,16 +474,19 @@ const headOf = (value: ExcelValue): string => String(value ?? '').replace(/^\*\s
 
 function readSheet(name: SheetName, sheet: Worksheet): BookSheet {
   const at = new Map<string, number>();
-  const heads: string[] = [];
+  const heads: string[] = [], now = new Map(columnsOf(name).flatMap(({ old, head }) => (old ? [[old, head] as const] : [])));
   sheet.getRow(1).eachCell((cell, index) => {
-    const head = headOf(cellValue(cell.value));
+    const read = headOf(cellValue(cell.value)), head = now.get(read) ?? read;
     if (head) { heads.push(head); if (!at.has(head)) at.set(head, index); }
   });
   const columns = columnsOf(name).filter(({ kind, head }) => kind !== 'info' && at.has(head));
   const rows: BookRow[] = [];
   sheet.eachRow((row, line) => {
     if (line === 1) return;
-    const cells = Object.fromEntries(columns.map(({ key, head }) => [key, cellValue(row.getCell(at.get(head)!).value)]));
+    const cells = Object.fromEntries(columns.map(({ key, head, was }) => {
+      const value = cellValue(row.getCell(at.get(head)!).value);
+      return [key, (typeof value === 'string' && was?.[value.trim()]) || value];
+    }));
     const filled = Object.values(cells).filter((value) => value !== null);
     if (filled.length && !filled.some((value) => typeof value === 'string' && value.startsWith(EXAMPLE))) rows.push({ line, cells });
   });

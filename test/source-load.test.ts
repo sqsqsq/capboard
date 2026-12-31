@@ -71,3 +71,20 @@ test('自查：示例合规；答错口径、少字段、列表和上级对不�
   ]) assert.match(bad.text, want);
   assert.equal((await run(undefined)).code, 2);
 });
+
+test('V19 自查版本：核实、清单、单据给的标识要是同一套；不存在的版本号不能答有；清单没写 basis 的提醒', async () => {
+  const run = async (more: NonNullable<Parameters<typeof checkSource>[0]>) => {
+    const lines: string[] = [], base = scene('normal')!;
+    const code = await checkSource({ ...base, ...more }, undefined, { rr: 'RR-9001', component: 'CloudE', version: '1.0.199.399' }, (line) => lines.push(line));
+    return { code, text: lines.join('\n') };
+  };
+  const no = '1.0.199.399', good = await run({});
+  assert.deepEqual([good.code, /basis/.test(good.text), /checkVersion 答“确实没有”，可以/.test(good.text)], [0, false, true], good.text);
+  const two = await run({ listVersions: () => ({ status: 'complete', items: [{ id: 'A-1', name: no }] }), checkVersion: ({ version }) => (version.name === no ? { status: 'complete', items: [{ id: 'B-1', name: no }] } : { status: 'none' }) });
+  assert.equal(two.code, 1);
+  assert.match(two.text, /标识不一致：核实 B-1；列版本 A-1/);
+  assert.match(two.text, /listVersions 没有写 basis: registry/);
+  const any = await run({ checkVersion: ({ version }) => ({ status: 'complete', items: [{ id: 'B-1', name: version.name }] }) });
+  assert.equal(any.code, 1);
+  assert.match(any.text, /checkVersion 查一个不存在的版本号，却返回了版本/);
+});

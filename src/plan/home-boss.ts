@@ -4,13 +4,15 @@ import * as B from './base.ts';
 import { home as homeOf, laden, type Item } from './home.ts';
 import { calc, calcWith, isOpen } from './calc.ts';
 import { sayer, sp, type Risk, type Say, type Tone } from './say.ts';
+import { homesOn, isHead } from './crew.ts';
 import { act, assigners, btn as cbBtn, runs, type Btn } from './act.ts';
 import { flying as cbFlying, noMaps, AHEAD } from './act-version.ts';
 import { exec } from './act-exec.ts';
 import { fullOwners } from './act-team.ts';
 import { askOf, askedFor, coord, helpAct, helper, pushes, unanswered, wantRow, wantsOf, type Coord, type Help, type Quiet, unsure } from './act-work.ts';
 import { ahead, boardOf, coordRow, full as fullOf, look, nearSeal, once, targetsOn, wishIn, type Look } from './query.ts';
-import type { BusyItem, Calc, Stretch, Want } from './calc.ts';
+import { tightText } from './act-lend.ts';
+import type { BusyItem, Calc, Stretch, Tight, Want } from './calc.ts';
 import type { Day, Id, Link, Person, Shift, Target, Task } from './types.ts';
 
 // 还没排进班次的，短句前面写明
@@ -222,10 +224,10 @@ const build = (x: Look) => {
     return a.ok ? a : null;
   },
     isLate = (i: Id) => c.live(T(i)) && !!T(i).plan && c.target[i].forecast !== T(i).plan,
-    leads = (g: Id | null) => !!g && B.pick(s.groups, g)?.leadId === me.id,
+    leads = (g: Id | null) => isHead(s, g, me.id),
     // 等谁分工：退回产品补充的是产品，指定了 SE 的是他，没指定的是 SE 组长
     seIs = (ds: readonly Id[]) => S.join(ones(ds.flatMap(d => (s.demands[d].back ? [s.demands[d].by] : S.seOf(d)))).map(S.person), 2) || 'SE 组',
-    whoIs = (g: Id | null) => (S.leadOf(g) ? `${S.group(g)} · ${S.person(S.leadOf(g)!.id)}` : S.group(g));
+    whoIs = (g: Id | null) => (n => (n ? `${S.group(g)} · ${n}` : S.group(g)))(S.leadNames(g));
 
   /* ---------- 看得见的班次：没发布的都算。过了发布日、一个目标都没有的，只在班次页标着（H-68） ---------- */
   const running = trains.filter(t => t.status !== '停用' || flying(t)),
@@ -742,7 +744,7 @@ const build = (x: Look) => {
   // 本组谁在超的那几天有空余，接得下其中任何一项。只用占用做加减，说的是那几天，不是整项
   const spare = (p: Person, o: Stretch): Id[] => {
     const days = c.cal.range(B.max(o.from, today)!, o.to), items = days.flatMap(d => c.pday(p.id, d).items).filter(i => (i.taskId ? isOpen(s.tasks[i.taskId]) : i.shiftId));
-    return !p.groupId ? [] : c.members(p.groupId).filter(q => q.id !== p.id).filter(q =>
+    return ones(homesOn(p, today).flatMap(g => c.members(g).map(q => q.id))).filter(i => i !== p.id).map(i => s.people[i]).filter(q =>
       ones(items.map(i => i.taskId || i.shiftId)).some(t =>
         days.every(d => {
           const i = c.pday(p.id, d).items.find(i => (i.taskId || i.shiftId) === t), y = c.pday(q.id, d);
@@ -750,6 +752,11 @@ const build = (x: Look) => {
         })
       )
     ).map(q => q.id);
+  };
+  /** 几个组的人，写他那几天排得最多的那个组 */
+  const teamOf = (p: Person, o: Stretch): Id | null => {
+    const l = homesOn(p, today);
+    return l.slice().sort(B.by(g => -B.sum(o.last.items, i => (i.groupId === g ? i.ratio : 0))))[0] || null;
   };
   // 让出时间最先影响代码按期的那一班；其余只是关联
   const firstOf = (p: Id, o: Stretch) => {
@@ -764,7 +771,7 @@ const build = (x: Look) => {
     const full = l.length ? [] : fullIn(o);
     return { k: ws[0]?.k || full[0] || null, all: ones([...ws.map(w => w.k), ...full]), aims: ones(l.flatMap(goals)) };
   };
-  interface Loaded { p: Person; o: Stretch; tab: Tab; span: string; note: string; own?: Item; free: Id[]; more: Stretch[] }
+  interface Loaded { p: Person; g: Id | null; o: Stretch; tab: Tab; span: string; note: string; own?: Item; free: Id[]; more: Stretch[] }
   const load = B.list(s.people).flatMap((p): Loaded[] => {
     const all = c.overs('person', p.id).filter(o => workIn(p.id, o).length || fullIn(o).length),
       now = all.find(o => o.from <= c.cal.from(today) && o.to >= today),
@@ -777,9 +784,9 @@ const build = (x: Look) => {
       if (own) eased.from.push(own.id);
       return [];
     }
-    const n = now ? streak(p.id) : 0, free = spare(p, o), tab: Tab = now && (n >= 2 || !free.length) ? 'today' : leads(p.groupId) ? 'later' : 'wait';
+    const n = now ? streak(p.id) : 0, free = spare(p, o), g = teamOf(p, o), tab: Tab = now && (n >= 2 || !free.length) ? 'today' : homesOn(p, today).some(leads) ? 'later' : 'wait';
     return [{
-      p, o, own, free, tab,
+      p, g, o, own, free, tab,
       // 后面还有几段也超的，照样写出来
       more: all.slice(all.indexOf(o) + 1),
       span: S.range(o.from, o.to),
@@ -793,7 +800,7 @@ const build = (x: Look) => {
     ),
     packs = new Map<string, Loaded[]>();
   for (const q of load)
-    B.ensure(packs, !q.p.groupId ? q.p.id : `${q.p.groupId}:${q.tab}:${q.o.last.leave ? 'leave' : q.o.from <= c.cal.from(today) ? 'now' : 'soon'}`, () => []).push(q);
+    B.ensure(packs, !q.g ? q.p.id : `${q.g}:${q.tab}:${q.o.last.leave ? 'leave' : q.o.from <= c.cal.from(today) ? 'now' : 'soon'}`, () => []).push(q);
   const whyOver = (l: Loaded[]) => {
     const q = l[0], over = (k: Loaded) => (k.o.last.leave ? '' : l.length > 1 ? '负载超限' : `超出 ${B.num(k.o.last.over)}%`), more = ones(l.flatMap(k => k.more).sort(B.by(o => o.from + o.to)).map(o => S.range(o.from, o.to)));
     return (l.length > 1 ? ones(l.map(k => k.note)).map((w, _, all) => (g => `${all.length > 1 ? `${S.people(g.map(k => k.p.id))} ` : ''}${S.join(ones(g.map(k => k.span)), 2)}${over(q)}${w}`)(l.filter(k => k.note === w).sort(B.by(k => k.o.from + k.o.to)))).join('；')
@@ -805,7 +812,7 @@ const build = (x: Look) => {
     const q = l[0], many = l.length > 1, firsts = l.map(k => ({ q: k, ...firstOf(k.p.id, k.o) })),
       // 后面几段占着的班次
       rest = l.flatMap(q => q.more.map(o => ({ q, o, ...firstOf(q.p.id, o) }))),
-      titleOf = (l: Loaded[]) => (l.length < 2 ? overWord(l[0]) : `${S.group(q.p.groupId)} ${l.length} 人${q.o.last.leave ? '请假期间仍有工作' : `负载超限，最高 ${Math.max(...l.map(k => k.o.last.used))}%`}`);
+      titleOf = (l: Loaded[]) => (l.length < 2 ? overWord(l[0]) : `${S.group(q.g)} ${l.length} 人${q.o.last.leave ? '请假期间仍有工作' : `负载超限，最高 ${Math.max(...l.map(k => k.o.last.used))}%`}`);
     put('over', `over:${many ? key : q.p.id}`, [], {
       tab: q.tab,
       title: titleOf(l),
@@ -814,7 +821,7 @@ const build = (x: Look) => {
         ...l.map(busyDay),
         ...l.filter(k => k.free.length).map(k => sp(`${k.p.name}超限的这几天，${S.people(k.free)}有空余，接手要核对整段时间`))
       ],
-      who: q.p.groupId ? whoIs(q.p.groupId) : '',
+      who: q.g ? whoIs(q.g) : '',
       people: l.map(k => k.p.id),
       aims: ones([...firsts, ...rest].flatMap(f => f.aims)),
       hits: bySeal(firsts.map(f => f.k)).map(k => {
@@ -822,10 +829,10 @@ const build = (x: Look) => {
         return hit(k, 'warn', on.some(f => !f.q.free.length && f.q.tab === 'today') ? 0 : 2, on.length > 1 ? `${on.length} 人${q.o.last.leave ? '请假期间仍有工作' : '负载超限'}` : overWord(on[0].q), ones(on.flatMap(f => f.aims)).filter(i => at(i) === k));
       }),
       near: [...firsts, ...rest].flatMap(f => f.all),
-      nearText: k => firsts.some(f => f.all.includes(k)) ? `${many ? `${S.group(q.p.groupId)} ${l.length} 人${q.o.last.leave ? '请假期间仍有工作' : '负载超限'}` : overWord(q)}，其中有这一班的任务`
+      nearText: k => firsts.some(f => f.all.includes(k)) ? `${many ? `${S.group(q.g)} ${l.length} 人${q.o.last.leave ? '请假期间仍有工作' : '负载超限'}` : overWord(q)}，其中有这一班的任务`
         : (f => `${f.q.p.name} ${S.range(f.o.from, f.o.to)}也会超限，其中有这一班的任务`)(rest.find(f => f.all.includes(k))!),
       act: !many && q.own ? q.own.act : null,
-      to: many ? { kind: 'group', id: q.p.groupId! } : { kind: 'person', id: q.p.id },
+      to: many ? { kind: 'group', id: q.g! } : { kind: 'person', id: q.p.id },
       toText: '看负载',
       // 换人只换这一班的工作
       on: h => {
@@ -977,6 +984,29 @@ const build = (x: Look) => {
       to: { kind: 'group', id: g.id },
       toText: '看负载',
       on: h => (v => ({ title: sp(v.title), why: sp(v.why), segs: v.segs }))(see(onDays(h.shiftId)))
+    });
+  }
+
+  // 几个组各自都够、合起来不够的：同样只写一次，只列影响到我管的班次的
+  const shared = new Map<string, Tight[]>();
+  for (const o of c.tight()) B.ensure(shared, [...o.groups].sort().join('+'), () => []).push(o);
+  for (const [key, l] of shared) {
+    const uses = l.flatMap(o => c.cal.range(o.from, o.to).flatMap(date => o.groups.flatMap(g => c.gday(g, date).items.filter(i => i.gap).flatMap(
+      i => (i.shiftId ? [i.shiftId] : i.taskId ? bySeal(s.tasks[i.taskId].serves.map(flyOn)) : []).filter(k => pool.has(k)).map(k => ({ k, date }))
+    ))));
+    if (!uses.length) continue;
+    const { groups } = l[0], own = groups.some(leads), id = `tight:${l[0].from}:${key}`, pd = B.sum(l, o => o.lack * o.n) / 100,
+      text = `缺 ${B.num(Math.max(...l.map(o => o.lack)) / 100)} 人：${groups.map(S.group).join('、')}共用人员`;
+    put('lack', `lack:${key}`, own ? [id] : [], {
+      tab: own ? 'later' : 'wait',
+      days: [uses[0].date],
+      node: '缺人',
+      title: tightText(S, l[0]),
+      why: `单看各组人力充足，合计后同一批人员无法同时满足${l.length > 1 ? `。另有 ${l.length - 1} 段，共缺 ${B.num(pd)} 人天` : ''}`,
+      segs: l.map(o => ({ text: `${S.range(o.from, o.to)}缺 ${B.num(o.lack / 100)} 人`, use: groups.map(S.group).join('、') })),
+      who: S.join(groups.map(whoIs), 3),
+      hits: bySeal(uses.map(u => u.k)).map(k => hit(k, 'warn', 1, text, [], uses.find(u => u.k === k)!.date)),
+      plan: true
     });
   }
 

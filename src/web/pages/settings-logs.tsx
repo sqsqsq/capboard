@@ -3,19 +3,18 @@ import { Fragment } from 'preact';
 import type { AuditEntry, AuditLine, AuditType } from '../../server/audit.ts';
 import type { Id, Person } from '../../plan/types.ts';
 import { sp } from '../../plan/say.ts';
-import { call, Failed, pastDay, version } from '../client.ts';
-import { store } from '../ui/store.ts';
+import { pastDay } from '../client.ts';
+import { store, useAsk } from '../ui/store.ts';
 import { U } from '../ui/base.tsx';
 import '../ui/shell.tsx';
 
 const { C } = U;
-const { useEffect, useState } = U.hooks as typeof import('preact/hooks');
+const { useEffect } = U.hooks as typeof import('preact/hooks');
 
 interface Page {
   types: AuditType[];
   total: number;
   rows: AuditEntry[];
-  nextCursor: number | null;
   /** 从 1.x 升上来的那一天；新库是 null */
   upgradedOn: string | null;
 }
@@ -115,42 +114,25 @@ function Row({ row }: { row: AuditEntry }) {
   );
 }
 
-/** 条件和版本变了从头取；“更早的记录”接着往后加 */
-function useRows(query: string) {
-  const [got, setGot] = useState<{ query: string; page: Page } | null>(null);
-  const [wrong, setWrong] = useState('');
-  const [again, setAgain] = useState(0);
-  const load = async (cursor: number | null, signal?: AbortSignal) => {
-    try {
-      const page: Page = await call(`audit?${query}${cursor === null ? '' : `&cursor=${cursor}`}`, undefined, { signal });
-      setWrong('');
-      setGot((was) => ({ query, page: cursor === null || !was ? page : { ...page, rows: [...was.page.rows, ...page.rows] } }));
-    } catch (error) {
-      if (!signal?.aborted) setWrong(error instanceof Failed ? error.message : '读取失败');
-    }
-  };
-  useEffect(() => {
-    const stop = new AbortController();
-    void load(null, stop.signal);
-    return () => stop.abort();
-  }, [query, version(), again]);
-  return { page: got?.page, stale: got?.query !== query, wrong, load, retry: () => setAgain(again + 1) };
-}
-
 const QUICK: [string, number][] = [['今天', 0], ['近 7 天', 6], ['近 30 天', 29]];
 
 export function Logs() {
   const today: string = store.today();
   const [type, setType] = U.useQuery('type', '');
   const [by, setBy] = U.useQuery('by', '');
-  const [from, setFrom] = U.useQuery('from', '');
+  const [near, setNear] = U.useQuery('near', ''); // 近几天：按打开那天算，存成常用筛选下个月也对
+  const [fixed, setFixed] = U.useQuery('from', '');
+  const from = near ? U.iso(U.day(today) - (+near || 0)) : fixed;
+  const setFrom = (v: string) => { setNear(''); setFixed(v); };
   const [to, setTo] = U.useQuery('to', '');
-  const [busy, setBusy] = useState(false);
-  const asked = { type, by, from, to, asOf: pastDay()?.day ?? '', limit: '50' };
+  const favs = U.useFilters('set.logs', ['type', 'by', 'near', 'from', 'to']);
+  const [total, setTotal] = U.useKeep('total', 0);
+  const list = U.usePager('set.logs', total, '条', { by: JSON.stringify([type, by, from, to]) });
+  const asked = { type, by, from, to, asOf: pastDay()?.day ?? '', limit: String(list.size), cursor: list.from ? String(list.from) : '' };
   const query = new URLSearchParams(Object.entries(asked).filter(([, v]) => v)).toString();
-  const { page, stale, wrong, load, retry } = useRows(query);
+  const { page, stale, wrong, retry } = useAsk<Page>(`audit?${query}`);
+  useEffect(() => { if (page && !stale && page.total !== total) setTotal(page.total); }, [page, stale]);
   const people: Person[] = Object.values(store.state.people);
-  const clear = () => { setType(''); setBy(''); setFrom(''); setTo(''); };
   const names = (active: boolean) => people.filter((p) => p.active === active)
     .map((p) => ({ v: p.id, label: p.name }))
     .sort((a, b) => a.label.localeCompare(b.label, 'zh'));
@@ -160,17 +142,18 @@ export function Logs() {
     { group: '在名单中', items: names(true) },
     ...names(false).length ? [{ group: '已离开', items: names(false) }] : [],
   ];
-  const filtered = !!(type || by || from || to);
-  const next = page?.nextCursor ?? null;
   return (
     <>
+      {favs.note}
       <div class="bar">
         <C.Seg
           label="改动类型"
           value={type}
           onChange={setType}
-          options={[{ v: '', label: '全部' }, ...(page?.types ?? []).map((v) => ({ v, label: v }))]}
+          options={[{ v: '', label: '全部类型' }, ...(page?.types ?? []).map((v) => ({ v, label: v }))]}
         />
+        <span class="sp" />
+        {favs.menu}
       </div>
       <div class="bar">
         <C.Select sm class="in sm set-by" aria-label="由谁修改" value={by} hint="所有人" options={who} onChange={setBy} />
@@ -180,21 +163,19 @@ export function Logs() {
           <C.Date sm plain aria-label="到哪天为止" value={to} min={from || undefined} max={today} onChange={setTo} />
         </span>
         {QUICK.map(([label, days]) => {
-          const start = U.iso(U.day(today) - days);
-          const on = from === start && !to;
-          const pick = () => { setTo(''); setFrom(on ? '' : start); };
+          const on = near === String(days) && !to;
+          const pick = () => { setTo(''); setFixed(''); setNear(on ? '' : String(days)); };
           return <button key={label} type="button" class="pick" aria-pressed={on} onClick={pick}>{label}</button>;
         })}
         <span class="sp" />
-        {page && <span class="cap num" role="status">{stale ? '正在查询…' : `共 ${page.total} 条`}</span>}
-        {filtered && <C.Btn quiet sm onClick={clear}>清除筛选</C.Btn>}
+        <span class="found"><span class="num" role="status">{!page || stale ? '正在查询…' : favs.on ? `符合条件 ${page.total} 条` : `共 ${page.total} 条`}</span>{favs.undo}</span>
       </div>
       {wrong && <C.Note tone="warn" title="未能读取改动记录" action={<C.Btn sm icon="refresh" onClick={retry}>重新读取</C.Btn>}>{wrong}</C.Note>}
       {!page && !wrong && <section class="panel"><p class="set-wait mut" role="status">正在读取改动记录…</p></section>}
       {page && page.rows.length === 0 && (
         <section class="panel">
-          {filtered
-            ? <C.Empty title="没有符合条件的改动" action={<C.Btn sm onClick={clear}>清除筛选</C.Btn>}>可以放宽日期，或查看所有人的改动。</C.Empty>
+          {favs.on
+            ? <C.Empty title="没有符合条件的改动">可以放宽日期，或查看所有人的改动。</C.Empty>
             : <C.Empty title="暂无改动记录">从第一次保存开始，每次修改都会记录在这里。</C.Empty>}
         </section>
       )}
@@ -213,11 +194,7 @@ export function Logs() {
           </C.Sec>
         </Fragment>
       ))}
-      {next !== null && !stale && (
-        <p class="set-next">
-          <C.Btn onClick={async () => { setBusy(true); await load(next); setBusy(false); }}>{busy ? '正在读取…' : '查看更早的记录'}</C.Btn>
-        </p>
-      )}
+      {list.pager && <section class="panel set-pg">{list.pager}</section>}
     </>
   );
 }

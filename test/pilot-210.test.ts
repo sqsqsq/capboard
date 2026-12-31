@@ -65,6 +65,13 @@ test('P03 部件关联的组：开发经理都能改，组长只能改自己带�
   for (const me of [mine.leadId!, 'se1']) assert.match(errs(open(me), 'comp.edit', payload, add).join(), new RegExp(`无权调整${other.name}的关联`));
   assert.match(errs(open(other.leadId!), 'comp.edit', payload, { devGroups: [] }).join(), new RegExp(`无权调整${mine.name}的关联`));
   assert.deepEqual(errs(open('se1'), 'comp.edit', payload, { project: '换个项目' }), [], '不动组的照样能改');
+  // 2.2.0：组长降到 2 级也能维护本组的关联，但改不了部件本身
+  const low = open(other.leadId!);
+  low.state.roleLevels = { ...low.state.roleLevels, 开发组长: 2, 测试组长: 2 };
+  low.state.people[other.leadId!].roles = ['开发组长'];
+  assert.deepEqual(errs(low, 'comp.edit', payload, add), []);
+  assert.equal((within(low.ctx(), () => act.form('comp.edit', payload)).opts as { whole?: boolean }).whole, false);
+  assert.match(errs(low, 'comp.edit', payload, { ...add, project: '换个项目' }).join(), /组长仅可调整本组与部件的关联/);
 
   const se = open('se1'), goal = Object.values(se.state.targets).find((t) => !t.released && !t.withdrawn && !t.board)!, k = se.state.contents[goal.contentId], targetIds = [goal.id];
   const row = (groupId: Id) => ({ rows: [{ contentId: k.id, phase: '开发', componentId: comp.id, groupId, name: '新加的一块', scope: '一块', targetIds }] });

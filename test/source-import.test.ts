@@ -87,7 +87,7 @@ test('同一份刷新两次：第二次没有变化，不重复提醒，计划�
   assert.equal(Object.keys(b.state.diffs).length, diffs);
 });
 
-test('缺页：先用取到的，接着取补进来，不多出需求和任务', async () => {
+test('V16 缺页：先用取到的，接着取补进来，不多出需求和任务', async () => {
   const b = board(scene('partial'));
   const first = await b.query('rr', FIRST);
   assert.equal(first.more, true);

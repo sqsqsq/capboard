@@ -2,6 +2,7 @@
 import { act, store } from '../ui/store.ts';
 import { say } from '../../plan/say.ts';
 import { q } from '../../plan/query.ts';
+import { ANEW } from '../../plan/link.ts';
 import { U } from '../ui/base.tsx';
 import '../ui/shell.tsx';
 import type { Day, Id, Link } from '../../plan/types.ts';
@@ -32,7 +33,7 @@ interface Near { date: Day; name: string; what: string; to: Where; color: number
 function dates(work: TaskRow[], T: { ids: Id[]; base: Id[] }, done: TaskRow[]) {
   const today = store.today(),
     idle = !work.length && !T.base.length && !store.me().roles.some((r) => ['开发经理', '测试经理', '管理员'].includes(r)),
-    mine = new Set((idle ? done : work).flatMap((t) => t.serves.map((s) => s.shiftId))),
+    mine = new Set((idle ? done : work).flatMap((t) => t.serves.flatMap((s) => [s.shiftId, s.next]))),
     ids = T.base.length ? T.base : T.ids,
     out: Near[] = [];
   q.timeline()
@@ -205,7 +206,7 @@ function Home({ boss }: { boss: BossView | null }) {
           h('div', { class: 'panel-h' },
             h('h3', null, '我的任务'),
             h('span', { class: 'sp' }),
-            h(C.Go, { href: U.href('mine') }, rest ? `另有 ${rest}` : '查看我的任务')
+            h(C.Go, { href: U.href('mine', ANEW) }, rest ? `另有 ${rest}` : '查看我的任务')
           ),
           some.map(row),
           crew.map((t) => h(C.Todo, { key: t.id, tone: t.tone, title: t.title, why: h(C.Clip, { text: end(t) }), actions: h(C.Go, { href: U.hrefOf(t.to) }, goText(t.to)) }))
@@ -247,7 +248,7 @@ function Home({ boss }: { boss: BossView | null }) {
               {
                 title: blank,
                 action: M.done.length
-                  ? h(C.Btn, { href: U.href('mine') }, '查看我的任务')
+                  ? h(C.Btn, { href: U.href('mine', ANEW) }, '查看我的任务')
                   : H.empty && H.empty.to && h(C.Btn, { to: H.empty.to }, goText(H.empty.to))
               },
               /在此显示$/.test(blank) && '有新事项时，右上角也会显示通知。'

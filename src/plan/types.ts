@@ -3,6 +3,7 @@
 // 记录都按编号放在表里，编号不解析、不拼接，只当标识用。带 ? 的字段可以没有，没有和 null 是两回事时在注释里写明。
 
 import type { Calc } from './calc.ts';
+import type { Edits } from './past.ts';
 import type { Fit, Say } from './say.ts';
 
 /** '2027-03-04' */
@@ -18,21 +19,118 @@ export type RoleLevels = Record<Role, Level>;
 
 export interface Leave { id: Id; from: Day; to: Day; /** 请假原因：3 级以上和本人才看得到 */ why: string }
 
+/** 长期在一个组的一段日子，头尾两天都算。没写头尾的不限 */
+export interface Join { groupId: Id; from?: Day | null; to?: Day | null; /** 分给这个组多少；0 是在组、不投入研发 */ ratio: number }
+/** 临时调整：这几天多给一个组多少，从哪几个组里出。和长期的、别的临时调整按天叠加，到期自己失效 */
+export interface Temp {
+  id: Id;
+  from: Day;
+  to: Day;
+  /** 支援哪个组 */
+  groupId: Id;
+  ratio: number;
+  /** 从哪几个组调出；加起来比 ratio 少的，用的是没分出去的 */
+  outs: { groupId: Id; ratio: number }[];
+  /** 哪一条借调落实下来的 */
+  loanId?: Id | null;
+  /** 填的是目标比例的，记着目标。长期安排以后变了，拿它对照 */
+  aim?: number;
+  /** 同一次登记、跨过长期变化日切成几段的，都记第一段的编号 */
+  setId?: Id;
+  on: Day;
+  by: Id | null;
+}
+
+/** 一个组答应借给另一个组几个人。点了名的写在各人的临时调整里（Temp.loanId），没点名的部分按天从这里算，过了的那天不往后挪 */
+export interface Loan {
+  id: Id;
+  /** 从哪个组调出 */
+  fromId: Id;
+  /** 支援哪个组 */
+  groupId: Id;
+  from: Day;
+  to: Day;
+  count: number;
+  /** 每人每天多少 */
+  ratio: number;
+  /** 开始以后改过人数、投入的，从哪天起变成多少 */
+  steps?: { from: Day; count: number; ratio: number }[];
+  /** 调入组提的人选，只是参考 */
+  wish?: Id[];
+  note?: string;
+  on: Day;
+  by: Id | null;
+}
+
+/** 待接收：对方还没答复。待生效：说好了，等到日子。不再转交：到日子以前任务已经做完、取消或拆分了 */
+export type HandState = '待接收' | '待生效' | '已生效' | '已退回' | '已撤回' | '已取消' | '不再转交';
+/** 一次转交里的一项工作 */
+export interface HandItem {
+  taskId: Id;
+  /** 已经完成的工作：任务不动，只转以后的返修 */
+  repair?: true;
+  /** 配合测试：跟着哪条开发一起转 */
+  withId?: Id;
+  state: HandState;
+  /** 发起时剩多少人天。只留作对照，生效时读任务当时的 */
+  left: number;
+  /** 哪天谁接收的，当时剩多少 */
+  took?: { on: Day; by: Id | null; left: number };
+  /** 从哪天起归接收组，实际交接了多少 */
+  done?: { on: Day; left: number };
+  /** 接收组先定的人，生效那天起才占用 */
+  seat?: { people: Id[]; count: number; ratio: number; ownerId: Id | null };
+  /** 组内交接的：接替的那个人。没写就是先空着，等定人 */
+  toId?: Id;
+  /** 退回、取消、不再转交的原因 */
+  why?: string;
+}
+/** 把一批工作的责任从一个组转给另一个组。只借人不改责任的是 Loan。写了 personId 的是组内交接：两头是同一个组，只把这个人的活交给别人 */
+export interface Handover {
+  id: Id;
+  /** 原来的负责组 */
+  fromId: Id;
+  /** 接收组 */
+  toId: Id;
+  /** 组内交接：谁的工作 */
+  personId?: Id;
+  /** 从哪天起由接收组负责；空的是对方接收当天 */
+  day: Day | null;
+  /** 希望对方哪天以前答复 */
+  replyBy?: Day | null;
+  /** 开发经理直接划转的，不用对方接收 */
+  direct?: true;
+  reason: string;
+  items: HandItem[];
+  /** 哪个到期日已经提醒过：改了日子会再提醒 */
+  nudged?: Day;
+  on: Day;
+  by: Id | null;
+}
+
 export interface Person {
   id: Id;
   name: string;
   /** 工号，没有的可以不写 */
   empNo?: string;
   roles: Role[];
-  /** 所在的组；不进任何组的是 null */
+  /** 只在一个组的，是哪个组；不在组里、同时在几个组的是 null，要问在哪些组用 crew.ts */
   groupId: Id | null;
+  /** 分过段的、同时在几个组的才有；没有的就是一直在 groupId 那个组，投入照 max */
+  joins?: Join[];
+  temps?: Temp[];
   /** 每天最多投入，百分比。1.2.0 的成员比例。只管理、不做事的是 0 */
   max: number;
   leaves: Leave[];
   /** 在用。离开、停用的是 false，记录还在 */
   active: boolean;
+  /** 从哪天起停用，这天以前的照算。2.2.0 以前停用的没有记 */
+  offOn?: Day | null;
+  /** 第一天、最后在职日（含当天） */
   joinOn?: Day | null;
   leaveOn?: Day | null;
+  /** 开发经理管哪些组，管理员定。没定过的保留原来的日常权限，不能直接划转、更正全局历史 */
+  scope?: '全部' | Id[];
   /** 明确不分组，groupId 是 null */
   apart?: true;
   /** 只读来源那边的人员标识，来源给了才有 */
@@ -47,7 +145,14 @@ export interface Group {
   mode: '名单' | '人数';
   /** 几个人，可以是小数（1.2.0 人数档折算）。名单方式的是 0 */
   headcount: number;
+  /** 哪天起变成几个人，按日子先后；没到第一段的照 headcount */
+  heads?: { from: Day; count: number }[];
+  /** 正组长 */
   leadId: Id | null;
+  /** 副组长 */
+  deputyIds?: Id[];
+  /** 预约了离组的正副组长，职务到哪天为止。过了就不算，以后再进组要重新任命 */
+  headTo?: Record<Id, Day>;
 }
 
 /** 加入申请，字段照 1.2.0 的 JoinRequest */
@@ -108,6 +213,27 @@ export interface Version {
   off?: { by: Id | null; on: Day };
   /** 还没有正式号，先照它安排：no 是规划名加“（未定号）”，guess 是预计的号，只作提示，不拿去查平台。确定正式版本以后这一条就没了 */
   draft?: { guess?: string };
+  /** 最近一次在平台上核实到：平台当时的写法、哪天、谁查的。以后查不到、没权限都不动它 */
+  seen?: { no: string; on: Day; by: Id | null };
+  /** 最近一次没核实成。核实到了就去掉 */
+  miss?: VerMiss;
+  /** 人工解除过的平台标识，自动匹配不再用 */
+  cut?: string[];
+  /** 人工解除时平台没给标识的，记下当时的版本号：再查到同名的，要人确认 */
+  cutNos?: string[];
+  /** 曾经用在班次、任务或单据里，后来都换掉了：从哪天起知道的。有它就不能删 */
+  used?: Day;
+  /** 以前的写法和关联，先后顺序。再导入旧表格时照它认 */
+  was?: { no: string; on: Day; by: Id | null; reason?: string; srcId?: string }[];
+  /** 合并到了哪一个。这一条留着，只供查去向 */
+  into?: Id;
+}
+/** 为什么没核实成。list 是要人挑或确认的那几个 */
+export interface VerMiss {
+  why: '不存在' | '没查到' | '没依据' | '不完整' | '没权限' | '没连上' | '多个' | '改名' | '新标识' | '重复' | '已删除' | '已解除';
+  on: Day;
+  by: Id | null;
+  list?: { id: string | null; no: string }[];
 }
 
 export type Cycle =
@@ -182,7 +308,11 @@ export interface Shift {
   /** 全量测试最近一次是谁安排的 */
   fullBy?: Id;
   /** planned：确认发布时原定的发布日；defects：发布后缺陷条数；testPd：全量测试实际人天 */
-  released: { on: Day; by: Id; reason: string; planned?: Day; defects?: number; testPd?: number } | null;
+  released: {
+    on: Day; by: Id; reason: string; planned?: Day; defects?: number; testPd?: number;
+    /** 发布以后更正、合并过版本的：部件 → 发布时的写法 */
+    nos?: Record<Id, string>;
+  } | null;
   /** 不发车：不能排目标，日历上还看得到 */
   off?: { on: Day; by: Id | null; reason: string };
   note?: string;
@@ -270,7 +400,7 @@ export interface Target {
   /** 从别的火车迁过来的 */
   moves?: { from: Id; to: Id; plan: Id | null; on: Day; by: Id; reason: string }[];
   /** 换了班，原来的测试结论要在新班核实。from 是原来那班；登记合入以后不再提示 */
-  recheck?: { from: Id; on: Day; by: Id | null };
+  recheck?: { from: Id; on: Day; by: Id | null; /** 不是换班，是部件版本更正以后交付内容变了或者说不准：原来的号 */ ver?: string };
   /** 撤出过又加回来的 */
   outs?: { on: Day; by: Id; reason: string; back: Day; backBy: Id }[];
 }
@@ -342,7 +472,14 @@ export type TaskState = '等分配' | '等开始' | '进行中' | '等修复' | 
 export interface Span { start: Day | null; end: Day | null }
 
 /** 做过的一段，历史占用按它算。to 是 null 的还在做 */
-export interface Seg { from: Day; to: Day | null; people: Id[]; count: number; ratio: number; groupId: Id | null }
+export interface Seg {
+  from: Day; to: Day | null; people: Id[]; count: number; ratio: number;
+  /** 和 ratio 不一样的几个人 */
+  ratios?: Record<Id, number>;
+  /** 剩余用完的那天只差多少，按这个数算，不按整天（1 人天 = 100）。2.2.0 以前的没有，照旧按整天 */
+  part?: Record<Day, number>;
+  groupId: Id | null;
+}
 
 /** 组长的回复 */
 export interface Reply {
@@ -394,16 +531,20 @@ export interface Task {
   /** 负责组；还没分工的是 null */
   groupId: Id | null;
   people: Id[];
-  /** 几个人做；按人数安排的组只有它 */
+  /** 一共要几个人；按人数安排的组只有它。名单组点名的比它少，差的是待分配 */
   count: number;
   /** 每人每天投入 */
   ratio: number;
+  /** 和 ratio 不一样的几个人，各投多少 */
+  ratios?: Record<Id, number>;
   ownerId: Id | null;
   /** 工作量，人天，0 是待估 */
   pd: number;
   /** 剩余人天，截至 leftFrom 那天开始时 */
   left: number;
   leftFrom: Day | null;
+  /** 升级时说不清以前哪几天有人在做：原来记的剩余、按能证明的日子算的剩余。填一次剩余工作量就清掉 */
+  doubt?: { old: number; now: number };
   startOn: Day | null;
   startedOn: Day | null;
   doneOn: Day | null;
@@ -422,6 +563,8 @@ export interface Task {
   plans: { start: Day | null; end: Day | null; on: Day; by: Id | null; reason: string }[];
   segs: Seg[];
   suggest: Suggest | null;
+  /** 做完以后的返修归哪个组。只移交了返修的才有，没有就是负责组 */
+  fixGroupId?: Id;
   /** 返修：修的是哪条任务 */
   fixOf: Id | null;
   /** 返修：共用这份代码的其他目标怎么办，按目标编号记。test.reject 建的返修都有它，没写到的就是还没选 */
@@ -668,6 +811,10 @@ export interface State {
   needs: Table<Need>;
   rounds: Table<Round>;
   others: Table<Other>;
+  /** 组间借调，2.2.0 起有 */
+  loans?: Table<Loan>;
+  /** 跨组转交，2.2.0 起有 */
+  hands?: Table<Handover>;
   diffs: Table<Diff>;
   applies: Table<Apply>;
   refresh: Refresh;
@@ -677,7 +824,7 @@ export interface State {
 
 /** 去哪：某个对象，或者某一页。网址由 link.ts 拼 */
 export type Link =
-  | { kind: 'demand' | 'target' | 'task' | 'shift' | 'train' | 'person' | 'group' | 'content' | 'sr' | 'ar'; id: Id }
+  | { kind: 'demand' | 'target' | 'task' | 'shift' | 'train' | 'person' | 'group' | 'content' | 'sr' | 'ar' | 'hand'; id: Id }
   | { page: string; params?: Record<string, string> };
 
 /** 变更记录的一句话 */
@@ -720,9 +867,20 @@ export interface Notice {
 /** 冻结的一天。任务的投入是当天实际记下的 */
 export interface FrozenDay {
   v: 2;
-  people: Record<Id, { used: number; cap: number; leave: string; items: [key: string, ratio: number][] }>;
-  groups: Record<Id, { used: number; cap: number }>;
+  /** 算在哪个组、开没开工都记全了。2.2.0 以前冻结的没有，升级后在后台按当天的数据补上 */
+  full?: 1;
+  people: Record<Id, FrozenRow>;
+  /** items：没有点名的那部分（按人数的组、空位）；own：按人数的组手填的那部分产能，不含借来的。只有 2.2.0 起记 */
+  groups: Record<Id, FrozenPool>;
 }
+/** 一天里的一项工作。2.2.0 起多记两样：算在哪个组，那天做没做（0 只排着，1 开工了，2 剩余已用完、没点完成，待核实） */
+export type FrozenItem = [key: string, ratio: number, groupId?: Id | null, real?: 0 | 1 | 2];
+/**
+ * share：那天分给各组多少；home：长期在按人数的组里的那份，组里手填的人数已经算了他。都是 2.2.0 起记。
+ * was：更正以前的原记录，没更正过的没有
+ */
+export interface FrozenRow { used: number; cap: number; leave: string; items: FrozenItem[]; share?: Record<Id, number>; home?: Record<Id, number>; was?: Omit<FrozenRow, 'was'> }
+export interface FrozenPool { used: number; cap: number; items?: FrozenItem[]; own?: number; was?: Omit<FrozenPool, 'was'> }
 export type Past = Record<Day, FrozenDay>;
 
 /* ---------- 操作的回答 ---------- */
@@ -735,11 +893,11 @@ export interface Can {
   ok: boolean;
   reason: string;
   need: number;
-  code?: 'me' | 'past' | 'type' | 'gone' | 'train' | 'role' | 'level' | 'input' | 'gate';
+  code?: 'me' | 'past' | 'type' | 'gone' | 'train' | 'role' | 'level' | 'group' | 'input' | 'gate';
   field?: string;
 }
-/** field 是 null 或没有的，不属于哪一格 */
-export interface FieldError { field?: string | null; text: string }
+/** field 是 null 或没有的，不属于哪一格；soft 的不是填错了（正在读、和原来一样），没点保存以前用灰字 */
+export interface FieldError { field?: string | null; text: string; soft?: true }
 
 /** 抽屉打开时的样子。各种操作的预填和选项都不一样，这里只能是 any；要准的用 ops.ts 的 FormFor */
 export interface Form { title: string; now: string[]; vals: Record<string, any>; opts: Record<string, any>; note: string }
@@ -786,12 +944,15 @@ export interface NeedMove {
   runBad: Two<boolean>;
   text: string;
 }
+/** 几个组共用同一批人，连着几天合起来差多少（1 人 = 100）。单看哪个组都够，缺口只算一份 */
+export interface SharedMove { from: Day; to: Day; n: number; lack: Two<number>; groups: Id[]; name: string; text: string }
 /** 办了以后哪些交付目标、任务、人、组、依赖变了，前后各是什么 */
 export interface Impact {
   targets: TargetMove[];
   tasks: TaskMove[];
   people: LoadMove[];
   groups: LoadMove[];
+  shared: SharedMove[];
   needs: NeedMove[];
   shifts: Id[];
   empty: boolean;
@@ -813,6 +974,8 @@ export interface Preview {
   own?: string[];
   notify: { id: Id; name: string }[];
   title: string;
+  /** 引入前的合计，一行一项 */
+  brief?: { name: string; text: string }[];
   /** 各操作自己的结论：逐条排不排得下、还差几人天。要准的用 ops.ts 的 PreviewFor */
   [extra: string]: any;
 }
@@ -828,6 +991,10 @@ export interface Receipt {
   act: { label: string; to: Link | { type: string; payload: object } } | null;
   /** 还能接着办的另一件，按钮放在前面那个的旁边 */
   act2?: Receipt['act'];
+  /** 保存以后要去平台核实的版本 */
+  toCheck?: Id[];
+  /** 成批办的，这次没办的任务和原因：点得到，页面上也仍勾着 */
+  left?: { id: Id; name: string; why: string }[];
   /** 带来的变化 */
   changes: string[];
   /** 接下来谁办什么 */
@@ -857,6 +1024,8 @@ export type Sim =
     calc: Calc;
     logs: LogLine[];
     notices: Notice[];
+    edits?: Edits;
+    again?: Day[];
     receipt: Receipt;
   };
 
@@ -887,6 +1056,11 @@ export interface Run<P = unknown> {
   /** 新建的那个对象；一次建几个的，newId 是第一个 */
   newId?: Id;
   newIds?: Id[];
+  left?: Receipt['left'];
+  /** 刚登记、更正过的版本，保存以后去平台核实 */
+  toCheck?: Id[];
+  /** 引入前的合计：“本次将引入什么”，一行一项 */
+  brief?: { name: string; text: string }[];
   /** idle：什么都没变，如没连上来源 */
   tone?: 'ok' | 'warn' | 'idle';
   /** 新编号，如 'K9012' */
@@ -904,6 +1078,10 @@ export interface Run<P = unknown> {
   act2?: Receipt['act'];
   /** 回执“接下来”里不发给某个人、只说明归谁的话 */
   also: Next[];
+  /** 更正过去：换好的那几天 */
+  edits?: Edits;
+  /** 更正过去：改了任务、请假的日子，要按改后的重算哪几天的人力记录，从早到晚 */
+  again?: Day[];
 }
 
 /** 都按当前数据、当前身份算，不改数据 */

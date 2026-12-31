@@ -150,7 +150,7 @@ test('C-25 日历快到头：90 天以内提醒 4 级以上一次，同一个最
   assert.equal((await texts(s, 'a')).length, 1);
 });
 
-test('A-05 X-03 X-10 更正过去的事：只重算选的那一天、只换碰到的人和组，留痕，重启后不变', async (t) => {
+test('Y13 A-05 X-03 X-10 更正过去的事：动到的每一天都重算、只换碰到的人和组，留痕，重启后不变', async (t) => {
   const s = await startServer(t);
   const { state } = await s.state('adm');
   const task: any = Object.values<any>(state.tasks).find((one) => one.startedOn && !one.doneOn && one.people.length === 1);
@@ -163,8 +163,8 @@ test('A-05 X-03 X-10 更正过去的事：只重算选的那一天、只换碰�
   assert.ok(past['2027-03-05'].people[personId].items.some(([id]: [string, number]) => id === task.id));
   // 冻结以后别人的上限改了，更正这一条任务时不能混进那天
   await s.done('person.edit', { personId: other, groupId: state.people[other].groupId, roles: ['开发'], max: 50, active: true }, 'adm');
-  const fix = { kind: 'task', id: task.id, fields: { startedOn: '2027-03-08' }, refreeze: '2027-03-05', reason: '那天还没开工' };
-  assert.equal((await s.act('past.fix', fix, 'dma')).status, 403, '要 5 级');
+  const fix = { kind: 'task', id: task.id, fields: { startedOn: '2027-03-08' }, reason: '那天还没开工' };
+  assert.equal((await s.act('past.fix', fix, 'dma')).status, 403, '没有指定过管理范围的开发经理不能更正');
   const seen = await s.act('past.fix', fix, 'adm', undefined, true);
   assert.equal(seen.status, 200, JSON.stringify(seen.body));
   assert.deepEqual((await s.state('adm')).past, past, '预览不重算');
@@ -176,13 +176,11 @@ test('A-05 X-03 X-10 更正过去的事：只重算选的那一天、只换碰�
     const change = Object.keys(past[date].people).filter(
       (id) => JSON.stringify(past[date].people[id]) !== JSON.stringify(after[date].people[id])
     );
-    assert.deepEqual(change, date === '2027-03-05' ? [personId] : [], date);
+    assert.deepEqual(change, date >= task.startedOn && date < '2027-03-08' && ![0, 6].includes(new Date(date).getUTCDay()) ? [personId] : [], date);
   }
   await s.restart();
   assert.deepEqual((await s.state('adm')).past, after);
   assert.match((await s.call('/audit', 'adm')).body.rows[0].reason, /那天还没开工/);
-  const none = await s.act('past.fix', { ...fix, fields: { startedOn: '2027-03-04' }, refreeze: '2027-02-26' }, 'adm');
-  assert.deepEqual([none.status, none.body.error.message], [422, '这一天没有人力记录，请另选一天']);
 });
 
 test('A-05 X-10 更正以当时的人力记录为底：以后改的上限、换的组不混进去，被换掉的原数留痕，更正回来逐字相同', async (t) => {
@@ -204,16 +202,17 @@ test('A-05 X-10 更正以当时的人力记录为底：以后改的上限、换�
   await s.done('person.edit', { personId, max: 50 }, 'adm');
   await s.done('person.edit', { personId: mate, max: 50, groupId: other }, 'adm');
   const fix = async (payload: Record<string, unknown>) =>
-    (await s.done('past.fix', { refreeze: day, reason: '记错了', ...payload }, 'adm')).past[day];
+    (await s.done('past.fix', { reason: '记错了', ...payload }, 'adm')).past[day];
 
   const moved = await fix({ kind: 'task', id: task.id, fields: { startedOn: '2027-03-05' } });
   const mine = was.people[personId], items = mine.items.filter(([id]: [string]) => id !== task.id);
   const less = mine.used - items.reduce((sum: number, [, ratio]: [string, number]) => sum + ratio, 0);
   assert.ok(less > 0);
+  const team = was.groups[task.groupId];
   assert.deepEqual(moved, {
     ...was,
-    people: { ...was.people, [personId]: { ...mine, used: mine.used - less, items } },
-    groups: { ...was.groups, [task.groupId]: { ...was.groups[task.groupId], used: was.groups[task.groupId].used - less } },
+    people: { ...was.people, [personId]: { ...mine, used: mine.used - less, items, was: mine } },
+    groups: { ...was.groups, [task.groupId]: { ...team, used: team.used - less, was: team } },
   });
   const [row] = (await s.call('/audit', 'adm')).body.rows;
   const said = `已排 ${mine.used}%、可用 ${mine.cap}% → 已排 ${mine.used - less}%、可用 ${mine.cap}%`;
@@ -244,7 +243,7 @@ test('A-05 X-10 那天本来在请假：更正成没请，能投入多少按当�
   await s.done('person.edit', { personId, max: 50 }, 'adm');
   const { id } = now.state.people[personId].leaves.at(-1);
   const from = async (on: string) => (await s.done('past.fix', {
-    kind: 'leave', id, personId, fields: { from: on }, refreeze: day, reason: '记错了'
+    kind: 'leave', id, personId, fields: { from: on }, reason: '记错了'
   }, 'adm')).past[day];
   const back = await from('2027-03-05');
   assert.deepEqual([back.people[personId].cap, back.people[personId].leave], [state.people[personId].max, '']);

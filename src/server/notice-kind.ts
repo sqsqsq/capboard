@@ -15,8 +15,9 @@ const KINDS: Record<string, readonly string[]> = {
   'card-changed': ['demand.edit', 'demand.owner', 'demand.se', 'demand.bindRR', 'content.edit', 'target.expect'],
   'train-changed': ['plan.set', 'target.migrate', 'target.withdraw', 'target.restore', 'train.stop'],
   'assign-changed': [
-    'task.assign', 'task.assignMany', 'task.ratio', 'task.swap', 'task.split', 'task.replan', 'task.cancel', 'full.set', 'other.add',
-    'other.edit', 'other.remove', 'task.owner', 'task.start', 'past.fix', IMPORTED
+    'task.assign', 'task.assignMany', 'task.ratio', 'task.swap', 'task.crew', 'task.split', 'task.replan', 'task.cancel', 'full.set', 'other.add',
+    'other.edit', 'other.remove', 'temp.set', 'temp.end', 'loan.add', 'loan.name', 'loan.wish', 'loan.edit', 'loan.end', 'leave.turn',
+    'hand.add', 'hand.reply', 'hand.seat', 'hand.edit', 'hand.cancel', 'hand.crew', 'task.owner', 'task.start', 'past.fix', 'past.plan', 'past.real', IMPORTED
   ],
   delay: ['task.left'],
   overload: ['leave.add', 'leave.edit', 'leave.remove'],
@@ -35,7 +36,7 @@ const KINDS: Record<string, readonly string[]> = {
   'source-changed': ['import.rr', 'import.version', 'source.refresh', 'scope.set', 'up.bind', 'diff.handle'],
 };
 const byType = new Map(Object.entries(KINDS).flatMap(([kind, types]) => types.map((type) => [type, kind])));
-/** 每天自动发的。没列的是火车到了日子：封版前一天、封版日、开始全量测试、计划发布日。 */
+/** 每天自动发的。没列的是火车到了日子：封版前一天、封版日、开始全量测试、计划发布日。转交到了约好的日子不是火车的事，照转交算。 */
 const daily: Record<string, string> = { overdue: 'overdue', start: 'late-start' };
 
 /** 看写的是什么事：哪种操作都可能带出来的后果，和同一种操作分给不同人的两件事。先看这里，再看是哪种操作。 */
@@ -59,6 +60,7 @@ export function kindOf(type: string, { text, link, todo }: Notice): string {
   const found = EFFECTS.find(([words]) => words.test(text));
   if (found) return found[1];
   const page = link && 'page' in link ? link.page : '';
+  if (type === DAILY && link && 'kind' in link && link.kind === 'hand') return 'assign-changed';
   if (type === DAILY) return page === 'settings' ? 'calendar-ending' : daily[todo?.split('|')[0] ?? ''] ?? 'train-day';
   if (type === 'apply.submit') return page === 'settings' ? 'join-request' : 'intake';
   return byType.get(type) ?? 'notice';

@@ -89,7 +89,7 @@ t('H-49 按人数的组超出，告诉组长；点过去就是超出的那几天
 t('A-19 没有角色的人被拦：写 0 级，不留空括号', () => {
   fresh();
   st().people.dev5.roles = [];
-  const r = act('dev5', 'task.assign', { taskId: 'K110' });
+  const r = act('dev5', 'demand.create', {}, { name: '试一条', kind: '需求' });
   has(r.errors[0].text, '当前身份为 0 级');
   ok(!/（\s*）/.test(r.errors[0].text));
 });

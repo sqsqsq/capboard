@@ -5,11 +5,13 @@ import type { Ability, Comp, Pull, Ver } from '../../plan/pull.ts';
 import { say, sp } from '../../plan/say.ts';
 import { linked, source, ver } from '../../plan/source.ts';
 import type { Id, Shift } from '../../plan/types.ts';
+import { verRows } from '../../plan/act-ver.ts';
 import { lookTrouble } from '../client.ts';
 import { cn, cx, icon, tip, type Kids } from './kit.tsx';
 import { low, ShiftTag } from './marks.tsx';
 import { Btn, Mark } from './parts.tsx';
-import { act, pull as asks, store } from './store.ts';
+import { act, checks, pull as asks, store } from './store.ts';
+import { open as openForm } from './stack.ts';
 import { tipShow } from './tips.ts';
 
 /* ───── 输入框和下面的清单 ───── */
@@ -316,6 +318,14 @@ const Hand = ({ comp, componentId, from, onUse, onShut }: {
       </div>
     </div>);
 };
+/** 选好的这个版本核实到哪一步 */
+const State = ({ id }: { id: Id }) => {
+  const s = store.state, v = s.versions[id], said = source.verSay(s, say, v, false);
+  return (<div class="cap vpk-l">
+    <span {...tip(said.text)}>{said.word}</span>
+    {said.open && !said.ask && act.can('ver.check', {}).ok && (checks.now ? '，正在核实' : <>，<button type="button" class="lnk" onClick={() => void checks.add([id])}>从 DevOps 核实</button></>)}
+  </div>);
+};
 export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, bad, label, plan, real }: VersionPickProps) => {
   const [far, look] = useFar(), { pull } = far, s = store.state, live = linked().on, [cap, setCap] = useState(PAGE);
   // hand 是正在手填的，left 是搜了没选就走开的字
@@ -332,6 +342,14 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
   const use = (no: string, srcId?: string | null) => {
     const has = versionsOf(componentId).find((v) => v.no === no);
     pick(has ? { versionId: has.versionId } : srcId ? { no, srcId } : { no });
+  };
+  /** 就地登记，登记好了直接选上；写法有误、和已有的相近，开抽屉去改 */
+  const register = async (no: string) => {
+    setLeft('');
+    const row = { componentId, no }, [said] = verRows(store.state, [row]), r = ['新增', '已登记', '恢复'].includes(said.state) ? await act.commit('ver.add', { rows: [row] }) : null;
+    const id = r?.ok && Object.values(store.state.versions).find((v) => v.componentId === componentId && v.no === said.no)?.id;
+    if (id) pick({ versionId: id });
+    else openForm('ver.add', { rows: [row], componentId }, r?.trouble ?? null);
   };
   const rows = (text: string | null): Row[] => {
     const typed = (text || '').trim(), mine = versionsOf(componentId).filter((v) => !real || !s.versions[v.versionId]?.draft), fits = (no: string) => low(no).includes(low(typed));
@@ -366,6 +384,12 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
       live && able('列版本') && (!pull || pull.result !== '取全了') && farRow(
         far, '点击后查询，结果供选择', () => look((stop) => asks.vers(componentId ? [componentId] : [], stop)), pull ? '重新查询 DevOps' : undefined
       ),
+      typed && !hit.some((k) => k.no === typed) && !!componentId && act.can('ver.add', {}).ok && {
+        key: 'reg',
+        cut: true,
+        pick: () => void register(typed),
+        kids: <><span class="use">登记并使用“{typed}”</span><span class="cap">{able('核实版本') ? '登记后自动从 DevOps 核实，不必等待结果' : '登记后可在各班次中选用'}</span></>
+      },
       {
         key: 'use',
         cut: true,
@@ -398,6 +422,7 @@ export const VersionPick = ({ componentId, value = {}, onChange, shiftId, id, ba
         id={id} value={cur || ''} placeholder="版本待定" mono bad={bad} label={label || sp(`${comp} 的版本`)} rows={rows}
         onLeave={(t) => setLeft(t.trim() === (cur ?? '') ? '' : t.trim())}
       />
+      {value.versionId && s.versions[value.versionId] && !s.versions[value.versionId].draft && <State id={value.versionId} />}
       {draft && <Draft comp={comp} onUse={(d) => pick({ draft: d })} onShut={() => setDraft(false)} />}
       {left && hand === null && !draft && (
         <div class="cap vpk-l" role="status">
@@ -557,24 +582,26 @@ export const PartTags = ({ value = [], onChange, trainId, id, bad }: PartTagsPro
     <PartPick id={id} bad={bad} except={value} trainId={trainId} onPick={(c) => onChange([...value, c])} />
   </div>);
 export interface TagPickProps extends Omit<PartTagsProps, 'trainId'> {
-  options: { id: Id; name: string; note?: string; group?: string }[];
+  options: { id: Id; name: string; note?: string; group?: string; /** 说明写在 note，这里写了不显示 */ sub?: never }[];
   placeholder?: string;
   /** 至少留几个，不让再去掉时说为什么 */
   least?: number;
   leastText?: string;
 }
+/** 下拉里先摆多少个 */
+const MORE = 40;
 export const TagPick = ({ value = [], onChange, options, placeholder = '添加人员', least, leastText, id, bad }: TagPickProps) => {
   const rows = (text: string | null): Row[] => {
     const l = options.filter((o) => !value.includes(o.id) && low(o.name + (o.note || '')).includes(low(text)));
     if (!l.length) return [{ key: 'no', line: text ? `未找到“${text.trim()}”` : '均已添加' }];
-    return l.slice(0, 40).flatMap((o, i) => [
+    return [...l.slice(0, MORE).flatMap((o, i) => [
       o.group && o.group !== l[i - 1]?.group && { key: 'g' + o.group, head: o.group },
       {
         key: o.id,
         pick: () => onChange([...value, o.id]),
         kids: <><b><Found text={o.name} q={text || ''} /></b><span class="cap">{o.note}</span></>
       },
-    ]);
+    ]), l.length > MORE && { key: 'more', line: sp(`另有 ${l.length - MORE} 个，请继续输入以缩小范围`) }];
   };
   return (<div>
       <Tags value={value} onChange={onChange} least={least} leastText={leastText} face={(i) => options.find((o) => o.id === i)?.name ?? i} />

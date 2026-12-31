@@ -11,6 +11,8 @@ export interface Calc {
   codeBy(shiftId: Id, componentId: Id | null): Day;
   pday(personId: Id, date: Day): Load;
   gday(groupId: Id, date: Day): Load;
+  leave(personId: Id, date: Day): object | null | undefined;
+  stalled(task: Task): boolean;
 }
 interface Load { cap: number; used: number; items: { key: string; ratio: number }[] }
 
@@ -59,6 +61,8 @@ export function compare({ old, calendar, capacity, commits, state }: Upgraded, c
     }
   }
 
+  /** 开工了、点了名的还不够数 */
+  const short = (task: Task | undefined) => !!task && task.state === '进行中' && task.people.length > 0 && task.people.length < task.count;
   /* ---------- 每人、每组、每天 ---------- */
   const rows = new Map<string, { item: Item; row: Assignment }>();
   for (const { value: item } of old.items.values()) for (const row of item.assignments ?? []) rows.set(row.id, { item, row });
@@ -91,7 +95,9 @@ export function compare({ old, calendar, capacity, commits, state }: Upgraded, c
       const seen = sources.get(key) ?? { before: new Set(), after: new Set(), uneven: false };
       if (a) seen.before.add(date);
       if (b) seen.after.add(date);
-      if (a && b && !(loose(key) && Math.abs(a - b) <= Math.max(1, a * 0.01))) seen.uneven = true;
+      // 请假那天不占，不算说不清
+      const off = short(state.tasks[key]) || state.tasks[key]?.people.some((person) => calc.leave(person, date));
+      if (a && b && !off && !(loose(key) && Math.abs(a - b) <= Math.max(1, a * 0.01))) seen.uneven = true;
       sources.set(key, seen);
     }
     if (same) count.same++;
@@ -121,8 +127,10 @@ export function compare({ old, calendar, capacity, commits, state }: Upgraded, c
     if (before.some((one) => sources.has(one.id) || reason(one.id, seen))) why.push('前序任务的日期有变，随之调整');
     if (found.row.manualStart && before.some((one) => (capacity.forecasts.get(found.item.id)?.get(one.id)?.to ?? '') >= found.row.manualStart!)) why.push('指定的开始日早于前序任务的完成日：2.0.0 待前序任务完成后开始');
     if (span.length && task.people.some((person) => state.people[person]?.leaves.some(({ from, to }) => from <= span[span.length - 1] && to >= (task.leftFrom ?? today)))) {
-      why.push('有人请假：1.2.0 不调整完成日，2.0.0 中请假当天不计进度，完成日顺延');
+      why.push('有人请假：1.2.0 照常占用、不调整完成日，2.2.0 中请假当天不占用、不计进度，完成日顺延');
     }
+    if (short(task)) why.push(`还有 ${task.count - task.people.length} 人未安排到具体人员：1.2.0 按总人数推进，2.2.0 只按已安排的人员推进`);
+    if (task.state === '进行中' && calc.stalled(task)) why.push(task.people.length ? '参与人员已不在负责组：1.2.0 照常推进，2.2.0 保留剩余工作量，等待接手' : '只有人数、没有具体人员：1.2.0 按人数推进，2.2.0 须安排到具体人员后继续，剩余工作量待核实');
     if (forecast?.outside) why.push('排至日历最后一天仍未完成');
     return why.join('；');
   }

@@ -9,7 +9,7 @@ test('H-35 没分组的只催干活的人：产品、开发经理写“无需分
     state.people.n1 = { id: 'n1', name: '新人甲', empNo: 'T801', roles: ['开发'], groupId: null, max: 100, active: true, leaves: [] };
     state.applies.ap9 = { ...state.applies.ap1, id: 'ap9', name: '新人甲', empNo: 'T801', status: '已批', pending: [], granted: ['开发'], pool: 'gsv' };
   } });
-  const row = (name: string) => pages.go('#/settings/people').all('tr').find(({ text }) => text.includes(name))!;
+  const row = (name: string) => pages.go(`#/settings/people?q=${name}`).all('tr').find(({ text }) => text.includes(name))!;
   const can = (name: string) => [...row(name).can, ...row(name).all('button').map(({ props }) => String(props['aria-label'] ?? ''))].join('、');
   for (const who of ['dm', 'tm']) {
     await pages.as(who);

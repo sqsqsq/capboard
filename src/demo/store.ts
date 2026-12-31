@@ -3,17 +3,19 @@
 import { act as core, levelOf, simulate } from '../plan/act.ts';
 import * as B from '../plan/base.ts';
 import { calc } from '../plan/calc.ts';
+import { groupsFrom } from '../plan/crew.ts';
 import { use, within, type Able, type Ask, type Ctx, type PullStore } from '../plan/ctx.ts';
+import { dayOf } from '../plan/report.ts';
 import { sayer } from '../plan/say.ts';
 import { tick } from '../plan/tick.ts';
-import type { Act, Day, FieldError, Id, LogLine, Notice, Person, Receipt, State } from '../plan/types.ts';
+import type { Act, Day, FieldError, Id, LogLine, Notice, Past, Person, Receipt, State } from '../plan/types.ts';
 import { data } from './data.ts';
 import './calendar.ts';
 import './seed.ts';
 import './source.ts';
 import './walk.ts';
 
-const ABLE: Able[] = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查'];
+const ABLE: Able[] = ['搜部件', '列版本', '看RR', '列SR', '列AR', '按编号看', '按版本查', '核实版本'];
 const IDS: [Id, string][] = [
   ['dma', '管理火车 A、火车 B'],
   ['dmb', '共同管理火车 B'],
@@ -37,6 +39,7 @@ const IDS: [Id, string][] = [
 let state: State,
   logs: LogLine[] = [],
   notices: Notice[] = [],
+  past: Past | undefined,
   pulls: PullStore = new Map(),
   meId = 'dma',
   scene = 's0',
@@ -52,6 +55,7 @@ const ctx: Ctx = {
   get me() { return store.person(); },
   get logs() { return logs; },
   get notices() { return notices; },
+  get past() { return past; },
   get pulls() { return pulls; },
   get platform() {
     const lack = data.sourceModes.find((k) => k.id === mode)?.no || [];
@@ -63,6 +67,7 @@ interface Kept { json: string; pulls: PullStore; mode: string; modes: string[] }
 const kept = new WeakMap<object, Map<string, Kept>>();
 const seed = () => {
   ({ state, logs, notices } = data.seed());
+  past = undefined;
   pulls = new Map();
   mode = 'normal';
   modes = [];
@@ -81,14 +86,14 @@ export const store = {
   today: (): Day => state.today,
   person: (): Person => state.people[meId] || state.people.dm,
   me: () => {
-    const p = store.person();
+    const p = store.person(), homes = groupsFrom(p, state.today);
     return {
       id: p.id,
       name: p.name,
       roles: p.roles.slice(),
       level: levelOf(p, state.roleLevels),
-      groupId: p.groupId,
-      group: p.groupId ? state.groups[p.groupId].name : ''
+      groupIds: homes,
+      group: homes.map((g) => state.groups[g].name).join('、')
     };
   },
   identities: () => IDS.filter(([i]) => state.people[i] && state.people[i].active).map(([id, note]) => ({
@@ -139,6 +144,11 @@ export const store = {
     state = s;
     done();
     return { days: B.daysBetween(from, to), events };
+  },
+  /** 照任务的起止日期补出今天以前的人力记录，更正历史时才有东西可改 */
+  keepPast: () => {
+    const c = calc(state);
+    past = Object.fromEntries(c.cal.range(state.calendar.range.from, B.addDays(state.today, -1)).map((date) => [date, dayOf(c, state, date)]));
   },
   scenes: () => data.scenes.map(({ id, name, note, group }) => ({ id, name, note, group })),
   scene: () => scene,
@@ -192,6 +202,7 @@ export const act: Act & { commit(type: string, payload?: object): { ok: boolean;
     state = r.state;
     logs = [...logs, ...r.logs];
     notices = [...notices, ...r.notices];
+    if (r.edits) past = { ...past, ...Object.fromEntries(Object.entries(r.edits).map(([date, fix]) => [date, fix.data])) };
     done();
     return { ok: true, errors: [], receipt: r.receipt };
   },

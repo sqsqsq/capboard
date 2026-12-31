@@ -7,6 +7,8 @@ import { sayer } from '../src/plan/say.ts';
 import type { State } from '../src/plan/types.ts';
 import { startServer, type TestServer } from './support/server.ts';
 
+type Json = Record<string, any>;
+
 /** 1.2.0 的演示库，当时已经冻结过一天；中间停了三天，3 月 8 日升级。 */
 const upgraded = async (path: string) => {
   await oldD1(path, 3);
@@ -33,11 +35,11 @@ test('O-13 F-62 A15 1.x 的库打开就升级：先备份，旧记录一条不�
   await s.app.filled();
   const entries = await s.store.listEntries();
   assert.deepEqual(
-    [entries.filter(({ kind }) => kind === 'base').length, entries.at(-2)!.kind, entries.at(-1)!.payload.type],
-    [1, 'base', 'day.fill']
+    [entries.filter(({ kind }) => kind === 'base').length, entries.at(-4)!.kind, ...entries.slice(-3).map(({ payload }) => payload.type)],
+    [1, 'base', 'upgrade.5', 'day.fill', 'day.fill']
   );
   assert.ok(entries.length > 60);
-  assert.equal((await s.store.schemaHistory()).at(-1)!.version, 4);
+  assert.equal((await s.store.schemaHistory()).at(-1)!.version, 5);
   const who = await admin(s), { version, state } = await s.state(who);
   assert.equal(version, entries.at(-1)!.seq);
   const [demand] = Object.values<any>(state.demands);
@@ -113,15 +115,15 @@ test('A-04 A-13 H-15 看升级以前的某一天：按 2.0.0 的样子显示，�
   assert.equal(back.status, 200, JSON.stringify(back.body).slice(0, 300));
   assert.deepEqual([back.body.old, back.body.today, back.body.state.today], [true, '2027-03-05', '2027-03-05']);
   assert.ok(Object.keys(back.body.state.demands).length);
-  const row = {
-    v: 2,
-    people: { P1: { used: 60, cap: 100, leave: '请假', items: [['SW-0001-1', 60]] } },
-    groups: { x: { used: 2.5, cap: 3 } }
+  // 归属是后台另外补的：数照旧，认不出是哪项的不猜
+  const same = (past: Json) => {
+    const { people: { P1 }, groups: { x } } = past['2027-03-04'];
+    assert.deepEqual([Object.keys(past)[0], P1.used, P1.cap, P1.leave, P1.items.map((i: unknown[]) => i.slice(0, 2)), x.used, x.cap], ['2027-03-04', 60, 100, '请假', [['SW-0001-1', 60]], 2.5, 3]);
   };
-  assert.deepEqual(back.body.past, { '2027-03-04': row });
+  same(back.body.past);
   const live = (await s.call('/state', who)).body;
   assert.equal(live.old, undefined);
-  assert.deepEqual(live.past['2027-03-04'], row, '平时看过去的占用，也用当时冻结的');
+  same(live.past);
   assert.equal((await s.call('/state?asOf=2027-03-01', who)).body.error.message, '这一天看板还没有数据，最早可查看 3 月 3 日');
   assert.ok((await s.call('/audit?asOf=2027-03-05', who)).body.total > 0);
 });
@@ -133,7 +135,12 @@ test('X-06 H-07 升级前后的冻结接得上：1.x 停着的那几天补上，
   await s.app.filled();
   const rows = await s.store.listFrozen('2027-01-01');
   assert.deepEqual(rows.map(({ date }) => date), ['2027-03-04', '2027-03-05', '2027-03-06', '2027-03-07', '2027-03-08']);
-  assert.ok('persons' in (rows[0].data as object));
+  assert.deepEqual(rows.map(({ data }) => (data as { full?: 1 }).full), [1, 1, 1, 1, 1]);
+  await s.stop();
+  const db = new DatabaseSync(s.path);
+  const kept = db.prepare('SELECT date, data FROM frozen_kept').all() as { date: string; data: string }[];
+  db.close();
+  assert.deepEqual(kept.map(({ date, data }) => [date, 'persons' in JSON.parse(data)]), [['2027-03-04', true]], '最初的那份原样留着');
 });
 
 test('N-13 升级过来的“版本火车”改名以后，不再写“版本”', async (t) => {

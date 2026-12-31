@@ -66,7 +66,7 @@ test('H-52 请假登记、更正、删掉以后，2 级在改动记录里只看�
   assert.deepEqual([await sees('开发 1'), await sees('测试组长甲'), await sees('开发经理乙')], [[], [WHY], [WHY, '新人庚']]);
 });
 
-test('A-06 H-52 409 里也不露请假原因：2 级的人提交时夹带了请假那个人的编号，只看到“不在”；3 级看得到', async (t) => {
+test('A-06 H-52 409 里也不露请假原因：2 级的人提交时夹带了请假那个人的编号，只看到“不在”；本组组长看得到', async (t) => {
   const b = await board(t), at = await b.s.store.currentVersion();
   await b.go('dla', 'leave.add', { personId: 'dev6' }, { from: '2027-04-08', to: '2027-04-09', why: WHY });
   const late = async (who: string, type: string, payload: object) => {
@@ -77,12 +77,12 @@ test('A-06 H-52 409 里也不露请假原因：2 级的人提交时夹带了请�
   };
   const low = await late('pm1', 'demand.create', { name: '', by: 'dev6' });
   assert.ok(has(low, '不在') && !has(low, WHY));
-  assert.ok(has(await late('tl', 'person.edit', { personId: 'dev6', max: 80 }), WHY));
+  assert.ok(has(await late('dla', 'person.edit', { personId: 'dev6', max: 80 }), WHY));
 });
 
 test('H-50 改动记录写人看的名字：调组写两个组名，改等级写哪个角色从几到几；钟往回拨，后办的照样在上面', async (t) => {
   const b = await board(t);
-  await b.go('dla', 'person.edit', { personId: 'dev6' }, { groupId: 'gsv', joinOn: '2027-03-08' });
+  await b.go('dm', 'person.edit', { personId: 'dev6' }, { groupId: 'gsv', joinOn: '2027-03-08' });
   await b.go('adm', 'level.set', {}, (vals) => ({ levels: { ...vals.levels, 开发: 3 }, reason: '试行' }));
   await b.to('2027-03-03');
   await b.go('pm1', 'demand.edit', { demandId: 'D11' }, { desc: '钟往回拨以后改的' });
@@ -124,8 +124,9 @@ test('第一次分配给两个人：负责人和参与的人各收到一条，�
 
 test('H-25 H-26 加人带高等级角色要找管理员给，说得出是谁；改人的回执只写真改了的几项', async (t) => {
   const b = await board(t), same = { name: '开发 13', groupId: 'gcl' };
-  await b.no(/需 5 级权限（管理员）.*名单里有管理员甲/, 'tl', 'person.add', {}, { ...same, roles: ['开发经理'] }, 403);
-  await b.go('tl', 'person.add', {}, { ...same, roles: ['开发'] });
+  await b.no(/需 5 级权限（管理员）.*名单里有管理员甲/, 'dla', 'person.add', {}, { ...same, roles: ['开发经理'] }, 403);
+  await b.no(/由客户端组的组长办理（开发组长甲）/, 'tl', 'person.add', {}, { ...same, roles: ['开发'] }, 403);
+  await b.go('dla', 'person.add', {}, { ...same, roles: ['开发'] });
   const edit = async (set: object) => {
     const { receipt } = await b.s.done('person.edit', b.fill('adm', 'person.edit', { personId: 'dev6' }, set), 'adm');
     await b.refresh();
